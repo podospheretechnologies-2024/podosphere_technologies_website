@@ -13,7 +13,7 @@ vi.mock('./portal-events.queue', () => ({
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialOpsPortalLink: { findUnique: vi.fn() },
-    socialWhatsAppConnection: { findUnique: vi.fn() },
+    socialWhatsAppConnection: { findFirst: vi.fn() },
     socialCustomer: { findMany: vi.fn(), findFirst: vi.fn() },
     user: { findFirst: vi.fn() },
   },
@@ -37,10 +37,7 @@ describe('portal events', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     db.socialOpsPortalLink.findUnique.mockResolvedValue({ status: 'active' });
-    db.socialWhatsAppConnection.findUnique.mockResolvedValue({
-      organizationId: 'org-a',
-      customerId: null,
-    });
+    db.socialWhatsAppConnection.findFirst.mockResolvedValue({ phoneNumberId: 'agency-number' });
     db.socialCustomer.findMany.mockResolvedValue([{ id: 'c1', whatsappPhone: '+91 98765 43210' }]);
     db.socialCustomer.findFirst.mockResolvedValue({ opsPortalClientId: '123' });
   });
@@ -58,14 +55,14 @@ describe('portal events', () => {
     });
   });
 
-  it('ignores other senders and client-owned business numbers', async () => {
+  it('ignores other senders and messages received on any other number', async () => {
     await inbound('911111111111');
-    db.socialWhatsAppConnection.findUnique.mockResolvedValue({
-      organizationId: 'org-a',
-      customerId: 'c2',
-    });
+    db.socialWhatsAppConnection.findFirst.mockResolvedValue({ phoneNumberId: 'another-number' });
     await inbound('919876543210');
     expect(deliver).not.toHaveBeenCalled();
+    expect(db.socialWhatsAppConnection.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { organizationId: 'org-a', customerId: null } })
+    );
   });
 
   it('does nothing without a link and never throws when queueing fails', async () => {

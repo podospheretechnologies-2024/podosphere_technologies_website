@@ -356,6 +356,7 @@ export const whatsappWebhookService = {
             body,
             status: 'received',
             source: 'customer',
+            phoneNumberId: webhookPhoneNumberId,
             timestamp,
           });
           if (isBroadcastOptOut(body)) {
@@ -439,6 +440,7 @@ export const whatsappWebhookService = {
             status: 'sent',
             source: 'podocrm',
             senderLabel: 'PodoCRM',
+            phoneNumberId: webhookPhoneNumberId,
             timestamp,
           });
           stored += 1;

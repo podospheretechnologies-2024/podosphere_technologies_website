@@ -2,7 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@/shared/lib/prisma';
 import { toWaId } from '../whatsapp/wa-id';
-import { isAgencyNumber } from '../whatsapp/agency-number';
+import { agencyPhoneNumberId } from '../whatsapp/agency-number';
 import { opsPortalQueue } from './portal-events.queue';
 
 export type PortalEventName =
@@ -168,7 +168,8 @@ export const portalEvents = {
     message: { id: string; text: string; type: string; createdAt: Date };
   }): Promise<void> {
     return safely(input.organizationId, 'whatsapp.message.received', async () => {
-      if (!(await isAgencyNumber(input.organizationId, input.phoneNumberId))) return;
+      if (!input.phoneNumberId) return;
+      if (input.phoneNumberId !== (await agencyPhoneNumberId(input.organizationId))) return;
       const customers = await prisma.socialCustomer.findMany({
         where: { organizationId: input.organizationId, deletedAt: null, whatsappPhone: { not: null } },
         select: { id: true, whatsappPhone: true },

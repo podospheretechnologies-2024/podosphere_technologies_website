@@ -728,6 +728,8 @@ model WhatsAppMessage {
   source         String?
   /// Display name for outbound (e.g. "Sushant (PodoCRM)")
   senderLabel    String?  @db.VarChar(191)
+  /// Business number (Cloud API phone_number_id) the message went through; null on older rows.
+  phoneNumberId  String?  @db.VarChar(64)
   timestamp      DateTime
   createdAt      DateTime @default(now())
 
@@ -735,6 +737,7 @@ model WhatsAppMessage {
   conversation WhatsAppConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, timestamp])
+  @@index([conversationId, phoneNumberId, timestamp])
   @@index([organizationId, timestamp])
   @@map("whatsapp_messages")
 }

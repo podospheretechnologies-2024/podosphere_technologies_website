@@ -1,5 +1,6 @@
 import 'server-only';
 import { decrypt } from '@/shared/lib/crypto';
+import { allowPrivatePortalUrl } from '@/shared/lib/env';
 import { buildSignature } from '@/shared/lib/podo-signature';
 import { prisma } from '@/shared/lib/prisma';
 import { fetchPublicUrl } from '@/shared/server/public-fetch';
@@ -32,6 +33,7 @@ export async function deliverPortalEvent({
       },
       body,
       maxRedirects: 0,
+      allowPrivate: allowPrivatePortalUrl(),
       timeoutMs: TIMEOUT_MS,
     });
     status = response.status;

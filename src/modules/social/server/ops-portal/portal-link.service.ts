@@ -1,6 +1,6 @@
 import 'server-only';
 import { encrypt, randomToken } from '@/shared/lib/crypto';
-import { getServerEnv } from '@/shared/lib/env';
+import { allowPrivatePortalUrl, getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 import { assertPublicUrl } from '@/shared/server/public-fetch';
@@ -37,7 +37,7 @@ export async function normalizePortalBaseUrl(input: string): Promise<string> {
   if (url.search || url.hash) {
     throw new HttpError(400, 'Enter the portal address without ? or #');
   }
-  await assertPublicUrl(url);
+  await assertPublicUrl(url, { allowPrivate: allowPrivatePortalUrl() });
   return url.toString().replace(/\/+$/, '');
 }
 

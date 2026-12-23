@@ -17,8 +17,11 @@ Notes:
 - Single sign-on into an OWNER account works only when an OWNER connected (or last rotated) the link.
 - WhatsApp uses the agency number: a connected number assigned to no client ("agency-shared").
   Without one, the server-wide `WHATSAPP_PHONE_NUMBER_ID` is used, only for the organization of a
-  platform admin.
+  platform admin and only while it is not connected as a client's line.
 - `APP_URL` must be the public address: it is used in sign-in and report links.
+- Local development only: `OPS_PORTAL_ALLOW_PRIVATE_URL=true` lets the portal address be
+  `http://localhost:…`. It works only when `APP_URL` is on `localhost` or `127.0.0.1` and
+  `NODE_ENV` is not production.
 
 ## Endpoints (`Authorization: Bearer ps_live_…`, organization-wide key)
 
@@ -62,16 +65,20 @@ exponential backoff over about a day (failed jobs are kept 30 days), no redirect
 - **Desk sync.** One run per organization at a time: a different `X-Podo-Sync-Id` gets 409 until
   the final chunk (`fullSync: true`) or 5 quiet minutes.
 - **Single sign-on.** The link opens a confirmation page; the user clicks Continue to sign in.
+- **Agency thread.** Shows the messages that used the agency number; the 24h window follows the
+  client's last message to that number, and `whatsapp.message.received` fires only for it. With
+  several agency-shared numbers, the one connected first is the agency number. After changing it,
+  messages on the previous number leave the thread.
 - **Thread paging.** `before=<createdAt>` of the oldest message shown; add `beforeId=<id>` for an
   exact cursor. A page may exceed `limit` so that messages sharing a timestamp stay together.
 
 ## Limits
 
-- **WhatsApp chats** are stored once per organization and contact number, without the business
-  number used. A chat filed under a different client is hidden and cannot be messaged (422). A chat
-  filed under no client or the same client may still include messages exchanged through another
-  number, and the 24h window may look open when Meta considers it closed (answered with 409).
-- A message from a client whose chat is filed under another client still raises
-  `whatsapp.message.received`, but does not appear in the thread.
+- **Older WhatsApp messages** (stored before the business number was recorded) cannot be told
+  apart. They stay in the thread, so it may include old messages exchanged through a client's own
+  number. They open the 24h window only while the chat has no newer, numbered message.
+- **A chat filed under a different client** (the contact also writes to that client's number) shows
+  only messages known to have used the agency number, reports the window as closed and cannot be
+  messaged (422), because the reply would appear in that client's inbox.
 - Google Ads results are not stored by Podo Social, so metrics do not include them.
 - Ad spend is in each ad account's own currency and is added up as is.

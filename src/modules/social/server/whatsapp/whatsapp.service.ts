@@ -19,7 +19,7 @@ import type {
   WhatsAppOverview,
   WhatsAppTemplate,
 } from '../../types/whatsapp';
-import { isPlatformOperatorOrg } from './agency-number';
+import { resolveAgencyNumber } from './agency-number';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
 import {
@@ -110,20 +110,17 @@ async function resolveCredentials(scope?: ClientScope): Promise<Credentials | nu
  * Credentials of the organization's agency number (see agency-number.ts), never a client's.
  */
 async function agencyCredentials(organizationId: string): Promise<Credentials | null> {
-  const connection = await prisma.socialWhatsAppConnection.findFirst({
-    where: { organizationId, customerId: null },
-    orderBy: { createdAt: 'asc' },
-  });
-  if (connection) {
-    const env = getServerEnv();
-    return {
-      graph: { version: env.META_GRAPH_VERSION, appSecret: env.META_APP_SECRET || undefined },
-      token: decrypt(connection.accessToken),
-      phoneNumberId: connection.phoneNumberId,
-      wabaId: connection.wabaId,
-    };
-  }
-  return (await isPlatformOperatorOrg(organizationId)) ? envCredentials() : null;
+  const agency = await resolveAgencyNumber(organizationId);
+  if (!agency) return null;
+  const { connection } = agency;
+  if (!connection) return envCredentials();
+  const env = getServerEnv();
+  return {
+    graph: { version: env.META_GRAPH_VERSION, appSecret: env.META_APP_SECRET || undefined },
+    token: decrypt(connection.accessToken),
+    phoneNumberId: connection.phoneNumberId,
+    wabaId: connection.wabaId,
+  };
 }
 
 /** Meta refused free text because the 24-hour customer-care window is closed. */
@@ -324,7 +321,8 @@ async function recordOutbound(
   body: string,
   messageId: string,
   waId: string | null,
-  senderLabel?: string | null,
+  senderLabel: string,
+  phoneNumberId: string,
   type: 'text' | 'template' = 'text'
 ) {
   const contactId = waId ?? to;
@@ -346,7 +344,8 @@ async function recordOutbound(
     body,
     status: 'sent',
     source: 'podosocial',
-    senderLabel: senderLabel ?? 'PodoSocial',
+    senderLabel,
+    phoneNumberId,
     timestamp,
   });
 }
@@ -508,6 +507,7 @@ async function dispatch(
     result.messageId,
     result.waId,
     senderLabel,
+    creds.phoneNumberId,
     recordType
   );
 

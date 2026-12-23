@@ -27,6 +27,8 @@ vi.mock('@/shared/lib/prisma', () => {
       whatsAppConversation: model(),
       socialPost: model(),
       adAccount: model(),
+      socialWhatsAppConnection: model(),
+      user: model(),
     },
   };
 });

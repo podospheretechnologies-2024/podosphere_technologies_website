@@ -14,6 +14,8 @@ export interface PublicFetchOptions {
   timeoutMs?: number;
   /** Redirects to follow; 0 returns the redirect response itself. */
   maxRedirects?: number;
+  /** Development only: allow private and loopback addresses. Ignored in production. */
+  allowPrivate?: boolean;
 }
 
 // Loopback, private, link-local, carrier-grade NAT, multicast and reserved
@@ -50,13 +52,15 @@ function isBlockedAddress(address: string): boolean {
   return blockedAddresses.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
 }
 
-export async function assertPublicUrl(url: URL) {
+export async function assertPublicUrl(url: URL, { allowPrivate = false } = {}) {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new HttpError(400, 'Only http(s) links can be used');
   }
   if (url.username || url.password) {
     throw new HttpError(400, 'Links with credentials cannot be used');
   }
+
+  if (allowPrivate && process.env.NODE_ENV !== 'production') return;
 
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   const addresses = await lookup(hostname, { all: true, verbatim: true }).catch(() => {
@@ -77,12 +81,13 @@ export async function fetchPublicUrl(
     body,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     maxRedirects = DEFAULT_MAX_REDIRECTS,
+    allowPrivate = false,
   }: PublicFetchOptions = {}
 ): Promise<{ url: URL; response: Response }> {
   let url = new URL(startUrl);
 
   for (let hop = 0; ; hop++) {
-    await assertPublicUrl(url);
+    await assertPublicUrl(url, { allowPrivate });
     const response = await fetch(url, {
       method,
       body,
