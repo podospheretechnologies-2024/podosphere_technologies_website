@@ -6,6 +6,7 @@ import {
   daysFromToday,
   monthKeyFromDate,
   OPS_CLIENT_STATUSES,
+  OPS_PORTAL_SOURCE,
   OPS_SERVICE_CATEGORIES,
   type OpsClientStatus,
   type OpsServiceCategory,
@@ -29,6 +30,51 @@ function money(value: Prisma.Decimal | number | null | undefined): number {
 function dateOnly(value: string | null | undefined): Date | null {
   if (!value) return null;
   return new Date(`${value}T00:00:00.000Z`);
+}
+
+/** What the Operations portal link means for the desk right now. */
+export interface PortalView {
+  /** False = no active link: mirrored rows are ordinary, editable rows again. */
+  linked: boolean;
+  /** Social clients that have a mirrored desk row. */
+  mirrored: Set<string>;
+}
+
+async function portalView(organizationId: string): Promise<PortalView> {
+  const link = await prisma.socialOpsPortalLink.findUnique({
+    where: { organizationId },
+    select: { status: true },
+  });
+  if (link?.status !== 'active') return { linked: false, mirrored: new Set() };
+  const rows = await prisma.opsClient.findMany({
+    where: {
+      organizationId,
+      externalSource: OPS_PORTAL_SOURCE,
+      deletedAt: null,
+      socialCustomerId: { not: null },
+    },
+    select: { socialCustomerId: true },
+  });
+  return { linked: true, mirrored: new Set(rows.map((row) => row.socialCustomerId as string)) };
+}
+
+interface DeskOwner {
+  externalSource?: string | null;
+  socialCustomerId?: string | null;
+}
+
+export function isPortalManaged(client: DeskOwner, view: PortalView): boolean {
+  return view.linked && client.externalSource === OPS_PORTAL_SOURCE;
+}
+
+/** A hand-entered row for a client the portal also mirrors: shown, but left out of totals. */
+export function isPortalDuplicate(client: DeskOwner, view: PortalView): boolean {
+  return (
+    view.linked &&
+    !client.externalSource &&
+    Boolean(client.socialCustomerId) &&
+    view.mirrored.has(client.socialCustomerId as string)
+  );
 }
 
 function serializeService(row: {
@@ -60,6 +106,7 @@ function serializeClient(row: {
   workStatus: string | null;
   escalation: string | null;
   category: string | null;
+  externalSource: string | null;
   createdAt: Date;
   updatedAt: Date;
   services?: Array<{
@@ -68,7 +115,7 @@ function serializeClient(row: {
     subtype: string;
     groupLabel: string | null;
   }>;
-}) {
+}, view: PortalView) {
   return {
     id: row.id,
     organizationId: row.organizationId,
@@ -84,6 +131,9 @@ function serializeClient(row: {
     workStatus: row.workStatus,
     escalation: row.escalation,
     category: row.category,
+    externalSource: row.externalSource,
+    managedByPortal: isPortalManaged(row, view),
+    duplicateOfPortal: isPortalDuplicate(row, view),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     services: (row.services ?? []).map(serializeService),
@@ -101,14 +151,20 @@ function serializePayment(row: {
   monthKey: string;
   createdAt: Date;
   updatedAt: Date;
-  client?: { id: string; name: string };
-}) {
+  externalId: string | null;
+  client?: { id: string; name: string } & DeskOwner;
+}, view: PortalView) {
   const dueInDays = row.paidAt ? null : daysFromToday(row.dueDate);
   return {
     id: row.id,
     organizationId: row.organizationId,
     clientId: row.clientId,
     clientName: row.client?.name ?? null,
+    managedByPortal: isPortalManaged(row.client ?? {}, view),
+    // Also a bill typed onto a mirrored row while disconnected, once the portal is back.
+    duplicateOfPortal:
+      isPortalDuplicate(row.client ?? {}, view) ||
+      (isPortalManaged(row.client ?? {}, view) && row.externalId === null),
     amount: dec(row.amount),
     description: row.description,
     dueDate: row.dueDate?.toISOString().slice(0, 10) ?? null,
@@ -140,6 +196,73 @@ async function requireOpsClient(organizationId: string, clientId: string) {
   return client;
 }
 
+const PORTAL_MANAGED = 'This client is managed in the Operations portal. Change it there.';
+
+async function assertNotPortalManaged(
+  organizationId: string,
+  client: { externalSource: string | null }
+) {
+  if (client.externalSource !== OPS_PORTAL_SOURCE) return;
+  if (isPortalManaged(client, await portalView(organizationId))) {
+    throw new HttpError(403, PORTAL_MANAGED);
+  }
+}
+
+async function requireEditableClient(organizationId: string, clientId: string) {
+  const client = await requireOpsClient(organizationId, clientId);
+  await assertNotPortalManaged(organizationId, client);
+  return client;
+}
+
+interface DeskRow {
+  socialCustomerId: string | null;
+  externalSource: string | null;
+  status: string;
+  engagementType: string | null;
+  monthlyFee: unknown;
+  retainerStart: Date | null;
+  retainerMonths: number | null;
+  teamNames: string | null;
+  notes: string | null;
+  workStatus: string | null;
+  escalation: string | null;
+  category: string | null;
+  services: unknown[];
+  _count: { payments: number };
+}
+
+/**
+ * An auto-created row nobody has filled in is hidden (not deleted) once the portal mirrors the
+ * same Social client, so that client is not listed and counted twice.
+ */
+export function withoutShadowedPlaceholders<T extends DeskRow>(rows: T[]): T[] {
+  const mirrored = new Set(
+    rows
+      .filter((row) => row.externalSource === OPS_PORTAL_SOURCE && row.socialCustomerId)
+      .map((row) => row.socialCustomerId)
+  );
+  return rows.filter(
+    (row) =>
+      !(
+        !row.externalSource &&
+        row.socialCustomerId &&
+        mirrored.has(row.socialCustomerId) &&
+        row.status === 'not_started' &&
+        !row.engagementType &&
+        row.monthlyFee == null &&
+        !row.retainerStart &&
+        row.retainerMonths == null &&
+        !row.teamNames &&
+        !row.notes &&
+        !row.workStatus &&
+        !row.escalation &&
+        !row.category &&
+        row.services.length === 0 &&
+        row._count.payments === 0
+      )
+  );
+}
+
 /** The Social client must belong to the same organization (the FK alone does not check that). */
 async function assertSocialCustomerInOrg(organizationId: string, socialCustomerId: string | null | undefined) {
   if (!socialCustomerId) return;
@@ -162,12 +285,20 @@ async function ensureOpsClientsForSocialCustomers(organizationId: string) {
     }),
     prisma.opsClient.findMany({
       where: { organizationId, deletedAt: null },
-      select: { id: true, name: true, socialCustomerId: true },
+      select: { id: true, name: true, socialCustomerId: true, externalSource: true },
     }),
   ]);
   const linked = new Set(deskRows.map((row) => row.socialCustomerId).filter(Boolean));
   const unlinkedByName = new Map(
-    deskRows.filter((row) => !row.socialCustomerId).map((row) => [row.name.trim().toLowerCase(), row.id])
+    deskRows
+      .filter((row) => !row.socialCustomerId && !row.externalSource)
+      .map((row) => [row.name.trim().toLowerCase(), row.id])
+  );
+  // The portal owns these rows: never link them here, and never add a twin next to one.
+  const mirroredNames = new Set(
+    deskRows
+      .filter((row) => !row.socialCustomerId && row.externalSource === OPS_PORTAL_SOURCE)
+      .map((row) => row.name.trim().toLowerCase())
   );
   for (const client of socialClients) {
     if (linked.has(client.id)) continue;
@@ -175,7 +306,7 @@ async function ensureOpsClientsForSocialCustomers(organizationId: string) {
     if (sameName) {
       await prisma.opsClient.update({ where: { id: sameName }, data: { socialCustomerId: client.id } });
       unlinkedByName.delete(client.name.trim().toLowerCase());
-    } else {
+    } else if (!mirroredNames.has(client.name.trim().toLowerCase())) {
       await prisma.opsClient.create({
         data: { organizationId, name: client.name, socialCustomerId: client.id },
       });
@@ -188,10 +319,14 @@ export const opsService = {
     await ensureOpsClientsForSocialCustomers(organizationId);
     const rows = await prisma.opsClient.findMany({
       where: { organizationId, deletedAt: null },
-      include: { services: { orderBy: [{ category: 'asc' }, { subtype: 'asc' }] } },
+      include: {
+        services: { orderBy: [{ category: 'asc' }, { subtype: 'asc' }] },
+        _count: { select: { payments: true } },
+      },
       orderBy: [{ name: 'asc' }],
     });
-    return rows.map(serializeClient);
+    const view = await portalView(organizationId);
+    return withoutShadowedPlaceholders(rows).map((row) => serializeClient(row, view));
   },
 
   async getClient(organizationId: string, clientId: string) {
@@ -200,7 +335,7 @@ export const opsService = {
       include: { services: { orderBy: [{ category: 'asc' }, { subtype: 'asc' }] } },
     });
     if (!row) throw new HttpError(404, 'Client not found');
-    return serializeClient(row);
+    return serializeClient(row, await portalView(organizationId));
   },
 
   async createClient(organizationId: string, body: CreateOpsClientBody) {
@@ -232,11 +367,11 @@ export const opsService = {
       },
       include: { services: true },
     });
-    return serializeClient(row);
+    return serializeClient(row, await portalView(organizationId));
   },
 
   async updateClient(organizationId: string, clientId: string, body: UpdateOpsClientBody) {
-    await requireOpsClient(organizationId, clientId);
+    await requireEditableClient(organizationId, clientId);
     await assertSocialCustomerInOrg(organizationId, body.socialCustomerId);
 
     const data: Prisma.OpsClientUncheckedUpdateInput = {};
@@ -279,7 +414,7 @@ export const opsService = {
   },
 
   async deleteClient(organizationId: string, clientId: string) {
-    await requireOpsClient(organizationId, clientId);
+    await requireEditableClient(organizationId, clientId);
     await prisma.opsClient.update({
       where: { id: clientId },
       data: { deletedAt: new Date() },
@@ -305,20 +440,23 @@ export const opsService = {
             }
           : {}),
       },
-      include: { client: { select: { id: true, name: true } } },
+      include: {
+        client: { select: { id: true, name: true, externalSource: true, socialCustomerId: true } },
+      },
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
     });
 
+    const view = await portalView(organizationId);
     // For collections view: unpaid always + paid in selected month.
     const filtered = monthKey
       ? rows.filter((r) => !r.paidAt || r.monthKey === monthKey)
       : rows;
 
-    return filtered.map(serializePayment);
+    return filtered.map((row) => serializePayment(row, view));
   },
 
   async createPayment(organizationId: string, body: CreateOpsPaymentBody) {
-    await requireOpsClient(organizationId, body.clientId);
+    await requireEditableClient(organizationId, body.clientId);
     const dueDate = dateOnly(body.dueDate ?? null);
     const monthKey =
       body.monthKey ??
@@ -335,16 +473,20 @@ export const opsService = {
         paidAt,
         monthKey,
       },
-      include: { client: { select: { id: true, name: true } } },
+      include: {
+        client: { select: { id: true, name: true, externalSource: true, socialCustomerId: true } },
+      },
     });
-    return serializePayment(row);
+    return serializePayment(row, await portalView(organizationId));
   },
 
   async updatePayment(organizationId: string, paymentId: string, body: UpdateOpsPaymentBody) {
     const existing = await prisma.opsPayment.findFirst({
       where: { id: paymentId, organizationId, deletedAt: null },
+      include: { client: { select: { externalSource: true } } },
     });
     if (!existing) throw new HttpError(404, 'Payment not found');
+    await assertNotPortalManaged(organizationId, existing.client);
 
     let paidAt = existing.paidAt;
     if (body.markPaid === true) paidAt = new Date();
@@ -368,16 +510,20 @@ export const opsService = {
         monthKey,
         paidAt,
       },
-      include: { client: { select: { id: true, name: true } } },
+      include: {
+        client: { select: { id: true, name: true, externalSource: true, socialCustomerId: true } },
+      },
     });
-    return serializePayment(row);
+    return serializePayment(row, await portalView(organizationId));
   },
 
   async deletePayment(organizationId: string, paymentId: string) {
     const existing = await prisma.opsPayment.findFirst({
       where: { id: paymentId, organizationId, deletedAt: null },
+      include: { client: { select: { externalSource: true } } },
     });
     if (!existing) throw new HttpError(404, 'Payment not found');
+    await assertNotPortalManaged(organizationId, existing.client);
     await prisma.opsPayment.update({
       where: { id: paymentId },
       data: { deletedAt: new Date() },
@@ -386,14 +532,24 @@ export const opsService = {
   },
 
   async dashboard(organizationId: string, monthKey: string) {
-    const clients = await prisma.opsClient.findMany({
+    const view = await portalView(organizationId);
+    // Portal duplicates stay out of every total, so nothing is counted twice.
+    const clients = withoutShadowedPlaceholders(
+      await prisma.opsClient.findMany({
+        where: { organizationId, deletedAt: null },
+        include: { services: true, _count: { select: { payments: true } } },
+      })
+    ).filter((client) => !isPortalDuplicate(client, view));
+    const allPayments = await prisma.opsPayment.findMany({
       where: { organizationId, deletedAt: null },
-      include: { services: true },
+      include: {
+        client: { select: { id: true, name: true, externalSource: true, socialCustomerId: true } },
+      },
     });
-    const payments = await prisma.opsPayment.findMany({
-      where: { organizationId, deletedAt: null },
-      include: { client: { select: { id: true, name: true } } },
-    });
+
+    const payments = allPayments.filter(
+      (payment) => !serializePayment(payment, view).duplicateOfPortal
+    );
 
     const active = clients.filter((c) => c.status === 'active');
     const retainerClients = clients.filter(
@@ -423,14 +579,14 @@ export const opsService = {
       })
       .sort((a, b) => (a.dueDate!.getTime() - b.dueDate!.getTime()))
       .slice(0, 20)
-      .map(serializePayment);
+      .map((payment) => serializePayment(payment, view));
 
     const renewals = clients
       .filter((c) => c.retainerStart && c.retainerMonths && c.status !== 'lost')
       .map((c) => {
         const end = addMonths(c.retainerStart!, c.retainerMonths!);
         const days = daysFromToday(end);
-        return { client: serializeClient(c), endsOn: end.toISOString().slice(0, 10), daysLeft: days };
+        return { client: serializeClient(c, view), endsOn: end.toISOString().slice(0, 10), daysLeft: days };
       })
       .filter((r) => r.daysLeft != null && r.daysLeft <= 30)
       .sort((a, b) => (a.daysLeft ?? 0) - (b.daysLeft ?? 0));
@@ -521,7 +677,9 @@ export const opsService = {
       orderBy: { name: 'asc' },
     });
 
-    const serialized = clients.map(serializeClient);
+    const view = await portalView(organizationId);
+    const listed = clients.map((client) => serializeClient(client, view));
+    const serialized = listed.filter((client) => !client.duplicateOfPortal);
     const active = serialized.filter((c) => c.status === 'active');
     const withFee = serialized.filter((c) => c.monthlyFee != null && c.monthlyFee > 0);
     const monthlyFee = withFee.reduce((s, c) => s + (c.monthlyFee ?? 0), 0);
@@ -556,7 +714,7 @@ export const opsService = {
         ...[...subtypeMap.entries()].map(([subtype, count]) => ({ subtype, count })),
         ...(unspecified ? [{ subtype: 'Not specified', count: unspecified }] : []),
       ],
-      clients: serialized,
+      clients: listed,
     };
   },
 };

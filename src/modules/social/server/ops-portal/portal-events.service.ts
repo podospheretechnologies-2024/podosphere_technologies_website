@@ -1,0 +1,185 @@
+import 'server-only';
+import { randomUUID } from 'node:crypto';
+import { prisma } from '@/shared/lib/prisma';
+import { toWaId } from '../whatsapp/wa-id';
+import { isAgencyNumber } from '../whatsapp/agency-number';
+import { opsPortalQueue } from './portal-events.queue';
+
+export type PortalEventName =
+  | 'link.test'
+  | 'portal_request.created'
+  | 'post.failed'
+  | 'post.changes_requested'
+  | 'post.approved'
+  | 'whatsapp.message.received';
+
+async function activeLink(organizationId: string): Promise<boolean> {
+  const link = await prisma.socialOpsPortalLink.findUnique({
+    where: { organizationId },
+    select: { status: true },
+  });
+  return link?.status === 'active';
+}
+
+/** Build the envelope and queue it. Throws; event hooks go through `safely`. */
+export async function publishPortalEvent(
+  organizationId: string,
+  event: PortalEventName,
+  customerId: string | null,
+  data: Record<string, unknown>
+): Promise<void> {
+  const customer = customerId
+    ? await prisma.socialCustomer.findFirst({
+        where: { id: customerId, organizationId },
+        select: { opsPortalClientId: true },
+      })
+    : null;
+  const id = randomUUID();
+  await opsPortalQueue.deliver({
+    organizationId,
+    eventId: id,
+    body: JSON.stringify({
+      id,
+      event,
+      sentAt: new Date().toISOString(),
+      organizationId,
+      customerId,
+      opsPortalClientId: customer?.opsPortalClientId ?? null,
+      data,
+    }),
+  });
+}
+
+/** A portal event must never break the action that caused it. No link configured = no-op. */
+async function safely(
+  organizationId: string,
+  event: PortalEventName,
+  run: () => Promise<void>
+): Promise<void> {
+  try {
+    if (!(await activeLink(organizationId))) return;
+    await run();
+  } catch (error) {
+    console.error(
+      `[ops-portal] could not queue ${event}: ${error instanceof Error ? error.message : 'unknown error'}`
+    );
+  }
+}
+
+const preview = (content: string) => content.slice(0, 200);
+
+async function approverName(organizationId: string, approverId: string): Promise<string> {
+  const approver = await prisma.clientApprover.findFirst({
+    where: { id: approverId, organizationId },
+    select: { name: true, email: true },
+  });
+  return approver?.name || approver?.email || 'Client';
+}
+
+export const portalEvents = {
+  portalRequestCreated(organizationId: string, requestId: string): Promise<void> {
+    return safely(organizationId, 'portal_request.created', async () => {
+      const row = await prisma.socialPortalRequest.findFirst({
+        where: { id: requestId, organizationId },
+        include: { approver: { select: { name: true, email: true } } },
+      });
+      if (!row) return;
+      await publishPortalEvent(organizationId, 'portal_request.created', row.customerId, {
+        request: {
+          id: row.id,
+          type: row.type,
+          title: row.title,
+          detail: row.detail,
+          requestedBy: row.approver.name || row.approver.email,
+          createdAt: row.createdAt.toISOString(),
+        },
+      });
+    });
+  },
+
+  postFailed(organizationId: string, postId: string, error: string): Promise<void> {
+    return safely(organizationId, 'post.failed', async () => {
+      const post = await prisma.socialPost.findFirst({
+        where: { id: postId, organizationId },
+        select: {
+          id: true,
+          group: true,
+          content: true,
+          customerId: true,
+          integration: { select: { providerIdentifier: true, name: true, customerId: true } },
+        },
+      });
+      if (!post) return;
+      await publishPortalEvent(
+        organizationId,
+        'post.failed',
+        post.customerId ?? post.integration.customerId,
+        {
+          post: {
+            id: post.id,
+            group: post.group,
+            channel: { provider: post.integration.providerIdentifier, name: post.integration.name },
+            contentPreview: preview(post.content),
+            error,
+          },
+        }
+      );
+    });
+  },
+
+  /** A client's decision in the approval portal. */
+  postDecision(input: {
+    organizationId: string;
+    customerId: string;
+    approverId: string;
+    group: string;
+    approved: boolean;
+    comment?: string | null;
+  }): Promise<void> {
+    const event = input.approved ? 'post.approved' : 'post.changes_requested';
+    return safely(input.organizationId, event, async () => {
+      const root = await prisma.socialPost.findFirst({
+        where: {
+          organizationId: input.organizationId,
+          customerId: input.customerId,
+          group: input.group,
+          parentPostId: null,
+          deletedAt: null,
+        },
+        select: { content: true },
+      });
+      const by = await approverName(input.organizationId, input.approverId);
+      await publishPortalEvent(input.organizationId, event, input.customerId, {
+        post: {
+          group: input.group,
+          contentPreview: preview(root?.content ?? ''),
+          ...(input.approved ? {} : { comment: input.comment ?? '' }),
+          by,
+        },
+      });
+    });
+  },
+
+  /** Only a client's own `whatsappPhone` writing to the agency number is reported. */
+  whatsappReceived(input: {
+    organizationId: string;
+    phoneNumberId: string | null;
+    waId: string;
+    message: { id: string; text: string; type: string; createdAt: Date };
+  }): Promise<void> {
+    return safely(input.organizationId, 'whatsapp.message.received', async () => {
+      if (!(await isAgencyNumber(input.organizationId, input.phoneNumberId))) return;
+      const customers = await prisma.socialCustomer.findMany({
+        where: { organizationId: input.organizationId, deletedAt: null, whatsappPhone: { not: null } },
+        select: { id: true, whatsappPhone: true },
+      });
+      for (const customer of customers) {
+        if (toWaId(customer.whatsappPhone) !== input.waId) continue;
+        await publishPortalEvent(input.organizationId, 'whatsapp.message.received', customer.id, {
+          message: { ...input.message, createdAt: input.message.createdAt.toISOString() },
+          phone: customer.whatsappPhone,
+        });
+      }
+    });
+  },
+};

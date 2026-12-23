@@ -119,6 +119,8 @@ model SocialCustomer {
   whatsappApprovalRemindKey String? @map("whatsapp_approval_remind_key") @db.VarChar(120)
   /// Last payment reminder key (`paymentId:kind`) so we do not double-send.
   whatsappPaymentLastKey   String?   @map("whatsapp_payment_last_key") @db.VarChar(80)
+  /// Client id in the agency's Operations portal when the two are linked (unique per organization).
+  opsPortalClientId String? @db.VarChar(64)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   deletedAt      DateTime?
@@ -157,6 +159,7 @@ model SocialCustomer {
   portalRequests        SocialPortalRequest[]
   opsClients            OpsClient[]
 
+  @@unique([organizationId, opsPortalClientId])
   @@index([organizationId])
   @@map("social_customers")
 }
@@ -1453,4 +1456,29 @@ model SocialWhatsAppAutoReply {
   @@index([organizationId, customerId, active], map: "swa_auto_replies_org_cust_active_idx")
   @@index([organizationId, priority], map: "swa_auto_replies_org_priority_idx")
   @@map("social_whatsapp_auto_replies")
+}
+
+/// Link to the agency's Operations portal: one per organization. Social sends signed webhooks to it.
+model SocialOpsPortalLink {
+  id             String    @id @default(uuid())
+  organizationId String    @unique
+  portalBaseUrl  String    @db.VarChar(512)
+  /// AES-GCM encrypted HMAC secret (see `@/shared/lib/crypto`).
+  webhookSecret  String    @db.Text
+  /// The SocialApiClient whose key the portal uses.
+  apiClientId    String
+  /// False when an ADMIN connected the portal: SSO then never signs in an OWNER.
+  allowOwnerSso  Boolean   @default(false)
+  /// Opt-in: bills mirrored from the portal take part in the WhatsApp payment reminders.
+  paymentRemindersFromPortal Boolean @default(false)
+  /// active | disabled
+  status         String    @default("active") @db.VarChar(24)
+  lastEventAt    DateTime?
+  lastError      String?   @db.Text
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("social_ops_portal_links")
 }

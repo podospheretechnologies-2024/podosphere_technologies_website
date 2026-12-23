@@ -2,7 +2,12 @@ import 'server-only';
 import { decrypt } from '@/shared/lib/crypto';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
-import { singleAssignedCustomerId, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import {
+  organizationScope,
+  singleAssignedCustomerId,
+  scopeWhere,
+  type ClientScope,
+} from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import type {
   SendWhatsAppInput,
@@ -14,6 +19,7 @@ import type {
   WhatsAppOverview,
   WhatsAppTemplate,
 } from '../../types/whatsapp';
+import { isPlatformOperatorOrg } from './agency-number';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
 import {
@@ -100,6 +106,36 @@ async function resolveCredentials(scope?: ClientScope): Promise<Credentials | nu
   return envCredentials();
 }
 
+/**
+ * Credentials of the organization's agency number (see agency-number.ts), never a client's.
+ */
+async function agencyCredentials(organizationId: string): Promise<Credentials | null> {
+  const connection = await prisma.socialWhatsAppConnection.findFirst({
+    where: { organizationId, customerId: null },
+    orderBy: { createdAt: 'asc' },
+  });
+  if (connection) {
+    const env = getServerEnv();
+    return {
+      graph: { version: env.META_GRAPH_VERSION, appSecret: env.META_APP_SECRET || undefined },
+      token: decrypt(connection.accessToken),
+      phoneNumberId: connection.phoneNumberId,
+      wabaId: connection.wabaId,
+    };
+  }
+  return (await isPlatformOperatorOrg(organizationId)) ? envCredentials() : null;
+}
+
+/** Meta refused free text because the 24-hour customer-care window is closed. */
+export class WhatsAppWindowError extends HttpError {
+  constructor() {
+    super(
+      422,
+      'This person has not messaged you in the last 24 hours, so only a template can be sent to them.'
+    );
+  }
+}
+
 // Cloud API error codes: https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes
 function toHttpError(error: unknown): unknown {
   if (!(error instanceof GraphApiError)) {
@@ -119,10 +155,7 @@ function toHttpError(error: unknown): unknown {
         'The token is missing whatsapp_business_messaging / whatsapp_business_management.'
       );
     case 131047:
-      return new HttpError(
-        422,
-        'This person has not messaged you in the last 24 hours, so only a template can be sent to them.'
-      );
+      return new WhatsAppWindowError();
     case 131026:
       return new HttpError(422, 'Message could not be delivered. Check the number is on WhatsApp.');
     case 131030:
@@ -291,7 +324,8 @@ async function recordOutbound(
   body: string,
   messageId: string,
   waId: string | null,
-  senderLabel?: string | null
+  senderLabel?: string | null,
+  type: 'text' | 'template' = 'text'
 ) {
   const contactId = waId ?? to;
   const timestamp = new Date();
@@ -303,12 +337,12 @@ async function recordOutbound(
     timestamp,
     inbound: false,
   });
-  await whatsappChatRepository.createMessage({
+  return whatsappChatRepository.createMessage({
     organizationId: scope.organizationId,
     conversationId: conversation.id,
     wamid: messageId || null,
     direction: 'outbound',
-    type: 'text',
+    type,
     body,
     status: 'sent',
     source: 'podosocial',
@@ -409,46 +443,86 @@ export const whatsappService = {
     if (!creds) {
       throw new HttpError(400, 'Connect WhatsApp first before sending messages.');
     }
-    const message =
-      input.type === 'text'
-        ? { type: 'text', text: { body: input.text, preview_url: true } }
-        : { type: 'template', template: await templatePayload(creds, input) };
+    return (await dispatch(creds, scope, input, options)).result;
+  },
 
-    const response = await call(() =>
-      graphPost<GraphSendResponse>(creds.graph, `${creds.phoneNumberId}/messages`, creds.token, {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: input.to,
-        ...message,
-      })
-    );
-    const result = {
-      messageId: response.messages[0]?.id ?? '',
-      waId: response.contacts?.[0]?.wa_id ?? null,
-    };
+  async agencyConfigured(organizationId: string): Promise<boolean> {
+    return Boolean(await agencyCredentials(organizationId));
+  },
 
-    const preview =
-      input.type === 'text'
-        ? input.text
-        : `Template: ${input.templateName}${input.variables.length ? ` (${input.variables.join(', ')})` : ''}`;
-    const senderLabel = options?.senderName
-      ? `${options.senderName} (PodoSocial)`
-      : 'PodoSocial';
-    await recordOutbound(scope, input.to, preview, result.messageId, result.waId, senderLabel);
+  async agencyTemplates(organizationId: string): Promise<WhatsAppTemplate[]> {
+    const creds = await agencyCredentials(organizationId);
+    return creds ? listTemplates(creds) : [];
+  },
 
-    void podoCrmWhatsAppSyncService.echoOutbound(scope.organizationId, {
-      wamid: result.messageId,
-      to: result.waId ?? input.to,
-      type: input.type,
-      text: input.type === 'text' ? input.text : undefined,
-      templateName: input.type === 'template' ? input.templateName : undefined,
-      language: input.type === 'template' ? input.language : undefined,
-      sender: senderLabel,
-    });
-
-    return result;
+  /** Send from the agency number; the chat is not attached to any client's inbox. */
+  async sendFromAgency(
+    organizationId: string,
+    input: SendWhatsAppInput,
+    options?: { senderName?: string | null }
+  ) {
+    const creds = await agencyCredentials(organizationId);
+    if (!creds) {
+      throw new HttpError(422, 'The agency WhatsApp number is not set up');
+    }
+    return dispatch(creds, organizationScope(organizationId), input, options, input.type);
   },
 };
+
+async function dispatch(
+  creds: Credentials,
+  scope: ClientScope,
+  input: SendWhatsAppInput,
+  options?: { senderName?: string | null },
+  recordType?: 'text' | 'template'
+) {
+  const message =
+    input.type === 'text'
+      ? { type: 'text', text: { body: input.text, preview_url: true } }
+      : { type: 'template', template: await templatePayload(creds, input) };
+
+  const response = await call(() =>
+    graphPost<GraphSendResponse>(creds.graph, `${creds.phoneNumberId}/messages`, creds.token, {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: input.to,
+      ...message,
+    })
+  );
+  const result = {
+    messageId: response.messages[0]?.id ?? '',
+    waId: response.contacts?.[0]?.wa_id ?? null,
+  };
+
+  const preview =
+    input.type === 'text'
+      ? input.text
+      : `Template: ${input.templateName}${input.variables.length ? ` (${input.variables.join(', ')})` : ''}`;
+  const senderLabel = options?.senderName
+    ? `${options.senderName} (PodoSocial)`
+    : 'PodoSocial';
+  const stored = await recordOutbound(
+    scope,
+    input.to,
+    preview,
+    result.messageId,
+    result.waId,
+    senderLabel,
+    recordType
+  );
+
+  void podoCrmWhatsAppSyncService.echoOutbound(scope.organizationId, {
+    wamid: result.messageId,
+    to: result.waId ?? input.to,
+    type: input.type,
+    text: input.type === 'text' ? input.text : undefined,
+    templateName: input.type === 'template' ? input.templateName : undefined,
+    language: input.type === 'template' ? input.language : undefined,
+    sender: senderLabel,
+  });
+
+  return { result, message: stored };
+}
 
 async function templatePayload(
   creds: Credentials,

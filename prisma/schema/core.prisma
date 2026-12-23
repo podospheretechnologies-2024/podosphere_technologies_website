@@ -85,6 +85,7 @@ model Organization {
   opsClients            OpsClient[]
   opsClientServices     OpsClientService[]
   opsPayments           OpsPayment[]
+  opsPortalLink         SocialOpsPortalLink?
 
   @@map("organizations")
 }

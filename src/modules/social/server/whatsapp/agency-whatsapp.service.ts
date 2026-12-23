@@ -10,6 +10,7 @@ import type {
   WhatsAppAgencyNotify,
   WhatsAppClientNotify,
 } from '../../types/whatsapp-agency';
+import { selectReminderPayments } from './payment-reminder-sources';
 import { toWaId } from './wa-id';
 import { whatsappService } from './whatsapp.service';
 
@@ -344,7 +345,15 @@ export const agencyWhatsAppService = {
       },
       orderBy: { dueDate: 'asc' },
       include: {
-        client: { select: { socialCustomerId: true, name: true, organizationId: true } },
+        client: {
+          select: {
+            socialCustomerId: true,
+            name: true,
+            organizationId: true,
+            externalSource: true,
+            status: true,
+          },
+        },
       },
     });
 
@@ -353,7 +362,7 @@ export const agencyWhatsAppService = {
       string,
       { organizationId: string; total: number; hasAmount: boolean; dueDate: Date }
     >();
-    for (const payment of payments) {
+    for (const payment of await selectReminderPayments(payments)) {
       const customerId = payment.client.socialCustomerId;
       if (!customerId || !payment.dueDate) continue;
       const entry = byCustomer.get(customerId) ?? {

@@ -1,6 +1,7 @@
 import 'server-only';
-import { createHmac, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { decrypt } from '@/shared/lib/crypto';
+import { buildSignature } from '@/shared/lib/podo-signature';
 import { HttpError } from '@/shared/server/http-error';
 import { podoCrmWhatsAppSyncRepository } from './podocrm-whatsapp-sync.repository';
 
@@ -27,12 +28,6 @@ export interface PodoCrmLeadPushInput {
 export interface PodoCrmLeadPushResult {
   ok: true;
   crmExternalId: string | null;
-}
-
-function buildSignature(syncSecret: string, rawBody: string): string {
-  const t = Math.floor(Date.now() / 1000).toString();
-  const v1 = createHmac('sha256', syncSecret).update(`${t}.${rawBody}`).digest('hex');
-  return `t=${t},v1=${v1}`;
 }
 
 async function signedPost(

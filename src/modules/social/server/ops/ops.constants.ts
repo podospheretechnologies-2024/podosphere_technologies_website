@@ -1,3 +1,6 @@
+/** `externalSource` of Client Desk rows mirrored from the Operations portal. */
+export const OPS_PORTAL_SOURCE = 'ops_portal';
+
 export const OPS_CLIENT_STATUSES = [
   'not_started',
   'in_progress',

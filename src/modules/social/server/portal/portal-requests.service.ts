@@ -3,6 +3,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import { HttpError } from '@/shared/server/http-error';
 import type { PortalSession } from '../approvals/approval.service';
+import { portalEvents } from '../ops-portal/portal-events.service';
 import type {
   CreatePortalPostRequestBody,
   CreatePortalRequestBody,
@@ -87,6 +88,7 @@ export const portalRequestsService = {
         updatedAt: true,
       },
     });
+    void portalEvents.portalRequestCreated(session.organizationId, row.id);
     return mapRow(row);
   },
 
@@ -124,6 +126,8 @@ export const portalRequestsService = {
         updatedAt: true,
       },
     });
+
+    void portalEvents.portalRequestCreated(session.organizationId, row.id);
 
     await logAudit({
       action: 'portal.request_post',
