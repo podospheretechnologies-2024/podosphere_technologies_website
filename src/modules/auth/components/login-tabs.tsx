@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { AuthForm } from './auth-form';
 import { ClientLoginForm } from './client-login-form';
@@ -9,9 +10,16 @@ type LoginTab = 'workspace' | 'client';
 
 export function LoginTabs() {
   const [tab, setTab] = useState<LoginTab>('workspace');
+  // Set by /api/link/ops-portal/sso when a one-click login from the Operations Portal fails.
+  const linkError = useSearchParams().get('error');
 
   return (
     <div className="space-y-6">
+      {linkError ? (
+        <p role="alert" className="rounded-md border border-red-200 px-3 py-2 text-sm text-red-600">
+          {linkError.slice(0, 200)}
+        </p>
+      ) : null}
       <SegmentedControl
         label="Login type"
         options={[

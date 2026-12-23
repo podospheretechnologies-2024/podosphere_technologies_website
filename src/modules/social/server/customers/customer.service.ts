@@ -19,7 +19,7 @@ import {
 } from './customer.schema';
 
 /** Copy Organization.portalTabDefaults onto a new SocialCustomer when set. */
-async function portalTabsFromOrgDefaults(
+export async function portalTabsFromOrgDefaults(
   tx: Prisma.TransactionClient,
   organizationId: string
 ): Promise<Prisma.InputJsonValue | undefined> {

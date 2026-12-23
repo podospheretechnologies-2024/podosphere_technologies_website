@@ -52,6 +52,11 @@ const serverEnvSchema = z.object({
   PODOCRM_WHATSAPP_FORWARD: z.enum(['true', 'false']).optional(),
   // PodoCRM API base for WhatsApp sync link/ping/echo (no trailing slash required).
   PODOCRM_API_BASE_URL: z.url().optional(),
+  // Operations Portal link (podo_management): one-click login + linked clients. Same secret on both
+  // servers. Both must be set or the /api/link/ops-portal/* endpoints answer 503. See OPS_PORTAL_LINK.md.
+  PODO_LINK_SECRET: z.string().min(32, 'must be at least 32 characters').optional(),
+  // Slug of the Podo Social workspace (Organization.slug) the portal maps to.
+  PODO_LINK_ORG_SLUG: z.string().min(1).optional(),
   // Google Sheets plug (OAuth). Optional — Connect stays disabled until both are set.
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),

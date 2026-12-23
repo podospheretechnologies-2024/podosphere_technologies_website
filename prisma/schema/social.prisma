@@ -119,6 +119,8 @@ model SocialCustomer {
   whatsappApprovalRemindKey String? @map("whatsapp_approval_remind_key") @db.VarChar(120)
   /// Last payment reminder key (`paymentId:kind`) so we do not double-send.
   whatsappPaymentLastKey   String?   @map("whatsapp_payment_last_key") @db.VarChar(80)
+  /// Operations Portal client id (podo_management users.id, role=client) this client is linked to.
+  portalClientId           String?   @map("portal_client_id") @db.VarChar(64)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   deletedAt      DateTime?
@@ -158,6 +160,7 @@ model SocialCustomer {
   opsClients            OpsClient[]
 
   @@index([organizationId])
+  @@unique([organizationId, portalClientId])
   @@map("social_customers")
 }
 
