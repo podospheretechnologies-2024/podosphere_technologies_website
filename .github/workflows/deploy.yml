@@ -32,6 +32,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          # The automatic cache looks for pnpm before the build step installs it
+          package-manager-cache: false
 
       - name: Build
         run: |
