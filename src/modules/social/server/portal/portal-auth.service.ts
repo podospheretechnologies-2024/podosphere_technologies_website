@@ -1,11 +1,11 @@
 import 'server-only';
 import bcrypt from 'bcryptjs';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
-import { redis } from '@/shared/lib/redis';
 import { HttpError } from '@/shared/server/http-error';
+import { assertRateLimit, emailRateKey } from '@/shared/server/rate-limit';
 import { sendEmail } from '@/shared/server/mailer';
 import {
   customDomainFromHost,
@@ -26,8 +26,6 @@ import type {
 const BCRYPT_ROUNDS = 12;
 const SET_PASSWORD_AUDIENCE = 'podo-social:approver-set-password';
 const ISSUER = 'podo-social';
-const LOGIN_RATE_LIMIT = 10;
-const LOGIN_RATE_WINDOW_SECONDS = 15 * 60;
 const GENERIC_LOGIN_ERROR = 'Invalid email or password';
 
 const SECRET = new TextEncoder().encode(getServerEnv().SESSION_SECRET);
@@ -102,22 +100,11 @@ async function resolveOrganizationIdFromHost(host: string | null): Promise<strin
   return null;
 }
 
-async function assertLoginRateLimit(key: string): Promise<void> {
-  const redisKey = `portal-login:${key}`;
-  try {
-    const used = await redis.incr(redisKey);
-    if (used === 1) {
-      await redis.expire(redisKey, LOGIN_RATE_WINDOW_SECONDS);
-    }
-    if (used > LOGIN_RATE_LIMIT) {
-      throw new HttpError(429, 'Too many login attempts. Try again in a few minutes.');
-    }
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    // Redis down should not unlock unlimited attempts forever — still allow login,
-    // but log so ops can notice.
-    console.error('[portal-auth] rate limit unavailable', error);
-  }
+function assertLoginRateLimit(key: string): Promise<void> {
+  return assertRateLimit(
+    `portal-login:${key}`,
+    'Too many login attempts. Try again in a few minutes.'
+  );
 }
 
 async function loadApproverInOrg(organizationId: string, customerId: string, approverId: string) {
@@ -315,8 +302,7 @@ export const portalAuthService = {
     body: PortalLoginBody,
     opts: { host: string | null; ip: string | null }
   ): Promise<{ session: PortalSession; ttl: PortalSessionTtl }> {
-    const emailKey = createHash('sha256').update(body.email).digest('hex').slice(0, 32);
-    await assertLoginRateLimit(`email:${emailKey}`);
+    await assertLoginRateLimit(emailRateKey(body.email));
     if (opts.ip) {
       await assertLoginRateLimit(`ip:${opts.ip}`);
     }

@@ -7,7 +7,8 @@ import { errorResponse } from '@/shared/server/http-error';
 export async function POST(request: NextRequest) {
   try {
     const body = loginSchema.parse(await request.json());
-    const user = await authService.login(body);
+    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null;
+    const user = await authService.login(body, { ip });
     await createSession(user.id, user.organizationId);
     return Response.json(toCurrentUserItem(user));
   } catch (error) {

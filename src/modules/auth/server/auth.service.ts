@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
+import { assertRateLimit, emailRateKey, releaseRateLimit } from '@/shared/server/rate-limit';
 import type { CurrentUserItem } from '../types';
 import type { LoginBody, RegisterBody } from './auth.schema';
 import type { CurrentUser } from './session';
@@ -55,7 +56,14 @@ export const authService = {
     });
   },
 
-  async login(body: LoginBody): Promise<CurrentUser> {
+  /** Same wrong-password limit as the client login: 10 per email and per IP in 15 minutes. */
+  async login(body: LoginBody, opts: { ip: string | null }): Promise<CurrentUser> {
+    const keys = [`team-login:${emailRateKey(body.email)}`];
+    if (opts.ip) keys.push(`team-login:ip:${opts.ip}`);
+    for (const key of keys) {
+      await assertRateLimit(key, 'Too many login attempts. Try again in a few minutes.');
+    }
+
     const user = await prisma.user.findFirst({
       where: { email: body.email, deletedAt: null },
       include: { organization: true },
@@ -64,6 +72,8 @@ export const authService = {
     if (!user || !valid) {
       throw new HttpError(401, 'Invalid email or password');
     }
+    // A correct password does not count: a team often signs in from one office IP.
+    await Promise.all(keys.map(releaseRateLimit));
     return user;
   },
 };
