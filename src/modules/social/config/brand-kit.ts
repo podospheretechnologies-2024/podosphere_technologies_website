@@ -7,6 +7,13 @@ export const BRAND_KIT_FIELDS = [
   { key: 'text_colour', label: 'Text colour on brand', placeholder: '#FFFFFF', long: false },
   { key: 'what_we_sell', label: 'What you sell', placeholder: 'Performance marketing for D2C brands', long: true },
   { key: 'audience', label: 'Audience', placeholder: 'Founders and marketing heads of Indian SMEs', long: true },
+  { key: 'objective', label: 'Main objective', placeholder: 'More leads from D2C brands', long: false },
+  {
+    key: 'target_segments',
+    label: 'Target audience groups',
+    placeholder: 'D2C founders: selling on Shopify, ad costs keep rising. Message: more sales from the same budget.',
+    long: true,
+  },
   { key: 'tone_of_voice', label: 'Tone of voice', placeholder: 'Confident, friendly, practical. No jargon.', long: false },
   { key: 'words_to_use', label: 'Words to use', placeholder: 'growth, ROI, results', long: false },
   { key: 'words_to_avoid', label: 'Words to avoid', placeholder: 'cheap, guaranteed, best in the world', long: false },
