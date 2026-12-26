@@ -74,7 +74,7 @@ describe('portal overview tenant isolation', () => {
       customerId: CLIENT_A,
       state: 'QUEUE',
     });
-    expect(whereOf(db.socialPost.count, 1)).toMatchObject({
+    expect(whereOf(db.socialPost.findMany)).toMatchObject({
       organizationId: ORG,
       customerId: CLIENT_A,
       state: 'DRAFT',

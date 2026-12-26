@@ -1,54 +1,306 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
-vi.mock('../approvals/approval.service', () => ({
-  approvalService: { listPortalQueue: vi.fn().mockResolvedValue([]) },
-}));
-vi.mock('@/shared/lib/prisma', () => {
-  const model = () => ({
-    findMany: vi.fn().mockResolvedValue([]),
+
+type Row = Record<string, unknown>;
+
+// A small in-memory database, so the tests see which rows really come back.
+const { store, prisma } = vi.hoisted(() => {
+  const plain = (value: unknown) => (value instanceof Date ? value.getTime() : (value ?? null));
+  const matches = (row: Row, where: Row): boolean =>
+    Object.entries(where).every(([key, want]) => {
+      if (key === 'OR') return (want as Row[]).some((entry) => matches(row, entry));
+      const value = plain(row[key]) as number;
+      if (want === null || typeof want !== 'object') return value === want;
+      return Object.entries(want).every(([op, operand]) => {
+        if (op === 'in') return (operand as unknown[]).includes(value);
+        if (op === 'not') return value !== operand;
+        if (op === 'gte') return value >= (plain(operand) as number);
+        if (op === 'lt') return value < (plain(operand) as number);
+        if (op === 'lte') return value <= (plain(operand) as number);
+        throw new Error(`unknown filter ${op}`);
+      });
+    });
+  const store: Record<string, Row[]> = {};
+  const model = (name: string) => ({
+    findMany: async ({ where }: { where: Row }) =>
+      (store[name] ?? []).filter((row) => matches(row, where)),
+    findUnique: async ({ where }: { where: Row }) =>
+      (store[name] ?? []).find((row) => matches(row, where)) ?? null,
   });
+  const names = ['organization', 'socialIntegration', 'socialPost', 'socialExternalPost'];
+  return { store, prisma: Object.fromEntries(names.map((name) => [name, model(name)])) };
+});
+vi.mock('@/shared/lib/prisma', () => ({ prisma }));
+
+import { portalContentService } from './portal-content.service';
+import { portalGrowthContentService } from './portal-growth-content.service';
+
+const session = { organizationId: 'org-a', customerId: 'client-a' };
+const channel = (
+  id: string,
+  provider: string,
+  customerId = 'client-a',
+  organizationId = 'org-a'
+) => ({
+  id,
+  organizationId,
+  customerId,
+  deletedAt: null,
+  name: `${provider} of ${customerId}`,
+  username: null,
+  picture: null,
+  providerIdentifier: provider,
+});
+const channels = [
+  channel('ig', 'instagram'),
+  channel('fb', 'facebook'),
+  channel('ig-b', 'instagram', 'client-b'),
+  channel('ig-x', 'instagram', 'client-a', 'org-x'),
+];
+
+let nextId = 0;
+/** A post on Instagram of client A, planned for 10 January 2027 at 10:30 India time. */
+function post(content: string, extra: Row = {}): Row {
+  const integrationId = (extra.integrationId as string) ?? 'ig';
+  const integration = channels.find((row) => row.id === integrationId)!;
+  nextId += 1;
   return {
-    prisma: {
-      socialIntegration: model(),
-      socialPost: model(),
-      socialExternalPost: model(),
-    },
+    id: `p${nextId}`,
+    organizationId: integration.organizationId,
+    customerId: integration.customerId,
+    integrationId,
+    integration,
+    group: `g${nextId}`,
+    parentPostId: null,
+    state: 'DRAFT',
+    approvalStep: null,
+    publishDate: new Date('2027-01-10T05:00:00Z'),
+    title: null,
+    content,
+    firstComment: null,
+    media: [],
+    settings: {},
+    error: null,
+    releaseId: null,
+    releaseUrl: null,
+    deletedAt: null,
+    ...extra,
   };
+}
+const live = (caption: string, publishedAt: string, extra: Row = {}): Row => ({
+  id: `x-${caption}`,
+  integrationId: 'ig',
+  externalId: `ext-${caption}`,
+  caption,
+  permalink: null,
+  thumbnailUrl: null,
+  publishedAt: new Date(publishedAt),
+  ...extra,
+});
+const note = (text: string) => ({ clientNotes: [{ at: '2026-12-20T10:00:00.000Z', text }] });
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-26T06:00:00Z') });
+  for (const key of Object.keys(store)) delete store[key];
+  store.organization = [
+    { id: 'org-a', timeZone: 'Asia/Kolkata' },
+    { id: 'org-x', timeZone: 'Asia/Kolkata' },
+  ];
+  store.socialIntegration = channels;
+});
+afterEach(() => vi.useRealTimers());
+
+const january = () => portalContentService.get(session, '2027-01');
+
+describe('what a client sees in the calendar', () => {
+  it('leaves out everything the agency is still working on', async () => {
+    store.socialPost = [
+      post('Plain draft'),
+      post('In our review', { approvalStep: 'INTERNAL' }),
+      post('Agency said no', { approvalStep: 'REJECTED', error: 'Wrong price, ask Ravi' }),
+      post('Agency said no after a client note', {
+        approvalStep: 'REJECTED',
+        error: 'Off brand',
+        settings: note('Nice'),
+      }),
+      post('Deleted', { approvalStep: 'CLIENT', deletedAt: new Date() }),
+    ];
+    const page = await january();
+    expect(page.items).toEqual([]);
+    expect(page.needsYou).toEqual([]);
+    const growth = await portalGrowthContentService.summary(session);
+    expect(growth.items).toEqual([]);
+    expect(growth.counts).toEqual({ needs_you: 0, changes_asked: 0, approved: 0, published: 0 });
+  });
+
+  it('shows what was sent, asked to change, agreed and published', async () => {
+    store.socialPost = [
+      post('Sent', { approvalStep: 'CLIENT' }),
+      post('Change', { approvalStep: 'REJECTED', error: 'New photo', settings: note('New photo') }),
+      post('Agreed', { state: 'QUEUE', approvalStep: 'APPROVED' }),
+      post('Out', { state: 'PUBLISHED', releaseUrl: 'https://instagram.com/p/1' }),
+    ];
+    const { items, needsYou } = await january();
+    expect(items.map(({ text, state }) => [text, state])).toEqual([
+      ['Sent', 'needs_you'],
+      ['Change', 'changes_asked'],
+      ['Agreed', 'approved'],
+      ['Out', 'published'],
+    ]);
+    expect(items[1]).toMatchObject({ reason: 'New photo', decidedAt: '2026-12-20T10:00:00.000Z' });
+    expect(items[3]!.channels[0]!.permalink).toBe('https://instagram.com/p/1');
+    expect(needsYou.map((item) => item.text)).toEqual(['Sent']);
+    const growth = await portalGrowthContentService.summary(session);
+    expect(growth.counts).toEqual({ needs_you: 1, changes_asked: 1, approved: 1, published: 1 });
+  });
+
+  it('shows a failed post as approved and says nothing about the error', async () => {
+    store.socialPost = [post('Failed', { state: 'ERROR', error: 'Token of page 42 expired' })];
+    const page = await january();
+    expect(page.items).toMatchObject([{ text: 'Failed', state: 'approved' }]);
+    expect(JSON.stringify(page)).not.toMatch(/Token|error|ERROR|failed"/);
+  });
+
+  it('never returns posts of another client or another organization', async () => {
+    const states = [
+      { approvalStep: 'CLIENT' },
+      { state: 'QUEUE' },
+      { state: 'PUBLISHED', releaseId: 'r1' },
+    ];
+    store.socialPost = ['ig-b', 'ig-x'].flatMap((integrationId) =>
+      states.map((state) => post('Secret', { integrationId, group: 'shared', ...state }))
+    );
+    store.socialPost.push(post('Mine', { group: 'shared', approvalStep: 'CLIENT' }));
+    store.socialExternalPost = [
+      live('Secret', '2027-01-10T05:00:00Z', { integrationId: 'ig-b' }),
+      live('Secret too', '2027-01-10T05:00:00Z', { integrationId: 'ig-x' }),
+    ];
+    const page = await january();
+    expect(page.items.map((item) => item.text)).toEqual(['Mine']);
+    expect(page.items[0]!.channels).toHaveLength(1);
+    expect(page.needsYou).toHaveLength(1);
+    expect(JSON.stringify(page)).not.toContain('Secret');
+  });
+
+  it('keeps settings and notes of the agency out of the answer', async () => {
+    store.socialPost = [
+      post('Sent', {
+        approvalStep: 'CLIENT',
+        settings: { ...note('Swap the photo'), mediaBrief: 'cheap stock photo' },
+      }),
+    ];
+    const page = await january();
+    expect(page.needsYou[0]!.notes).toEqual([
+      { at: '2026-12-20T10:00:00.000Z', text: 'Swap the photo' },
+    ]);
+    expect(JSON.stringify(page)).not.toMatch(/cheap|settings/);
+  });
 });
 
-import { prisma } from '@/shared/lib/prisma';
-import { portalContentService } from './portal-content.service';
+describe('one entry per post', () => {
+  it('joins the channels of a post and keeps the text of each', async () => {
+    const group = { group: 'g', approvalStep: 'CLIENT' };
+    const root = post('Short', { ...group, firstComment: '#sale' });
+    store.socialPost = [
+      root,
+      post('Second part', { ...group, parentPostId: root.id }),
+      post('Long text', { ...group, integrationId: 'fb' }),
+    ];
+    const { items } = await january();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.channels.map(({ provider, text }) => [provider, text])).toEqual([
+      ['instagram', 'Short'],
+      ['facebook', 'Long text'],
+    ]);
+    expect(items[0]!.channels[0]!.comments.map((comment) => comment.text)).toEqual([
+      '#sale',
+      'Second part',
+    ]);
+  });
 
-type Mocked = Record<string, Record<string, ReturnType<typeof vi.fn>>>;
-const db = prisma as unknown as Mocked;
+  it('does not call a channel published when only the other one is', async () => {
+    store.socialPost = [
+      post('Both', { group: 'g', state: 'PUBLISHED' }),
+      post('Both', { group: 'g', state: 'ERROR', integrationId: 'fb' }),
+    ];
+    const { items } = await january();
+    expect(items.map(({ state, channels: on }) => [state, on.map((c) => c.provider)])).toEqual([
+      ['published', ['instagram']],
+      ['approved', ['facebook']],
+    ]);
+  });
 
-function whereOf(fn: ReturnType<typeof vi.fn>) {
-  return (fn.mock.calls[0]?.[0] as { where: Record<string, unknown> }).where;
-}
-
-const session = {
-  approverId: 'ap-1',
-  organizationId: 'org-a',
-  customerId: 'client-a',
-  mustChangePassword: false,
-};
-
-describe('portal content tenant isolation', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it('lists planned posts only for session org + client', async () => {
-    await portalContentService.get(session);
-    expect(whereOf(db.socialIntegration.findMany)).toEqual({
-      organizationId: 'org-a',
-      customerId: 'client-a',
-      deletedAt: null,
+  it('shows a published post once, also when the sync found it on the platform', async () => {
+    store.socialPost = [
+      post('Ours', { state: 'PUBLISHED', releaseId: '178' }),
+      post('Our video', { state: 'PUBLISHED', integrationId: 'fb', releaseId: '555' }),
+      // Planned well before this month and published late: it belongs to its planned day.
+      post('Long ago', {
+        state: 'PUBLISHED',
+        releaseId: '179',
+        publishDate: new Date('2026-11-28T18:29:00Z'),
+      }),
+    ];
+    store.socialExternalPost = [
+      live('Ours', '2027-01-10T05:00:09Z', { externalId: '178' }),
+      live('Our video', '2027-01-10T05:01:00Z', {
+        integrationId: 'fb',
+        externalId: '42_900',
+        permalink: 'https://www.facebook.com/42/videos/555/',
+      }),
+      live('Long ago', '2027-01-10T05:00:00Z', { externalId: '179' }),
+      live('Posted by hand', '2027-01-11T05:00:00Z', {
+        permalink: 'https://instagram.com/p/2',
+        thumbnailUrl: 'https://cdn.test/2.jpg',
+      }),
+    ];
+    const { items } = await january();
+    expect(items.map((item) => item.text)).toEqual(['Ours', 'Our video', 'Posted by hand']);
+    expect(items[2]).toMatchObject({
+      group: null,
+      state: 'published',
+      media: [{ url: 'https://cdn.test/2.jpg' }],
     });
-    expect(whereOf(db.socialPost.findMany)).toMatchObject({
-      organizationId: 'org-a',
-      customerId: 'client-a',
-      deletedAt: null,
-      parentPostId: null,
+  });
+});
+
+describe('days and months in India time', () => {
+  const at = (text: string, publishDate: string) =>
+    post(text, { state: 'QUEUE', publishDate: new Date(publishDate) });
+
+  it('puts posts between 00:00 and 05:29 on the Indian day', async () => {
+    store.socialPost = [
+      at('Before the grid', '2026-12-27T18:29:59Z'),
+      at('First minute of the grid', '2026-12-27T18:30:00Z'),
+      at('1 January 00:00', '2026-12-31T18:30:00Z'),
+      at('Last minute of the grid', '2027-01-31T18:29:00Z'),
+      at('After the grid', '2027-01-31T18:30:00Z'),
+    ];
+    // January 2027 is shown in the weeks of Monday 28 December to Sunday 31 January.
+    expect((await january()).items.map((item) => item.text)).toEqual([
+      'First minute of the grid',
+      '1 January 00:00',
+      'Last minute of the grid',
+    ]);
+  });
+
+  it('opens the month and day it is in India', async () => {
+    vi.setSystemTime(new Date('2026-12-31T19:00:00Z'));
+    expect(await portalContentService.get(session)).toMatchObject({
+      month: '2027-01',
+      today: '2027-01-01',
+      timeZone: 'Asia/Kolkata',
     });
+    expect((await portalContentService.get(session, '2026-13')).month).toBe('2027-01');
+  });
+
+  it('lists what waits for the client whatever its month', async () => {
+    store.socialPost = [
+      post('Late', { approvalStep: 'CLIENT', publishDate: new Date('2026-11-01T05:00:00Z') }),
+    ];
+    const page = await january();
+    expect(page.items).toEqual([]);
+    expect(page.needsYou.map((item) => item.text)).toEqual(['Late']);
   });
 });
