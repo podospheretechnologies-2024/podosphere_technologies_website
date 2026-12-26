@@ -15,6 +15,7 @@ interface NeedsYouStripProps {
   now: string;
   timeZone: string;
   canAct: boolean;
+  startWithAll?: boolean;
   onOpen: (item: PortalPostItem) => void;
   onApproveAll: (shown: PortalPostItem[]) => void;
 }
@@ -24,10 +25,11 @@ export function NeedsYouStrip({
   now,
   timeZone,
   canAct,
+  startWithAll = false,
   onOpen,
   onApproveAll,
 }: NeedsYouStripProps) {
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(startWithAll);
 
   if (items.length === 0) {
     return (

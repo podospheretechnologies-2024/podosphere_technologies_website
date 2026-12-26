@@ -127,6 +127,10 @@ model SocialCustomer {
   autoPlanImages         Boolean @default(false) @map("auto_plan_images")
   /// Client approval: null = off. A post made after this moment is only published once it is APPROVED.
   clientApprovalSince    DateTime? @map("client_approval_since")
+  /// Remind the client by email and in their Chat tab while posts wait for their approval.
+  approvalReminderEnabled Boolean   @default(false) @map("approval_reminder_enabled")
+  /// When the last such reminder was claimed. Setting it is the lock, so none is sent twice.
+  approvalReminderLastAt  DateTime? @map("approval_reminder_last_at")
   /// Client id in the agency's Operations portal when the two are linked (unique per organization).
   opsPortalClientId String? @db.VarChar(64)
   createdAt      DateTime  @default(now())
@@ -167,6 +171,7 @@ model SocialCustomer {
   portalRequests        SocialPortalRequest[]
   clientMessages        SocialClientMessage[]
   clientMessageReads    SocialClientMessageRead[]
+  approvalReminders     SocialApprovalReminder[]
   opsClients            OpsClient[]
   inboxAutoSettings     SocialInboxAutoSettings?
   inboxAutoRules        SocialInboxAutoRule[]
@@ -1022,6 +1027,29 @@ model SocialClientMessageRead {
   @@unique([customerId, readerType, readerId])
   @@index([organizationId])
   @@map("social_client_message_reads")
+}
+
+/// One automatic "posts wait for your approval" reminder to a client, written before it is sent.
+model SocialApprovalReminder {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  /// pending | sent | failed. A pending one may have been sent, so only a failed one is not counted.
+  status         String   @default("pending") @db.VarChar(16)
+  /// How many posts waited.
+  waiting        Int
+  /// Portal logins it was emailed to.
+  emails         Int      @default(0)
+  /// It is also a line in the client's Chat tab.
+  chat           Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, createdAt])
+  @@index([organizationId])
+  @@map("social_approval_reminders")
 }
 
 model SocialInsightDaily {

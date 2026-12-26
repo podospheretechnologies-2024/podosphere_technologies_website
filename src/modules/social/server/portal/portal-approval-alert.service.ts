@@ -2,6 +2,7 @@ import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
 import { sendNotificationEmail } from '@/shared/server/mailer';
+import { remindedWithinADay } from '../../lib/approval-reminder';
 import { approvalService } from '../approvals/approval.service';
 import { agencyWhatsAppService } from '../whatsapp/agency-whatsapp.service';
 import { toWaId } from '../whatsapp/wa-id';
@@ -27,7 +28,11 @@ function enabledApprovers(organizationId: string, customerId: string) {
 }
 
 export const portalApprovalAlertService = {
-  /** Email every enabled approver what is waiting. True when at least one email went out. */
+  /**
+   * Email every enabled approver what is waiting. True when at least one email went out.
+   * `reminder` is the email of the WhatsApp reminder switch; clients with the reminder by email and
+   * chat get that from approval-reminder.service instead.
+   */
   async emailApprovers(
     organizationId: string,
     customerId: string,
@@ -37,7 +42,7 @@ export const portalApprovalAlertService = {
       enabledApprovers(organizationId, customerId),
       prisma.socialCustomer.findFirst({
         where: { id: customerId, organizationId, deletedAt: null },
-        select: { name: true },
+        select: { name: true, approvalReminderEnabled: true, approvalReminderLastAt: true },
       }),
       prisma.socialPost.count({
         where: {
@@ -52,6 +57,14 @@ export const portalApprovalAlertService = {
     ]);
 
     if (waiting === 0) return false;
+    // The client has the reminder by email and chat: the WhatsApp reminder must not email them too.
+    if (
+      reminder &&
+      (customer?.approvalReminderEnabled ||
+        remindedWithinADay(customer?.approvalReminderLastAt ?? null, new Date()))
+    ) {
+      return false;
+    }
 
     const brand = customer?.name ?? 'your brand';
     const countLabel = waiting === 1 ? '1 post is' : `${waiting} posts are`;

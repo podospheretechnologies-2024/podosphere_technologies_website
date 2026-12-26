@@ -163,6 +163,16 @@ describe('what a client sees in the calendar', () => {
     expect(growth.counts).toEqual({ needs_you: 1, changes_asked: 1, approved: 1, published: 1 });
   });
 
+  it('opens from a reminder on the month of the next waiting post', async () => {
+    store.socialPost = [
+      post('Late', { approvalStep: 'CLIENT', publishDate: new Date('2026-11-10T05:00:00Z') }),
+      post('Next', { approvalStep: 'CLIENT' }),
+    ];
+    expect((await portalContentService.get(session)).month).toBe('2026-12');
+    expect((await portalContentService.get(session, undefined, true)).month).toBe('2027-01');
+    expect((await portalContentService.get(session, '2027-03', true)).month).toBe('2027-03');
+  });
+
   it('says that the team works on a change, without the unfinished version', async () => {
     const asked = {
       clientNotes: [

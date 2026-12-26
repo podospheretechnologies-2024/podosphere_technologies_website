@@ -4,12 +4,14 @@ import { createQueueConnection } from '@/shared/lib/queue';
 import { getAlertQueue, closeAlertQueue, ALERT_JOB, ALERT_QUEUE_NAME } from './alert.queue';
 import { alertService } from './alert.service';
 import { agencyWhatsAppService } from '../whatsapp/agency-whatsapp.service';
+import { approvalReminderService } from '../portal/approval-reminder.service';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
 
 const EVALUATE_ALERTS_EVERY_MS = 60 * 60 * 1000; // Hourly
 const SLA_SWEEP_EVERY_MS = 5 * 60 * 1000; // Every 5 minutes
 const LEAD_FOLLOW_UPS_EVERY_MS = 10 * 60 * 1000; // WhatsApp follow-ups to leads
 const AGENCY_REMINDERS_EVERY_MS = 60 * 60 * 1000; // Approval + payment WhatsApp
+const CLIENT_REMINDERS_EVERY_MS = 60 * 60 * 1000; // Approval reminders by email and chat
 
 function processJob(job: Job) {
   switch (job.name) {
@@ -21,6 +23,8 @@ function processJob(job: Job) {
       return leadWhatsAppService.runFollowUps();
     case ALERT_JOB.agencyApprovalReminders:
       return agencyWhatsAppService.runApprovalReminders();
+    case ALERT_JOB.clientApprovalReminders:
+      return approvalReminderService.run();
     case ALERT_JOB.agencyPaymentReminders:
       return agencyWhatsAppService.runPaymentReminders();
     default:
@@ -50,6 +54,11 @@ export async function startAlertWorker(): Promise<{ close(): Promise<void> }> {
     ALERT_JOB.agencyApprovalReminders,
     { every: AGENCY_REMINDERS_EVERY_MS },
     { name: ALERT_JOB.agencyApprovalReminders }
+  );
+  await queue.upsertJobScheduler(
+    ALERT_JOB.clientApprovalReminders,
+    { every: CLIENT_REMINDERS_EVERY_MS },
+    { name: ALERT_JOB.clientApprovalReminders }
   );
   await queue.upsertJobScheduler(
     ALERT_JOB.agencyPaymentReminders,

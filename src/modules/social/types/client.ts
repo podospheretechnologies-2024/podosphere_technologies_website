@@ -19,3 +19,31 @@ export interface ClientAutopilot {
   /** AI makes an image for plan posts whose channel needs one. */
   autoPlanImages: boolean;
 }
+
+/** Automatic approval reminders of one client: the switch, and what would go out. */
+export interface ApprovalReminderSettings {
+  enabled: boolean;
+  /** Posts waiting for the client now. */
+  waiting: number;
+  /** Earliest time of the next reminder with the switch on, or null when nothing is due. */
+  nextAt: string | null;
+  /** Why nothing can go out, whatever the switch says. */
+  problem: 'no_login' | 'cannot_approve' | 'no_channel' | null;
+  /** Where a reminder goes. */
+  email: boolean;
+  chat: boolean;
+  last: { at: string; emails: number; chat: boolean; status: 'pending' | 'sent' | 'failed' } | null;
+  timeZone: string;
+  preview: {
+    /** Nothing waits now, so the numbers are made up. */
+    example: boolean;
+    to: string[];
+    subject: string;
+    body: string;
+    /** Only in the email of a login without a password. */
+    signInNote: string | null;
+    button: string;
+    chatSender: string;
+    chat: string;
+  };
+}
