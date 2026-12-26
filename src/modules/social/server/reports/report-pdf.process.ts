@@ -19,8 +19,9 @@ export function renderReportPdf(data: MonthlyReportPdfData): Promise<Buffer> {
       timeout: TIMEOUT_MS,
     });
     child.once('message', (pdf) => resolve(Buffer.from(pdf as Uint8Array)));
-    child.once('error', reject);
-    child.once('exit', (code) => reject(new Error(`The PDF process ended early (${code})`)));
+    child.on('error', reject);
+    // 'close', not 'exit': it comes after the last message was read, so a finished PDF is not lost.
+    child.once('close', (code) => reject(new Error(`The PDF process ended early (${code})`)));
     child.send(data);
   });
 }
