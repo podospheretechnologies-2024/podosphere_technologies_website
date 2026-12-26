@@ -398,6 +398,9 @@ export const billingService = {
     };
   },
 
+  /** GST details printed on this workspace's next invoices. */
+  saveBuyer: saveBuyerFields,
+
   /** One-time order checkout (default when no Razorpay Plan ID is mapped). */
   async createOrder(organizationId: string, plan: PlanKey, buyer: BillingBuyerFields = {}) {
     await saveBuyerFields(organizationId, buyer);
