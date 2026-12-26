@@ -54,10 +54,12 @@ exponential backoff over about a day (failed jobs are kept 30 days), no redirect
 ## Behaviour
 
 - **Chosen clients only.** Events, client requests and Client Desk rows are shared only for clients
-  linked in the portal's client mapping. A new connection shares none.
+  linked in the portal's client mapping. A new connection shares none; only new keys for the
+  same portal address keep the links. Of the other clients the portal gets the name, to choose from.
 - **Read-only rows.** Client Desk rows mirrored from the portal are read-only while the link is
-  active. After a disconnect they are editable again; a reconnect takes them over and overwrites
-  local changes.
+  active. After a disconnect they are editable again; after a reconnect the rows of
+  clients that are linked again are taken over, with local changes overwritten, and the other rows
+  are removed, including bills typed on them while disconnected.
 - **Duplicates.** A hand-entered row for a client that also has a mirrored row is flagged and left
   out of dashboard and collections totals while the link is active. Nothing is deleted.
 - **Payment reminders.** Mirrored bills are not sent as WhatsApp reminders unless "Send WhatsApp

@@ -41,6 +41,13 @@ export async function normalizePortalBaseUrl(input: string): Promise<string> {
   return url.toString().replace(/\/+$/, '');
 }
 
+async function unlinkAll(organizationId: string): Promise<void> {
+  await prisma.socialCustomer.updateMany({
+    where: { organizationId, opsPortalClientId: { not: null } },
+    data: { opsPortalClientId: null },
+  });
+}
+
 export const portalLinkService = {
   find(organizationId: string) {
     return prisma.socialOpsPortalLink.findUnique({ where: { organizationId } });
@@ -112,6 +119,8 @@ export const portalLinkService = {
           : {}),
       },
     });
+    // New keys for the same portal keep the linked clients. Any other connection starts with none.
+    if (previous?.portalBaseUrl !== portalBaseUrl) await unlinkAll(organizationId);
     if (previous) {
       await prisma.socialApiClient.updateMany({
         where: { id: previous.apiClientId, organizationId },
@@ -176,6 +185,7 @@ export const portalLinkService = {
       data: { status: 'revoked' },
     });
     await prisma.socialOpsPortalLink.deleteMany({ where: { organizationId } });
+    await unlinkAll(organizationId);
     await opsAudit({
       organizationId,
       actorUserId,
