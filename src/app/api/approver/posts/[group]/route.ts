@@ -10,6 +10,8 @@ const bodySchema = z.object({
   action: z.enum(['approve', 'reject', 'note']),
   reason: z.string().trim().max(2000).optional(),
   note: z.string().trim().max(2000).optional(),
+  /** With "approve": the version the client had on screen. */
+  version: z.string().max(64).optional(),
 });
 
 export async function POST(request: NextRequest, ctx: Context) {
@@ -35,7 +37,8 @@ export async function POST(request: NextRequest, ctx: Context) {
       session,
       group,
       body.action,
-      body.reason
+      body.reason,
+      { version: body.version }
     );
     return Response.json(result);
   } catch (error) {

@@ -53,6 +53,21 @@ describe('resolveAgencyApprovalTransition', () => {
     );
   });
 
+  it('approve with client approval off: schedules, also what still waited for the client', () => {
+    const off = { clientApproves: false };
+    const scheduled = { approvalStep: 'APPROVED', state: 'QUEUE', error: null };
+    expect(resolveAgencyApprovalTransition('INTERNAL', 'approve', undefined, off)).toEqual(
+      scheduled
+    );
+    expect(resolveAgencyApprovalTransition('CLIENT', 'approve', undefined, off)).toEqual(scheduled);
+    expect(() => resolveAgencyApprovalTransition(null, 'approve', undefined, off)).toThrow(
+      HttpError
+    );
+    expect(() => resolveAgencyApprovalTransition('REJECTED', 'approve', undefined, off)).toThrow(
+      HttpError
+    );
+  });
+
   it('reject: INTERNAL or CLIENT → REJECTED with a required reason', () => {
     expect(resolveAgencyApprovalTransition('INTERNAL', 'reject', ' needs edits ')).toEqual({
       approvalStep: 'REJECTED',

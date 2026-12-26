@@ -371,6 +371,30 @@ export const notificationService = {
     });
   },
 
+  /** A client approved several posts at once: one message instead of one per post. */
+  clientApprovedMany(
+    organizationId: string,
+    decision: { customerName: string; approved: number }
+  ) {
+    const count = `${decision.approved} post${decision.approved === 1 ? '' : 's'}`;
+    return this.create({
+      organizationId,
+      type: 'client_decided',
+      content: `${decision.customerName} approved ${count}. The calendar shows when each one goes out.`,
+      link: '/dashboard/social/calendar',
+    });
+  },
+
+  /** A scheduled post was held back, because the client has not approved it. */
+  publishHeld(organizationId: string, post: { customerName: string; group: string }) {
+    return this.create({
+      organizationId,
+      type: 'approval_needed',
+      content: `A post for ${post.customerName} was not published, because the client has not approved it (group ${post.group.slice(0, 8)}…). It is back in internal review.`,
+      link: '/dashboard/social/calendar',
+    });
+  },
+
   /**
    * A client wrote in the chat. One bell and one email per client in 15 minutes: a new bell in
    * that time only when the last one was already read, and then without an email.

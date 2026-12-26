@@ -2,7 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { Prisma, SocialRecurrenceRule } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
-import { withoutClientNotes } from '../../lib/client-notes';
+import { settingsForNextRun } from '../../lib/client-notes';
 
 export interface UpsertRecurrenceData {
   organizationId: string;
@@ -11,6 +11,37 @@ export interface UpsertRecurrenceData {
   until: Date | null;
   maxRuns: number | null;
   evergreen: boolean;
+}
+
+/**
+ * A client who approves posts also approves every new run. Without an active login nobody there
+ * could answer, so that run waits for the agency instead.
+ */
+async function approvalForNextRun(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  customerIds: (string | null)[]
+): Promise<
+  (
+    customerId: string | null
+  ) => Pick<Prisma.SocialPostUncheckedCreateInput, 'state' | 'approvalStep'>
+> {
+  const ids = [...new Set(customerIds)].filter((id): id is string => id !== null);
+  const clients = ids.length
+    ? await tx.socialCustomer.findMany({
+        where: { organizationId, id: { in: ids }, clientApprovalSince: { not: null } },
+        select: {
+          id: true,
+          approvers: { where: { disabledAt: null }, select: { id: true }, take: 1 },
+        },
+      })
+    : [];
+  const canAnswer = new Map(clients.map((client) => [client.id, client.approvers.length > 0]));
+  return (customerId) => {
+    const answers = customerId ? canAnswer.get(customerId) : undefined;
+    if (answers === undefined) return { state: 'QUEUE' };
+    return { state: 'DRAFT', approvalStep: answers ? 'CLIENT' : 'INTERNAL' };
+  };
 }
 
 export const recurrenceRepository = {
@@ -142,6 +173,12 @@ export const recurrenceRepository = {
         return null;
       }
 
+      const approval = await approvalForNextRun(
+        tx,
+        input.organizationId,
+        sourcePosts.map((post) => post.customerId)
+      );
+
       const idMap = new Map<string, string>();
       for (const post of sourcePosts) {
         if (!post.parentPostId) {
@@ -151,12 +188,12 @@ export const recurrenceRepository = {
               customerId: post.customerId,
               integrationId: post.integrationId,
               group: newGroup,
-              state: 'QUEUE',
+              ...approval(post.customerId),
               publishDate: input.publishDate,
               content: post.content,
               firstComment: post.firstComment,
               delay: post.delay,
-              settings: withoutClientNotes(post.settings) as Prisma.InputJsonValue,
+              settings: settingsForNextRun(post.settings) as Prisma.InputJsonValue,
               media: post.media as Prisma.InputJsonValue,
               title: post.title,
               description: post.description,
@@ -183,11 +220,11 @@ export const recurrenceRepository = {
             integrationId: post.integrationId,
             group: newGroup,
             parentPostId: parentId,
-            state: 'QUEUE',
+            ...approval(post.customerId),
             publishDate: input.publishDate,
             content: post.content,
             delay: post.delay,
-            settings: withoutClientNotes(post.settings) as Prisma.InputJsonValue,
+            settings: settingsForNextRun(post.settings) as Prisma.InputJsonValue,
             media: post.media as Prisma.InputJsonValue,
             title: post.title,
             description: post.description,
