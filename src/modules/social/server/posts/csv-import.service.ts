@@ -492,6 +492,10 @@ export const csvImportService = {
       if (!row.text.trim() && row.mediaUrls.length === 0) {
         throw new HttpError(400, `Row ${row.rowIndex}: write something or attach media`);
       }
+      // The preview checked this, but the rows come back from the browser.
+      if (row.mediaUrls.some((url) => isBlockedHost(new URL(url).hostname))) {
+        throw new HttpError(400, `Row ${row.rowIndex}: media URL host is not allowed`);
+      }
       for (const id of row.channelIds) {
         const integration = integrationById.get(id);
         if (!integration) {

@@ -228,3 +228,14 @@ describe('CSV import', () => {
     await expect(create(rows)).rejects.toThrow('404');
   });
 });
+
+describe('CSV media links', () => {
+  it.each(['draft', 'schedule'])('refuses an internal address on import too (%s)', async (mode) => {
+    const url = 'http://169.254.169.254/latest/meta-data.png';
+    await expect(create([createRow({ mediaUrls: [url] })], mode)).rejects.toThrow(
+      'Row 2: media URL host is not allowed'
+    );
+    expect(mediaService.uploadFromUrl).not.toHaveBeenCalled();
+    expect(postRepository.createGroups).not.toHaveBeenCalled();
+  });
+});
