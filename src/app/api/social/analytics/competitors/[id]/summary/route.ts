@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/shared/lib/prisma';
-import { getClientScope, organizationScope } from '@/shared/server/client-scope';
+import { getClientScope, organizationScope, scopeWhere } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
 import { askClaude, isClaudeConfigured } from '@/modules/social/server/ai/claude.client';
 import {
@@ -31,7 +31,7 @@ export async function POST(_request: Request, { params }: RouteParams) {
     }
 
     const competitor = await prisma.socialCompetitor.findFirst({
-      where: { id, organizationId: scope.organizationId },
+      where: { ...scopeWhere(scope), id },
       include: {
         snapshots: { orderBy: { date: 'desc' }, take: 1 },
       },

@@ -30,7 +30,8 @@ export async function GET() {
     }
 
     const competitors = await prisma.socialCompetitor.findMany({
-      where: { organizationId: scope.organizationId },
+      // Rows from before competitors had a client show only without a client chosen (admins).
+      where: scopeWhere(scope),
       include: { snapshots: { orderBy: { date: 'asc' } } },
     });
 

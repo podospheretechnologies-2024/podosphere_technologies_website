@@ -7,7 +7,8 @@ import { Input } from '@/shared/components/ui/input';
 import { Button } from '@/shared/components/ui/button';
 import { Sparkles, Trash } from 'lucide-react';
 import dayjs from 'dayjs';
-import { useClientScopeKey } from '../../hooks/use-client-scope';
+import { apiFetch } from '@/shared/lib/fetcher';
+import { useClientScope } from '../../hooks/use-client-scope';
 
 const fetcher = (url: string) => fetch(url).then((r) => r.json());
 
@@ -44,7 +45,8 @@ interface CompetitorRow {
 }
 
 export function AudiencePanel() {
-  const scopeKey = useClientScopeKey();
+  const { scopeKey } = useClientScope();
+  const clientChosen = scopeKey !== 'all' && scopeKey !== 'unassigned';
   const { data, error, mutate } = useSWR(
     ['/api/social/analytics/audience', scopeKey],
     ([url]) => fetcher(url)
@@ -55,6 +57,7 @@ export function AudiencePanel() {
     externalId: '',
   });
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [summaryById, setSummaryById] = useState<Record<string, CompetitorSummary>>({});
   const [summaryLoadingId, setSummaryLoadingId] = useState<string | null>(null);
   const [summaryErrorById, setSummaryErrorById] = useState<Record<string, string>>({});
@@ -77,14 +80,20 @@ export function AudiencePanel() {
   const handleAddCompetitor = async () => {
     if (!newCompetitor.name || !newCompetitor.externalId) return;
     setLoading(true);
-    await fetch('/api/social/analytics/competitors', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newCompetitor),
-    });
-    setNewCompetitor({ name: '', platform: 'instagram', externalId: '' });
-    mutate();
-    setLoading(false);
+    setFormError(null);
+    try {
+      await apiFetch('/api/social/analytics/competitors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newCompetitor),
+      });
+      setNewCompetitor({ name: '', platform: 'instagram', externalId: '' });
+      void mutate();
+    } catch (addError) {
+      setFormError(addError instanceof Error ? addError.message : 'Could not add the competitor');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleDeleteCompetitor = async (id: string) => {
@@ -172,34 +181,43 @@ export function AudiencePanel() {
           </div>
         </div>
 
-        <div className="bg-surface-muted border border-border rounded-xl p-4 mb-8 flex gap-4 items-end">
-          <label className="flex-1 space-y-1">
-            <span className="text-sm font-medium text-foreground">Competitor Name</span>
-            <Input
-              value={newCompetitor.name}
-              onChange={(e) => setNewCompetitor({ ...newCompetitor, name: e.target.value })}
-              placeholder="e.g. Nike"
-            />
-          </label>
-          <label className="flex-1 space-y-1">
-            <span className="text-sm font-medium text-foreground">Instagram Username</span>
-            <Input
-              value={newCompetitor.externalId}
-              onChange={(e) => setNewCompetitor({ ...newCompetitor, externalId: e.target.value })}
-              placeholder="e.g. nike"
-            />
-          </label>
-          <Button
-            onClick={handleAddCompetitor}
-            disabled={loading || !newCompetitor.name || !newCompetitor.externalId}
-          >
-            Add Competitor
-          </Button>
-        </div>
+        {!clientChosen ? (
+          <p className="text-muted-foreground mb-8 text-sm">
+            Pick a client in the client switcher to add a competitor for it.
+          </p>
+        ) : (
+          <div className="bg-surface-muted border border-border rounded-xl p-4 mb-8 flex flex-wrap gap-4 items-end">
+            <label className="flex-1 space-y-1">
+              <span className="text-sm font-medium text-foreground">Competitor Name</span>
+              <Input
+                value={newCompetitor.name}
+                onChange={(e) => setNewCompetitor({ ...newCompetitor, name: e.target.value })}
+                placeholder="e.g. Nike"
+              />
+            </label>
+            <label className="flex-1 space-y-1">
+              <span className="text-sm font-medium text-foreground">Instagram Username</span>
+              <Input
+                value={newCompetitor.externalId}
+                onChange={(e) => setNewCompetitor({ ...newCompetitor, externalId: e.target.value })}
+                placeholder="e.g. nike"
+              />
+            </label>
+            <Button
+              onClick={handleAddCompetitor}
+              disabled={loading || !newCompetitor.name || !newCompetitor.externalId}
+            >
+              Add Competitor
+            </Button>
+            {formError && <p className="text-danger w-full text-sm">{formError}</p>}
+          </div>
+        )}
 
         {competitors.length === 0 ? (
           <div className="text-center py-12 text-muted-foreground">
-            No competitors added yet. Add one above to start tracking!
+            {clientChosen
+              ? 'No competitors added for this client yet. Add one above to start tracking!'
+              : 'No competitors added yet.'}
           </div>
         ) : (
           <div className="space-y-6">

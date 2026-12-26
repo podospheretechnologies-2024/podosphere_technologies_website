@@ -1,49 +1,49 @@
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
+import { z } from 'zod';
+import { growthClientFromScope } from '@/modules/social/server/growth/growth-scope';
 import { prisma } from '@/shared/lib/prisma';
-import { getClientScope } from '@/shared/server/client-scope';
+import { getClientScope, scopeWhere } from '@/shared/server/client-scope';
+import { errorResponse, HttpError } from '@/shared/server/http-error';
 
+const competitorSchema = z.object({
+  name: z.string().trim().min(1).max(191),
+  externalId: z.string().trim().min(1).max(191),
+  platform: z.enum(['instagram', 'facebook']),
+});
+
+/** A competitor belongs to the chosen client, so one has to be chosen. */
 export async function POST(request: NextRequest) {
   try {
-    const scope = await getClientScope('view');
-    const body = await request.json();
-    const { name, externalId, platform } = body;
+    const { organizationId, customerId } = await growthClientFromScope(await getClientScope('view'));
+    const input = competitorSchema.parse(await request.json());
 
-    if (!name || !externalId || !platform) {
-      return new NextResponse('Missing fields', { status: 400 });
-    }
+    const existing = await prisma.socialCompetitor.findFirst({
+      where: { organizationId, customerId, platform: input.platform, externalId: input.externalId },
+      select: { id: true },
+    });
+    if (existing) throw new HttpError(409, 'This competitor is already tracked for this client.');
 
     const competitor = await prisma.socialCompetitor.create({
-      data: {
-        organizationId: scope.organizationId,
-        name,
-        externalId,
-        platform,
-      }
+      data: { organizationId, customerId, ...input },
     });
-
-    return NextResponse.json(competitor);
-  } catch (err) {
-    return new NextResponse('Unauthorized', { status: 401 });
+    return Response.json(competitor);
+  } catch (error) {
+    return errorResponse(error);
   }
 }
 
 export async function DELETE(request: NextRequest) {
   try {
     const scope = await getClientScope('view');
-    const url = new URL(request.url);
-    const id = url.searchParams.get('id');
-
-    if (!id) return new NextResponse('Missing ID', { status: 400 });
+    const id = request.nextUrl.searchParams.get('id');
+    if (!id) throw new HttpError(400, 'Missing ID');
 
     const deleted = await prisma.socialCompetitor.deleteMany({
-      where: { id, organizationId: scope.organizationId },
+      where: { ...scopeWhere(scope), id },
     });
-    if (deleted.count === 0) {
-      return new NextResponse('Not found', { status: 404 });
-    }
-
-    return NextResponse.json({ success: true });
-  } catch (err) {
-    return new NextResponse('Unauthorized', { status: 401 });
+    if (deleted.count === 0) throw new HttpError(404, 'Not found');
+    return Response.json({ success: true });
+  } catch (error) {
+    return errorResponse(error);
   }
 }
