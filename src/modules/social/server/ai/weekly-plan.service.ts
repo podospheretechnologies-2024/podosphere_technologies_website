@@ -5,6 +5,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { type ClientScope, scopeWhere } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { BRAND_KIT_FIELDS } from '../../config/brand-kit';
+import { isOnHold } from '../../config/hold';
 import { publishProblem, type PublishRuleMedia } from '../../config/publish-rules';
 import { TAG_DEFAULT_COLOR } from '../../config/settings';
 import { analyticsService } from '../analytics/analytics.service';
@@ -22,7 +23,6 @@ import {
   campaignFact,
   campaignTask,
   holdUnknownFacts,
-  isOnHold,
   isSameTopic,
   longDay,
   optionText,

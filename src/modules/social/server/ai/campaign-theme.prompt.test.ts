@@ -11,13 +11,13 @@ import {
   campaignTask,
   cleanOptions,
   holdUnknownFacts,
-  isOnHold,
   isSameTopic,
   suggestInput,
   suggestTask,
   unknownFacts,
   type PlanTheme,
 } from './campaign-theme.prompt';
+import { isOnHold } from '../../config/hold';
 import {
   isWholeWeek,
   monthOfWeek,
@@ -184,6 +184,14 @@ describe('facts nobody gave', () => {
     expect(unknownFacts(text, '')).toHaveLength(7);
     expect(
       unknownFacts(text, 'Rs 1499, INR 2000, 20 percent, 500+, Buy 1 get 1, FREE delivery, Jan 15')
+    ).toEqual([]);
+  });
+
+  it('finds counts of clients, multiples, promised times and prices in Hindi digits', () => {
+    const text = '10,000 happy customers, 2 lakh+ orders, 3x sales, live in 7 days, सिर्फ ₹९९९';
+    expect(unknownFacts(text, '')).toHaveLength(5);
+    expect(
+      unknownFacts(text, '10000+ clients, 2 lakh orders, 3X growth, within 7 days, Rs 999')
     ).toEqual([]);
   });
 

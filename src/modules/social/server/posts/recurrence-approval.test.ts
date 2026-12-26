@@ -102,6 +102,16 @@ describe('next run of a repeating post', () => {
     expect(queuedJobs()).toHaveLength(1);
   });
 
+  it('waits for the agency when the text has an open [HOLD]', async () => {
+    for (const approvers of [null, [{ id: 'apr-a' }]]) {
+      db.socialPost!.create!.mockClear();
+      finished({ state: 'ERROR', content: '[HOLD: price] Every week' }, approvers);
+      await recurrenceService.afterGroupFinished('org-a', 'group-1');
+      expect(created()[0]).toMatchObject({ state: 'DRAFT', approvalStep: 'INTERNAL' });
+      expect(queuedJobs()).toEqual([]);
+    }
+  });
+
   it('keeps the weekday of the series after a run that was approved late', async () => {
     const planned = new Date(Date.now() - 3 * DAY_MS);
     finished({ settings: { seriesDate: planned.toISOString() } });

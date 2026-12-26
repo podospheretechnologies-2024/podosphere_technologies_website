@@ -570,7 +570,8 @@ export const campaignThemeService = {
     if (monthRange(theme.month, timeZone).end <= new Date()) {
       throw new HttpError(400, 'This month is over. Suggest themes for another month.');
     }
-    if (theme.tagId && title !== theme.title) {
+    // The first week of a run makes the tag, so the title is fixed from the start of the run.
+    if ((theme.tagId || theme.draftStatus === 'RUNNING') && title !== theme.title) {
       throw new HttpError(
         409,
         'The title is the tag on the drafts of this theme, so it can no longer change.'
@@ -596,7 +597,15 @@ export const campaignThemeService = {
     for (const item of body.angles) if (mondays.has(item.monday)) angles.set(item.monday, item);
     try {
       const { count } = await prisma.socialCampaignTheme.updateMany({
-        where: { id, organizationId, customerId, status: theme.status, tagId: theme.tagId },
+        where: {
+          id,
+          organizationId,
+          customerId,
+          status: theme.status,
+          tagId: theme.tagId,
+          // Not when somebody starts the drafts at this moment.
+          draftRunId: theme.draftRunId,
+        },
         data: {
           title,
           message,

@@ -25,7 +25,13 @@ vi.mock('../publishing/publish.queue', () => ({ publishQueue: { schedule: vi.fn(
 vi.mock('../tags/tag.repository', () => ({ tagRepository: { findManyByIds: vi.fn() } }));
 vi.mock('../tags/tag.service', () => ({ toTagItem: vi.fn() }));
 vi.mock('./post.repository', () => ({
-  postRepository: { findGroup: vi.fn(), replaceGroup: vi.fn(), createGroup: vi.fn() },
+  postRepository: {
+    findGroup: vi.fn(),
+    replaceGroup: vi.fn(),
+    createGroup: vi.fn(),
+    reschedule: vi.fn(),
+    requeueFailed: vi.fn(),
+  },
 }));
 vi.mock('./recurrence.service', () => ({
   recurrenceService: { saveForGroup: vi.fn(), getForGroup: vi.fn().mockResolvedValue(null) },
@@ -259,5 +265,92 @@ describe('scheduling for a client who approves posts', () => {
     await postService.update(scope, 'group-1', body('schedule', 'New text'));
     expect(replaced()).toMatchObject({ state: 'QUEUE', approvalStep: null });
     expect(replaced()?.createdAt).toBeUndefined();
+  });
+});
+
+describe('a post with an open [HOLD]', () => {
+  const scope = { organizationId: 'org-a', customerIds: 'all' as const };
+  const message = expect.stringContaining('Finish the [HOLD] part first');
+  const text = '[HOLD: price] Now cheaper';
+  const body = (type: 'schedule' | 'now' | 'draft', firstComment?: string) => ({
+    type,
+    date: '2099-01-05T05:30:00Z',
+    tagIds: [],
+    posts: [
+      {
+        integrationId: 'li',
+        firstComment,
+        values: [{ content: firstComment ? 'Hello' : text, mediaIds: [], delay: 0 }],
+      },
+    ],
+  });
+  const existing = (state: string) =>
+    vi.mocked(postRepository.findGroup).mockResolvedValue([
+      {
+        id: 'post-1',
+        integrationId: 'li',
+        parentPostId: null,
+        state,
+        approvalStep: 'INTERNAL',
+        publishDate: new Date('2099-01-04T05:30:00Z'),
+        content: text,
+        firstComment: null,
+        settings: {},
+        media: [],
+        tags: [],
+        creationMethod: 'AI',
+        createdAt: new Date('2026-12-26T09:00:00Z'),
+        customer: null,
+        integration: { id: 'li', name: 'li', providerIdentifier: 'linkedin' },
+      },
+    ] as never);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.socialCustomer.findMany).mockResolvedValue([]);
+    vi.mocked(integrationRepository.findManyByIds).mockResolvedValue([
+      { id: 'li', name: 'li', providerIdentifier: 'linkedin', customerId: 'client-a' },
+    ] as never);
+    vi.mocked(postRepository.findGroup).mockResolvedValue([]);
+  });
+
+  it.each([body('schedule'), body('now'), body('schedule', '[HOLD: link]')])(
+    'cannot be scheduled or posted from the composer or the API',
+    async (post) => {
+      await expect(postService.create(scope, post)).rejects.toMatchObject({ status: 400, message });
+      await expect(postService.create(scope, post, 'API')).rejects.toMatchObject({ message });
+      existing('DRAFT');
+      await expect(postService.update(scope, 'group-1', post)).rejects.toMatchObject({ message });
+      expect(postRepository.createGroup).not.toHaveBeenCalled();
+      expect(postRepository.replaceGroup).not.toHaveBeenCalled();
+    }
+  );
+
+  it('can be made, edited and moved as a draft', async () => {
+    await postService.create(scope, body('draft'));
+    existing('DRAFT');
+    await postService.update(scope, 'group-1', body('draft'));
+    await postService.reschedule(scope, 'group-1', { date: '2099-01-06T05:30:00Z' });
+    expect(postRepository.createGroup).toHaveBeenCalledTimes(1);
+    expect(postRepository.replaceGroup).toHaveBeenCalledTimes(1);
+    expect(postRepository.reschedule).toHaveBeenCalledTimes(1);
+  });
+
+  it('becomes a draft for the agency when a feed makes it', async () => {
+    await postService.create(scope, body('now'), 'AUTOPOST');
+    expect(vi.mocked(postRepository.createGroup).mock.calls[0]![0]).toMatchObject({
+      state: 'DRAFT',
+      approvalStep: 'INTERNAL',
+    });
+  });
+
+  it('is not queued again after it failed', async () => {
+    existing('ERROR');
+    await expect(postService.retryFailed(scope, 'group-1')).rejects.toMatchObject({ message });
+    await expect(
+      postService.reschedule(scope, 'group-1', { date: '2099-01-06T05:30:00Z' })
+    ).rejects.toMatchObject({ message });
+    expect(postRepository.requeueFailed).not.toHaveBeenCalled();
+    expect(postRepository.reschedule).not.toHaveBeenCalled();
   });
 });

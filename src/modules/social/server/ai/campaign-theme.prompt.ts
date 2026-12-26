@@ -20,6 +20,7 @@ import {
   CAMPAIGN_TITLE_MAX_LENGTH,
   type CampaignGoal,
 } from '../../config/campaign-themes';
+import { isOnHold } from '../../config/hold';
 import type { CampaignThemeOption } from '../../types/campaign-theme';
 import { quote, shorten } from './weekly-plan.learning';
 import { plainRule } from './writing-rules.prompt';
@@ -207,6 +208,8 @@ const AMOUNT = String.raw`\d[\d,.]*(?: ?(?:k|lakhs?|crores?|cr)\b)?`;
 const CURRENCY = String.raw`(?:₹|\$|€|£|\b(?:rs|inr|usd)\b\.?)`;
 const MONTH =
   '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const COUNTED =
+  'clients?|customers?|brands?|businesses|stores?|projects?|orders?|reviews?|families|students?|users?|followers?|subscribers?|years?|cities|countries|awards?';
 const GIFTS =
   'shipping|delivery|gift|trial|consultation|sample|audit|demo|installation|returns?|quote|session|class';
 
@@ -225,6 +228,23 @@ const FACTS: readonly { pattern: RegExp; key: (match: RegExpMatchArray) => strin
   },
   { pattern: /(\d[\d,]+) ?\+/g, key: (match) => `count ${plainNumber(match[1])}` },
   {
+    // "10,000 happy customers", "12 years"; one digit is mostly a list ("5 brands we like").
+    pattern: new RegExp(
+      `\\b(?=\\d[\\d,.]*(?:\\d| ?(?:k|lakh|crore|cr)))(${AMOUNT}) ?\\+? ?(?:\\p{L}+ )?(?:${COUNTED})\\b`,
+      'giu'
+    ),
+    key: (match) => `count ${plainNumber(match[1])}`,
+  },
+  {
+    pattern: /\b(\d+(?:\.\d+)?) ?x\b/gi,
+    key: (match) => `times ${plainNumber(match[1])}`,
+  },
+  {
+    // A promise of how fast something is done.
+    pattern: /\b(?:in|within) (\d+) ?(hour|day|week)s?\b/gi,
+    key: (match) => `within ${match[1]} ${match[2].toLowerCase()}`,
+  },
+  {
     pattern: /\bbuy (\d+|one|two)[ ,]+get (\d+|one|two)\b/gi,
     key: (match) => `buy ${match[1]} get ${match[2]}`.toLowerCase(),
   },
@@ -239,29 +259,35 @@ const FACTS: readonly { pattern: RegExp; key: (match: RegExpMatchArray) => strin
   },
 ];
 
+/** Devanagari digits as 0 to 9, so that a price in Hindi is seen too. */
+function plainDigits(text: string): string {
+  return text.replace(/[\u0966-\u096f]/g, (digit) => String(digit.charCodeAt(0) - 0x0966));
+}
+
 function plainNumber(text: string): string {
   return text.toLowerCase().replace(/[ ,]/g, '').replace(/\.+$/, '').replace(/\.0+$/, '');
 }
 
-/** Prices, percentages, "500+", free gifts and dates in `text` that `known` does not have. */
+/** Prices, percentages, counts, promised times, free gifts and dates that `known` does not have. */
 export function unknownFacts(text: string, known: string): string[] {
   const facts = (source: string) =>
     FACTS.flatMap(({ pattern, key }) =>
-      [...source.matchAll(pattern)].map((match) => ({ key: key(match), words: match[0].trim() }))
+      [...plainDigits(source).matchAll(pattern)].map(
+        (match) => [key(match), match[0].trim()] as const
+      )
     );
-  const knownKeys = new Set(facts(known).map((fact) => fact.key));
-  return [...new Set(facts(text).flatMap(({ key, words }) => (knownKeys.has(key) ? [] : [words])))];
+  const knownKeys = new Set(facts(known).map(([key]) => key));
+  const unknown = new Map<string, string>();
+  for (const [key, words] of facts(text)) {
+    if (!knownKeys.has(key) && !unknown.has(key)) unknown.set(key, words);
+  }
+  return [...unknown.values()];
 }
 
 const HOLD = /\[HOLD\b/i;
 /** The general placeholders of the shared AI instructions, e.g. [OFFER DETAILS]. */
 const PLACEHOLDER = /\[(?!HOLD\b)([A-Z][A-Z' ]{4,40})\]/;
 const HOLD_FACTS_SHOWN = 3;
-
-/** The draft must not go out before someone filled in or checked a fact. */
-export function isOnHold(content: string): boolean {
-  return /^\[HOLD\b/i.test(content);
-}
 
 /** Puts [HOLD: ...] at the start of a draft that has a fact nobody gave, or a gap further on. */
 export function holdUnknownFacts(content: string, known: string): string {

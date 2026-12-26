@@ -362,7 +362,7 @@ function ThemeInUse({
         <CampaignThemeFields
           value={draft}
           weeks={month.weeks}
-          titleLocked={theme.tagId !== null}
+          titleLocked={theme.tagId !== null || isRunning}
           disabled={busy}
           onChange={setDraft}
         />

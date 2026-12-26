@@ -401,12 +401,19 @@ export const notificationService = {
     });
   },
 
-  /** A scheduled post was held back, because the client has not approved it. */
-  publishHeld(organizationId: string, post: { customerName: string; group: string }) {
+  /** A scheduled post was held back: not approved by the client, or not finished. */
+  publishHeld(
+    organizationId: string,
+    post: { customerName: string; group: string; reason: 'not_approved' | 'open_hold' }
+  ) {
+    const why =
+      post.reason === 'open_hold'
+        ? 'because its text still starts with [HOLD]. Finish that part first'
+        : 'because the client has not approved it';
     return this.create({
       organizationId,
       type: 'approval_needed',
-      content: `A post for ${post.customerName} was not published, because the client has not approved it (group ${post.group.slice(0, 8)}…). It is back in internal review.`,
+      content: `A post for ${post.customerName} was not published, ${why} (group ${post.group.slice(0, 8)}…). It is back in internal review.`,
       link: '/dashboard/social/calendar',
     });
   },

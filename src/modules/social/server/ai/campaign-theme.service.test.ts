@@ -207,6 +207,10 @@ describe('campaign themes', () => {
 
   it('keep the title once drafts carry it, and never take over another tag', async () => {
     const save = { action: 'save' as const, ...TEXT, title: 'Other', angles: [] };
+    db.socialCampaignTheme.findFirst.mockResolvedValueOnce(running());
+    await expect(campaignThemeService.save(SCOPE, 't1', save)).rejects.toMatchObject({
+      status: 409,
+    });
     db.socialCampaignTheme.findFirst.mockResolvedValue(row({ tagId: 'tag-1' }));
     await expect(campaignThemeService.save(SCOPE, 't1', save)).rejects.toThrow('no longer change');
     db.socialCampaignTheme.findFirst.mockResolvedValue(row());
