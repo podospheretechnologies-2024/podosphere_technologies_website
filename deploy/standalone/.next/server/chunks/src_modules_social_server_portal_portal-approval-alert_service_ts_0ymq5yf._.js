@@ -1,0 +1,3 @@
+module.exports=[45215,s=>{s.v(r=>Promise.all(["server/chunks/src_modules_social_server_portal_portal-approval-alert_service_ts_0ymq5yf._.js","server/chunks/src_modules_social_server_approvals_12sca-v._.js","server/chunks/[root-of-the-server]__1b9b4oi._.js","server/chunks/src_modules_social_server_06tn_tt._.js","server/chunks/src_1rv1x-j._.js","server/chunks/src_modules_social_1duxh4d._.js"].map(r=>s.l(r))).then(()=>r(508729)))}];
+
+//# sourceMappingURL=src_modules_social_server_portal_portal-approval-alert_service_ts_0ymq5yf._.js.map

@@ -1,0 +1,3 @@
+{
+  "/api/social/inbox/auto-replies/rules/[id]/route": "app/api/social/inbox/auto-replies/rules/[id]/route.js"
+}

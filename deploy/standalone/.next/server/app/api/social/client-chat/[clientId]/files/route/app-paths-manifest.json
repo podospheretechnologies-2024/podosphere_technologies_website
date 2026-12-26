@@ -1,0 +1,3 @@
+{
+  "/api/social/client-chat/[clientId]/files/route": "app/api/social/client-chat/[clientId]/files/route.js"
+}

@@ -1,0 +1,3 @@
+{
+  "/api/approver/posts/approve-many/route": "app/api/approver/posts/approve-many/route.js"
+}

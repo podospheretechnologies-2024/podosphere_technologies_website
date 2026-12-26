@@ -1,0 +1,3 @@
+module.exports=[698137,a=>{"use strict";function b(a){return/^[A-Z]{2}\./.test(a)}a.s(["WHATSAPP_MESSAGE_TYPES",0,[{value:"template",label:"Template"},{value:"text",label:"Text"}],"WHATSAPP_PHONE_PATTERN",0,/^\d{8,15}$/,"WHATSAPP_TEXT_MAX_LENGTH",0,4096,"isWhatsAppUserId",0,b,"whatsAppNumberLabel",0,function(a){return b(a)?"Number hidden by WhatsApp":`+${a}`}])}];
+
+//# sourceMappingURL=src_modules_social_config_whatsapp_ts_0st0mq2._.js.map

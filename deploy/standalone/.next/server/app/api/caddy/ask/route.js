@@ -1,10 +1,10 @@
 var R=require("../../../../chunks/[turbopack]_runtime.js")("server/app/api/caddy/ask/route.js")
-R.c("server/chunks/[externals]__1zyntzw._.js")
+R.c("server/chunks/[externals]__0la34et._.js")
 R.c("server/chunks/06bi_zod_v4_1air0r0._.js")
-R.c("server/chunks/[root-of-the-server]__0be97aa._.js")
+R.c("server/chunks/[root-of-the-server]__14c1tmx._.js")
 R.c("server/chunks/_1tdrzt3._.js")
-R.c("server/chunks/[root-of-the-server]__1sb4deq._.js")
-R.c("server/chunks/_0ienjby._.js")
+R.c("server/chunks/[root-of-the-server]__1acs6ii._.js")
+R.c("server/chunks/_0th6mw-._.js")
 R.c("server/chunks/_next-internal_server_app_api_caddy_ask_route_actions_0n34tdc.js")
-R.m(31681)
-module.exports=R.m(31681).exports
+R.m(854871)
+module.exports=R.m(854871).exports

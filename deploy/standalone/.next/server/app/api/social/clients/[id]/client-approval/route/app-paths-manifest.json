@@ -1,0 +1,3 @@
+{
+  "/api/social/clients/[id]/client-approval/route": "app/api/social/clients/[id]/client-approval/route.js"
+}
