@@ -5,20 +5,44 @@ import { HttpError } from './http-error';
 
 const RATE_LIMIT = 10;
 const RATE_WINDOW_SECONDS = 15 * 60;
+/** While Redis is away its client retries for many seconds: do not keep a person waiting for that. */
+const REDIS_WAIT_MS = 500;
 
 /** Email part of a rate limit key: the address itself is never stored. */
 export function emailRateKey(email: string): string {
   return `email:${createHash('sha256').update(email).digest('hex').slice(0, 32)}`;
 }
 
-/** Counts one attempt for `key` and throws 429 after 10 attempts in 15 minutes. */
-export async function assertRateLimit(key: string, message: string): Promise<void> {
+async function inTime<T>(work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('Redis did not answer in time')), REDIS_WAIT_MS);
+  });
   try {
-    const used = await redis.incr(key);
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Counts one attempt for `key` and throws 429 after 10 attempts in 15 minutes. */
+export function assertRateLimit(key: string, message: string): Promise<void> {
+  return assertRateLimitOf(key, RATE_LIMIT, RATE_WINDOW_SECONDS, message);
+}
+
+/** Counts one attempt for `key` and throws 429 after `limit` attempts in `windowSeconds`. */
+export async function assertRateLimitOf(
+  key: string,
+  limit: number,
+  windowSeconds: number,
+  message: string
+): Promise<void> {
+  try {
+    const used = await inTime(redis.incr(key));
     if (used === 1) {
-      await redis.expire(key, RATE_WINDOW_SECONDS);
+      await redis.expire(key, windowSeconds);
     }
-    if (used > RATE_LIMIT) {
+    if (used > limit) {
       throw new HttpError(429, message);
     }
   } catch (error) {

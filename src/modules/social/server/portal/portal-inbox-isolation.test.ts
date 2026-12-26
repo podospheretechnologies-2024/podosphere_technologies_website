@@ -78,6 +78,41 @@ describe('portal inbox tenant isolation', () => {
     });
   });
 
+  it("shows a client's website chats to that client only, by the client on the chat", async () => {
+    // A website is not a connected account, so its chats never match through the channel join.
+    const chats = [
+      { id: 'thread-a', customerId: CLIENT_A, channelInternalId: 'website-a' },
+      { id: 'thread-b', customerId: CLIENT_B, channelInternalId: 'website-b' },
+    ].map((row) => ({
+      ...row,
+      platform: 'website',
+      kind: 'dm',
+      contactName: 'Website visitor 1A2B',
+      lastPreview: 'Hello',
+      lastMessageAt: new Date(),
+      messages: [],
+    }));
+    type Where = {
+      OR: { customerId: string | null; channelInternalId?: { in: string[] } }[];
+    };
+    db.socialInboxThread.findMany.mockImplementation(async ({ where }: { where: Where }) =>
+      chats.filter((chat) =>
+        where.OR.some(
+          (or) =>
+            or.customerId === chat.customerId &&
+            (!or.channelInternalId || or.channelInternalId.in.includes(chat.channelInternalId))
+        )
+      )
+    );
+    const listed = async (customerId: string) =>
+      (await portalInboxService.listThreads({ organizationId: ORG, customerId })).threads.map(
+        (row) => row.id
+      );
+    expect(await listed(CLIENT_A)).toEqual(['thread-a']);
+    expect(await listed(CLIENT_B)).toEqual(['thread-b']);
+    db.socialInboxThread.findMany.mockReset().mockResolvedValue([]);
+  });
+
   it('does not select assignee, AI draft, or external ids on list', async () => {
     db.socialIntegration.findMany.mockResolvedValueOnce([]);
     await portalInboxService.listThreads({ organizationId: ORG, customerId: CLIENT_A });

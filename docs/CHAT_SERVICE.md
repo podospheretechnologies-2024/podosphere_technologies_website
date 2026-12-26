@@ -1,6 +1,6 @@
-# Chat service: one inbox for all clients' Instagram and Facebook chats
+# Chat service: one inbox for all clients' Instagram, Facebook and website chats
 
-Screen: Dashboard > Social > Inbox, tabs **Chats** and **Auto replies**.
+Screen: Dashboard > Social > Inbox, tabs **Chats**, **Auto replies**, **Website chat**, **Saved replies** and **Report**.
 
 ## Parts
 
@@ -30,6 +30,51 @@ Screen: Dashboard > Social > Inbox, tabs **Chats** and **Auto replies**.
 - Customers without a role on our Meta app need Advanced Access (App Review), see `META_APP_REVIEW.md`.
 - Replies typed in Messenger itself are only seen when the Page is subscribed to `message_echoes`. That field is not in `PAGE_WEBHOOK_FIELDS` yet.
 
+## Website chat
+
+A visitor of a client's website writes to the team, and the chat shows in this inbox. The browser never calls Podo Social: it talks to the website's own server, which calls the public API with a secret key.
+
+| Part                                              | File                                                       |
+| ------------------------------------------------- | ---------------------------------------------------------- |
+| Key check, start, send, poll, end, delete         | `server/website-chat/website-public.service.ts`            |
+| Around every public call: errors, size, no cache  | `server/website-chat/website-route.ts`                     |
+| Rules for the text and the fields                 | `server/website-chat/website-chat.schema.ts`               |
+| Creating a website and its key, deleting for good | `server/website-chat/website-admin.service.ts`             |
+| Daily deletion of old chats                       | `server/website-chat/website-cleanup.ts`, job in `alerts/` |
+| The team's answer                                 | `server/inbox/website-channel.ts` (stored, then polled)    |
+| Tables                                            | `social_website_channels`, `social_website_visitors`       |
+
+Rules that must stay true:
+
+- Off by default: no channel, a channel that is switched off, or a wrong key means `404` on every public call, and nothing is stored.
+- Only SHA-256 hashes of the key and of the visitor's token are stored. The key is shown once.
+- A chat is reachable only with its own token and its own website's key. A wrong key, id or token gets the same answer, and it is checked before the body is read.
+- A request with an `Origin` header is refused: a key that ended up in front-end code must not work.
+- No visitor IP address, browser or cookie is stored or logged. Errors are logged by kind only, because a database error can quote what was written.
+- The bell, emails and the audit log never hold the visitor's words, name or phone. They stay when a chat is deleted.
+- No website chat text goes to the AI service, and auto reply rules never answer on a website.
+- The visitor gets messages and the first name of who answered. Never notes, labels, the assignee or the bot transcript.
+- A chat is deleted for good 180 days after its last message, or earlier when the visitor or an admin deletes it. The visitor is told this number (`WEBSITE_CHAT_KEEP_DAYS`).
+
+### Public API
+
+Base: `/api/public/website-chat`. Every call sends `Authorization: Bearer {key}` and never an `Origin` header. Conversation calls also send `X-Visitor-Token: {token}`. Time out after 4 seconds, and never repeat a start by yourself.
+
+| Step            | Call                                      | Body                                                                                                 | Success                                                                             |
+| --------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| May I offer it? | `GET /status`                             |                                                                                                      | `200 { active, open, hoursText }`                                                   |
+| Start           | `POST /conversations`                     | `{ consent: true, consentVersion, message: { id, text }, transcript?, page?, lang?, name?, phone? }` | `201 { conversationId, visitorToken, message: { id, createdAt }, open, hoursText }` |
+| Visitor writes  | `POST /conversations/{id}/messages`       | `{ id, text, name?, phone? }`                                                                        | `201`, or `200` for a repeated id: `{ message: { id, createdAt } }`                 |
+| New answers     | `GET /conversations/{id}/messages?after=` |                                                                                                      | `200 { messages: [{ id, from, name, text, createdAt }], ended, open }`              |
+| Done            | `POST /conversations/{id}/end`            |                                                                                                      | `200 { ended: true }`                                                               |
+| Delete          | `DELETE /conversations/{id}`              |                                                                                                      | `204`                                                                               |
+
+- `message.id`: 8 to 64 of `A-Z a-z 0-9 _ -`, made by the browser. The same id comes back when polling.
+- `transcript`: `[{ from: 'visitor' | 'bot', text }]`. The last 20 lines are kept, 300 characters each.
+- `after`: the `createdAt` of the last message received. Messages of exactly that time come again: drop ids you already have. Without `after`: the last 50 messages.
+- Errors are `{ error }`: `400` bad body, `403` called from a browser, `404` wrong key, conversation or token, `409` chat ended, `413` over 32 KB, `429` too many.
+- Limits: 60 new chats an hour and 500 a day per website; 20 messages in 5 minutes and 200 a day per chat; 60 polls a minute per chat. The website's server needs its own limit per visitor.
+
 ## WhatsApp from RockitCRM (not built)
 
 WhatsApp chats stay in RockitCRM for now. To show them here later:
@@ -37,6 +82,6 @@ WhatsApp chats stay in RockitCRM for now. To show them here later:
 1. Write a channel for `whatsapp` that implements `InboxChannel` and calls RockitCRM's API. Its two comment functions can throw "not supported".
 2. Register it in `CHANNELS` in `inbox-channels.ts`.
 3. Add a signed webhook route for RockitCRM's incoming messages and pass each one to `storeInbound` with `platform: 'whatsapp'` and `kind: 'dm'`.
-4. Add `whatsapp` to `INBOX_PLATFORMS`, so rules and filters can use it.
+4. Add `whatsapp` to `INBOX_PLATFORMS` in `config/inbox.ts`, so rules and filters can use it. (A platform without auto replies goes into `INBOX_FILTER_PLATFORMS` only.)
 
 Needed from RockitCRM: an API to send a message, a webhook for new messages, and which number belongs to which client.
