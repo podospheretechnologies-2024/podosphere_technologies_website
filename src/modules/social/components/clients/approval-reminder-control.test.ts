@@ -39,7 +39,7 @@ describe('approval reminder on the portal control page', () => {
 
   it('says when the next one goes out', () => {
     expect(nextReminderText(settings())).toBe(
-      'Next reminder: within an hour after Sun 27 Dec, 10:00 am, if posts still wait then.'
+      'Next reminder: at the first hourly check (10 am to 7 pm) after Sun 27 Dec, 10:00 am, if posts still wait then.'
     );
     expect(nextReminderText(settings({ enabled: false }))).toContain('Turned on now');
     expect(nextReminderText(settings({ waiting: 0, nextAt: null }))).toContain('nothing goes out');

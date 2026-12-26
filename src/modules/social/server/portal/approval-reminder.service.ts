@@ -57,7 +57,6 @@ async function loadClient(tenant: ChatTenant) {
       portalTabs: true,
       approvalReminderEnabled: true,
       approvalReminderLastAt: true,
-      whatsappApprovalEnabled: true,
       whatsappApprovalLastAt: true,
       organization: { select: { timeZone: true } },
     },
@@ -67,8 +66,9 @@ async function loadClient(tenant: ChatTenant) {
     name: client.name,
     enabled: client.approvalReminderEnabled,
     lastAt: client.approvalReminderLastAt,
-    // Until now the WhatsApp switch also sent the reminder email.
-    whatsappLastAt: client.whatsappApprovalEnabled ? client.whatsappApprovalLastAt : null,
+    // The WhatsApp switch also sends the reminder email while this one is off, and it may have been
+    // turned off just now, so its last message counts either way.
+    whatsappLastAt: client.whatsappApprovalLastAt,
     canApprove: fixedTabLevel('content', client.portalTabs) === 'act',
     chat: fixedTabLevel('chat', client.portalTabs) !== 'off',
     timeZone: resolveTimeZone(client.organization.timeZone),
@@ -175,7 +175,8 @@ function logFailure(what: string, tenant: ChatTenant, error: unknown): void {
   console.error(`[approval-reminder] ${what} failed client=${tenant.customerId}: ${kind}`);
 }
 
-async function remindClient(tenant: ChatTenant, now: Date): Promise<boolean> {
+async function remindClient(tenant: ChatTenant, clock: () => Date): Promise<boolean> {
+  const now = clock();
   const plan = await currentReminder(tenant, now);
   if (!plan) return false;
   const logins = await loadLogins(tenant);
@@ -186,8 +187,9 @@ async function remindClient(tenant: ChatTenant, now: Date): Promise<boolean> {
   const lastAt = plan.client.lastAt;
   const id = await claim(tenant, lastAt, now, plan.waiting);
   if (!id) return false;
-  // Asked again before every message: somebody may approve or switch it off in between.
-  const recheck = () => currentReminder(tenant, now, { id, lastAt });
+  // Asked again before every message: somebody may approve or switch it off in between, or the
+  // evening begins.
+  const recheck = () => currentReminder(tenant, clock(), { id, lastAt });
 
   let chat = false;
   let emails = 0;
@@ -355,7 +357,9 @@ export const approvalReminderService = {
   },
 
   /** Hourly: every client whose switch is on. Safe to run twice at once or to retry. */
-  async run(now: Date = new Date()): Promise<{ sent: number }> {
+  async run(at?: Date): Promise<{ sent: number }> {
+    // Read again for every client: a run with many clients can go on past the last hour.
+    const clock = () => at ?? new Date();
     const clients = await prisma.socialCustomer.findMany({
       where: {
         deletedAt: null,
@@ -368,7 +372,7 @@ export const approvalReminderService = {
     for (const { id, organizationId } of clients) {
       const tenant = { organizationId, customerId: id };
       try {
-        if (await remindClient(tenant, now)) sent += 1;
+        if (await remindClient(tenant, clock)) sent += 1;
       } catch (error) {
         logFailure('reminder', tenant, error);
       }

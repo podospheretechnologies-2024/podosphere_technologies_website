@@ -279,6 +279,23 @@ describe('approval reminders', () => {
     expect(store.reminders).toEqual([expect.objectContaining({ status: 'sent', emails: 1 })]);
   });
 
+  it('stops when a long run goes on past 7 pm', async () => {
+    // 18:59 in India.
+    vi.setSystemTime(later(5 - 1 / 60));
+    store.logins!.push(login('a', 'two@client.test'));
+    store.customers!.push(customer('b'));
+    store.posts!.push(post('b', 'three'));
+    store.logins!.push(login('b', 'b@client.test'));
+    send.mockImplementationOnce(async () => {
+      vi.setSystemTime(later(5));
+      return { ok: true, id: '1' };
+    });
+    await expect(approvalReminderService.run()).resolves.toEqual({ sent: 1 });
+    expect(recipients()).toEqual(['one@client.test']);
+    expect(store.messages!.map((row) => row.customerId)).toEqual(['a']);
+    expect(store.customers![1]!.approvalReminderLastAt).toBeNull();
+  });
+
   it('leaves no trace when the client answered right before the first message', async () => {
     prisma.socialApprovalReminder.create.mockImplementationOnce(async ({ data }) => {
       store.posts = [];
@@ -362,10 +379,13 @@ describe('the switch', () => {
     expect(store.customers![1]!.approvalReminderEnabled).toBe(false);
   });
 
-  it('waits a day after the last message of the WhatsApp switch', async () => {
+  it.each([
+    ['on', true],
+    ['just turned off', false],
+  ])('waits a day after the last message of the WhatsApp switch, now %s', async (_now, on) => {
     Object.assign(a(), {
       approvalReminderEnabled: false,
-      whatsappApprovalEnabled: true,
+      whatsappApprovalEnabled: on,
       whatsappApprovalLastAt: later(-3),
     });
     const before = await approvalReminderService.get('org-a', 'a');

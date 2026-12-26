@@ -35,7 +35,8 @@ export function nextReminderText(settings: ApprovalReminderSettings): string {
   if (!nextAt) {
     return 'The client was reminded 3 times of what waits now. The next reminder is for a new or changed post.';
   }
-  const when = `within an hour after ${formatDayTime(timeZone, nextAt)}`;
+  // Due at 6:45 pm can mean the next morning: a check after 7 pm sends nothing.
+  const when = `at the first hourly check (10 am to 7 pm) after ${formatDayTime(timeZone, nextAt)}`;
   return enabled
     ? `Next reminder: ${when}, if posts still wait then.`
     : `Turned on now, the first reminder would go out ${when}.`;
