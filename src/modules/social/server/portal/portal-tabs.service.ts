@@ -48,6 +48,11 @@ export const sharingLeadsWhere = {
   portalTabs: { path: '$.shareLeadsWithOpsPortal', equals: true },
 } satisfies Prisma.SocialCustomerWhereInput;
 
+/** Clients who may add new social accounts themselves. */
+const connectNewWhere = {
+  portalTabs: { path: '$.connectNewChannels', equals: true },
+} satisfies Prisma.SocialCustomerWhereInput;
+
 export function portalTabsToJson(
   config: PortalTabsConfig
 ): Prisma.InputJsonValue | typeof Prisma.DbNull {
@@ -236,12 +241,14 @@ export const portalTabsService = {
 
   /**
    * Copy one client's tab settings (levels, order, ad spend) onto other clients of the same org.
-   * Lead sharing is not copied: every client keeps their own choice.
+   * Lead sharing is not copied: every client keeps their own choice. The same goes for connecting
+   * new accounts, unless an owner or admin copies (`copyConnectNew`).
    */
   async copySettings(
     organizationId: string,
     sourceCustomerId: string,
-    targetClientIds: string[]
+    targetClientIds: string[],
+    { copyConnectNew }: { copyConnectNew: boolean }
   ): Promise<{ updated: number }> {
     const source = await prisma.socialCustomer.findFirst({
       where: { id: sourceCustomerId, organizationId, deletedAt: null },
@@ -252,21 +259,33 @@ export const portalTabsService = {
     if (targets.length === 0) return { updated: 0 };
 
     const config = parsePortalTabsConfig(source.portalTabs) ?? {};
-    const sharing = (
-      await prisma.socialCustomer.findMany({
-        where: { id: { in: targets }, organizationId, deletedAt: null, ...sharingLeadsWhere },
+    const having = async (choice: Prisma.SocialCustomerWhereInput) => {
+      const rows = await prisma.socialCustomer.findMany({
+        where: { id: { in: targets }, organizationId, deletedAt: null, ...choice },
         select: { id: true },
-      })
-    ).map((row) => row.id);
+      });
+      return new Set(rows.map((row) => row.id));
+    };
+    const sharing = await having(sharingLeadsWhere);
+    const connecting = copyConnectNew ? null : await having(connectNewWhere);
     let updated = 0;
     for (const shareLeadsWithOpsPortal of [false, true]) {
-      const ids = targets.filter((id) => sharing.includes(id) === shareLeadsWithOpsPortal);
-      if (ids.length === 0) continue;
-      const result = await prisma.socialCustomer.updateMany({
-        where: { id: { in: ids }, organizationId, deletedAt: null },
-        data: { portalTabs: portalTabsToJson({ ...config, shareLeadsWithOpsPortal }) },
-      });
-      updated += result.count;
+      for (const own of connecting ? [false, true] : [null]) {
+        const ids = targets.filter(
+          (id) =>
+            sharing.has(id) === shareLeadsWithOpsPortal &&
+            (own === null || connecting?.has(id) === own)
+        );
+        if (ids.length === 0) continue;
+        const connectNewChannels = own ?? config.connectNewChannels;
+        const result = await prisma.socialCustomer.updateMany({
+          where: { id: { in: ids }, organizationId, deletedAt: null },
+          data: {
+            portalTabs: portalTabsToJson({ ...config, connectNewChannels, shareLeadsWithOpsPortal }),
+          },
+        });
+        updated += result.count;
+      }
     }
     return { updated };
   },

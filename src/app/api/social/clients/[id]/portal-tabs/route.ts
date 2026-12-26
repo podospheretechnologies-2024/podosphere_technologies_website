@@ -23,7 +23,10 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
     const { id } = await props.params;
     const ctx = await requireClient(id, 'approve');
     const body = updatePortalTabsSchema.parse(await request.json());
-    if (body.shareLeadsWithOpsPortal !== undefined) await requireRole('ADMIN');
+    // Opening the client to the outside is a decision for owners and admins.
+    if (body.shareLeadsWithOpsPortal !== undefined || body.connectNewChannels !== undefined) {
+      await requireRole('ADMIN');
+    }
     const settings = await portalTabsService.updateSettings(ctx.organization.id, id, body);
     await logAudit({
       action: 'update_portal_tabs',

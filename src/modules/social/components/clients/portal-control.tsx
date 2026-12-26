@@ -332,16 +332,18 @@ export function PortalControl({ clientId }: { clientId: string }) {
               <Copy className="size-3.5" />
               Copy to other clients
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={busy === 'default' || !settings}
-              onClick={() => void saveAsOrgDefault()}
-            >
-              <Bookmark className="size-3.5" />
-              {busy === 'default' ? 'Saving…' : 'Save as default for new clients'}
-            </Button>
+            {canManageCampaigns ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={busy === 'default' || !settings}
+                onClick={() => void saveAsOrgDefault()}
+              >
+                <Bookmark className="size-3.5" />
+                {busy === 'default' ? 'Saving…' : 'Save as default for new clients'}
+              </Button>
+            ) : null}
           </div>
         </div>
         <p className="text-muted-foreground mt-2 text-xs">
@@ -476,6 +478,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
                   <p className="text-muted-foreground text-xs">
                     Adds Connect Facebook and Connect Instagram to their Integrations tab, when it is
                     on &quot;Can act&quot;. Off: they only reconnect accounts they already have.
+                    {canManageCampaigns ? '' : ' Only owners and admins can change this.'}
                   </p>
                 </div>
                 <SegmentedControl
@@ -485,7 +488,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
                     { value: 'on', label: 'On' },
                   ]}
                   value={settings.connectNewChannels ? 'on' : 'off'}
-                  disabled={busy === 'connectNew'}
+                  disabled={busy === 'connectNew' || !canManageCampaigns}
                   onChange={(next) =>
                     void saveTabs({ connectNewChannels: next === 'on' }, 'connectNew')
                   }
@@ -495,7 +498,8 @@ export function PortalControl({ clientId }: { clientId: string }) {
                 <div>
                   <p className="text-sm font-medium">Show ad spend</p>
                   <p className="text-muted-foreground text-xs">
-                    Off hides money amounts on Overview, Ads and Growth.
+                    Off hides ad spend, budget and cost amounts on Overview, Ads and Growth. Shop sales
+                    stay visible.
                   </p>
                 </div>
                 <SegmentedControl
@@ -659,6 +663,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
               What happens by itself. A planned post is only published after someone approves it:
               the client when client approval is on or the plan goes straight to them, otherwise your
               team.
+              {canManageCampaigns ? '' : ' Only owners and admins can change this.'}
             </p>
           </div>
           <div className="border-border bg-surface divide-border divide-y rounded-xl border">
@@ -675,7 +680,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
                     { value: 'on', label: 'On' },
                   ]}
                   value={client[item.key] ? 'on' : 'off'}
-                  disabled={busy === item.key}
+                  disabled={busy === item.key || !canManageCampaigns}
                   onChange={(next) => void saveAutopilot(item.key, next === 'on')}
                 />
               </div>
