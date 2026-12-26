@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { initials, platformName } from '../../lib/inbox.client';
 
@@ -22,11 +23,16 @@ export function ChatAvatar({
   id,
   name,
   platform,
+  mark = platform && (
+    <PlatformMark platform={platform} className="absolute -right-0.5 -bottom-0.5" />
+  ),
   size = 'md',
 }: {
   id: string;
   name: string | null;
-  platform: string;
+  platform?: string;
+  /** Small sign in the corner. Shows the platform unless something else is given. */
+  mark?: ReactNode;
   size?: 'sm' | 'md';
 }) {
   return (
@@ -41,7 +47,7 @@ export function ChatAvatar({
       >
         {initials(name)}
       </span>
-      <PlatformMark platform={platform} className="absolute -right-0.5 -bottom-0.5" />
+      {mark}
     </span>
   );
 }

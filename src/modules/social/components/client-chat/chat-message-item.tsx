@@ -37,6 +37,28 @@ function ChatFileLink({ file }: { file: ChatFile }) {
   );
 }
 
+/** Which post or request a message is about. */
+export function ChatAboutLine({ about }: { about: ChatMessage['about'] }) {
+  if (!about) return null;
+  return (
+    <p className="border-border text-muted-foreground border-l-2 pl-2 text-xs break-words">
+      {about.kind === 'post' ? 'About a post: ' : 'About a request: '}
+      {about.label}
+    </p>
+  );
+}
+
+export function ChatFiles({ files }: { files: ChatFile[] }) {
+  if (files.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-2">
+      {files.map((file) => (
+        <ChatFileLink key={file.url} file={file} />
+      ))}
+    </div>
+  );
+}
+
 export function ChatMessageItem({ message, own }: { message: ChatMessage; own: boolean }) {
   return (
     <li className={cn('flex flex-col gap-1', own ? 'items-end' : 'items-start')}>
@@ -51,24 +73,13 @@ export function ChatMessageItem({ message, own }: { message: ChatMessage; own: b
           own ? 'bg-primary/10' : 'bg-surface-muted'
         )}
       >
-        {message.about && (
-          <p className="border-border text-muted-foreground border-l-2 pl-2 text-xs break-words">
-            {message.about.kind === 'post' ? 'About a post: ' : 'About a request: '}
-            {message.about.label}
-          </p>
-        )}
+        <ChatAboutLine about={message.about} />
         {message.text && (
           <p className="break-words whitespace-pre-wrap">
             <LinkedText text={message.text} />
           </p>
         )}
-        {message.files.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {message.files.map((file) => (
-              <ChatFileLink key={file.url} file={file} />
-            ))}
-          </div>
-        )}
+        <ChatFiles files={message.files} />
       </div>
     </li>
   );

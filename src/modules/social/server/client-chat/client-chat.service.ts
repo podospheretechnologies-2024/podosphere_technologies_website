@@ -49,7 +49,7 @@ function tenantOf({ organizationId, customerId }: ChatTenant): ChatTenant {
   return { organizationId, customerId };
 }
 
-function readFiles(value: Prisma.JsonValue): ChatFile[] {
+export function readFiles(value: Prisma.JsonValue): ChatFile[] {
   if (!Array.isArray(value)) return [];
   return (value as unknown as ChatFile[]).filter((file) => isSafeFileUrl(file?.url));
 }
@@ -331,7 +331,7 @@ const portalTenant = (session: PortalSession): ChatTenant => ({
 /** "Login as client" is for looking. Writing there would put words in the client's mouth. */
 function assertRealClient(session: PortalSession): void {
   if (session.agencyPreview) {
-    throw new HttpError(403, 'You are viewing the portal as the client. Write from Client chat.');
+    throw new HttpError(403, 'You are viewing the portal as the client. Write from Chat.');
   }
 }
 
@@ -419,6 +419,22 @@ export const clientChatService = {
         last: last.get(client.id) ?? null,
       }))
       .sort((a, b) => (b.last?.createdAt ?? '').localeCompare(a.last?.createdAt ?? ''));
+  },
+
+  /** Unread client messages of all clients in scope, for the menu. */
+  async unreadForAgency(scope: ClientScope, userId: string): Promise<number> {
+    const clients = await prisma.socialCustomer.findMany({
+      where: {
+        organizationId: scope.organizationId,
+        deletedAt: null,
+        ...socialCustomerIdWhere(scope),
+      },
+      select: { id: true },
+    });
+    if (clients.length === 0) return 0;
+    const ids = clients.map((client) => client.id);
+    const unread = await agencyUnread(scope.organizationId, userId, ids);
+    return [...unread.values()].reduce((sum, count) => sum + count, 0);
   },
 
   async getForAgency(

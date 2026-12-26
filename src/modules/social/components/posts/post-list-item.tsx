@@ -125,7 +125,7 @@ export function PostListItem({
             href={`/dashboard/social/client-chat?chat=${post.customerId}&post=${post.group}`}
             className="text-primary mr-3 text-xs font-medium hover:underline"
           >
-            Answer in Client chat
+            Answer in Chat
           </Link>
         )}
         {post.releaseUrl && (

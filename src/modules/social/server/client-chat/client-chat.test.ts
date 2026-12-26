@@ -108,6 +108,8 @@ const { store, prisma } = vi.hoisted(() => {
     'clientApprover',
     'socialPost',
     'socialPortalRequest',
+    'socialTeamChat',
+    'user',
   ];
   return { store, prisma: Object.fromEntries(names.map((name) => [name, model(name)])) };
 });
@@ -287,7 +289,10 @@ describe('portal chat', () => {
     const preview = { ...portal('a'), agencyPreview: true };
     await expect(
       clientChatService.sendFromPortal(preview, body({ text: 'Hi' }))
-    ).rejects.toMatchObject({ status: 403 });
+    ).rejects.toMatchObject({
+      status: 403,
+      message: 'You are viewing the portal as the client. Write from Chat.',
+    });
     await clientChatService.markReadForPortal(preview, 'a1');
     expect(store.socialClientMessageRead).toBeUndefined();
   });

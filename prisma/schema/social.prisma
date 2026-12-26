@@ -168,6 +168,7 @@ model SocialCustomer {
   bioPages              SocialBioPage[]
   portalRequests        SocialPortalRequest[]
   clientMessages        SocialClientMessage[]
+  teamChats             SocialTeamChat[]
   clientMessageReads    SocialClientMessageRead[]
   opsClients            OpsClient[]
   inboxAutoSettings     SocialInboxAutoSettings?
@@ -1127,6 +1128,90 @@ model SocialClientMessageRead {
   @@unique([customerId, readerType, readerId])
   @@index([organizationId])
   @@map("social_client_message_reads")
+}
+
+enum SocialTeamChatKind {
+  /// Two people of the team.
+  DIRECT
+  /// Several people of the team.
+  GROUP
+  /// The team's private notes beside one client's chat. The client portal never reads these tables.
+  CLIENT
+}
+
+/// A chat inside the agency team. Client messages live in social_client_messages, never here.
+model SocialTeamChat {
+  id             String             @id @default(uuid())
+  organizationId String
+  kind           SocialTeamChatKind
+  /// Only for GROUP.
+  name           String?            @db.VarChar(80)
+  /// Makes sure there is one chat per pair or per client: the two user ids in order, joined with
+  /// ":" (DIRECT), or the client id (CLIENT). Null for GROUP.
+  refKey         String?            @map("ref_key") @db.VarChar(100)
+  /// Only for CLIENT.
+  customerId     String?
+  createdById    String?
+  lastMessageAt  DateTime           @default(now())
+  createdAt      DateTime           @default(now())
+  deletedAt      DateTime?
+
+  organization Organization           @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer?        @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  members      SocialTeamChatMember[]
+  messages     SocialTeamMessage[]
+
+  @@unique([organizationId, kind, refKey])
+  @@index([customerId])
+  @@map("social_team_chats")
+}
+
+/// Who is in a DIRECT or GROUP chat, and how far each person has read. For a CLIENT chat a row is
+/// only a read marker: who may read it follows from access to the client.
+model SocialTeamChatMember {
+  id         String    @id @default(uuid())
+  chatId     String
+  /// No relation, so removing a user keeps the chat.
+  userId     String    @db.VarChar(191)
+  /// May rename the group and add or remove people.
+  isAdmin    Boolean   @default(false) @map("is_admin")
+  joinedAt   DateTime  @default(now())
+  /// Set when the person left or was removed. They can no longer read the chat.
+  leftAt     DateTime?
+  /// createdAt of the newest message this person has seen.
+  lastReadAt DateTime?
+
+  chat SocialTeamChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+
+  @@unique([chatId, userId])
+  @@index([userId, leftAt])
+  @@map("social_team_chat_members")
+}
+
+model SocialTeamMessage {
+  id             String    @id @default(uuid())
+  organizationId String
+  chatId         String
+  /// No relation, so removing a user keeps the chat.
+  senderUserId   String    @db.VarChar(191)
+  /// Name at the time of writing.
+  senderName     String    @db.VarChar(191)
+  /// Plain text, at most 4000 characters. Empty when only files were sent.
+  body           String    @db.Text
+  /// Files: { url, name, mimeType, size }[]
+  media          Json      @default("[]")
+  /// User ids mentioned with @. Only people who may read the chat.
+  mentions       Json      @default("[]")
+  createdAt      DateTime  @default(now())
+  /// The writer took it back. The row stays, the text is emptied.
+  deletedAt      DateTime?
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  chat         SocialTeamChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+
+  @@index([chatId, createdAt])
+  @@index([organizationId])
+  @@map("social_team_messages")
 }
 
 model SocialInsightDaily {

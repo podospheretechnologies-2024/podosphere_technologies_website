@@ -136,7 +136,7 @@ export const socialNavGroups: SocialNavGroup[] = [
         showChannelsPanel: true,
       }),
       navItem('inbox', { key: 'inbox', label: 'Inbox', icon: Inbox }),
-      navItem('client-chat', { key: 'client-chat', label: 'Client chat', icon: MessagesSquare }),
+      navItem('client-chat', { key: 'client-chat', label: 'Chat', icon: MessagesSquare }),
       navItem('media', { key: 'media', label: 'Media', icon: ImageIcon }),
       navItem('ai', {
         key: 'ai',
