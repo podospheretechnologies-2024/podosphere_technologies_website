@@ -754,7 +754,11 @@ export const approvalService = {
     if (unique.length > 1 && approved > 0) {
       void clientName(session)
         .then((customerName) =>
-          notificationService.clientApprovedMany(session.organizationId, { customerName, approved })
+          notificationService.clientApprovedMany(session.organizationId, {
+            customerId: session.customerId,
+            customerName,
+            approved,
+          })
         )
         .catch((err) => console.error('[approvals] client_decided notify failed', err));
     }

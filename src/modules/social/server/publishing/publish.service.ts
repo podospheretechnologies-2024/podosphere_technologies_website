@@ -183,6 +183,7 @@ async function holdPost(
   if (moved > 0) {
     void notificationService
       .publishHeld(post.organizationId, {
+        customerId: post.customerId,
         customerName: post.customer?.name ?? 'a client',
         group: post.group,
         reason,

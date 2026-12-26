@@ -95,6 +95,7 @@ describe('the last guard before publishing', () => {
       data: expect.objectContaining({ state: 'DRAFT', approvalStep: 'INTERNAL' }),
     });
     expect(notificationService.publishHeld).toHaveBeenCalledWith('org-a', {
+      customerId: 'client-a',
       customerName: 'Brand A',
       group: 'group-1',
       reason: 'not_approved',

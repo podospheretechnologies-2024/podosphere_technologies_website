@@ -126,10 +126,23 @@ describe('who sees a client request or chat notification', () => {
   it('names the client in the link of an alert, so its members can see it', async () => {
     await notificationService.postFailed('org-a', 'client-b', 'instagram', 'No image');
     await notificationService.slaBreached('org-a', 'Late', '/dashboard/social/inbox?thread=t1', 'client-b');
+    await notificationService.clientApprovedMany('org-a', {
+      customerId: 'client-b',
+      customerName: 'B',
+      approved: 2,
+    });
+    await notificationService.publishHeld('org-a', {
+      customerId: 'client-b',
+      customerName: 'B',
+      group: 'group-1',
+      reason: 'not_approved',
+    });
     await notificationService.budget80('org-a', 'AI spend is at 80%.');
     expect(db.socialNotification.create.mock.calls.map(([{ data }]) => data.link)).toEqual([
       '/dashboard/social/calendar?client=client-b',
       '/dashboard/social/inbox?thread=t1&client=client-b',
+      '/dashboard/social/calendar?client=client-b',
+      '/dashboard/social/calendar?client=client-b',
       '/dashboard/social/ads',
     ]);
   });
