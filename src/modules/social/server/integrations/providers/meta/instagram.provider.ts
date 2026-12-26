@@ -227,10 +227,17 @@ export class InstagramProvider extends MetaProviderBase {
         token: target.accessToken,
         params: { fields: 'status_code' },
       }).catch(() => null);
+      if (container?.status_code === 'PUBLISHED') {
+        // Live, but the answer with its media id was lost.
+        return creationId;
+      }
       if (container?.status_code !== 'FINISHED') {
         throw error;
       }
-      return (await publish()).id;
+      return publish().then(
+        (created) => created.id,
+        () => Promise.reject(error)
+      );
     }
   }
 

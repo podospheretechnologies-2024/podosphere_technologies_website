@@ -6,24 +6,22 @@ const FIRST_RETRY_MS = 10 * MINUTE_MS;
 export const LEAD_RETRY_MAX_AGE_MS = 24 * 60 * MINUTE_MS;
 
 /**
- * Cloud API codes for "try again later": unknown/service errors, rate limits, maintenance.
+ * Cloud API codes that turn a message away for now: rate limits and maintenance. Unknown
+ * and server errors are left out, because the message may have gone out anyway.
  * https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes
  */
-const TEMPORARY_GRAPH_CODES = new Set([
-  1, 2, 4, 80007, 130429, 131000, 131016, 131056, 131057, 133004,
-]);
+const TEMPORARY_GRAPH_CODES = new Set([4, 80007, 130429, 131056, 131057, 133004]);
 
 /** Connection never opened, so the message cannot have been sent. */
 const NOT_CONNECTED_CODES = new Set([
   'EAI_AGAIN',
   'ENOTFOUND',
   'ECONNREFUSED',
-  'ETIMEDOUT',
   'UND_ERR_CONNECT_TIMEOUT',
 ]);
 
 export function isTemporaryGraphFailure(status: number, code: number | undefined): boolean {
-  return code === undefined ? status >= 500 : TEMPORARY_GRAPH_CODES.has(code);
+  return code === undefined ? status === 429 : TEMPORARY_GRAPH_CODES.has(code);
 }
 
 /** True for errors marked `temporary` (WhatsAppTemporaryError) and for failed connections. */

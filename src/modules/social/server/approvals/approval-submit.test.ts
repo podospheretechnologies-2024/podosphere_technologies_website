@@ -31,6 +31,7 @@ vi.mock('@/shared/lib/prisma', () => {
       socialMedia: model(),
       socialCustomer: model(),
       organization: model(),
+      socialRecurrence: { count: vi.fn().mockResolvedValue(0) },
     },
   };
 });

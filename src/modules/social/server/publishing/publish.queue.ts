@@ -27,15 +27,11 @@ export interface SchedulePublishJob {
 
 const globalForQueue = globalThis as unknown as { socialPublishQueue?: Queue };
 
-// Finished jobs stay in Redis for a while and block a new job with the same id. A post that
-// is still queued although its job ended (e.g. it stalled twice) would then never go out.
-async function removeEndedJob(queue: Queue, jobId: string): Promise<void> {
+// Finished jobs stay in Redis for a while and block a new job with the same id, so a post
+// that was skipped once (e.g. its thread was not ready yet) would never go out.
+async function removeCompletedJob(queue: Queue, jobId: string): Promise<void> {
   const job = await queue.getJob(jobId);
-  if (!job) {
-    return;
-  }
-  const state = await job.getState();
-  if (state === 'failed' || state === 'completed') {
+  if (job && (await job.getState()) === 'completed') {
     await job.remove();
   }
 }
@@ -61,6 +57,18 @@ export async function closePublishQueue(): Promise<void> {
 }
 
 export const publishQueue = {
+  // Posts whose job gave up for good, e.g. because the worker died twice while running it.
+  async findFailed(postIds: string[]): Promise<Set<string>> {
+    const queue = getPublishQueue();
+    const failed = await Promise.all(
+      postIds.map(async (postId) => {
+        const job = await queue.getJob(postId);
+        return job && (await job.getState()) === 'failed' ? [postId] : [];
+      })
+    );
+    return new Set(failed.flat());
+  },
+
   // The post id is the job id, so a post can only be queued once. With
   // `replace` an existing job is swapped for the new one (e.g. after a
   // reschedule) unless it is running right now; without it, posts that already
@@ -74,7 +82,7 @@ export const publishQueue = {
     if (replace) {
       await Promise.all(jobs.map((job) => queue.remove(job.postId)));
     } else {
-      await Promise.all(jobs.map((job) => removeEndedJob(queue, job.postId)));
+      await Promise.all(jobs.map((job) => removeCompletedJob(queue, job.postId)));
     }
     await queue.addBulk(
       jobs.map((job) => ({

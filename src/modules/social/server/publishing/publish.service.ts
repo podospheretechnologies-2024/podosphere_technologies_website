@@ -1,4 +1,5 @@
 import 'server-only';
+import { UnrecoverableError } from 'bullmq';
 import { getServerEnv } from '@/shared/lib/env';
 import type { MediaFormat } from '../../config/media';
 import { integrationRegistry } from '../integrations/core/integration.registry';
@@ -28,6 +29,9 @@ import { publishRepository } from './publish.repository';
 
 // The sweep also queues posts due soon, in case their job was lost (e.g. Redis was flushed).
 const SWEEP_LOOKAHEAD_MS = 60 * 60 * 1000;
+
+const SAVE_ATTEMPTS = 3;
+const SAVE_RETRY_MS = 2000;
 
 export type PublishOutcome = 'published' | 'failed' | 'skipped';
 
@@ -163,6 +167,22 @@ async function failPost(
   return 'failed';
 }
 
+// The post is live now. If that cannot be saved, the job must end here: running it again
+// would post it twice. The sweep then marks the post for a person to check.
+async function savePublished(postId: string, result: PublishResult): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await publishRepository.markPublished(postId, result);
+      return;
+    } catch (error) {
+      if (attempt >= SAVE_ATTEMPTS) {
+        throw new UnrecoverableError(`Post ${postId} is live but was not saved: ${String(error)}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, SAVE_RETRY_MS));
+    }
+  }
+}
+
 // Clones the next run once every channel of the group is done. A failed channel does not
 // end the series: the next run tries it again.
 async function continueRecurrence(post: PublishablePost): Promise<void> {
@@ -224,7 +244,7 @@ export const publishService = {
           );
     }
 
-    await publishRepository.markPublished(post.id, result);
+    await savePublished(post.id, result);
     if (!post.parentPostId) {
       await publishFirstComment(provider, post, result.releaseId);
       await continueRecurrence(post);
@@ -265,7 +285,22 @@ export const publishService = {
       })),
     ];
 
-    await publishQueue.schedule(jobs, { replace: false });
-    return { queued: jobs.length };
+    // A job that gave up may have published before it died, so its post is not sent again.
+    const interrupted = await publishQueue.findFailed(jobs.map((job) => job.postId));
+    for (const postId of interrupted) {
+      const post = await publishRepository.findPost(postId);
+      if (!post || post.state !== 'QUEUE') continue;
+      const { providerIdentifier } = post.integration;
+      const name = integrationRegistry.get(providerIdentifier)?.name ?? providerIdentifier;
+      await failPost(
+        post,
+        providerIdentifier,
+        `Publishing was interrupted. The post may already be live, so check ${name} before trying again.`
+      );
+    }
+
+    const pending = jobs.filter((job) => !interrupted.has(job.postId));
+    await publishQueue.schedule(pending, { replace: false });
+    return { queued: pending.length };
   },
 };

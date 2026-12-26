@@ -95,6 +95,11 @@ export function PostListItem({
           </div>
         )}
         {extras.length > 0 && <p className="text-muted-foreground text-xs">{extras.join(' · ')}</p>}
+        {post.mediaBrief && post.media.length === 0 && (
+          <p className="text-muted-foreground text-xs break-words">
+            Needs an image or video: {post.mediaBrief}
+          </p>
+        )}
         {post.error && <p className="text-danger text-xs">{post.error}</p>}
         {post.releaseUrl && (
           <a

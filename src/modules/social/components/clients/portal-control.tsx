@@ -70,7 +70,7 @@ const AUTOPILOT = [
   {
     key: 'autoPlanImages',
     label: 'AI images for the plan',
-    hint: 'When a channel needs an image, AI makes one and attaches it. Off, those drafts wait for you to add one.',
+    hint: 'When a channel needs an image, AI makes one and attaches it. Your AI provider charges for each image, and that cost is not counted in the AI budget here. Off, those drafts wait for you to add one.',
   },
 ] as const satisfies readonly { key: keyof ClientAutopilot; label: string; hint: string }[];
 

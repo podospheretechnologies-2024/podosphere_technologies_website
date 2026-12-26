@@ -7,13 +7,19 @@ import { Card } from '@/shared/components/ui/card';
 import { apiFetch, fetcher } from '@/shared/lib/fetcher';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
+import type { WhatsAppTemplate } from '../../types/whatsapp';
 import type { WhatsAppAgencyNotify, WhatsAppClientNotify } from '../../types/whatsapp-agency';
 import { sendableTemplates, templateKey } from './lead-flow-card';
 
 const ROUTE = '/api/social/whatsapp/agency-notify';
 const fieldClass = 'border-border bg-background h-10 w-full rounded-lg border px-3 text-sm';
 
-type Payload = { agency: WhatsAppAgencyNotify; clients: WhatsAppClientNotify[] };
+type Payload = {
+  agency: WhatsAppAgencyNotify;
+  clients: WhatsAppClientNotify[];
+  /** Templates of the agency's own number, which sends these messages. */
+  templates: WhatsAppTemplate[];
+};
 
 function TemplateSelect({
   label,
@@ -75,7 +81,8 @@ export function AgencyNotifyCard() {
   }, [data]);
 
   // Document-header templates are allowed here (monthly report PDF).
-  const templates = (wa?.templates ?? []).filter(
+  const agencyTemplates = data?.templates ?? [];
+  const templates = (agencyTemplates.length > 0 ? agencyTemplates : (wa?.templates ?? [])).filter(
     (template) =>
       template.status === 'APPROVED' &&
       !template.unsupportedReason &&

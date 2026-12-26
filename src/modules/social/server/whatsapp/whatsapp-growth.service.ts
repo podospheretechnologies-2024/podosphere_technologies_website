@@ -446,6 +446,7 @@ export const whatsappOnboardingService = {
 };
 
 function normalizePhones(phones: string[]) {
+  // The stored number is final: normalizing "6591234567" (from +65) again would add 91.
   const waIds = phones.map((phone) => toWaId(phone));
   return [...new Set(waIds.filter((waId): waId is string => Boolean(waId)))];
 }
@@ -524,8 +525,7 @@ async function deliverBroadcast(
     try {
       const result = await whatsappService.send(scope, {
         type: 'template',
-        // Rows saved before numbers were normalized may lack the country code.
-        to: toWaId(recipient.phone) ?? recipient.phone,
+        to: recipient.phone,
         templateName: broadcast.templateName,
         language: broadcast.language,
         variables,
@@ -737,15 +737,14 @@ export const broadcastService = {
     }
 
     // People may have sent STOP since the client prepared this broadcast.
-    const waIdOf = (phone: string) => toWaId(phone) ?? phone;
     const pending = broadcast.recipients.filter((row) => row.status !== 'skipped_opted_out');
     const { optedOut } = await filterSendablePhones(
       scope.organizationId,
-      pending.map((row) => waIdOf(row.phone))
+      pending.map((row) => row.phone)
     );
     const optedOutNow = new Set(optedOut);
     const recipients = broadcast.recipients.map((row) =>
-      optedOutNow.has(waIdOf(row.phone)) ? { ...row, status: 'skipped_opted_out' } : row
+      optedOutNow.has(row.phone) ? { ...row, status: 'skipped_opted_out' } : row
     );
     const sendableCount = recipients.filter((row) => row.status !== 'skipped_opted_out').length;
     if (sendableCount === 0) {
@@ -789,7 +788,7 @@ export const broadcastService = {
         where: {
           broadcastId: broadcast.id,
           id: {
-            in: pending.filter((row) => optedOutNow.has(waIdOf(row.phone))).map((row) => row.id),
+            in: pending.filter((row) => optedOutNow.has(row.phone)).map((row) => row.id),
           },
         },
         data: { status: 'skipped_opted_out' },

@@ -86,8 +86,9 @@ async function templateSender(
   language: string
 ) {
   const scope = organizationScope(organizationId, customerId);
-  const matches = (item: { name: string; language: string }) =>
-    item.name === templateName && item.language === language;
+  // A pending or paused copy on one number must not hide the approved one on the other.
+  const matches = (item: { name: string; language: string; status: string }) =>
+    item.name === templateName && item.language === language && item.status === 'APPROVED';
   const onAgency = (
     await whatsappService.agencyTemplates(organizationId).catch((error): WhatsAppTemplate[] => {
       console.error(`[agency-wa] agency templates failed: ${errorText(error)}`);
@@ -199,6 +200,13 @@ async function remindApproval(
   const remindCount = sameBatch ? client.whatsappApprovalRemindCount : 0;
   if (remindCount >= MAX_APPROVAL_REMINDERS) return false;
 
+  // Claimed before sending, so two posts sent to the client together cause one message.
+  const claimed = await prisma.socialCustomer.updateMany({
+    where: { id: client.id, whatsappApprovalLastAt: lastAt },
+    data: { whatsappApprovalLastAt: now },
+  });
+  if (claimed.count === 0) return false;
+
   const byNumber = new Map<string, ApprovalRecipient>();
   const clientNumber = toWaId(client.whatsappPhone);
   if (clientNumber) byNumber.set(clientNumber, { to: clientNumber });
@@ -216,12 +224,17 @@ async function remindApproval(
       reminder: true,
     });
   }
-  if (!whatsappSent && !emailSent) return false;
+  if (!whatsappSent && !emailSent) {
+    await prisma.socialCustomer.update({
+      where: { id: client.id },
+      data: { whatsappApprovalLastAt: lastAt },
+    });
+    return false;
+  }
 
   await prisma.socialCustomer.update({
     where: { id: client.id },
     data: {
-      whatsappApprovalLastAt: now,
       whatsappApprovalRemindKey: remindKey,
       whatsappApprovalRemindCount: remindCount + 1,
     },

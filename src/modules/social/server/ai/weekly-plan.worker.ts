@@ -10,8 +10,11 @@ import {
 } from './weekly-plan.queue';
 import { weeklyPlanService } from './weekly-plan.service';
 
-/** Friday 04:00 UTC: next week's plan, with time left for media and the client's approval. */
-const WEEKLY_SWEEP_PATTERN = '0 4 * * 5';
+/**
+ * Friday 05:00 UTC (10:30 in India): next week's plan, with time left for media and the client's
+ * approval, and inside the hours in which clients get WhatsApp messages.
+ */
+const WEEKLY_SWEEP_PATTERN = '0 5 * * 5';
 
 function processJob(job: Job) {
   switch (job.name) {

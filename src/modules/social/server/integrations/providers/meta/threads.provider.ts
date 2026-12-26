@@ -299,10 +299,17 @@ export class ThreadsProvider extends SocialProviderBase {
         { fields: 'status', access_token: target.accessToken },
         'check media status'
       ).catch(() => null);
+      if (container?.status === 'PUBLISHED') {
+        // Live, but the answer with its media id was lost.
+        return creationId;
+      }
       if (container?.status !== 'FINISHED') {
         throw error;
       }
-      return (await publish()).id;
+      return publish().then(
+        (created) => created.id,
+        () => Promise.reject(error)
+      );
     }
   }
 

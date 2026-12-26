@@ -8,6 +8,7 @@ import { requireClient } from '@/shared/server/access';
 import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
+import { integrationRegistry } from '../integrations/core/integration.registry';
 import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { publishQueue } from '../publishing/publish.queue';
@@ -153,6 +154,16 @@ async function assertPublishable(organizationId: string, rows: DraftGroup['rows'
   if (media.length !== mediaIds.length) {
     throw new HttpError(400, 'Some attached media files no longer exist. Attach them again first.');
   }
+  for (const row of rows) {
+    const { name, providerIdentifier } = row.integration;
+    const limit = integrationRegistry.get(providerIdentifier)?.maxLength();
+    if (limit && row.content.length > limit) {
+      throw new HttpError(
+        400,
+        `This post cannot go to the client yet. ${name}: the text is ${row.content.length} characters, the limit is ${limit}.`
+      );
+    }
+  }
   const problem = groupPublishProblem(rows, new Map(media.map((row) => [row.id, row.mimeType])));
   if (problem) {
     throw new HttpError(400, `This post cannot go to the client yet. ${problem}`);
@@ -168,6 +179,11 @@ async function rescheduleIfLate(
   const now = new Date();
   const publishDate = rows[0].publishDate;
   if (!isLateApproval(publishDate, now)) return null;
+  // The next runs are counted from this date, so moving it would move the whole series.
+  const series = await prisma.socialRecurrence.count({
+    where: { organizationId, group, active: true },
+  });
+  if (series > 0) return null;
 
   const [organization, queued] = await Promise.all([
     prisma.organization.findUnique({

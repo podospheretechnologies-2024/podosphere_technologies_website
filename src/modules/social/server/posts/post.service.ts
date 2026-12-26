@@ -299,6 +299,7 @@ async function toListItems(organizationId: string, posts: PostRow[]): Promise<Po
     customerId: post.customerId,
     publishDate: post.publishDate.toISOString(),
     content: post.content,
+    mediaBrief: post.state === 'DRAFT' ? post.description : null,
     media: readMedia(post.media),
     commentsCount: comments.get(`${post.group}:${post.integrationId}`) ?? 0,
     releaseUrl: post.releaseUrl,

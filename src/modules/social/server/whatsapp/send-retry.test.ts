@@ -4,12 +4,12 @@ import { isTemporaryGraphFailure, isTemporarySendError, nextWelcomeRetryAt } fro
 const MINUTE = 60_000;
 
 describe('isTemporaryGraphFailure', () => {
-  it('retries rate limits and service errors, not bad numbers or templates', () => {
-    expect(isTemporaryGraphFailure(500, 131000)).toBe(true);
+  it('retries rate limits, not unclear errors, bad numbers or templates', () => {
     expect(isTemporaryGraphFailure(400, 130429)).toBe(true);
-    expect(isTemporaryGraphFailure(503, undefined)).toBe(true);
+    expect(isTemporaryGraphFailure(429, undefined)).toBe(true);
+    expect(isTemporaryGraphFailure(503, undefined)).toBe(false);
     expect(isTemporaryGraphFailure(400, undefined)).toBe(false);
-    for (const code of [100, 190, 131026, 131047, 132000, 132001]) {
+    for (const code of [1, 2, 100, 190, 131000, 131026, 131047, 132000, 132001]) {
       expect(isTemporaryGraphFailure(400, code)).toBe(false);
     }
   });

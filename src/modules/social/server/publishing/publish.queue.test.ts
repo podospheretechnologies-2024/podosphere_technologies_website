@@ -33,20 +33,25 @@ beforeEach(() => {
 
 describe('publishQueue.schedule from the sweep', () => {
   it('replaces a job that ended while its post is still waiting', async () => {
-    for (const state of ['failed', 'completed']) {
-      const existing = existingJob(state);
-      await publishQueue.schedule([job], { replace: false });
-      expect(existing.remove).toHaveBeenCalledTimes(1);
-    }
-    expect(queue.addBulk).toHaveBeenCalledTimes(2);
+    const existing = existingJob('completed');
+    await publishQueue.schedule([job], { replace: false });
+    expect(existing.remove).toHaveBeenCalledTimes(1);
+    expect(queue.addBulk).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a job that is still pending or running', async () => {
-    for (const state of ['delayed', 'waiting', 'active']) {
+  it('keeps a job that is still pending or running, and one that gave up', async () => {
+    for (const state of ['delayed', 'waiting', 'active', 'failed']) {
       const existing = existingJob(state);
       await publishQueue.schedule([job], { replace: false });
       expect(existing.remove).not.toHaveBeenCalled();
     }
+  });
+
+  it('finds the posts whose job gave up', async () => {
+    existingJob('failed');
+    expect([...(await publishQueue.findFailed(['post-1']))]).toEqual(['post-1']);
+    existingJob('delayed');
+    expect((await publishQueue.findFailed(['post-1'])).size).toBe(0);
   });
 
   it('adds a job that was lost', async () => {

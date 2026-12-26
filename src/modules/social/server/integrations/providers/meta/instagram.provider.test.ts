@@ -96,7 +96,16 @@ describe('InstagramProvider.post', () => {
       c1: [finished, [200, { status_code: 'PUBLISHED' }]],
       'ig-1/media_publish': [metaDown],
     });
-    expect(await publish()).toBeInstanceOf(UnconfirmedPublishError);
+    expect(await publish()).toEqual({ releaseId: 'c1', releaseUrl: 'https://www.instagram.com' });
     expect(used['ig-1/media_publish']).toBe(1);
+  });
+
+  it('asks a person to check when the second answer is unclear too', async () => {
+    graph({
+      'ig-1/media': [created],
+      c1: [finished],
+      'ig-1/media_publish': [metaDown, [400, { error: { code: 4, message: 'slow down' } }]],
+    });
+    expect(await publish()).toBeInstanceOf(UnconfirmedPublishError);
   });
 });

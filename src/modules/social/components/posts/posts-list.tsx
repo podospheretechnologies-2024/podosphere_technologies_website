@@ -73,7 +73,7 @@ export function PostsList({ onEdit }: PostsListProps) {
   async function handleRetry(post: PostListItemData) {
     if (
       !window.confirm(
-        'Publish the failed channels of this post again now? Channels that are already live are not posted twice.'
+        'Publish the failed channels of this post again now? If the error says the post may already be live, check that channel first, or it could be posted twice.'
       )
     ) {
       return;

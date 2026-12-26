@@ -48,7 +48,7 @@ describe('broadcastService.approve', () => {
       estimatedCostPaise: 100,
       consentAt: null,
       recipients: [
-        { id: 'r-1', phone: '9876543210', status: 'pending' },
+        { id: 'r-1', phone: '6591234567', status: 'pending' },
         { id: 'r-2', phone: '919876500000', status: 'pending' },
       ],
     });
@@ -57,7 +57,7 @@ describe('broadcastService.approve', () => {
     send.mockResolvedValue({ messageId: 'wamid.1', waId: null });
   });
 
-  it('adds the country code and leaves out people who opted out since', async () => {
+  it('sends to the stored number and leaves out people who opted out since', async () => {
     findOptedOut.mockResolvedValue([{ waId: '919876500000' }]);
 
     expect(await broadcastService.approve(scope, 'b-1')).toMatchObject({
@@ -66,7 +66,7 @@ describe('broadcastService.approve', () => {
       skippedOptedOut: 1,
     });
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0][1]).toMatchObject({ to: '919876543210' });
+    expect(send.mock.calls[0][1]).toMatchObject({ to: '6591234567' });
     expect(updateRecipients).toHaveBeenCalledWith({
       where: { broadcastId: 'b-1', id: { in: ['r-2'] } },
       data: { status: 'skipped_opted_out' },

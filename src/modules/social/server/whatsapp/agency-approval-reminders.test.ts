@@ -23,6 +23,7 @@ vi.mock('@/shared/lib/prisma', () => ({
       findMany: vi.fn(),
       findFirst: vi.fn(),
       update: vi.fn().mockResolvedValue({}),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     socialPost: { findMany: vi.fn() },
     socialWhatsAppAgencyNotify: {
@@ -49,6 +50,7 @@ const hoursAgo = (hours: number) => new Date(NOW.getTime() - hours * 60 * 60 * 1
 const TEMPLATE = {
   name: 'approval',
   language: 'en',
+  status: 'APPROVED',
   variables: ['1', '2'],
   buttonUrlParamCount: 1,
 };
