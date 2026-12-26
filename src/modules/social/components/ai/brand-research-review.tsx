@@ -119,7 +119,7 @@ function ReviewItem({
           {CONFIDENCE_LABEL[row.confidence]} · {row.source}
         </span>
       </div>
-      {row.warning && <p className="text-xs text-amber-700 dark:text-amber-400">{row.warning}</p>}
+      {row.warning && <p className="text-xs text-warning">{row.warning}</p>}
       {row.field === 'objective' && research.objectives.length > 1 && (
         <ObjectiveOptions options={research.objectives} value={row.value} onPick={setValue} />
       )}
@@ -199,7 +199,7 @@ export function BrandResearchReview({ research, kit, onUse, onDiscard }: Props) 
           </p>
         )}
         {research.notes.map((note) => (
-          <p key={note} className="break-words text-amber-700 dark:text-amber-400">
+          <p key={note} className="break-words text-warning">
             {note}
           </p>
         ))}
