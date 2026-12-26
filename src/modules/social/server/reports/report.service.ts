@@ -653,8 +653,8 @@ export const reportService = {
     }
     const narrative = await writeNarrative(scope, facts);
 
-    const { renderMonthlyClientReport } = await import('./report-pdf');
-    const pdfBuffer = await renderMonthlyClientReport({
+    const { renderReportPdf } = await import('./report-pdf.process');
+    const pdfBuffer = await renderReportPdf({
       clientName: customer.name,
       organizationName: organization?.name ?? 'Organization',
       title,
