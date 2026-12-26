@@ -433,6 +433,8 @@ export const reportService = {
       where: {
         deletedAt: null,
         organization: { deletedAt: null, status: 'ACTIVE' },
+        // Not again when someone already made it by hand after the month had ended.
+        reports: { none: { periodStart, createdAt: { gt: periodEnd } } },
       },
       select: {
         id: true,

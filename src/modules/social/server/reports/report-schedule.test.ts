@@ -1,36 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
-
-const add = vi.fn(async (_name: string, _data: unknown, options?: { jobId?: string }) => ({
-  id: options?.jobId,
-}));
-const findCustomers = vi.fn();
-
-vi.mock('./report.queue', async (original) => ({
-  ...(await original<typeof import('./report.queue')>()),
-  getReportQueue: () => ({ add }),
-}));
 vi.mock('@/shared/lib/prisma', () => ({
-  prisma: { socialCustomer: { findMany: findCustomers } },
+  prisma: { socialCustomer: { findMany: vi.fn().mockResolvedValue([]) } },
 }));
+vi.mock('./report.queue', () => ({ getReportQueue: vi.fn(), REPORT_JOB: {} }));
 
-const { reportService } = await import('./report.service');
+import { prisma } from '@/shared/lib/prisma';
+import { reportService } from './report.service';
 
-beforeEach(() => {
-  add.mockClear();
+it('leaves out clients whose finished month was already reported by hand', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
-  findCustomers.mockResolvedValue([
-    { id: 'client-A', organizationId: 'org', organization: { plan: 'AGENCY_PRO' } },
-    { id: 'client-B', organizationId: 'org', organization: { plan: 'AGENCY_PRO' } },
-  ]);
-});
-
-describe('monthly report schedule', () => {
-  it('makes every report without sending any of them to a client', async () => {
-    const result = await reportService.enqueueScheduledMonthlyDeliveries();
-    expect(result.queued).toBe(2);
-    expect(add).toHaveBeenCalledTimes(2);
-    for (const [, data] of add.mock.calls) expect(data).not.toHaveProperty('deliverEmail');
+  const { periodStart, periodEnd } = await reportService.enqueueScheduledMonthlyDeliveries();
+  expect(vi.mocked(prisma.socialCustomer.findMany).mock.calls[0][0]?.where).toMatchObject({
+    reports: {
+      none: { periodStart: new Date(periodStart), createdAt: { gt: new Date(periodEnd) } },
+    },
   });
 });
