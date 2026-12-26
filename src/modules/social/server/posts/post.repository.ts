@@ -44,6 +44,8 @@ export interface CreateGroupData {
   creationMethod: SocialCreationMethod;
   /** Review step to keep when a draft is edited; new posts have none. */
   approvalStep?: SocialApprovalStep | null;
+  /** Notes for the picture or video, on the first post of every channel. Never published. */
+  description?: string | null;
   threads: CreateThreadData[];
 }
 
@@ -90,6 +92,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
           publishDate: data.publishDate,
           content: value.content,
           firstComment: isRoot ? thread.firstComment : null,
+          description: isRoot ? (data.description ?? null) : null,
           media: value.media as unknown as Prisma.InputJsonValue,
           delay: value.delay,
           creationMethod: data.creationMethod,

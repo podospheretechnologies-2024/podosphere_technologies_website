@@ -15,6 +15,7 @@ import {
   shiftCursor,
   type DraggedPost,
 } from '../../lib/calendar';
+import { csvImportSuccessText } from '../../lib/csv-import.client';
 import { reschedulePost, revalidatePosts, deletePostGroup, toDateTimeLocal } from '../../lib/posts.client';
 import type { PostListItem } from '../../types/post';
 import { UpcomingOccasions, type OccasionSeed } from '../ai/upcoming-occasions';
@@ -504,12 +505,8 @@ export function SocialCalendar() {
           <CsvImportDialog
             open={csvImportOpen}
             onClose={() => setCsvImportOpen(false)}
-            onImported={(created) => {
-              setToast(
-                created === 1
-                  ? 'Scheduled 1 post from CSV'
-                  : `Scheduled ${created} posts from CSV`
-              );
+            onImported={(result) => {
+              setToast(csvImportSuccessText(result));
               void revalidatePosts();
             }}
           />
