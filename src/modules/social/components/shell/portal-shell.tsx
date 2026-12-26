@@ -7,7 +7,8 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { apiFetch } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
 import { getPortalTab, type PortalTabId } from '../../config/portal-tabs';
-import { IconRail, iconRailItemClass, type IconRailItem } from './icon-rail';
+import { usePortalChatUnread } from '../../hooks/use-client-chat';
+import { IconRail, iconRailItemClass, RailBadge, type IconRailItem } from './icon-rail';
 
 export type PortalBranding = {
   name: string;
@@ -87,6 +88,7 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [theme, setTheme] = useState<PortalTheme>('light');
+  const chatUnread = usePortalChatUnread(nav.some((item) => item.id === 'chat'));
 
   useEffect(() => {
     const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -113,7 +115,9 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
 
   const railItems: IconRailItem[] = nav.flatMap((item) => {
     const icon = getPortalTab(item.id)?.icon;
-    return icon ? [{ key: item.id, label: item.label, href: item.href, icon }] : [];
+    if (!icon) return [];
+    const badge = item.id === 'chat' ? chatUnread : undefined;
+    return [{ key: item.id, label: item.label, href: item.href, icon, badge }];
   });
   const current = nav.find((item) => isActive(item.href));
   const homeHref = nav[0]?.href ?? '/portal';
@@ -155,10 +159,13 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
         <button
           type="button"
           aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
-          className="hover:bg-surface-muted rounded-lg p-2"
+          className="hover:bg-surface-muted relative rounded-lg p-2"
           onClick={() => setMobileOpen((open) => !open)}
         >
           {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+          {!mobileOpen && chatUnread > 0 ? (
+            <span className="bg-danger absolute top-1 right-1 size-2 rounded-full" />
+          ) : null}
         </button>
       </header>
 
@@ -191,7 +198,10 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
                       : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
                   )}
                 >
-                  <Icon className="size-5" />
+                  <span className="relative">
+                    <Icon className="size-5" />
+                    <RailBadge count={item.badge} />
+                  </span>
                   {item.label}
                 </Link>
               );
@@ -295,7 +305,10 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
                 isActive(item.href) ? 'text-foreground' : 'text-muted-foreground'
               )}
             >
-              <Icon className="size-5" />
+              <span className="relative">
+                <Icon className="size-5" />
+                <RailBadge count={item.badge} />
+              </span>
               <span className="truncate">{item.label}</span>
             </Link>
           );
