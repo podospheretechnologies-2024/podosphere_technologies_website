@@ -26,10 +26,23 @@ export async function previewCsvImport(
   form.append('file', file);
   form.append('timeZone', timeZone);
   form.append('mode', mode);
-  return apiFetch<CsvImportPreviewResponse>(CSV_PREVIEW_ROUTE, {
+  const preview = await apiFetch<CsvImportPreviewResponse>(CSV_PREVIEW_ROUTE, {
     method: 'POST',
     body: form,
   });
+  // A server from before drafts existed knows no mode and would schedule these rows.
+  if (preview.mode !== mode) {
+    throw new Error('The app was just updated. Reload the page and try again.');
+  }
+  return preview;
+}
+
+/** The checked rows, only while they were checked for the mode the import button now names. */
+export function previewForMode(
+  preview: CsvImportPreviewResponse | null,
+  mode: CsvImportMode
+): CsvImportPreviewResponse | null {
+  return preview?.mode === mode ? preview : null;
 }
 
 export async function createCsvImport(

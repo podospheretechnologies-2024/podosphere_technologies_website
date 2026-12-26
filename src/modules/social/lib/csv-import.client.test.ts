@@ -1,5 +1,37 @@
-import { describe, expect, it } from 'vitest';
-import { csvImportButtonLabel, csvImportSuccessText, csvTemplate } from './csv-import.client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { CsvImportPreviewResponse } from '../types/csv-import';
+import {
+  csvImportButtonLabel,
+  csvImportSuccessText,
+  csvTemplate,
+  previewCsvImport,
+  previewForMode,
+} from './csv-import.client';
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('CSV preview mode', () => {
+  it('never offers rows that were checked for the other mode', () => {
+    const preview = { mode: 'schedule' } as CsvImportPreviewResponse;
+    expect(previewForMode(preview, 'schedule')).toBe(preview);
+    expect(previewForMode(preview, 'draft')).toBeNull();
+    expect(previewForMode(null, 'draft')).toBeNull();
+  });
+
+  it('stops when the server does not know drafts yet', async () => {
+    const file = new File(['x'], 'posts.csv');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ rows: [] }))
+    );
+    await expect(previewCsvImport(file, 'draft', 'Asia/Kolkata')).rejects.toThrow('Reload');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ rows: [], mode: 'draft' }))
+    );
+    expect(await previewCsvImport(file, 'draft', 'Asia/Kolkata')).toMatchObject({ mode: 'draft' });
+  });
+});
 
 describe('CSV import texts', () => {
   it('follow the chosen mode', () => {

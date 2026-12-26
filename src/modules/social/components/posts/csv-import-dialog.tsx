@@ -13,6 +13,7 @@ import {
   csvImportButtonLabel,
   csvTemplate,
   previewCsvImport,
+  previewForMode,
 } from '../../lib/csv-import.client';
 import type {
   CsvImportCreateResponse,
@@ -68,14 +69,16 @@ function toCreateRows(rows: CsvImportRowPreview[]) {
 export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [timeZone, setTimeZone] = useState(() => browserTimeZone());
-  const [preview, setPreview] = useState<CsvImportPreviewResponse | null>(null);
+  const [checked, setChecked] = useState<CsvImportPreviewResponse | null>(null);
   const [mode, setMode] = useState<CsvImportMode>('draft');
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Closing resets the mode, but a check that was still running fills in its rows afterwards.
+  const preview = previewForMode(checked, mode);
 
   function reset() {
-    setPreview(null);
+    setChecked(null);
     setFile(null);
     setMode('draft');
     setError(null);
@@ -97,9 +100,9 @@ export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogPr
         nextMode,
         timeZone || CSV_IMPORT_DEFAULT_TIMEZONE
       );
-      setPreview(next);
+      setChecked(next);
     } catch (failure) {
-      setPreview(null);
+      setChecked(null);
       setError(failure instanceof Error ? failure.message : 'Could not parse CSV');
     } finally {
       setBusy(false);
