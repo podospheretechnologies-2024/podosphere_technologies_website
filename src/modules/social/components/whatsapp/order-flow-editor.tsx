@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import useSWR from 'swr';
 import { Button } from '@/shared/components/ui/button';
+import { NumberField } from '@/shared/components/ui/number-field';
 import { fetcher } from '@/shared/lib/fetcher';
 import {
   ORDER_FLOW_BY_KEY,
@@ -332,15 +333,12 @@ export function OrderFlowEditor({
                 <label className="sr-only" htmlFor={`delay-value-${flowKey}`}>
                   Delay value
                 </label>
-                <input
+                <NumberField
                   id={`delay-value-${flowKey}`}
-                  type="number"
                   min={0}
                   className={`${fieldClass} max-w-[6rem]`}
                   value={delayValue}
-                  onChange={(event) =>
-                    setDelayValue(Math.max(0, Math.round(Number(event.target.value) || 0)))
-                  }
+                  onChange={(value) => setDelayValue(Math.max(0, Math.round(value)))}
                 />
                 <label className="sr-only" htmlFor={`delay-unit-${flowKey}`}>
                   Delay unit

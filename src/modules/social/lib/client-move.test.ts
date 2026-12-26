@@ -15,7 +15,7 @@ const server = (...questions: string[]) =>
 describe('moving a channel or ad account from another client', () => {
   it('asks about each move by name and saves after the yes', async () => {
     const send = server(CHANNELS, AGENCY);
-    const ask = vi.fn((_question: string) => true);
+    const ask = vi.fn<(question: string) => boolean>(() => true);
     await saveWithMoves(send, ask);
     expect(ask.mock.calls.map(([text]) => text.split('\n')[0].trim())).toEqual([
       'These channels already belong to another client: Page (on Shop).',
@@ -31,7 +31,7 @@ describe('moving a channel or ad account from another client', () => {
   });
 
   it('does not ask about other errors', async () => {
-    const ask = vi.fn((_question: string) => true);
+    const ask = vi.fn<(question: string) => boolean>(() => true);
     const send = async () => {
       throw new ApiError(409, 'That approver email already has portal access');
     };
