@@ -30,7 +30,7 @@ const STEP_META: Record<
   },
   brand_kit: {
     title: 'Brand kit',
-    description: 'Open the AI brand kit and fill voice, audience, and compliance notes.',
+    description: 'Open the AI brand kit. Research with AI can suggest it from the website; you check and save.',
   },
   done: {
     title: 'Onboarding complete',

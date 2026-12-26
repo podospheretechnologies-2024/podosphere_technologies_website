@@ -4,7 +4,7 @@ Assets to take Podosphere's own channels live on Podo Social, approval-first.
 
 | File | Use |
 |---|---|
-| `brand-kit.json` | Values for the 17 brand-kit fields. Paste into Dashboard > AI > Brand kit with the "PodoSphere Technologies" client selected. `logo_url` is empty: add a hosted PNG. |
+| `brand-kit.json` | Values for the 19 brand-kit fields. Paste into Dashboard > AI > Brand kit with the "PodoSphere Technologies" client selected. `logo_url` is empty: add a hosted PNG. `objective` and `target_segments` are empty: fill them in, or use Research with AI. |
 | `week1-content-pack.md` | 24 posts for the week of 3 to 9 Nov 2026: hook, caption, media brief, status. Drafted by Claude; every one still needs your approval and most need media produced. |
 | `week1-text-posts.csv` | The 5 text-only posts in the product's CSV importer format (`date,time,channels,text,media_url`; times are IST). The importer schedules each row, so import only after you approve the text. Rows for channels that are not connected yet show "Unknown channel" in the preview until you connect them. |
 
