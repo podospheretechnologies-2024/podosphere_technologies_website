@@ -70,7 +70,7 @@ export function AutoRepliesPanel() {
       <AutoStatusCard overview={overview} onSwitch={(enabled) => saveSettings({ enabled })} />
       <AutoRulesCard overview={overview} onChanged={refresh} />
       <div className="grid items-start gap-4 xl:grid-cols-2">
-        <AutoReplyTest clientId={clientId} />
+        <AutoReplyTest clientId={clientId} posts={overview.posts} />
         <AutoActivityCard items={overview.recent} />
       </div>
       <AutoSettingsCard

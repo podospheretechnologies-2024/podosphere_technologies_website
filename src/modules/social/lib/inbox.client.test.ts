@@ -4,6 +4,7 @@ import {
   addTags,
   appendText,
   autoReplyBlocker,
+  autoPostLabel,
   autoRuleProblem,
   autoSettingsProblem,
   buildTimeline,
@@ -15,6 +16,7 @@ import {
   isLongForInstagram,
   LONG_FOR_INSTAGRAM,
   mergePages,
+  limitToPost,
   newAutoRule,
   NO_INBOX_FILTERS,
   timeLeft,
@@ -191,6 +193,25 @@ describe('auto rules', () => {
     expect(
       cleanAutoRule({ ...rule, ...texts, trigger: 'any', replyWith: 'ai_send' })
     ).toMatchObject({ keywords: [], commentText: null, dmText: 'Hi' });
+  });
+
+  it('limits a rule to one post', () => {
+    const post = {
+      externalId: 'p7',
+      platform: 'instagram' as const,
+      publishedAt: '2026-12-26T10:00:00Z',
+      text: 'Comment DEMO',
+      thumbnailUrl: null,
+    };
+    const limited = { ...rule, ...limitToPost(post) };
+    expect(limited).toMatchObject({
+      postExternalId: 'p7',
+      source: 'comment',
+      platform: 'instagram',
+    });
+    expect({ ...limited, ...limitToPost(null) }).toMatchObject({ postExternalId: null });
+    expect(autoPostLabel(post)).toMatch(/Dec.*Instagram: Comment DEMO/);
+    expect(autoPostLabel({ ...post, text: '' })).toMatch(/No text/);
   });
 
   it('says what is missing', () => {

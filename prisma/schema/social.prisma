@@ -1260,7 +1260,9 @@ model SocialInboxMessage {
   direction  String
   body       String    @db.Text
   externalId String?
-  // Set when this inbound comment is hidden on Meta (is_hidden=true).
+  // Comments: the post it was written under, as Meta names it. Null when Meta did not say.
+  postExternalId String? @map("post_external_id") @db.VarChar(191)
+  // Set when this inbound comment is hidden or deleted on Meta.
   hiddenAt   DateTime?
   // 'comment' | 'dm': one person's comments and direct messages share a chat. Null on old rows.
   kind       String?   @db.VarChar(16)
@@ -1341,6 +1343,8 @@ model SocialInboxAutoRule {
   active         Boolean   @default(true)
   source         String    @db.VarChar(16) // 'comment' | 'dm' | 'both'
   platform       String?   @db.VarChar(16) // null = Instagram and Facebook
+  // Only for comments under this post (its id at Meta). Null = under every post.
+  postExternalId String?   @map("post_external_id") @db.VarChar(191)
   trigger        String    @map("trigger_type") @db.VarChar(16) // 'keyword' | 'first_message' | 'any'
   keywords       Json // string[]
   when           String    @default("always") @map("when_active") @db.VarChar(16) // 'always' | 'open_hours' | 'closed_hours'

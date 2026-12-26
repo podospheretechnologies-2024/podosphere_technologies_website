@@ -48,6 +48,15 @@ export async function queueEcho(
 }
 
 /**
+ * The post a comment stands under. For a boosted Instagram post Meta sends the id of the ad's copy
+ * and names the real post beside it.
+ */
+export function commentPostId(value: Record<string, unknown>): string | null {
+  const media = value.media as { id?: string; original_media_id?: string } | undefined;
+  return String(media?.original_media_id || media?.id || value.post_id || '') || null;
+}
+
+/**
  * Only a new comment directly under a post gets an automatic answer. Replies under a comment are
  * left alone: our own answers arrive as such replies, and answering them would never end.
  */

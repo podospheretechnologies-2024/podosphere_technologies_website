@@ -17,7 +17,7 @@ export function AutoRulesCard({
   overview: InboxAutoOverview;
   onChanged: () => Promise<void>;
 }) {
-  const { clientId, rules, canEdit, settings } = overview;
+  const { clientId, rules, posts, canEdit, settings } = overview;
   // 'new' opens an empty form.
   const [editing, setEditing] = useState<InboxAutoRuleItem | 'new' | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -53,7 +53,8 @@ export function AutoRulesCard({
         <div>
           <h2 className="text-base font-semibold">Rules</h2>
           <p className="text-muted-foreground text-sm">
-            One rule answers each message. Rules with words are checked first.
+            One rule answers each message. Rules for one post are checked first, then rules with
+            words.
             {settings.enabled && canEdit && ' Auto replies are on, so changes count right away.'}
           </p>
         </div>
@@ -82,7 +83,7 @@ export function AutoRulesCard({
             >
               <div className="min-w-0 flex-1 basis-60 space-y-1">
                 <h3 className="text-sm font-medium [overflow-wrap:anywhere]">{rule.name}</h3>
-                <AutoRuleSummary rule={rule} />
+                <AutoRuleSummary rule={rule} posts={posts} />
               </div>
               <div className="flex items-center gap-1">
                 <label className="flex items-center gap-2 px-2 text-sm">
@@ -124,7 +125,8 @@ export function AutoRulesCard({
         </ul>
       )}
       <AutoRuleDialog
-        clientId={overview.clientId}
+        clientId={clientId}
+        posts={posts}
         editing={editing}
         onClose={() => setEditing(null)}
         onSaved={async () => {

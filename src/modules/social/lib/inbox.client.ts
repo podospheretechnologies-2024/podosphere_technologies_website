@@ -9,6 +9,7 @@ import {
 } from '../config/inbox';
 import type {
   InboxAutoOverview,
+  InboxAutoPost,
   InboxAutoRuleItem,
   InboxAutoSettings,
   InboxAutoTestInput,
@@ -322,6 +323,7 @@ export function newAutoRule(): SaveInboxAutoRuleInput {
     active: true,
     source: 'both',
     platform: null,
+    postExternalId: null,
     trigger: 'keyword',
     keywords: [],
     when: 'always',
@@ -332,6 +334,19 @@ export function newAutoRule(): SaveInboxAutoRuleInput {
     handOver: false,
     priority: 100,
   };
+}
+
+/** "26 Dec, Instagram: Comment DEMO and we will…" */
+export function autoPostLabel({ publishedAt, platform, text }: InboxAutoPost): string {
+  const day = new Date(publishedAt).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return `${day}, ${platformName(platform)}: ${text || 'No text'}`;
+}
+
+/** Limits a rule to one post. Then it answers comments, and only where that post stands. */
+export function limitToPost(post: InboxAutoPost | null): Partial<SaveInboxAutoRuleInput> {
+  return post
+    ? { postExternalId: post.externalId, source: 'comment', platform: post.platform }
+    : { postExternalId: null };
 }
 
 /** Texts that a rule with these options really uses; the form shows only those. */
