@@ -5,8 +5,8 @@ import {
   findPlanEdits,
   mergeRejections,
   rankByChannel,
+  type PlanEdit,
   type PlanEdits,
-  type PlanHistory,
   type Rejection,
   type ResultRanking,
 } from './weekly-plan.learning';
@@ -62,7 +62,10 @@ async function rankChannels(
  * An edit replaces the rows of a post and keeps the old ones as deleted rows with the same `group`,
  * so the oldest row of a group is what the AI wrote.
  */
-async function loadPlanEdits(organizationId: string, customerId: string): Promise<PlanEdits> {
+async function loadPlanEdits(
+  organizationId: string,
+  customerId: string
+): Promise<PlanEdits<PlanEdit>> {
   const since = daysAgo(FEEDBACK_LOOKBACK_DAYS);
   const ownPosts = { organizationId, customerId, parentPostId: null };
   const planRows = await prisma.socialPost.findMany({
@@ -174,10 +177,16 @@ export function loadResults(
   return orElse('results', rankChannels(channels), null);
 }
 
+/** The part of `PlanHistory` that comes from people. */
+export interface PlanFeedback {
+  edits: PlanEdits<PlanEdit>;
+  rejections: Rejection[];
+}
+
 export async function loadFeedback(
   organizationId: string,
   customerId: string
-): Promise<Pick<PlanHistory, 'edits' | 'rejections'>> {
+): Promise<PlanFeedback> {
   const [edits, rejections] = await Promise.all([
     orElse('edits', loadPlanEdits(organizationId, customerId), { finished: 0, edits: [] }),
     orElse('rejections', loadRejections(organizationId, customerId), []),

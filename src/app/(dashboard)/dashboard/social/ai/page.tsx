@@ -5,6 +5,7 @@ import { BrandKitEditor } from '@/modules/social/components/ai/brand-kit-editor'
 import { ContentStudio } from '@/modules/social/components/ai/content-studio';
 import { CopilotPanel } from '@/modules/social/components/ai/copilot-panel';
 import { WeeklyPlanButton } from '@/modules/social/components/ai/weekly-plan-button';
+import { WritingRulesCard } from '@/modules/social/components/ai/writing-rules-card';
 import { getAccess } from '@/shared/server/access';
 
 export const metadata: Metadata = {
@@ -19,6 +20,7 @@ export default async function AiStudioPage() {
   return (
     <div className="space-y-5">
       <BrandKitEditor />
+      <WritingRulesCard />
       {canManageProviders && <AiProviderSettings />}
       <WeeklyPlanButton />
       <ContentStudio />

@@ -43,6 +43,8 @@ import {
   type WeeklyPlanJobData,
 } from './weekly-plan.queue';
 import { nextPlanWeek, planSlot, type BestHour, type PlanWeek } from './weekly-plan.schedule';
+import { learnWritingRules } from './writing-rules.learn';
+import { writingRulesService } from './writing-rules.service';
 
 const INSIGHT_LOOKBACK_DAYS = 28;
 const POSTS_PER_WEEK_MIN = 3;
@@ -250,7 +252,13 @@ async function loadContext(organizationId: string, customerId: string, timeZone:
   const [customer, brandKit, integrations] = await Promise.all([
     prisma.socialCustomer.findFirst({
       where: { id: customerId, organizationId, deletedAt: null },
-      select: { id: true, name: true, autoSendToClient: true, autoPlanImages: true },
+      select: {
+        id: true,
+        name: true,
+        autoSendToClient: true,
+        autoPlanImages: true,
+        weeklyPlanEnabled: true,
+      },
     }),
     brandKitService.get(scope),
     prisma.socialIntegration.findMany({
@@ -395,7 +403,11 @@ export const weeklyPlanService = {
       customerId,
       timeZone
     );
-    const history: PlanHistory = { results, ...(await loadFeedback(organizationId, customerId)) };
+    const feedback = await loadFeedback(organizationId, customerId);
+    const history: PlanHistory = { results, ...feedback };
+    const newRules = customer.weeklyPlanEnabled
+      ? await learnWritingRules(organizationId, customerId, feedback)
+      : 0;
     const edits = editsFact(history.edits);
     const rejections = rejectionsFact(history.rejections, timeZone);
 
@@ -405,6 +417,7 @@ export const weeklyPlanService = {
       customerId,
       integrations.map((row) => row.id)
     );
+    const preferences = await writingRulesService.promptLines(scope);
     const maxPosts = Math.min(POSTS_PER_WEEK_MAX, freeDays(planned));
 
     let plan: z.infer<typeof WeeklyPlanFormat>;
@@ -423,6 +436,7 @@ export const weeklyPlanService = {
           'Occasions are optional themes: use one only when it suits the brand, on its day or just before it. Never state the date of an occasion marked (approx.).',
           ...learningRules(history),
           'Use only the facts in the input.',
+          ...preferences,
         ].join('\n'),
         input: [
           facts,
@@ -542,6 +556,7 @@ export const weeklyPlanService = {
         needMedia,
         sentToClient,
         ...(learned ? { learned } : {}),
+        ...(newRules > 0 ? { newRules } : {}),
       })
       .catch((error) => console.error('[weekly-plan] plan_ready notify failed', error));
 

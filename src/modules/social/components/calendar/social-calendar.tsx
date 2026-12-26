@@ -45,10 +45,10 @@ type ComposerState =
       initialItems?: ComposerInitialItem[];
     };
 
-export function SocialCalendar() {
+export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   const { canManageCampaigns } = useWorkspaceRole();
-  const [view, setView] = useState<CalendarView>('week');
-  const [cursor, setCursor] = useState<Dayjs>(() => dayjs());
+  const [view, setView] = useState<CalendarView>(initialDay ? 'day' : 'week');
+  const [cursor, setCursor] = useState<Dayjs>(() => dayjs(initialDay));
   const [composer, setComposer] = useState<ComposerState>({ open: false });
   const [csvImportOpen, setCsvImportOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
