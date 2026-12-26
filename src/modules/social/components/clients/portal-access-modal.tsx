@@ -71,6 +71,7 @@ export function PortalAccessModal({
 
   useEffect(() => {
     if (!open) return;
+    setApprovers([]);
     setGeneratedPassword(null);
     setLinkNotice(null);
     setName('');

@@ -94,7 +94,9 @@ export function PortalRequestsAgency({ clientId, active }: Props) {
       {loading ? (
         <p className="text-muted-foreground text-sm">Loading requests…</p>
       ) : requests.length === 0 ? (
-        <p className="text-muted-foreground text-sm">No requests from this client yet.</p>
+        error ? null : (
+          <p className="text-muted-foreground text-sm">No requests from this client yet.</p>
+        )
       ) : (
         <ul className="divide-border border-border divide-y rounded-lg border">
           {requests.map((request) => (
