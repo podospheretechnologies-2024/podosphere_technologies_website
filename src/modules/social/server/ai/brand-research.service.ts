@@ -8,7 +8,7 @@ import { BRAND_RESEARCH_EXTRA_PAGES } from '../../config/brand-research';
 import type { BrandResearch, BrandResearchStart } from '../../types/brand-research';
 import { planService } from '../billing/plan.service';
 import { aiSettingsService } from './ai-settings.service';
-import { SOURCE_APP, SOURCE_GUESS, SOURCE_POSTS, toResearch } from './brand-research.answer';
+import { SOURCE_APP, SOURCE_GUESS, SOURCE_POSTS, toResearch, withoutPromptTags } from './brand-research.answer';
 import { BrandResearchFormat, type BrandResearchBody } from './brand-research.schema';
 import {
   findColours,
@@ -30,6 +30,8 @@ const MAX_STYLE_SHEETS = 3;
 const STYLE_SHEET_MAX_BYTES = 300 * 1024;
 const MAX_CAPTIONS = 15;
 const CAPTION_LENGTH = 500;
+/** For the whole website. One address alone may take 40 seconds: 10 for each of 3 redirects and itself. */
+const SITE_BUDGET_MS = 25_000;
 
 interface SitePage {
   path: string;
@@ -52,6 +54,22 @@ function reason(error: unknown): string {
   return error instanceof HttpError ? error.message : 'It could not be loaded';
 }
 
+/** Stops waiting at the deadline. The request itself ends by its own time limit. */
+async function before<T>(deadline: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new HttpError(400, 'The website took too long to answer')),
+      Math.max(0, deadline - Date.now())
+    );
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function loadStyleSheet(url: string, homeUrl: string): Promise<string> {
   try {
     const { url: finalUrl, response } = await fetchPublicUrl(url, { headers: { Accept: 'text/css' } });
@@ -66,10 +84,10 @@ async function loadStyleSheet(url: string, homeUrl: string): Promise<string> {
   }
 }
 
-async function publicLogos(logos: FoundLogo[]): Promise<FoundLogo[]> {
+async function publicLogos(logos: FoundLogo[], deadline: number): Promise<FoundLogo[]> {
   const checked = await Promise.all(
     logos.map((logo) =>
-      assertPublicUrl(new URL(logo.url)).then(
+      before(deadline, assertPublicUrl(new URL(logo.url))).then(
         () => logo,
         () => null
       )
@@ -81,9 +99,10 @@ async function publicLogos(logos: FoundLogo[]): Promise<FoundLogo[]> {
 /** Reads the home page and the pages it links to. What fails becomes a note, never an error. */
 async function readSite(website: string): Promise<SiteFacts> {
   const host = new URL(website).hostname;
+  const deadline = Date.now() + SITE_BUDGET_MS;
   let home: Awaited<ReturnType<typeof loadWebPage>>;
   try {
-    home = await loadWebPage(website);
+    home = await before(deadline, loadWebPage(website));
   } catch (error) {
     return { pages: [], colours: [], logos: [], notes: [`${host} could not be read. ${reason(error)}.`] };
   }
@@ -95,12 +114,14 @@ async function readSite(website: string): Promise<SiteFacts> {
 
   const [styleSheets, logos, others] = await Promise.all([
     Promise.all(
-      styleSheetUrls(home.html, home.url, MAX_STYLE_SHEETS).map((url) => loadStyleSheet(url, home.url))
+      styleSheetUrls(home.html, home.url, MAX_STYLE_SHEETS).map((url) =>
+        before(deadline, loadStyleSheet(url, home.url)).catch(() => '')
+      )
     ),
-    publicLogos(findLogos(home.html, home.url)),
+    publicLogos(findLogos(home.html, home.url), deadline),
     Promise.all(
       pickPages(home.html, home.url, BRAND_RESEARCH_EXTRA_PAGES).map(async (url) => {
-        const page = await loadWebPage(url).catch(() => null);
+        const page = await before(deadline, loadWebPage(url)).catch(() => null);
         // A redirect may lead to another site, whose words are not this brand's.
         return page?.text && sameSite(page.url, home.url) ? { url, page } : { url, page: null };
       })
@@ -169,13 +190,8 @@ function savedKitLines(kit: BrandKit): string[] {
   return BRAND_KIT_FIELDS.flatMap(({ key }) => (kit[key]?.trim() ? [`${key}: ${kit[key].trim()}`] : []));
 }
 
-/** Text from outside must not be able to close its own tag and pose as the task. */
-function untrusted(text: string): string {
-  return text.replace(/<\/?\s*(input|web_page|recent_posts|saved|found_on_site|note|brand_kit)\b[^<>]{0,200}>?/gi, ' ');
-}
-
 function section(tag: string, lines: string[], attributes = ''): string {
-  return lines.length > 0 ? `<${tag}${attributes}>\n${untrusted(lines.join('\n'))}\n</${tag}>` : '';
+  return lines.length > 0 ? `<${tag}${attributes}>\n${withoutPromptTags(lines.join('\n'))}\n</${tag}>` : '';
 }
 
 const FIELD_GUIDE: Record<string, string> = {
@@ -218,7 +234,7 @@ function researchTask(): string {
 }
 
 function researchInput(clientName: string, known: Known, site: SiteFacts, note: string): string {
-  return [
+  const sections = [
     section('saved', [
       `Client name in the app: ${clientName}`,
       ...(known.shopName ? [`Shop name: ${known.shopName}`] : []),
@@ -236,9 +252,9 @@ function researchInput(clientName: string, known: Known, site: SiteFacts, note: 
       section('web_page', [page.title ? `Title: ${page.title}` : '', page.text], ` path=${JSON.stringify(page.path)}`)
     ),
     section('recent_posts', known.captions.map((caption, index) => `Post ${index + 1}: ${caption}`)),
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  ];
+  // Texts are cut by length, which can split an emoji; AI services refuse a request with half of one.
+  return sections.filter(Boolean).join('\n\n').toWellFormed();
 }
 
 /** The words alone, to check numbers in the answer against. */

@@ -36,8 +36,22 @@ const ADVICE_FIELDS: readonly BrandKitKey[] = [
   ...COLOUR_FIELDS,
 ];
 
+/** Facts the AI repeats to customers later, so an idea of its own must not be ticked by itself. */
+const FACT_FIELDS: readonly BrandKitKey[] = ['what_we_sell', 'faq_answers'];
+
+/**
+ * Text from outside must not be able to close its own tag and pose as the task. That holds for the
+ * answer too: it may quote a page, and the brand kit becomes part of every later prompt.
+ */
+export function withoutPromptTags(text: string): string {
+  return text.replace(
+    /<[\s/]*(input|web_page|recent_posts|saved|found_on_site|note|brand_kit)\b[^<>]{0,200}>?/gi,
+    ' '
+  );
+}
+
 function oneLine(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().slice(0, OPTION_MAX_LENGTH);
+  return withoutPromptTags(text).replace(/\s+/g, ' ').trim().slice(0, OPTION_MAX_LENGTH);
 }
 
 /** Compared by value: "1,00,000", "100000" and "1,00,000.00" are the same number. */
@@ -64,6 +78,29 @@ function numberWarning(value: string, facts: ResearchFacts): string | null {
   return unknown.length > 0 ? `Check first: ${unknown.join(', ')} is in nothing we read.` : null;
 }
 
+/** Letters and digits only, so other spaces, quotes or emoji do not count as other words. */
+function wordsOnly(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+}
+
+function isCopied(value: string, facts: string): boolean {
+  const known = wordsOnly(facts);
+  return value
+    .split('\n')
+    .every((line) => known.includes(wordsOnly(line.replace(/^\W*(?:post\s*)?\d{1,2}\s*[:.)]/i, ''))));
+}
+
+function warningFor(field: BrandKitKey, value: string, source: string, facts: ResearchFacts): string | null {
+  if (field === 'example_posts' && !isCopied(value, facts.text)) {
+    return 'Check first: this is not word for word in the posts we read.';
+  }
+  const invented = ADVICE_FIELDS.includes(field) ? null : numberWarning(value, facts);
+  if (invented) return invented;
+  return FACT_FIELDS.includes(field) && source === SOURCE_GUESS
+    ? "Check first: this is the AI's own idea, not something we read."
+    : null;
+}
+
 /** Keeps a source only when it is true: a page that was read, or posts that exist. */
 function checkedSource(source: string, facts: ResearchFacts): string {
   const text = source.trim().toLowerCase();
@@ -84,7 +121,7 @@ function empty(field: BrandKitKey): BrandSuggestion {
 
 function fromAnswer(item: BrandResearchAnswer['fields'][number], facts: ResearchFacts): BrandSuggestion {
   const { field } = item;
-  const value = item.value.trim().slice(0, BRAND_KIT_FIELD_MAX_LENGTH);
+  const value = withoutPromptTags(item.value).trim().slice(0, BRAND_KIT_FIELD_MAX_LENGTH);
   if (!value) return empty(field);
 
   if (field === 'logo_url') {
@@ -98,11 +135,16 @@ function fromAnswer(item: BrandResearchAnswer['fields'][number], facts: Research
     const colour = facts.colours.find((candidate) => candidate.hex === hex);
     return colour
       ? { ...item, value: hex, source: `website: ${colour.from}`, warning: null }
-      : { ...empty(field), value: hex };
+      : {
+          ...empty(field),
+          value: hex,
+          // The text colour is black or white by choice; the others should be the brand's own.
+          warning: field === 'text_colour' ? null : 'Check first: this colour is not on the website.',
+        };
   }
 
   const source = checkedSource(item.source, facts);
-  const warning = ADVICE_FIELDS.includes(field) ? null : numberWarning(value, facts);
+  const warning = warningFor(field, value, source, facts);
   const claimedSource = source !== SOURCE_GUESS || item.source.trim().toLowerCase() === SOURCE_GUESS;
   return { field, value, confidence: warning || !claimedSource ? 'low' : item.confidence, source, warning };
 }
