@@ -1,6 +1,7 @@
 import 'server-only';
 import { UnrecoverableError } from 'bullmq';
 import { getServerEnv } from '@/shared/lib/env';
+import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import type { MediaFormat } from '../../config/media';
 import { waitsForClientApproval } from '../approvals/client-approval';
 import { integrationRegistry } from '../integrations/core/integration.registry';
@@ -117,10 +118,12 @@ async function publishFirstComment(
   }
 }
 
-function integrationSettings(
-  additionalSettings: unknown
-): Record<string, unknown> | undefined {
-  if (additionalSettings && typeof additionalSettings === 'object' && !Array.isArray(additionalSettings)) {
+function integrationSettings(additionalSettings: unknown): Record<string, unknown> | undefined {
+  if (
+    additionalSettings &&
+    typeof additionalSettings === 'object' &&
+    !Array.isArray(additionalSettings)
+  ) {
     return additionalSettings as Record<string, unknown>;
   }
   return undefined;
@@ -169,13 +172,20 @@ async function failPost(
 }
 
 // Back to the agency's review instead of going out; nothing is lost and the team is told once.
-async function holdPost(post: PublishablePost): Promise<'held'> {
-  const moved = await publishRepository.returnToReview(post);
+async function holdPost(
+  post: PublishablePost,
+  reason: 'not_approved' | 'open_hold'
+): Promise<'held'> {
+  const moved =
+    reason === 'open_hold'
+      ? await publishRepository.returnHeld(post, `Not published: ${HOLD_MESSAGE}.`)
+      : await publishRepository.returnToReview(post);
   if (moved > 0) {
     void notificationService
       .publishHeld(post.organizationId, {
         customerName: post.customer?.name ?? 'a client',
         group: post.group,
+        reason,
       })
       .catch((err) => console.error('[publish] publish_held notify failed', err));
   }
@@ -228,17 +238,20 @@ export const publishService = {
     }
     // The last guard: however this post got into the queue, the client's yes is missing.
     if (waitsForClientApproval(post, post.customer?.clientApprovalSince)) {
-      return holdPost(post);
+      return holdPost(post, 'not_approved');
+    }
+    const texts = await publishRepository.findGroupTexts(post);
+    if (hasHold(texts.filter((row) => row.state === 'QUEUE'))) {
+      // A post that is partly live cannot be edited as a draft any more, so there it fails.
+      return texts.some((row) => row.state === 'PUBLISHED')
+        ? failPost(post, post.integration.providerIdentifier, `${HOLD_MESSAGE}.`)
+        : holdPost(post, 'open_hold');
     }
 
     const provider = integrationRegistry.get(post.integration.providerIdentifier);
     const blocked = blockedReason(post, provider);
     if (blocked || !provider) {
-      return failPost(
-        post,
-        post.integration.providerIdentifier,
-        blocked ?? 'Unknown provider'
-      );
+      return failPost(post, post.integration.providerIdentifier, blocked ?? 'Unknown provider');
     }
 
     let result: PublishResult;

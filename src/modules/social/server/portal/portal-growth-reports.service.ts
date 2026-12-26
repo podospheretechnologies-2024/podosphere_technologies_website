@@ -18,7 +18,7 @@ export type PortalGrowthDeskReport = {
 
 /**
  * Growth desk Reports: SocialClientReport (PDF) + SocialGrowthReport titles/summaries.
- * No KPI dumps, targets, or agency narrative extras.
+ * Only reports the agency has sent. No KPI dumps, targets, or agency narrative extras.
  */
 export const portalGrowthReportsService = {
   async list(
@@ -30,6 +30,7 @@ export const portalGrowthReportsService = {
         where: {
           organizationId: session.organizationId,
           customerId: session.customerId,
+          sentAt: { not: null },
         },
         orderBy: { createdAt: 'desc' },
         take: 24,
@@ -87,6 +88,7 @@ export const portalGrowthReportsService = {
         id: reportId,
         organizationId: session.organizationId,
         customerId: session.customerId,
+        sentAt: { not: null },
       },
       select: {
         id: true,

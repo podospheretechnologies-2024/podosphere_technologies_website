@@ -5,6 +5,11 @@ export const metadata: Metadata = {
   title: 'Calendar',
 };
 
-export default function CalendarPage() {
-  return <SocialCalendar />;
+/** `?day=2027-01-04` opens that day instead of this week. */
+export default async function CalendarPage(props: {
+  searchParams: Promise<{ day?: string | string[] }>;
+}) {
+  const { day } = await props.searchParams;
+  const isDay = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && Date.parse(day) > 0;
+  return <SocialCalendar initialDay={isDay ? day : undefined} />;
 }

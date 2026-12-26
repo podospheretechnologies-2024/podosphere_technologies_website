@@ -299,3 +299,26 @@ describe('CSV media links', () => {
     expect(postRepository.createGroups).not.toHaveBeenCalled();
   });
 });
+
+describe('a CSV row with an open [HOLD]', () => {
+  const csv = `date,time,channels,text\n${FUTURE},09:30,linkedin,[HOLD: price] Hello\n`;
+  const row = createRow({ channelIds: ['li'], text: '[HOLD: price] Hello' });
+
+  it('cannot be scheduled', async () => {
+    expect((await preview(csv)).rows[0]).toMatchObject({
+      valid: false,
+      errors: ['Finish the [HOLD] part first'],
+    });
+    await expect(create([row])).rejects.toMatchObject({
+      status: 400,
+      message: 'Row 2: Finish the [HOLD] part first',
+    });
+    expect(postRepository.createGroups).not.toHaveBeenCalled();
+  });
+
+  it('can be imported as a draft', async () => {
+    expect((await preview(csv, 'draft')).rows[0]).toMatchObject({ valid: true });
+    await create([row], 'draft');
+    expect(savedGroups()[0]).toMatchObject({ state: 'DRAFT', approvalStep: 'INTERNAL' });
+  });
+});

@@ -19,6 +19,7 @@ import {
   CSV_TIME_HEADER_HINTS,
   type CsvImportMode,
 } from '../../config/csv-import';
+import { HOLD_MESSAGE, isOnHold } from '../../config/hold';
 import { POST_CONTENT_MAX_LENGTH, POST_MAX_MEDIA } from '../../config/posts';
 import { publishProblem } from '../../config/publish-rules';
 import type {
@@ -402,6 +403,8 @@ function buildPreviewRows(
       }
     }
 
+    if (mode === 'schedule' && isOnHold(text)) errors.push(HOLD_MESSAGE);
+
     if (!text) errors.push('Text is required');
     else if (text.length > POST_CONTENT_MAX_LENGTH) {
       errors.push(`Text is too long (max ${POST_CONTENT_MAX_LENGTH})`);
@@ -539,6 +542,9 @@ export const csvImportService = {
       }
       if (!row.text.trim() && row.mediaUrls.length === 0) {
         throw new HttpError(400, `Row ${row.rowIndex}: write something or attach media`);
+      }
+      if (!isDraft && isOnHold(row.text)) {
+        throw new HttpError(400, `Row ${row.rowIndex}: ${HOLD_MESSAGE}`);
       }
       // The preview checked this, but the rows come back from the browser.
       if (row.mediaUrls.some((url) => isBlockedHost(new URL(url).hostname))) {

@@ -313,7 +313,16 @@ export const notificationService = {
   /** The AI weekly plan wrote new posts for a client. */
   async planReady(
     organizationId: string,
-    plan: { customerName: string; created: number; needMedia: number; sentToClient: number }
+    plan: {
+      customerName: string;
+      created: number;
+      needMedia: number;
+      sentToClient: number;
+      /** What the AI went by, e.g. "Learned from: 6 results, 3 edits". */
+      learned?: string;
+      /** Writing rules the AI suggested this week, waiting on the AI assistant page. */
+      newRules?: number;
+    }
   ): Promise<NotificationDto | null> {
     if (plan.created === 0) return null;
     const parts = [
@@ -323,11 +332,26 @@ export const notificationService = {
     if (plan.needMedia > 0) {
       parts.push(`${plan.needMedia} need${plan.needMedia === 1 ? 's' : ''} an image or video first.`);
     }
+    if (plan.learned) parts.push(`${plan.learned}.`);
+    if (plan.newRules) {
+      parts.push(`${plan.newRules} new writing rule${plan.newRules === 1 ? '' : 's'} to check.`);
+    }
     return this.create({
       organizationId,
       type: 'plan_ready',
       content: parts.join(' '),
       link: '/dashboard/social/calendar',
+    });
+  },
+
+  /** "Draft the month" is done. In the app only, no email. */
+  campaignDrafted(organizationId: string, customerName: string, title: string) {
+    return this.create({
+      organizationId,
+      type: 'plan_ready',
+      content: `${customerName}: the month is drafted on the theme "${title}". The drafts wait in the calendar to be checked.`,
+      link: '/dashboard/social/calendar',
+      email: false,
     });
   },
 
@@ -377,12 +401,19 @@ export const notificationService = {
     });
   },
 
-  /** A scheduled post was held back, because the client has not approved it. */
-  publishHeld(organizationId: string, post: { customerName: string; group: string }) {
+  /** A scheduled post was held back: not approved by the client, or not finished. */
+  publishHeld(
+    organizationId: string,
+    post: { customerName: string; group: string; reason: 'not_approved' | 'open_hold' }
+  ) {
+    const why =
+      post.reason === 'open_hold'
+        ? 'because its text still starts with [HOLD]. Finish that part first'
+        : 'because the client has not approved it';
     return this.create({
       organizationId,
       type: 'approval_needed',
-      content: `A post for ${post.customerName} was not published, because the client has not approved it (group ${post.group.slice(0, 8)}…). It is back in internal review.`,
+      content: `A post for ${post.customerName} was not published, ${why} (group ${post.group.slice(0, 8)}…). It is back in internal review.`,
       link: '/dashboard/social/calendar',
     });
   },
@@ -411,7 +442,7 @@ export const notificationService = {
     return this.create({
       organizationId,
       type: 'client_message',
-      content: `${client.customerName} wrote in Client chat.`,
+      content: `${client.customerName} wrote in Chat.`,
       link,
       email: !last,
     });
