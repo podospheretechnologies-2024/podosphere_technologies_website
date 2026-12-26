@@ -7,6 +7,8 @@ import { prisma } from '@/shared/lib/prisma';
 
 export const SESSION_COOKIE = 'podo_session';
 const SESSION_DAYS = 7;
+/** Choices that belong to one login (picked client, "login as owner"); the next login starts clean. */
+const LOGIN_CHOICE_COOKIES = ['podo_client', 'podo_impersonate'];
 
 interface SessionPayload {
   uid: string;
@@ -24,7 +26,9 @@ export async function createSession(userId: string, organizationId: string): Pro
     .setExpirationTime(`${SESSION_DAYS}d`)
     .sign(secret());
 
-  (await cookies()).set(SESSION_COOKIE, token, {
+  const cookieStore = await cookies();
+  for (const name of LOGIN_CHOICE_COOKIES) cookieStore.delete(name);
+  cookieStore.set(SESSION_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
@@ -34,7 +38,8 @@ export async function createSession(userId: string, organizationId: string): Pro
 }
 
 export async function destroySession(): Promise<void> {
-  (await cookies()).delete(SESSION_COOKIE);
+  const cookieStore = await cookies();
+  for (const name of [SESSION_COOKIE, ...LOGIN_CHOICE_COOKIES]) cookieStore.delete(name);
 }
 
 /** The signed-in user with their organization, or null. Cached per request. */
