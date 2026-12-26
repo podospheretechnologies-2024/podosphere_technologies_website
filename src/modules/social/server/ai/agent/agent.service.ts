@@ -1,6 +1,7 @@
 import 'server-only';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
+import { getAccess } from '@/shared/server/access';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { inboxService } from '../../inbox/inbox.service';
@@ -214,6 +215,10 @@ export const agentService = {
       const text = String(payload.text ?? '').trim();
       if (!conversationId || !text) {
         throw new HttpError(400, 'Reply payload is incomplete');
+      }
+      // This sends the message, so it needs the same right as answering in the inbox.
+      if (!(await getAccess()).can('inbox', customerIdFromScope(scope))) {
+        throw new HttpError(403, 'Sending a reply needs the “Inbox” right on this client.');
       }
       const reply = await inboxService.reply(scope, conversationId, text);
       result = { ok: true, messageId: reply.message?.id ?? null };
