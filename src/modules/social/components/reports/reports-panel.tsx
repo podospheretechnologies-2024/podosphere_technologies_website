@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { apiFetch } from '@/shared/lib/fetcher';
@@ -62,19 +62,26 @@ export function ReportsPanel({ canSend }: { canSend: boolean }) {
   const [sending, setSending] = useState<Report | null>(null);
   const [sentHint, setSentHint] = useState<string | null>(null);
 
+  // Only the answer to the newest request counts: an older one may arrive later.
+  const newest = useRef(0);
+
   function load() {
+    const request = ++newest.current;
+    const isNewest = () => request === newest.current;
     const query = new URLSearchParams();
     if (customerId) query.set('customerId', customerId);
     if (month) query.set('month', month);
     const qs = query.toString();
     void apiFetch<Report[]>(`/api/social/reports${qs ? `?${qs}` : ''}`)
       .then((data) => {
+        if (!isNewest()) return;
         setReports(data);
         setLoadError(null);
       })
-      .catch((err) =>
-        setLoadError(err instanceof Error ? err.message : 'Could not load the reports')
-      )
+      .catch((err) => {
+        if (!isNewest()) return;
+        setLoadError(err instanceof Error ? err.message : 'Could not load the reports');
+      })
       .finally(() => setLoaded(true));
   }
 
@@ -97,7 +104,9 @@ export function ReportsPanel({ canSend }: { canSend: boolean }) {
       window.clearInterval(timer);
       window.clearTimeout(stop);
     };
-  }, [queuedHint]);
+    // The filters too: the timer must not ask for the client or month that was on screen before.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queuedHint, scopeKey, customerId, month]);
 
   async function generatePdf() {
     setBusy(true);
