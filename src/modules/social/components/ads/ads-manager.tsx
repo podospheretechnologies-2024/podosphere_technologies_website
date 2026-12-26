@@ -35,6 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import { startTransition, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useSWRConfig } from 'swr';
 import { cn } from '@/shared/lib/cn';
 import { dayRangeLabel } from '@/shared/lib/day-label';
 import {
@@ -55,6 +56,7 @@ import type {
   AdsCampaignItem,
   AdsOverview,
 } from '../../types/ads';
+import { AD_CREATIVE_API_ROUTE, AdCreativeDrafts } from './ad-creative-drafts';
 import type { AdsDetailSelection } from './ads-detail-panel';
 import { AdsReportingPanel } from './ads-reporting-panel';
 
@@ -1202,6 +1204,7 @@ export function AdsManager({
   const [sortOpen, setSortOpen] = useState(false);
   const [createViewOpen, setCreateViewOpen] = useState(false);
   const [viewNotice, setViewNotice] = useState<string | null>(null);
+  const { mutate } = useSWRConfig();
   const [selectedCampaignIds, setSelectedCampaignIds] = useState<string[]>([]);
   const [selectedAdSetIds, setSelectedAdSetIds] = useState<string[]>([]);
   const [selectedAdIds, setSelectedAdIds] = useState<string[]>([]);
@@ -1220,7 +1223,7 @@ export function AdsManager({
     setCreativeBusy(true);
     setViewNotice('Generating AI creatives…');
     try {
-      const res = await fetch('/api/social/ads/creative-helper', {
+      const res = await fetch(AD_CREATIVE_API_ROUTE, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1240,9 +1243,10 @@ export function AdsManager({
         throw new Error(json.error ?? json.message ?? 'Could not generate creatives');
       }
       const count = json.draft?.variations?.length ?? 3;
+      void mutate((key) => Array.isArray(key) && key[0] === AD_CREATIVE_API_ROUTE);
       startTransition(() => {
         setViewNotice(
-          `${count} draft creatives queued for approval${adSet ? ` (${adSet.name})` : ''}. Not published.`
+          `${count} draft creatives${adSet ? ` for ${adSet.name}` : ''} are under "AI ad drafts" below. Not published.`
         );
       });
     } catch (error) {
@@ -2238,6 +2242,7 @@ export function AdsManager({
             </button>
           </div>
         )}
+        <AdCreativeDrafts accountId={accountId} />
 
         {/* Search */}
         {shellView === 'audiences' ? (

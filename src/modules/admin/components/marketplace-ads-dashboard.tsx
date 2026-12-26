@@ -359,6 +359,9 @@ export function MarketplaceAdsDashboard({ clients: accounts }: { clients: Market
           <p className="mt-1 text-sm text-gray-500">
             Meta Ads, Google Ads, Blinkit, Meesho, Flipkart, and Amazon for Kabira Its Handmade, Siyara Beauty, and Himshakti.
           </p>
+          <p className="mt-1 text-sm font-medium text-amber-700">
+            Sample numbers for a demo. No marketplace account is connected here.
+          </p>
         </div>
         <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-600 shadow-sm">
           <div className="text-xs font-semibold uppercase tracking-wider text-gray-400">Range</div>

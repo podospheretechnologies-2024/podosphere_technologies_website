@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
+import { DEFAULT_ORG_TIMEZONE, todayIn } from '@/shared/lib/metric-window';
 import { errorText, growthCall, useGrowth } from './growth-api';
 import { CopyButton, Empty, ErrorLine, Field, Panel, Pill, statusTone, textareaClass } from './growth-ui';
 
@@ -52,8 +53,9 @@ export function BlogsTab({ onChange, storeConnected }: { onChange: () => void; s
   const [genError, setGenError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const blogs = [...(data?.blogs ?? [])].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9));
-  const month = new Date().toISOString().slice(0, 7);
-  const thisMonth = blogs.filter((b) => b.createdAt.startsWith(month) && ['draft', 'changes', 'approved', 'published'].includes(b.status)).length;
+  const monthOf = (at?: Date) => todayIn(DEFAULT_ORG_TIMEZONE, at).slice(0, 7);
+  const month = monthOf();
+  const thisMonth = blogs.filter((b) => monthOf(new Date(b.createdAt)) === month && ['draft', 'changes', 'approved', 'published'].includes(b.status)).length;
   const perMonth = data?.perMonth ?? 5;
   const reload = () => {
     void mutate();
