@@ -12,12 +12,20 @@ import {
 } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { sendEmail, type SendEmailResult } from '@/shared/server/mailer';
+import { resolveOrgBranding } from '@/shared/server/org-branding';
 import { legal } from '@/modules/marketing/config/legal';
 import { planOrDefault } from '../../config/plans';
 import { aiSettingsService } from '../ai/ai-settings.service';
+import { brandKitService } from '../ai/brand-kit.service';
 import { askClaude } from '../ai/claude.client';
 import { planService } from '../billing/plan.service';
 import { getStorage } from '../storage/storage.factory';
+import {
+  emailColour,
+  emailLogoUrl,
+  renderReportEmail,
+  type ReportEmailBrand,
+} from './report-email';
 import { getReportQueue, REPORT_JOB, type MonthlyReportJobData } from './report.queue';
 
 const ReportFormat = z.object({
@@ -108,14 +116,6 @@ function bufferToReadableStream(buffer: Buffer): ReadableStream<Uint8Array> {
   return Readable.toWeb(Readable.from(buffer)) as ReadableStream<Uint8Array>;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 /** Addresses of the client's enabled approvers. */
 async function approverEmails(organizationId: string, customerId: string): Promise<string[]> {
   const approvers = await prisma.clientApprover.findMany({
@@ -125,7 +125,37 @@ async function approverEmails(organizationId: string, customerId: string): Promi
   return [...new Set(approvers.map((row) => row.email.trim()).filter(Boolean))];
 }
 
+/** The client's own logo and colour from its brand kit, with the agency's colour as fallback. */
+async function reportEmailBrand(
+  organizationId: string,
+  customerId: string,
+  clientName: string
+): Promise<ReportEmailBrand> {
+  try {
+    const [kit, org] = await Promise.all([
+      brandKitService.get({ organizationId, customerIds: [customerId] }),
+      resolveOrgBranding({ organizationId }),
+    ]);
+    return {
+      name: kit.brand_name.trim() || clientName,
+      logoUrl: emailLogoUrl(kit.logo_url, getServerEnv().APP_URL),
+      colour: emailColour(kit.primary_colour, org?.primaryColor),
+      agencyName: org?.name ?? legal.company,
+    };
+  } catch (error) {
+    // A missing logo must not hold back the report itself.
+    console.error(`[reports] brand of customer ${customerId} could not be read`, error);
+    return {
+      name: clientName,
+      logoUrl: null,
+      colour: emailColour(),
+      agencyName: legal.company,
+    };
+  }
+}
+
 async function emailReportToApprovers(opts: {
+  organizationId: string;
   customerId: string;
   recipients: string[];
   clientName: string;
@@ -134,22 +164,14 @@ async function emailReportToApprovers(opts: {
   pdfUrl: string;
   narrative: string | null;
 }): Promise<SendEmailResult> {
-  const safeTitle = escapeHtml(opts.title);
-  const safeClient = escapeHtml(opts.clientName);
-  const safePeriod = escapeHtml(opts.periodLabel);
-  // Stored as a path on this server; an email needs the full address.
-  const safeUrl = escapeHtml(new URL(opts.pdfUrl, getServerEnv().APP_URL).toString());
-  const narrative = opts.narrative
-    ? `<p style="white-space:pre-wrap">${escapeHtml(opts.narrative)}</p>`
-    : '';
-  const html = `
-    <p>Hello,</p>
-    <p>Your monthly client report for <strong>${safeClient}</strong> (${safePeriod}) is ready.</p>
-    <p><strong>${safeTitle}</strong></p>
-    ${narrative}
-    <p><a href="${safeUrl}">Download the PDF report</a></p>
-    <p style="color:#666;font-size:12px;">Sent by ${escapeHtml(legal.product)} · ${escapeHtml(legal.company)}</p>
-  `.trim();
+  const html = renderReportEmail({
+    brand: await reportEmailBrand(opts.organizationId, opts.customerId, opts.clientName),
+    title: opts.title,
+    periodLabel: opts.periodLabel,
+    // Stored as a path on this server; an email needs the full address.
+    pdfUrl: new URL(opts.pdfUrl, getServerEnv().APP_URL).toString(),
+    narrative: opts.narrative,
+  });
 
   const result = await sendEmail({
     to: opts.recipients,
@@ -344,6 +366,7 @@ export const reportService = {
     let email: SendEmailResult;
     try {
       email = await emailReportToApprovers({
+        organizationId,
         customerId,
         recipients,
         clientName: report.clientName,
