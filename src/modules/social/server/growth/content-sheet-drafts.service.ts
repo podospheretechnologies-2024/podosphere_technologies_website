@@ -90,13 +90,13 @@ function runSize(drafts: PlannedDraft[]): number {
   return size || MAX_DRAFTS;
 }
 
-/** Channels that already have a post on a day, as "YYYY-MM-DD channelId". */
+/** What the channels already have: days as "YYYY-MM-DD channelId", captions as "channelId caption". */
 async function loadTaken(
   gc: GrowthClient,
   channels: Channel[],
   window: { from: string; to: string },
   timeZone: string
-): Promise<Set<string>> {
+): Promise<{ days: Set<string>; captions: Set<string> }> {
   const posts = await prisma.socialPost.findMany({
     where: {
       organizationId: gc.organizationId,
@@ -109,11 +109,14 @@ async function loadTaken(
         lte: new Date(`${shiftDay(window.to, 1)}T23:59:59.999Z`),
       },
     },
-    select: { publishDate: true, integrationId: true },
+    select: { publishDate: true, integrationId: true, content: true },
   });
-  return new Set(
-    posts.map((post) => `${localDay(post.publishDate, timeZone)} ${post.integrationId}`)
-  );
+  return {
+    days: new Set(
+      posts.map((post) => `${localDay(post.publishDate, timeZone)} ${post.integrationId}`)
+    ),
+    captions: new Set(posts.map((post) => `${post.integrationId} ${post.content}`)),
+  };
 }
 
 /** Takes the row for this run. False when it was drafted before or another run has it now. */
@@ -300,13 +303,19 @@ export const contentSheetDraftsService = {
     const seen = new Set(made.map((row) => row.rowKey));
 
     const open = planned.flatMap((draft) => {
-      const free = draft.channels.filter((channel) => !taken.has(`${draft.date} ${channel.id}`));
+      const free = draft.channels.filter(
+        (channel) => !taken.days.has(`${draft.date} ${channel.id}`)
+      );
+      // The row got another date after it was drafted: a second draft could be published as well.
+      const unused = free.filter((channel) => !taken.captions.has(`${channel.id} ${draft.text}`));
       if (seen.has(draft.key)) skipped.push({ date: draft.date, reason: ALREADY_MADE });
       else if (free.length === 0)
         skipped.push({ date: draft.date, reason: 'Already has a post that day' });
+      else if (unused.length === 0)
+        skipped.push({ date: draft.date, reason: 'This caption is already in the Calendar' });
       else {
         seen.add(draft.key); // The same row twice in the sheet.
-        return [{ ...draft, channels: free }];
+        return [{ ...draft, channels: unused }];
       }
       return [];
     });

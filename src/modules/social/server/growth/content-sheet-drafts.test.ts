@@ -254,6 +254,19 @@ describe('content sheet drafts', () => {
     expect(postService.create).toHaveBeenCalledTimes(1);
   });
 
+  it('does not make a second draft when a row gets another date in the sheet', async () => {
+    sheet([row('2027-01-06', { Topic: 'Tea', 'Caption & CTA': 'Hello' }), row('2027-01-07')]);
+    db.socialPost.findMany.mockResolvedValue([
+      { integrationId: 'ig', publishDate: new Date('2027-01-04T05:30:00.000Z'), content: 'Hello' },
+      { integrationId: 'fb', publishDate: new Date('2027-01-04T05:30:00.000Z'), content: 'Hello' },
+    ]);
+    expect(await contentSheetDraftsService.run(GC)).toEqual({
+      created: 1,
+      skipped: [{ date: '2027-01-06', reason: 'This caption is already in the Calendar' }],
+      message: null,
+    });
+  });
+
   it('gives a row to one of two runs at the same time', async () => {
     sheet([row('2027-01-04')]);
     const results = await Promise.all([
