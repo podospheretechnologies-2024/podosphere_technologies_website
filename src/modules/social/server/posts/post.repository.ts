@@ -119,7 +119,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
 }
 
 export const postRepository = {
-  async list(scope: ClientScope, page: number, filter: PostListFilter) {
+  async list(scope: ClientScope, page: number, filter: PostListFilter, integrationId?: string) {
     const { organizationId, customerIds } = scope;
     const { where: filterWhere, orderBy } = listFilter(filter);
     const where: Prisma.SocialPostWhereInput = {
@@ -130,6 +130,7 @@ export const postRepository = {
         deletedAt: null,
         customerId: customerIdFilter(customerIds),
       },
+      ...(integrationId ? { integrationId } : {}),
       ...filterWhere,
     };
 

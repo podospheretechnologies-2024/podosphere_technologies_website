@@ -9,7 +9,9 @@ import { cn } from '@/shared/lib/cn';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useChannels } from '../../hooks/use-channels';
 import { useClientScope } from '../../hooks/use-client-scope';
+import { channelListFilters } from '../../lib/channel-filter';
 import { startChannelConnect } from '../../lib/integrations.client';
+import { replaceQueryParam } from '../../lib/query-param.client';
 import type { AvailableProvider, ChannelItem } from '../../types/integration';
 import { AddChannelDialog } from '../channels/add-channel-dialog';
 import { ChannelAvatar } from '../channels/channel-avatar';
@@ -66,7 +68,9 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
 
   const channels = data?.channels ?? [];
   const providers = data?.providers ?? [];
-  const selectedId = searchParams.get('channel');
+  // Elsewhere (AI assistant, Audience tab) nothing is filtered by channel, so a row is not a button.
+  const canFilter = channelListFilters(pathname, searchParams.get('tab'));
+  const selectedId = canFilter ? searchParams.get('channel') : null;
   const filteredChannels = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) {
@@ -102,14 +106,7 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
   }
 
   function selectChannel(id: string) {
-    const params = new URLSearchParams(searchParams.toString());
-    if (params.get('channel') === id) {
-      params.delete('channel');
-    } else {
-      params.set('channel', id);
-    }
-    const query = params.toString();
-    router.replace(`${pathname}${query ? `?${query}` : ''}`);
+    replaceQueryParam('channel', selectedId === id ? null : id);
   }
 
   return (
@@ -124,7 +121,7 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
           <div className="flex items-center gap-2">
             {!collapsed && (
               <h2 className="flex-1 text-lg font-semibold">
-                {isAgent ? 'Select Channels' : 'Channels'}
+                Channels
               </h2>
             )}
             <button
@@ -256,7 +253,8 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
                             <li key={channel.id} className="relative">
                               <div
                                 className={cn(
-                                  'hover:bg-surface-muted relative flex w-full items-center gap-2 rounded-lg py-2 pr-1 pl-2 transition',
+                                  'relative flex w-full items-center gap-2 rounded-lg py-2 pr-1 pl-2 transition',
+                                  canFilter && 'hover:bg-surface-muted',
                                   active &&
                                     'bg-surface-muted before:bg-foreground before:absolute before:top-2 before:bottom-2 before:left-0 before:w-0.5 before:rounded-full',
                                   collapsed && 'justify-center px-0'
@@ -265,7 +263,9 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
                                 <button
                                   type="button"
                                   onClick={() => selectChannel(channel.id)}
-                                  title={channel.name}
+                                  disabled={!canFilter}
+                                  aria-pressed={canFilter ? active : undefined}
+                                  title={canFilter ? `Show only ${channel.name}` : channel.name}
                                   className={cn(
                                     'flex min-w-0 flex-1 items-center gap-3 text-left',
                                     collapsed && 'justify-center'
@@ -312,16 +312,18 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
                               </div>
                               {menuId === channel.id && !collapsed && (
                                 <div className="border-border bg-surface absolute top-10 right-2 z-20 min-w-36 rounded-lg border py-1 text-sm shadow-lg">
-                                  <button
-                                    type="button"
-                                    className="hover:bg-surface-muted w-full px-3 py-1.5 text-left"
-                                    onClick={() => {
-                                      selectChannel(channel.id);
-                                      setMenuId(null);
-                                    }}
-                                  >
-                                    Select
-                                  </button>
+                                  {canFilter && (
+                                    <button
+                                      type="button"
+                                      className="hover:bg-surface-muted w-full px-3 py-1.5 text-left"
+                                      onClick={() => {
+                                        selectChannel(channel.id);
+                                        setMenuId(null);
+                                      }}
+                                    >
+                                      {active ? 'Show all channels' : 'Show only this channel'}
+                                    </button>
+                                  )}
                                   <Link
                                     href={`${SOCIAL_BASE_PATH}/channels`}
                                     className="hover:bg-surface-muted block px-3 py-1.5"

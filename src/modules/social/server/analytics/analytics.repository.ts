@@ -30,15 +30,15 @@ export const analyticsRepository = {
     });
   },
 
-  countUpcoming(organizationId: string, from: Date, clientIds: ScopeCustomerIds = 'all'): Promise<number> {
-    return prisma.socialPost.count({
-      where: { ...rootPostsWhere(organizationId, clientIds), state: 'QUEUE', publishDate: { gte: from } },
-    });
-  },
-
-  countDrafts(organizationId: string, clientIds: ScopeCustomerIds = 'all'): Promise<number> {
-    return prisma.socialPost.count({
-      where: { ...rootPostsWhere(organizationId, clientIds), state: 'DRAFT' },
+  /** Upcoming queued posts and drafts per channel. */
+  countWaiting(organizationId: string, from: Date, clientIds: ScopeCustomerIds = 'all') {
+    return prisma.socialPost.groupBy({
+      by: ['integrationId', 'state'],
+      where: {
+        ...rootPostsWhere(organizationId, clientIds),
+        OR: [{ state: 'QUEUE', publishDate: { gte: from } }, { state: 'DRAFT' }],
+      },
+      _count: { _all: true },
     });
   },
 

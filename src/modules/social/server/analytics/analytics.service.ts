@@ -218,10 +218,9 @@ export const analyticsService = {
       throw new HttpError(400, `Range cannot exceed ${ANALYTICS_MAX_RANGE_DAYS} days`);
     }
 
-    const [outcomes, scheduled, drafts, channelRows, publishedRows, externalPosts] = await Promise.all([
+    const [outcomes, waiting, channelRows, publishedRows, externalPosts] = await Promise.all([
       analyticsRepository.listOutcomes(organizationId, start, end, clientIds),
-      analyticsRepository.countUpcoming(organizationId, new Date(), clientIds),
-      analyticsRepository.countDrafts(organizationId, clientIds),
+      analyticsRepository.countWaiting(organizationId, new Date(), clientIds),
       analyticsRepository.listChannels(organizationId, clientIds),
       analyticsRepository.listPublishedPosts(organizationId, start, end, clientIds),
       analyticsRepository.listExternalPosts(organizationId, start, end, clientIds),
@@ -238,10 +237,25 @@ export const analyticsService = {
           providerName: providerNameOf(row.providerIdentifier),
           published: 0,
           failed: 0,
+          scheduled: 0,
+          drafts: 0,
           metrics: emptyMetrics(),
         },
       ])
     );
+
+    let scheduled = 0;
+    let drafts = 0;
+    for (const { integrationId, state, _count } of waiting) {
+      const channel = channels.get(integrationId);
+      if (state === 'DRAFT') {
+        drafts += _count._all;
+        if (channel) channel.drafts = _count._all;
+      } else {
+        scheduled += _count._all;
+        if (channel) channel.scheduled = _count._all;
+      }
+    }
 
     let failed = 0;
     for (const outcome of outcomes) {
