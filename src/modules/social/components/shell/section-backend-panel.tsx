@@ -2,7 +2,6 @@
 
 import { Code2, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { getSectionBackendEndpoints } from '../../config/section-backend';
 import {
@@ -13,13 +12,20 @@ import {
 interface SectionBackendPanelProps {
   sectionKey: string | undefined;
   sectionLabel: string;
+  /** Icon only, for the collapsed menu. */
+  collapsed?: boolean;
 }
 
 type Row =
   | (Omit<SectionBackendResult, 'status' | 'data' | 'error'> & { status: 'loading' })
   | SectionBackendResult;
 
-export function SectionBackendPanel({ sectionKey, sectionLabel }: SectionBackendPanelProps) {
+/** Raw API data of the open page, for developers. Sits at the bottom of the menu. */
+export function SectionBackendPanel({
+  sectionKey,
+  sectionLabel,
+  collapsed = false,
+}: SectionBackendPanelProps) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<Row[]>([]);
@@ -76,27 +82,33 @@ export function SectionBackendPanel({ sectionKey, sectionLabel }: SectionBackend
   }
 
   return (
-    <div className="relative">
-      <Button
+    <div className="border-border relative shrink-0 border-t p-2">
+      <button
         type="button"
-        variant={open ? 'primary' : 'secondary'}
-        size="sm"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         aria-controls="section-backend-panel"
+        title={collapsed ? 'Developer data' : undefined}
+        className={cn(
+          'flex w-full items-center gap-3 rounded-lg py-2 text-[13px] font-medium transition',
+          collapsed ? 'justify-center px-0' : 'px-3',
+          open
+            ? 'bg-surface-muted text-foreground'
+            : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
+        )}
       >
-        <Code2 className="size-3.5" />
-        Backend
-      </Button>
+        <Code2 aria-hidden="true" className={cn('shrink-0', collapsed ? 'size-5' : 'size-4')} />
+        <span className={cn(collapsed && 'sr-only')}>Developer data</span>
+      </button>
 
       {open && (
         <div
           id="section-backend-panel"
-          className="border-border bg-surface absolute top-full right-0 z-50 mt-2 w-[min(96vw,48rem)] overflow-hidden rounded-xl border shadow-xl"
+          className="border-border bg-surface absolute bottom-full left-2 z-50 mb-2 w-[min(calc(100vw-2rem),48rem)] overflow-hidden rounded-xl border shadow-xl"
         >
           <div className="border-border flex items-center justify-between gap-2 border-b px-3 py-2">
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">{sectionLabel} · Backend</p>
+              <p className="truncate text-sm font-semibold">{sectionLabel} · Developer data</p>
               <p className="text-muted-foreground text-xs">
                 Complete live API data for this section
                 {loading ? ' · loading…' : complete ? ` · ${results.length} responses` : ''}
@@ -123,7 +135,7 @@ export function SectionBackendPanel({ sectionKey, sectionLabel }: SectionBackend
             </div>
           </div>
 
-          <div className="max-h-[min(80vh,40rem)] space-y-3 overflow-y-auto p-3">
+          <div className="max-h-[min(70vh,40rem)] space-y-3 overflow-y-auto p-3">
             {complete && (
               <div className="border-primary/30 bg-primary/5 overflow-hidden rounded-lg border">
                 <div className="flex items-center justify-between gap-2 px-3 py-2">

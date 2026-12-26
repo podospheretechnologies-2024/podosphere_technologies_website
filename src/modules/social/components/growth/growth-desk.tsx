@@ -1,10 +1,19 @@
 'use client';
 
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { Input } from '@/shared/components/ui/input';
 import { Button } from '@/shared/components/ui/button';
+import { findActiveNavItem } from '../../config/app-nav';
+import {
+  GROWTH_TABS,
+  growthTabLabel,
+  parseGrowthTab,
+  type GrowthTab,
+} from '../../config/growth-tabs';
 import { useClientScope } from '../../hooks/use-client-scope';
+import { replaceQueryParam } from '../../lib/query-param.client';
 import { count, money, pct, times, useGrowth, type Overview } from './growth-api';
 import { Empty, ErrorLine, Pill } from './growth-ui';
 import { TodayTab, ReviewTab } from './growth-tasks';
@@ -27,37 +36,24 @@ const PRESETS = [
   { id: 'custom', label: 'Custom' },
 ] as const;
 
-const TABS = [
-  { id: 'today', label: 'Today' },
-  { id: 'ask', label: 'Idea box' },
-  { id: 'review', label: 'Review' },
-  { id: 'performance', label: 'Performance' },
-  { id: 'campaigns', label: 'Campaign plan' },
-  { id: 'content', label: 'Content' },
-  { id: 'blogs', label: 'Blogs' },
-  { id: 'images', label: 'Images' },
-  { id: 'website', label: 'Website' },
-  { id: 'ideas', label: 'Ideas' },
-  { id: 'log', label: 'Change log' },
-  { id: 'reports', label: 'Reports' },
-  { id: 'settings', label: 'Setup' },
-] as const;
-export type GrowthTab = (typeof TABS)[number]['id'];
-
 export function GrowthDesk() {
   const { selectedClientId, clients, setSelectedClientId } = useClientScope();
+  // The menu and Google's redirect name a tab in the address (?tab=blogs).
+  const wantedTab = parseGrowthTab(useSearchParams().get('tab'));
   const [startTab, setStartTab] = useState<GrowthTab>('today');
   if (!selectedClientId)
     return (
       <ClientsSummary
-        onPick={(id, tab = 'today') => {
+        wantedTab={wantedTab}
+        onPick={(id, tab = wantedTab ?? 'today') => {
           setStartTab(tab);
+          replaceQueryParam('tab', tab);
           void setSelectedClientId(id);
         }}
         hasClients={clients.length > 0}
       />
     );
-  return <ClientDesk key={selectedClientId} initialTab={startTab} />;
+  return <ClientDesk key={selectedClientId} initialTab={wantedTab ?? startTab} wantedTab={wantedTab} />;
 }
 
 interface SummaryRow {
@@ -79,8 +75,18 @@ interface SummaryRow {
   reviewTasks: number;
 }
 
-function ClientsSummary({ onPick, hasClients }: { onPick: (id: string, tab?: GrowthTab) => void; hasClients: boolean }) {
+function ClientsSummary({
+  onPick,
+  hasClients,
+  wantedTab,
+}: {
+  onPick: (id: string, tab?: GrowthTab) => void;
+  hasClients: boolean;
+  wantedTab: GrowthTab | null;
+}) {
   const { data, error, isLoading } = useGrowth<SummaryRow[]>('/summary');
+  // Name the tab the way the menu entry that was clicked does ("Shopify sales").
+  const menuItem = findActiveNavItem(usePathname(), useSearchParams());
   const connectedCount = data?.filter((row) => row.storeConnected).length ?? 0;
   const storeClients = data?.filter((row) => row.clientType === 'store' || row.storeConnected).length ?? 0;
   return (
@@ -96,6 +102,12 @@ function ClientsSummary({ onPick, hasClients }: { onPick: (id: string, tab?: Gro
         .
       </p>
       <p className="text-muted-foreground text-xs">Client missing? Add it on Clients, then assign its ad account on Ads.</p>
+      {wantedTab && wantedTab !== 'today' && hasClients && (
+        <p role="status" className="text-sm font-semibold">
+          Pick a client to open{' '}
+          {menuItem?.match?.value === wantedTab ? menuItem.label : growthTabLabel(wantedTab)}
+        </p>
+      )}
       <ErrorLine error={error?.message ?? null} />
       {isLoading && <Empty>Loading clients…</Empty>}
       {!hasClients && <Empty>No clients yet. Add one on the Clients page.</Empty>}
@@ -158,18 +170,28 @@ function ClientsSummary({ onPick, hasClients }: { onPick: (id: string, tab?: Gro
   );
 }
 
-function ClientDesk({ initialTab = 'today' }: { initialTab?: GrowthTab }) {
+function ClientDesk({
+  initialTab,
+  wantedTab,
+}: {
+  initialTab: GrowthTab;
+  wantedTab: GrowthTab | null;
+}) {
   const [preset, setPreset] = useState<(typeof PRESETS)[number]['id']>('7d');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [applied, setApplied] = useState<{ from: string; to: string } | null>(null);
   const [tab, setTab] = useState<GrowthTab>(initialTab);
-  // OAuth redirects (e.g. Google Analytics) come back with ?tab=settings.
+  // Follow the address (menu links, ?tab=settings after an OAuth redirect). The Setup tab removes
+  // ?tab= after a redirect, so a missing parameter leaves the open tab alone.
   useEffect(() => {
-    const wanted = new URLSearchParams(window.location.search).get('tab');
-    const match = TABS.find((t) => t.id === wanted);
-    if (match) setTab(match.id);
-  }, []);
+    if (wantedTab) setTab(wantedTab);
+  }, [wantedTab]);
+
+  function openTab(next: GrowthTab) {
+    setTab(next);
+    replaceQueryParam('tab', next);
+  }
 
   const query =
     preset === 'custom' && applied ? `?preset=custom&from=${applied.from}&to=${applied.to}` : `?preset=${preset === 'custom' ? '7d' : preset}`;
@@ -385,7 +407,7 @@ function ClientDesk({ initialTab = 'today' }: { initialTab?: GrowthTab }) {
             <button
               key={n.label}
               type="button"
-              onClick={() => setTab(n.go)}
+              onClick={() => openTab(n.go)}
               className={cn(
                 'rounded-lg border px-3 py-1 text-sm',
                 n.hot ? 'border-white bg-white font-semibold text-[#3d2163]' : 'border-white/30 bg-white/10 text-white'
@@ -401,12 +423,12 @@ function ClientDesk({ initialTab = 'today' }: { initialTab?: GrowthTab }) {
       </section>
 
       <nav aria-label="Desk sections" className="bg-background sticky top-0 z-10 -mx-1 flex gap-1 overflow-x-auto px-1 py-1">
-        {TABS.map((item) => (
+        {GROWTH_TABS.map((item) => (
           <button
             key={item.id}
             type="button"
             aria-pressed={tab === item.id}
-            onClick={() => setTab(item.id)}
+            onClick={() => openTab(item.id)}
             className={cn(
               'border-border rounded-full border px-3 py-1.5 text-sm whitespace-nowrap',
               tab === item.id ? 'bg-foreground text-background' : 'bg-surface hover:bg-surface-muted'

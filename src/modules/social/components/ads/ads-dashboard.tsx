@@ -1,5 +1,6 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { EmptyState } from '@/shared/components/ui/empty-state';
 import {
@@ -17,6 +18,7 @@ import {
   useAdsOverview,
   type AdsOverviewDateInput,
 } from '../../hooks/use-ads';
+import { replaceQueryParam } from '../../lib/query-param.client';
 import type { AdAccountItem } from '../../types/ads';
 import { AdsDetailPanel, type AdsDetailSelection } from './ads-detail-panel';
 import { AdsManager } from './ads-manager';
@@ -464,17 +466,18 @@ const BASE_PLATFORMS: { value: AdsPlatform; label: string }[] = [
 ];
 
 export function AdsDashboard() {
-  const [platform, setPlatform] = useState<AdsPlatform>('meta');
+  // The menu and the OAuth callbacks use ?platform=meta|google.
+  const param = useSearchParams().get('platform');
+  const wanted: AdsPlatform | null = param === 'google' || param === 'meta' ? param : null;
+  const [platform, setPlatform] = useState<AdsPlatform>(wanted ?? 'meta');
   const platforms = BASE_PLATFORMS;
 
-  // OAuth callbacks return with ?platform=meta|google.
   useEffect(() => {
-    const value = new URLSearchParams(window.location.search).get('platform');
-    if (value === 'google' || value === 'meta') setPlatform(value);
-  }, []);
+    if (wanted) setPlatform(wanted);
+  }, [wanted]);
 
   return (
-    <div className="-m-5 bg-[#F0F2F5]">
+    <div className={`-m-5 ${platform === 'meta' ? 'bg-[#F0F2F5]' : 'bg-background'}`}>
       <div
         role="tablist"
         aria-label="Ad platform"
@@ -486,7 +489,10 @@ export function AdsDashboard() {
             type="button"
             role="tab"
             aria-selected={platform === item.value}
-            onClick={() => setPlatform(item.value)}
+            onClick={() => {
+              setPlatform(item.value);
+              replaceQueryParam('platform', item.value);
+            }}
             className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold transition ${
               platform === item.value
                 ? 'border-[#1877F2] text-[#1877F2]'

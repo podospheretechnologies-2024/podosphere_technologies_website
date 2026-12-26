@@ -1,21 +1,20 @@
 'use client';
 
-import { LogOut, Moon, Sun } from 'lucide-react';
+import { LogOut, Menu, Moon, Sun } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import { Suspense, useEffect, useState, type ReactNode } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { apiFetch } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
-import { getSocialAppNavItem, socialAppHome } from '../../config/app-nav';
+import { findActiveNavItem, socialAppHome } from '../../config/app-nav';
 import type { ClientScopeState } from '../../hooks/use-client-scope';
 import { revalidatePosts } from '../../lib/posts.client';
 import { PostComposer } from '../posts/composer/post-composer';
+import { AppSidebar } from './app-sidebar';
 import { ChannelsPanel } from './channels-panel';
 import { ClientScopeProvider } from './client-scope-provider';
 import { ClientSwitcher } from './client-switcher';
-import { IconRail } from './icon-rail';
 import { NotificationsBell } from './notifications-bell';
-import { SectionBackendPanel } from './section-backend-panel';
 import { SuccessToast } from './success-toast';
 import {
   WorkspaceRoleProvider,
@@ -40,16 +39,21 @@ function SocialShellBody({
   children,
   userName,
   organizationName,
-  organizationSlug,
 }: SocialShellProps) {
   const { canManageCampaigns } = useWorkspaceRole();
   const pathname = usePathname();
   const router = useRouter();
-  const navItem = getSocialAppNavItem(pathname);
+  const navItem = findActiveNavItem(pathname, useSearchParams());
   const [composerOpen, setComposerOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [theme, setTheme] = useState<SocialTheme>('dark');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const closeMenu = useCallback(() => {
+    setMenuOpen(false);
+    menuButtonRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -86,24 +90,34 @@ function SocialShellBody({
       )}
     >
       <div className="flex min-h-0 flex-1 gap-2">
-        <IconRail organizationName={organizationName} organizationSlug={organizationSlug} />
+        <AppSidebar mobileOpen={menuOpen} onCloseMobile={closeMenu} />
         <div className="bg-border flex min-w-0 flex-1 flex-col gap-px overflow-hidden rounded-xl">
-          <header className="bg-surface flex h-16 shrink-0 items-center gap-4 px-5">
+          <header className="bg-surface flex min-h-16 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 md:flex-nowrap md:px-5">
+            <button
+              ref={menuButtonRef}
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-haspopup="dialog"
+              aria-expanded={menuOpen}
+              aria-label="Open menu"
+              className="text-muted-foreground hover:bg-surface-muted hover:text-foreground rounded-lg p-2 transition md:hidden"
+            >
+              <Menu className="size-5" />
+            </button>
             <Link
               href={socialAppHome}
               prefetch={false}
-              className="flex shrink-0 items-center gap-2.5 font-semibold"
+              className="flex shrink-0 items-center md:hidden"
               title="Podosphere"
             >
               <span className="bg-primary text-primary-foreground flex size-8 items-center justify-center rounded-lg text-sm font-bold">
                 P
               </span>
-              <span className="text-base font-bold">Podosphere</span>
             </Link>
             <h1 className="min-w-0 flex-1 truncate text-xl font-semibold">
               {navItem?.label ?? 'Social'}
             </h1>
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
               <ClientSwitcher />
               <NotificationsBell />
               <div
@@ -142,11 +156,7 @@ function SocialShellBody({
                   Dark
                 </button>
               </div>
-              <SectionBackendPanel
-                sectionKey={navItem?.key}
-                sectionLabel={navItem?.label ?? 'Social'}
-              />
-              <div className="text-right leading-tight">
+              <div className="hidden text-right leading-tight sm:block">
                 <p className="text-sm font-medium">{userName}</p>
                 <p className="text-muted-foreground text-xs">{organizationName}</p>
               </div>
