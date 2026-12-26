@@ -1,21 +1,21 @@
 import 'server-only';
-import { Queue, Worker } from 'bullmq';
+import { Worker } from 'bullmq';
 import { createQueueConnection } from '@/shared/lib/queue';
+import {
+  closePodoCrmPingQueue,
+  getPodoCrmPingQueue,
+  PODOCRM_PING_QUEUE_NAME,
+} from './podocrm-ping.queue';
 import { podoCrmWhatsAppSyncService } from './podocrm-whatsapp-sync.service';
 
-const QUEUE_NAME = 'social-podocrm-ping-queue';
 const JOB_PING_ALL = 'podocrm.ping.daily';
 const PING_EVERY_MS = 24 * 60 * 60 * 1000;
 
 /** Daily PodoCRM keep-alive ping so `lastPingAt` reflects the link's real health (PS-27b). */
 export async function startPodoCrmPingWorker(): Promise<{ close(): Promise<void> }> {
-  const queue = new Queue(QUEUE_NAME, {
-    connection: createQueueConnection(),
-    defaultJobOptions: { attempts: 2, backoff: { type: 'exponential', delay: 60_000 }, removeOnComplete: true, removeOnFail: 50 },
-  });
-  await queue.upsertJobScheduler(JOB_PING_ALL, { every: PING_EVERY_MS }, { name: JOB_PING_ALL });
+  await getPodoCrmPingQueue().upsertJobScheduler(JOB_PING_ALL, { every: PING_EVERY_MS }, { name: JOB_PING_ALL });
 
-  const worker = new Worker(QUEUE_NAME, () => podoCrmWhatsAppSyncService.pingAll(), {
+  const worker = new Worker(PODOCRM_PING_QUEUE_NAME, () => podoCrmWhatsAppSyncService.pingAll(), {
     connection: createQueueConnection(),
     concurrency: 1,
   });
@@ -25,7 +25,7 @@ export async function startPodoCrmPingWorker(): Promise<{ close(): Promise<void>
   return {
     async close() {
       await worker.close();
-      await queue.close();
+      await closePodoCrmPingQueue();
     },
   };
 }
