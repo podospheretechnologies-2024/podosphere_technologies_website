@@ -12,6 +12,7 @@
   --ai: #d82d7e;
   --danger: #dc2626;
   --success: #16a34a;
+  --warning: #b45309;
   /* WhatsApp chat surfaces (light). */
   --wa-accent: #008069;
   --wa-accent-foreground: #ffffff;
@@ -30,6 +31,7 @@
     --border: #252525;
     --foreground: #ffffff;
     --muted-foreground: #a1a1aa;
+    --warning: #fbbf24;
     --wa-accent: #00a884;
     --wa-accent-foreground: #0b141a;
     --wa-wallpaper: #0b141a;
@@ -52,6 +54,7 @@
   --color-ai: var(--ai);
   --color-danger: var(--danger);
   --color-success: var(--success);
+  --color-warning: var(--warning);
   --color-wa-accent: var(--wa-accent);
   --color-wa-accent-foreground: var(--wa-accent-foreground);
   --color-wa-wallpaper: var(--wa-wallpaper);
@@ -96,6 +99,7 @@ body {
   --ai: #d82d7e;
   --danger: #dc2626;
   --success: #16a34a;
+  --warning: #fbbf24;
   --wa-accent: #00a884;
   --wa-accent-foreground: #0b141a;
   --wa-wallpaper: #0b141a;
@@ -115,6 +119,7 @@ body {
   --border: #eaecee;
   --foreground: #0e0e0e;
   --muted-foreground: #5f6368;
+  --warning: #b45309;
   --wa-accent: #008069;
   --wa-accent-foreground: #ffffff;
   --wa-wallpaper: #efeae2;
