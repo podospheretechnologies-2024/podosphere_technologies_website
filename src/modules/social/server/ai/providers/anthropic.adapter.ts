@@ -61,6 +61,14 @@ function mapError(error: unknown): unknown {
     console.error('Claude API error', error.status, error.message);
     return new HttpError(502, 'The AI service is not available right now. Try again.');
   }
+  // The answer came, but it was cut off or not in the format we asked for.
+  if (
+    error instanceof Anthropic.AnthropicError &&
+    error.message.startsWith('Failed to parse structured output')
+  ) {
+    console.error('Claude answer could not be read', error.message.slice(0, 200));
+    return new HttpError(502, 'The AI did not return a usable answer. Try again.');
+  }
   return error;
 }
 

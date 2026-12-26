@@ -7,6 +7,7 @@ vi.mock('@/shared/lib/prisma', () => {
   });
   return {
     prisma: {
+      socialCustomer: { findFirst: vi.fn().mockResolvedValue({ whatsappAutoReplyEnabled: true }) },
       socialWhatsAppAutoReply: model(),
       socialAutoPost: model(),
     },
@@ -42,6 +43,17 @@ describe('portal plugs tenant isolation', () => {
       customerId: CLIENT_A,
       deletedAt: null,
     });
+  });
+
+  it('shows no rule as active while the switch of the client is off', async () => {
+    const rule = { id: 'r1', name: 'Price', active: true };
+    db.socialWhatsAppAutoReply.findMany.mockResolvedValue([rule]);
+    const session = { organizationId: ORG, customerId: CLIENT_A };
+    expect((await portalPlugsService.list(session)).autoReplies[0].active).toBe(true);
+
+    db.socialCustomer.findFirst.mockResolvedValueOnce({ whatsappAutoReplyEnabled: false });
+    expect((await portalPlugsService.list(session)).autoReplies[0].active).toBe(false);
+    db.socialWhatsAppAutoReply.findMany.mockResolvedValue([]);
   });
 
   it('does not select secrets or internal channel ids', async () => {

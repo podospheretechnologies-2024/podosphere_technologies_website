@@ -25,7 +25,8 @@ const FOLLOW_UP_BATCH = 50;
 const MANUAL_SEND_MAX = 100;
 const templateName = z.string().trim().max(120).nullable();
 const templateLanguage = z.string().trim().max(16).nullable();
-const afterHours = z.number().int().min(1).max(24 * 30);
+const AFTER_HOURS = 'Follow-ups go out after 1 to 720 hours';
+const afterHours = z.number().int().min(1, AFTER_HOURS).max(24 * 30, AFTER_HOURS);
 
 export const saveLeadFlowSchema = z.object({
   enabled: z.boolean(),
@@ -80,6 +81,16 @@ function variablesFor(template: WhatsAppTemplate, lead: SocialLead): string[] {
   });
 }
 
+/**
+ * Where a lead's messages go out from: its client's number. A lead without a client only uses a
+ * number without a client, never the number of whichever client comes first.
+ */
+function senderScope(lead: SocialLead): ClientScope {
+  return lead.customerId
+    ? organizationScope(lead.organizationId, lead.customerId)
+    : { organizationId: lead.organizationId, customerIds: 'unassigned' };
+}
+
 function toFlow(row: SocialWhatsAppLeadFlow | null): WhatsAppLeadFlow {
   return {
     enabled: row?.enabled ?? false,
@@ -111,7 +122,7 @@ async function sendToLead(lead: SocialLead, waId: string, name: string, language
   if (conversation?.optedOutAt) {
     throw new HttpError(422, 'This person asked to stop receiving messages');
   }
-  const scope = organizationScope(lead.organizationId, lead.customerId);
+  const scope = senderScope(lead);
   const template = (await whatsappService.templates(scope)).find(
     (item) => item.name === name && item.language === language
   );
@@ -173,7 +184,7 @@ async function alertTeam(lead: SocialLead, flow: SocialWhatsAppLeadFlow | null) 
   const to = toWaId(flow?.alertPhone);
   if (!flow || !to || !flow.alertTemplate || !flow.alertLanguage) return;
   try {
-    const scope = organizationScope(lead.organizationId, lead.customerId);
+    const scope = senderScope(lead);
     const template = (await whatsappService.templates(scope)).find(
       (item) => item.name === flow.alertTemplate && item.language === flow.alertLanguage
     );

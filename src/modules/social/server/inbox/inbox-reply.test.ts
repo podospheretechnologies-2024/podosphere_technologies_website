@@ -45,6 +45,10 @@ vi.mock('../ai/claude.client', () => ({ askClaude: vi.fn(), isClaudeConfigured: 
 vi.mock('../integrations/integration.service', () => ({
   integrationService: { getAccessToken: vi.fn(async (row: { id: string }) => `token-${row.id}`) },
 }));
+const markRefreshNeeded = vi.fn(async () => undefined);
+vi.mock('../integrations/integration.repository', () => ({
+  integrationRepository: { markRefreshNeeded: (...a: unknown[]) => markRefreshNeeded(...(a as [])) },
+}));
 vi.mock('../notifications/notification.service', () => ({ notificationService: {} }));
 vi.mock('../whatsapp/lead-whatsapp.service', () => ({ leadWhatsAppService: {} }));
 vi.mock('../podocrm/podocrm-lead-sync.service', () => ({ podoCrmLeadSyncService: {} }));
@@ -174,6 +178,15 @@ describe('inboxService.reply', () => {
     settingsFindFirst.mockResolvedValue({ enabled: true });
     await inboxService.reply(scope, 'thread-1', 'Hello', { sentBy: 'client' });
     expect(threadUpdate.mock.calls[1][0].data.autoPausedAt).toBeInstanceOf(Date);
+  });
+
+  it('marks the channel for reconnect when Meta says its token is dead', async () => {
+    threadFindFirst.mockResolvedValue(chat([inbound('dm', 'mid-1', 1)], { kind: 'dm' }));
+    fetchMock.mockImplementation(async () =>
+      Response.json({ error: { message: 'Session expired', code: 190 } }, { status: 400 })
+    );
+    await expect(inboxService.reply(scope, 'thread-1', 'Hello')).rejects.toThrow('Reconnect');
+    expect(markRefreshNeeded).toHaveBeenCalledWith('int-ig');
   });
 
   it('says so for a service that is not connected here yet', async () => {
