@@ -25,6 +25,7 @@ import {
   competitorMediaToJson,
   type CompetitorMediaItem,
 } from './competitor-media';
+import { competitorHandle, competitorService } from './competitor.service';
 
 import { fetchAccountInsights } from './account-insights';
 import { fetchPostMetrics } from './post-metrics';
@@ -844,23 +845,14 @@ async function syncCompetitors() {
 
   for (const comp of competitors) {
     try {
-      // Find ANY connected integration for this org/customer to use its token
-      const integration = await prisma.socialIntegration.findFirst({
-        where: {
-          organizationId: comp.organizationId,
-          ...(comp.customerId ? { customerId: comp.customerId } : {}),
-          providerIdentifier: 'instagram',
-          deletedAt: null,
-        },
-      });
-
-      if (!integration?.internalId) {
-        console.warn(`[analytics-worker] No valid Meta integration found to track competitor ${comp.name}`);
+      const integration = await competitorService.syncChannel(comp.organizationId, comp.customerId);
+      if (!integration) {
+        console.warn(`[analytics-worker] No working Instagram channel to look up competitor ${comp.id}`);
         continue;
       }
 
       const token = decrypt(integration.accessToken);
-      const username = comp.externalId.replace(/[^a-zA-Z0-9._]/g, '');
+      const username = competitorHandle(comp.externalId).replace(/[^a-zA-Z0-9._]/g, '');
       if (!username) {
         console.warn(`[analytics-worker] Skipping competitor ${comp.name}: empty username`);
         continue;

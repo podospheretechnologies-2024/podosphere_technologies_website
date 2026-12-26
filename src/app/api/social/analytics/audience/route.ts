@@ -5,6 +5,7 @@ import {
   parseCompetitorMedia,
   topPostsThisMonth,
 } from '@/modules/social/server/analytics/competitor-media';
+import { competitorService } from '@/modules/social/server/analytics/competitor.service';
 import { isClaudeConfigured } from '@/modules/social/server/ai/claude.client';
 
 export async function GET() {
@@ -47,6 +48,7 @@ export async function GET() {
         value: Number(row.value),
       })),
       aiSummaryAvailable: isClaudeConfigured(),
+      canSyncCompetitors: await competitorService.canSync(scope.organizationId),
       competitors: competitors.map((comp) => {
         const latest = comp.snapshots[comp.snapshots.length - 1];
         const recentMedia = parseCompetitorMedia(latest?.recentMedia);

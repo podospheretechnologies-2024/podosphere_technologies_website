@@ -1,7 +1,9 @@
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
+import { competitorService } from '@/modules/social/server/analytics/competitor.service';
 import { growthClientFromScope } from '@/modules/social/server/growth/growth-scope';
 import { prisma } from '@/shared/lib/prisma';
+import { requireRole } from '@/shared/server/access';
 import { getClientScope, scopeWhere } from '@/shared/server/client-scope';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 
@@ -11,22 +13,27 @@ const competitorSchema = z.object({
   platform: z.enum(['instagram', 'facebook']),
 });
 
+const assignSchema = z.object({ id: z.string().min(1), customerId: z.string().min(1) });
+
 /** A competitor belongs to the chosen client, so one has to be chosen. */
 export async function POST(request: NextRequest) {
   try {
     const { organizationId, customerId } = await growthClientFromScope(await getClientScope('view'));
     const input = competitorSchema.parse(await request.json());
 
-    const existing = await prisma.socialCompetitor.findFirst({
-      where: { organizationId, customerId, platform: input.platform, externalId: input.externalId },
-      select: { id: true },
-    });
-    if (existing) throw new HttpError(409, 'This competitor is already tracked for this client.');
+    return Response.json(await competitorService.add(organizationId, customerId, input));
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
 
-    const competitor = await prisma.socialCompetitor.create({
-      data: { organizationId, customerId, ...input },
-    });
-    return Response.json(competitor);
+/** An owner or admin gives an older competitor without a client its client. */
+export async function PATCH(request: NextRequest) {
+  try {
+    const { organization } = await requireRole('ADMIN');
+    const { id, customerId } = assignSchema.parse(await request.json());
+    await competitorService.assignClient(organization.id, id, customerId);
+    return Response.json({ success: true });
   } catch (error) {
     return errorResponse(error);
   }

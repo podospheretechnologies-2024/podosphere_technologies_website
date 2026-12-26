@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import useSWR from 'swr';
 import { useState } from 'react';
 import { Card } from '@/shared/components/ui/card';
@@ -8,6 +9,7 @@ import { Button } from '@/shared/components/ui/button';
 import { Sparkles, Trash } from 'lucide-react';
 import dayjs from 'dayjs';
 import { apiFetch } from '@/shared/lib/fetcher';
+import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useClientScope } from '../../hooks/use-client-scope';
 
 const fetcher = (url: string) => fetch(url).then((r) => r.json());
@@ -31,6 +33,8 @@ interface CompetitorSummary {
 
 interface CompetitorRow {
   id: string;
+  /** Null for a competitor from before competitors had a client. */
+  customerId: string | null;
   name: string;
   platform: string;
   externalId: string;
@@ -45,7 +49,7 @@ interface CompetitorRow {
 }
 
 export function AudiencePanel() {
-  const { scopeKey } = useClientScope();
+  const { scopeKey, clients } = useClientScope();
   const clientChosen = scopeKey !== 'all' && scopeKey !== 'unassigned';
   const { data, error, mutate } = useSWR(
     ['/api/social/analytics/audience', scopeKey],
@@ -70,11 +74,13 @@ export function AudiencePanel() {
     competitors,
     totalAudienceSize = 0,
     aiSummaryAvailable = false,
+    canSyncCompetitors = true,
   } = data as {
     integrations: { id: string; name: string; providerIdentifier: string; followers?: number }[];
     competitors: CompetitorRow[];
     totalAudienceSize?: number;
     aiSummaryAvailable?: boolean;
+    canSyncCompetitors?: boolean;
   };
 
   const handleAddCompetitor = async () => {
@@ -91,6 +97,23 @@ export function AudiencePanel() {
       void mutate();
     } catch (addError) {
       setFormError(addError instanceof Error ? addError.message : 'Could not add the competitor');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAssignClient = async (id: string, customerId: string) => {
+    setLoading(true);
+    setFormError(null);
+    try {
+      await apiFetch('/api/social/analytics/competitors', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, customerId }),
+      });
+      await mutate();
+    } catch (assignError) {
+      setFormError(assignError instanceof Error ? assignError.message : 'Could not save the client');
     } finally {
       setLoading(false);
     }
@@ -178,6 +201,16 @@ export function AudiencePanel() {
             <p className="text-muted-foreground text-sm mt-1">
               Track followers and their top posts this month via Meta Business Discovery.
             </p>
+            {!canSyncCompetitors && (
+              <p className="text-danger mt-2 text-sm">
+                Competitor numbers need one working Instagram channel in this workspace. Connect or
+                reconnect one in{' '}
+                <Link href={`${SOCIAL_BASE_PATH}/channels`} className="underline">
+                  Channels
+                </Link>
+                .
+              </p>
+            )}
           </div>
         </div>
 
@@ -209,9 +242,9 @@ export function AudiencePanel() {
             >
               Add Competitor
             </Button>
-            {formError && <p className="text-danger w-full text-sm">{formError}</p>}
           </div>
         )}
+        {formError && <p className="text-danger mb-6 text-sm">{formError}</p>}
 
         {competitors.length === 0 ? (
           <div className="text-center py-12 text-muted-foreground">
@@ -233,6 +266,24 @@ export function AudiencePanel() {
                       <div className="text-sm text-muted-foreground">
                         @{comp.externalId} • {comp.platform}
                       </div>
+                      {comp.customerId === null && clients.length > 0 && (
+                        <select
+                          value=""
+                          disabled={loading}
+                          onChange={(e) => void handleAssignClient(comp.id, e.target.value)}
+                          className="border-border bg-surface mt-2 h-8 rounded-lg border px-2 text-xs"
+                          aria-label={`Client of ${comp.name}`}
+                        >
+                          <option value="" disabled>
+                            No client yet: choose one
+                          </option>
+                          {clients.map((client) => (
+                            <option key={client.id} value={client.id}>
+                              {client.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-8 text-right">
@@ -260,7 +311,9 @@ export function AudiencePanel() {
                           )}
                         </>
                       ) : (
-                        <div className="text-sm text-muted-foreground italic">Syncing tonight...</div>
+                        <div className="text-sm text-muted-foreground italic">
+                          {canSyncCompetitors ? 'Syncing tonight...' : 'No numbers yet'}
+                        </div>
                       )}
                       {aiSummaryAvailable && (
                         <Button
