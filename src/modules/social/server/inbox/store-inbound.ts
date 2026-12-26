@@ -1,0 +1,109 @@
+import 'server-only';
+import { prisma } from '@/shared/lib/prisma';
+import type { InboxKind } from '../../config/inbox';
+import { slaChangeForInbound } from './inbox-sla';
+import { DEFAULT_INBOX_SLA_HOURS } from './inbox.schema';
+
+export function slaDueFromNow(hours = DEFAULT_INBOX_SLA_HOURS): Date {
+  return new Date(Date.now() + hours * 60 * 60 * 1000);
+}
+
+/** One message from a person, whatever service it came through. */
+export interface InboundMessage {
+  organizationId: string;
+  customerId: string | null;
+  platform: string;
+  kind: InboxKind;
+  /** The account that received it (Page id, Instagram account id, phone number id). */
+  channelInternalId: string;
+  /** The person's id there; one chat per person and platform. */
+  contactExternalId: string;
+  /** The message or comment id, used to skip a repeated delivery. */
+  messageExternalId: string | null;
+  body: string;
+  /** Short version for the list, when the body holds long links. */
+  preview?: string;
+  /** Name that came with the message. */
+  contactName?: string | null;
+  /** Looks the name up; only called for a person who is new to us. */
+  lookUpName?: () => Promise<string | null>;
+  /** False for reactions such as an emoji comment: kept, but no answer is owed. */
+  needsReply: boolean;
+}
+
+export interface StoredInbound {
+  threadId: string;
+  messageId: string;
+  /** True when this comment id was stored before with another text: the person edited it. */
+  edited: boolean;
+}
+
+/**
+ * Saves an incoming message on the person's chat. Returns null when it was already stored: services
+ * deliver a webhook again when our answer was slow or lost.
+ */
+export async function storeInbound(input: InboundMessage): Promise<StoredInbound | null> {
+  const { organizationId, platform, contactExternalId: externalId } = input;
+  const existing = await prisma.socialInboxThread.findUnique({
+    where: { organizationId_platform_externalId: { organizationId, platform, externalId } },
+    select: { id: true, lastDirection: true, firstResponseAt: true, slaDueAt: true },
+  });
+
+  let edited = false;
+  if (existing && input.messageExternalId) {
+    const where = {
+      threadId: existing.id,
+      direction: 'inbound',
+      externalId: input.messageExternalId,
+    };
+    // An edited comment keeps its id, and the new text is still worth storing.
+    const stored = await prisma.socialInboxMessage.findFirst({
+      where: input.kind === 'comment' ? { ...where, body: input.body } : where,
+      select: { id: true },
+    });
+    if (stored) return null;
+    if (input.kind === 'comment') {
+      edited = Boolean(await prisma.socialInboxMessage.findFirst({ where, select: { id: true } }));
+    }
+  }
+
+  const knownName =
+    input.contactName ?? (existing || !input.lookUpName ? null : await input.lookUpName());
+  const now = new Date();
+  const latest = {
+    lastPreview: (input.preview ?? input.body).slice(0, 500),
+    lastMessageAt: now,
+    lastDirection: 'inbound',
+    kind: input.kind,
+    channelInternalId: input.channelInternalId,
+    unread: true,
+  };
+  const thread = await prisma.socialInboxThread.upsert({
+    where: { organizationId_platform_externalId: { organizationId, platform, externalId } },
+    create: {
+      ...latest,
+      organizationId,
+      customerId: input.customerId,
+      platform,
+      externalId,
+      contactName: knownName ?? externalId,
+      slaDueAt: input.needsReply ? slaDueFromNow() : null,
+    },
+    update: {
+      ...latest,
+      status: 'open',
+      ...(knownName ? { contactName: knownName } : {}),
+      ...slaChangeForInbound(existing, input.needsReply, slaDueFromNow()),
+    },
+  });
+  const message = await prisma.socialInboxMessage.create({
+    data: {
+      threadId: thread.id,
+      direction: 'inbound',
+      kind: input.kind,
+      body: input.body,
+      externalId: input.messageExternalId,
+    },
+  });
+  return { threadId: thread.id, messageId: message.id, edited };
+}

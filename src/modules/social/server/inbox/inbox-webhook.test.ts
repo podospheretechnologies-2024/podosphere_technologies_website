@@ -30,6 +30,13 @@ vi.mock('../integrations/integration.service', () => ({ integrationService: {} }
 vi.mock('../notifications/notification.service', () => ({ notificationService: {} }));
 vi.mock('../whatsapp/lead-whatsapp.service', () => ({ leadWhatsAppService: {} }));
 vi.mock('../podocrm/podocrm-lead-sync.service', () => ({ podoCrmLeadSyncService: {} }));
+const queueAutoReply = vi.fn();
+const queueEcho = vi.fn();
+vi.mock('./inbox-auto.trigger', async (original) => ({
+  ...(await original<typeof import('./inbox-auto.trigger')>()),
+  queueAutoReply: (...args: unknown[]) => queueAutoReply(...args),
+  queueEcho: (...args: unknown[]) => queueEcho(...args),
+}));
 
 import { inboxService } from './inbox.service';
 
@@ -157,6 +164,7 @@ describe('inboxService.ingestPageWebhook', () => {
       data: {
         threadId: 'thread-1',
         direction: 'inbound',
+        kind: 'dm',
         body: `[Image] ${url}`,
         externalId: 'mid-1',
       },
@@ -205,4 +213,112 @@ describe('inboxService.ingestPageWebhook', () => {
       expect(messageCreate).not.toHaveBeenCalled();
     }
   );
+
+  describe('auto replies', () => {
+    const owner = expect.objectContaining({ organizationId: 'org-1', customerId: 'client-1' });
+    const change = (value: Record<string, unknown>) => ({
+      object: 'page',
+      entry: [{ id: 'page-1', changes: [{ field: 'feed', value }] }],
+    });
+    const pageComment = {
+      item: 'comment',
+      verb: 'add',
+      comment_id: 'post-1_2',
+      post_id: 'post-1',
+      parent_id: 'post-1',
+      message: 'What is the price?',
+      from: { id: 'psid-1', name: 'Asha' },
+    };
+
+    it('queues a new direct message and a new comment for the client they were written to', async () => {
+      await inboxService.ingestPageWebhook(dm);
+      await inboxService.ingestPageWebhook(change(pageComment));
+      expect(queueAutoReply).toHaveBeenCalledTimes(2);
+      expect(queueAutoReply).toHaveBeenCalledWith(owner, {
+        threadId: 'thread-1',
+        messageId: 'message-1',
+        edited: false,
+      });
+    });
+
+    it.each([
+      ['a reply under a comment', { parent_id: 'post-1_1' }],
+      ['an edit', { verb: 'edited' }],
+      ['our own account', { from: { id: 'other-id', username: 'Podo_Sphere' } }],
+      ['a comment from last week', { created_time: Date.now() / 1000 - 7 * 86400 }],
+    ])('keeps %s but does not answer it', async (_name, over) => {
+      integrationFindFirst.mockResolvedValue({
+        organizationId: 'org-1',
+        customerId: 'client-1',
+        username: 'podo_sphere',
+      });
+      expect(await inboxService.ingestPageWebhook(change({ ...pageComment, ...over }))).toEqual({
+        stored: 1,
+      });
+      expect(queueAutoReply).not.toHaveBeenCalled();
+    });
+
+    it('does not answer a comment whose text changed', async () => {
+      messageFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'message-0' });
+      expect(await inboxService.ingestPageWebhook(comment('Price for two?'))).toEqual({
+        stored: 1,
+      });
+      expect(queueAutoReply).not.toHaveBeenCalled();
+    });
+
+    it('leaves a photo without words to the team', async () => {
+      await inboxService.ingestPageWebhook({
+        object: 'page',
+        entry: [
+          {
+            id: 'page-1',
+            messaging: [
+              {
+                sender: { id: 'psid-1' },
+                message: { mid: 'm_2', attachments: [{ type: 'image' }] },
+              },
+            ],
+          },
+        ],
+      });
+      expect(messageCreate).toHaveBeenCalled();
+      expect(queueAutoReply).not.toHaveBeenCalled();
+    });
+
+    it('hands a message our own account sent to the echo check, not to the inbox', async () => {
+      await inboxService.ingestPageWebhook({
+        object: 'instagram',
+        entry: [
+          {
+            id: 'ig-1',
+            messaging: [
+              {
+                sender: { id: 'ig-1' },
+                recipient: { id: 'user-1' },
+                timestamp: 5,
+                message: { mid: 'm_9', text: 'Hi Asha', is_echo: true },
+              },
+            ],
+          },
+        ],
+      });
+      expect(messageCreate).not.toHaveBeenCalled();
+      expect(queueEcho).toHaveBeenCalledWith(
+        expect.objectContaining({
+          contactExternalId: 'user-1',
+          messageExternalId: 'm_9',
+          sentAt: 5,
+        })
+      );
+    });
+
+    it('opens the chat again and marks it unread', async () => {
+      await inboxService.ingestPageWebhook(dm);
+      const { update } = threadUpsert.mock.calls[0][0] as { update: Record<string, unknown> };
+      expect(update).toMatchObject({ status: 'open', unread: true });
+      expect(messageCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ kind: 'dm', direction: 'inbound' }),
+      });
+    });
+  });
 });

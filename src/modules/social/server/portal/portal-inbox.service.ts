@@ -200,7 +200,9 @@ export const portalInboxService = {
   ): Promise<PortalInboxReplyResult> {
     await this.getThread(session, threadId);
 
-    const result = await inboxService.reply(portalScope(session), threadId, text);
+    const result = await inboxService.reply(portalScope(session), threadId, text, {
+      sentBy: 'client',
+    });
 
     await logAudit({
       action: 'portal.inbox.reply',
