@@ -1,4 +1,5 @@
 import 'server-only';
+import { UnrecoverableError } from 'bullmq';
 import { getServerEnv } from '@/shared/lib/env';
 import type { MediaFormat } from '../../config/media';
 import { integrationRegistry } from '../integrations/core/integration.registry';
@@ -7,6 +8,7 @@ import {
   DisconnectError,
   ProviderError,
   RefreshTokenError,
+  TransientProviderError,
 } from '../integrations/core/provider.errors';
 import type {
   PublishMedia,
@@ -21,11 +23,15 @@ import { portalEvents } from '../ops-portal/portal-events.service';
 import { recurrenceService } from '../posts/recurrence.service';
 import { readMedia } from '../posts/post.service';
 import { getStorage } from '../storage/storage.factory';
-import { webhookService } from '../webhooks/webhook.service';import { publishQueue, type PublishPostJobData } from './publish.queue';
+import { webhookService } from '../webhooks/webhook.service';
+import { publishQueue, type PublishPostJobData } from './publish.queue';
 import { publishRepository } from './publish.repository';
 
 // The sweep also queues posts due soon, in case their job was lost (e.g. Redis was flushed).
 const SWEEP_LOOKAHEAD_MS = 60 * 60 * 1000;
+
+const SAVE_ATTEMPTS = 3;
+const SAVE_RETRY_MS = 2000;
 
 export type PublishOutcome = 'published' | 'failed' | 'skipped';
 
@@ -93,13 +99,12 @@ async function publishFirstComment(
     return;
   }
 
-  const target = {
-    internalId: post.integration.internalId,
-    accessToken: await integrationService.getAccessToken(post.integration),
-  };
   try {
     await provider.comment(
-      target,
+      {
+        internalId: post.integration.internalId,
+        accessToken: await integrationService.getAccessToken(post.integration),
+      },
       { rootReleaseId: releaseId, parentReleaseId: releaseId },
       { content: message, media: [] }
     );
@@ -146,9 +151,54 @@ async function publishToProvider(
   );
 }
 
+// Marks the item (and what follows it) as failed and tells the agency.
+async function failPost(
+  post: PublishablePost,
+  platform: string,
+  message: string,
+  body?: string
+): Promise<'failed'> {
+  await publishRepository.markFailed(post, { platform, message, body });
+  void notificationService
+    .postFailed(post.organizationId, post.id, platform, message)
+    .catch((err) => console.error('[publish] post_failed notify failed', err));
+  void portalEvents.postFailed(post.organizationId, post.id, message);
+  await continueRecurrence(post);
+  return 'failed';
+}
+
+// The post is live now. If that cannot be saved, the job must end here: running it again
+// would post it twice. The sweep then marks the post for a person to check.
+async function savePublished(postId: string, result: PublishResult): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await publishRepository.markPublished(postId, result);
+      return;
+    } catch (error) {
+      if (attempt >= SAVE_ATTEMPTS) {
+        throw new UnrecoverableError(`Post ${postId} is live but was not saved: ${String(error)}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, SAVE_RETRY_MS));
+    }
+  }
+}
+
+// Clones the next run once every channel of the group is done. A failed channel does not
+// end the series: the next run tries it again.
+async function continueRecurrence(post: PublishablePost): Promise<void> {
+  if (post.parentPostId) {
+    return;
+  }
+  try {
+    await recurrenceService.afterGroupFinished(post.organizationId, post.group);
+  } catch (error) {
+    console.error(`[social] recurrence clone failed for group ${post.group}`, error);
+  }
+}
+
 export const publishService = {
   // Publishes one item of a thread and queues the next one after its delay.
-  // Provider errors fail the post right away; unexpected errors (network, ...)
+  // Provider errors fail the post right away; temporary ones (platform busy, network)
   // are retried by the queue and only fail the post on the last attempt.
   async publish(data: PublishPostJobData, isLastAttempt: boolean): Promise<PublishOutcome> {
     const post = await publishRepository.findPost(data.postId);
@@ -165,16 +215,11 @@ export const publishService = {
     const provider = integrationRegistry.get(post.integration.providerIdentifier);
     const blocked = blockedReason(post, provider);
     if (blocked || !provider) {
-      const message = blocked ?? 'Unknown provider';
-      await publishRepository.markFailed(post, {
-        platform: post.integration.providerIdentifier,
-        message,
-      });
-      void notificationService
-        .postFailed(post.organizationId, post.id, post.integration.providerIdentifier, message)
-        .catch((err) => console.error('[publish] post_failed notify failed', err));
-      void portalEvents.postFailed(post.organizationId, post.id, message);
-      return 'failed';
+      return failPost(
+        post,
+        post.integration.providerIdentifier,
+        blocked ?? 'Unknown provider'
+      );
     }
 
     let result: PublishResult;
@@ -184,34 +229,26 @@ export const publishService = {
       if (error instanceof RefreshTokenError || error instanceof DisconnectError) {
         await integrationRepository.markRefreshNeeded(post.integration.id);
       }
-      if (!(error instanceof ProviderError) && !isLastAttempt) {
+      const canRetry = !(error instanceof ProviderError) || error instanceof TransientProviderError;
+      if (canRetry && !isLastAttempt) {
         throw error;
       }
 
-      const message =
-        error instanceof ProviderError ? error.message : `Could not publish to ${provider.name}`;
-      await publishRepository.markFailed(post, {
-        platform: provider.identifier,
-        message,
-        body: error instanceof ProviderError ? error.body : String(error),
-      });
-      void notificationService
-        .postFailed(post.organizationId, post.id, provider.identifier, message)
-        .catch((err) => console.error('[publish] post_failed notify failed', err));
-      void portalEvents.postFailed(post.organizationId, post.id, message);
-      return 'failed';
+      return error instanceof ProviderError
+        ? failPost(post, provider.identifier, error.message, error.body)
+        : failPost(
+            post,
+            provider.identifier,
+            `Could not publish to ${provider.name}`,
+            String(error)
+          );
     }
 
-    await publishRepository.markPublished(post.id, result);
+    await savePublished(post.id, result);
     if (!post.parentPostId) {
       await publishFirstComment(provider, post, result.releaseId);
+      await continueRecurrence(post);
       await webhookService.queuePublished(post.integration.id, post.id);
-      // Clone the next run once every channel root in the group has published.
-      try {
-        await recurrenceService.afterGroupPublished(post.organizationId, post.group);
-      } catch (error) {
-        console.error(`[social] recurrence clone failed for group ${post.group}`, error);
-      }
     }
 
     const next = await publishRepository.findNext(post.id);
@@ -248,7 +285,22 @@ export const publishService = {
       })),
     ];
 
-    await publishQueue.schedule(jobs, { replace: false });
-    return { queued: jobs.length };
+    // A job that gave up may have published before it died, so its post is not sent again.
+    const interrupted = await publishQueue.findFailed(jobs.map((job) => job.postId));
+    for (const postId of interrupted) {
+      const post = await publishRepository.findPost(postId);
+      if (!post || post.state !== 'QUEUE') continue;
+      const { providerIdentifier } = post.integration;
+      const name = integrationRegistry.get(providerIdentifier)?.name ?? providerIdentifier;
+      await failPost(
+        post,
+        providerIdentifier,
+        `Publishing was interrupted. The post may already be live, so check ${name} before trying again.`
+      );
+    }
+
+    const pending = jobs.filter((job) => !interrupted.has(job.postId));
+    await publishQueue.schedule(pending, { replace: false });
+    return { queued: pending.length };
   },
 };

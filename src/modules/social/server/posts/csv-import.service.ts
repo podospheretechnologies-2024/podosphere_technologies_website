@@ -14,6 +14,7 @@ import {
   CSV_TIME_HEADER_HINTS,
 } from '../../config/csv-import';
 import { POST_CONTENT_MAX_LENGTH, POST_MAX_MEDIA } from '../../config/posts';
+import { publishProblem } from '../../config/publish-rules';
 import type {
   CsvImportCreateResponse,
   CsvImportPreviewResponse,
@@ -396,12 +397,23 @@ function buildPreviewRows(
       }
     }
 
+    const mediaUrls = splitList(mediaRaw);
+
+    // The files are only downloaded on import, so here just the platforms that need one count.
+    if (mediaUrls.length === 0) {
+      for (const id of channelIds) {
+        const channel = integrations.find((item) => item.id === id);
+        const problem =
+          channel && publishProblem(channel.providerIdentifier, { content: text, media: [] });
+        if (channel && problem) errors.push(`${channel.name}: ${problem}`);
+      }
+    }
+
     if (!text) errors.push('Text is required');
     else if (text.length > POST_CONTENT_MAX_LENGTH) {
       errors.push(`Text is too long (max ${POST_CONTENT_MAX_LENGTH})`);
     }
 
-    const mediaUrls = splitList(mediaRaw);
     if (mediaUrls.length > POST_MAX_MEDIA) {
       errors.push(`Too many media URLs (max ${POST_MAX_MEDIA})`);
     }
@@ -496,6 +508,12 @@ export const csvImportService = {
             `Row ${row.rowIndex}: ${integration.name} must be reconnected before posting`
           );
         }
+        const problem =
+          row.mediaUrls.length === 0 &&
+          publishProblem(integration.providerIdentifier, { content: row.text, media: [] });
+        if (problem) {
+          throw new HttpError(400, `Row ${row.rowIndex}: ${integration.name}: ${problem}`);
+        }
       }
     }
 
@@ -510,6 +528,21 @@ export const csvImportService = {
         format: uploaded.format,
         alt: uploaded.alt,
       });
+    }
+
+    // Checked again with the real files, e.g. two videos for Facebook.
+    for (const row of body.rows) {
+      const media = row.mediaUrls.map((url) => mediaByUrl.get(url)!);
+      for (const id of row.channelIds) {
+        const integration = integrationById.get(id)!;
+        const problem = publishProblem(integration.providerIdentifier, {
+          content: row.text,
+          media,
+        });
+        if (problem) {
+          throw new HttpError(400, `Row ${row.rowIndex}: ${integration.name}: ${problem}`);
+        }
+      }
     }
 
     const groupsData: CreateGroupData[] = body.rows.map((row) => {

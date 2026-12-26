@@ -6,6 +6,8 @@ import {
   NotEnoughScopesError,
   ProviderError,
   RefreshTokenError,
+  TransientProviderError,
+  UnconfirmedPublishError,
 } from './provider.errors';
 import type {
   AuthenticateParams,
@@ -21,7 +23,10 @@ import type {
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 5000;
 
-export type ProviderErrorKind = 'retry' | 'refresh-token' | 'bad-body' | 'disconnect';
+// 'rate-limit' means the request was turned away; 'retry' means the platform had an
+// internal error and may have handled the request anyway.
+export type ProviderErrorKind =
+  'rate-limit' | 'retry' | 'refresh-token' | 'bad-body' | 'disconnect';
 
 export interface ProviderErrorClassification {
   kind: ProviderErrorKind;
@@ -31,6 +36,40 @@ export interface ProviderErrorClassification {
 export interface ProviderFetchOptions extends RequestInit {
   /** Short label used in error messages, e.g. "exchange token". */
   action?: string;
+  /**
+   * Set on the request that makes the post visible. Such a request is never sent
+   * again unless the platform clearly turned it away, so nothing is posted twice.
+   */
+  commit?: boolean;
+}
+
+// The request never left this machine, so the platform cannot have acted on it.
+const NOT_SENT_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+function wasNeverSent(error: unknown): boolean {
+  const cause =
+    error instanceof Error ? (error.cause as { code?: unknown } | undefined) : undefined;
+  return typeof cause?.code === 'string' && NOT_SENT_CODES.has(cause.code);
+}
+
+export function kindForStatus(status: number): ProviderErrorKind {
+  if (status === 429) return 'rate-limit';
+  if (status >= 500) return 'retry';
+  if (status === 401) return 'refresh-token';
+  return 'bad-body';
+}
+
+async function bufferResponse(response: Response): Promise<Response> {
+  const body = await response.arrayBuffer();
+  return new Response(body.byteLength > 0 ? body : null, {
+    status: response.status,
+    headers: response.headers,
+  });
 }
 
 function sleep(ms: number) {
@@ -99,33 +138,53 @@ export abstract class SocialProviderBase implements SocialProvider {
   // for everything else, so callers can react (refresh token, disconnect, ...).
   protected async fetch(
     url: string,
-    { action = 'request', ...init }: ProviderFetchOptions = {},
+    { action = 'request', commit = false, ...init }: ProviderFetchOptions = {},
     attempt = 1
   ): Promise<Response> {
-    const response = await fetch(url, init);
-    if (response.ok) {
-      return response;
+    let response: Response;
+    let body: string;
+    try {
+      response = await fetch(url, init);
+      if (response.ok) {
+        // For a commit the answer is read here: losing it halfway is as uncertain as no answer.
+        return commit ? await bufferResponse(response) : response;
+      }
+      body = await response.text().catch(() => '');
+    } catch (error) {
+      const detail = error instanceof Error ? `${error.message} ${String(error.cause ?? '')}` : '';
+      if (commit && !wasNeverSent(error)) {
+        throw new UnconfirmedPublishError(this.identifier, this.name, detail);
+      }
+      throw new TransientProviderError(
+        this.identifier,
+        `${this.name} could not be reached`,
+        detail
+      );
     }
 
-    const body = await response.text().catch(() => '');
     const classified = this.classifyError?.(body, response.status);
-    const shouldRetry =
-      classified?.kind === 'retry' ||
-      (!classified && (response.status === 429 || response.status >= 500));
+    const kind = classified?.kind ?? kindForStatus(response.status);
+    const isTemporary = kind === 'rate-limit' || (kind === 'retry' && !commit);
 
-    if (shouldRetry && attempt < MAX_ATTEMPTS) {
+    if (isTemporary && attempt < MAX_ATTEMPTS) {
       await sleep(RETRY_DELAY_MS);
-      return this.fetch(url, { action, ...init }, attempt + 1);
+      return this.fetch(url, { action, commit, ...init }, attempt + 1);
     }
 
     const message = classified?.message ?? `${this.name} ${action} failed (${response.status})`;
 
-    if (classified?.kind === 'disconnect') {
-      throw new DisconnectError(this.identifier, message, body);
+    if (isTemporary) {
+      throw new TransientProviderError(this.identifier, message, body);
     }
-    if (classified?.kind === 'refresh-token' || (!classified && response.status === 401)) {
-      throw new RefreshTokenError(this.identifier, message, body);
+    switch (kind) {
+      case 'retry':
+        throw new UnconfirmedPublishError(this.identifier, this.name, body);
+      case 'disconnect':
+        throw new DisconnectError(this.identifier, message, body);
+      case 'refresh-token':
+        throw new RefreshTokenError(this.identifier, message, body);
+      default:
+        throw new BadBodyError(this.identifier, message, body);
     }
-    throw new BadBodyError(this.identifier, message, body);
   }
 }

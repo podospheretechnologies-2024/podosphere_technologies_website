@@ -1,25 +1,35 @@
 import { NextResponse } from 'next/server';
 import { approvalService } from '@/modules/social/server/approvals/approval.service';
-import { setPortalSessionCookie } from '@/shared/server/portal-session';
+import { getPortalSessionOrNull, setPortalSessionCookie } from '@/shared/server/portal-session';
+
+// 303, so the browser follows a form POST with a GET.
+function redirectTo(path: string, req: Request) {
+  return NextResponse.redirect(new URL(path, process.env.APP_URL || req.url), 303);
+}
+
+// The address in the magic link. It only opens the confirm page: mail scanners fetch every link
+// in a message, and redeeming on GET would use up the one-time link before the client clicks it.
+export async function GET(req: Request) {
+  const token = new URL(req.url).searchParams.get('token');
+  if (!token) return new NextResponse('Missing token', { status: 400 });
+  return redirectTo(`/approver/verify?token=${encodeURIComponent(token)}`, req);
+}
 
 // Redeems a one-time magic link and exchanges it for a short, renewable portal session.
 // The link itself is never stored as the session: it is consumed here (single use) and a
 // fresh 12h session token is minted instead (see approval.service.ts).
-export async function GET(req: Request) {
-  const url = new URL(req.url);
-  const token = url.searchParams.get('token');
-
-  if (!token) return new NextResponse('Missing token', { status: 400 });
+export async function POST(req: Request) {
+  const token = (await req.formData().catch(() => null))?.get('token');
 
   try {
+    if (typeof token !== 'string' || !token) throw new Error('Missing token');
     const session = await approvalService.verifyApproverLink(token);
     const sessionToken = await approvalService.createPortalSession(session, '12h');
     await setPortalSessionCookie(sessionToken, '12h');
-
-    const next =
-      session.mustChangePassword ? '/approver/change-password' : '/portal';
-    return NextResponse.redirect(new URL(next, process.env.APP_URL || req.url));
+    return redirectTo(session.mustChangePassword ? '/approver/change-password' : '/portal', req);
   } catch {
-    return new NextResponse('Invalid or expired magic link', { status: 401 });
+    // The same link opened again while still signed in from the first time.
+    if (await getPortalSessionOrNull()) return redirectTo('/portal', req);
+    return redirectTo('/approver/verify', req);
   }
 }

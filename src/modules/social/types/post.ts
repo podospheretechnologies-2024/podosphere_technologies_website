@@ -39,6 +39,8 @@ export interface PostListItem {
   customerId: string | null;
   publishDate: string;
   content: string;
+  /** What the missing picture or video should show, written by the weekly plan. Never published. */
+  mediaBrief: string | null;
   media: PostMedia[];
   commentsCount: number;
   releaseUrl: string | null;

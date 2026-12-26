@@ -2,34 +2,39 @@ import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
 import { sendNotificationEmail } from '@/shared/server/mailer';
-import { organizationScope } from '@/shared/server/client-scope';
-import { whatsappService } from '../whatsapp/whatsapp.service';
+import { approvalService } from '../approvals/approval.service';
+import { agencyWhatsAppService } from '../whatsapp/agency-whatsapp.service';
+import { toWaId } from '../whatsapp/wa-id';
 
 function portalUrl(): string {
   return `${getServerEnv().APP_URL.replace(/\/$/, '')}/portal/content`;
 }
 
-function normalizePhone(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const digits = raw.replace(/\D/g, '');
-  return digits.length >= 10 ? digits : null;
+type AlertApprover = { id: string; passwordHash: string | null };
+
+/** The portal needs a login, so an approver without a password gets their own one-time link. */
+function approverLink(approver: AlertApprover): Promise<string> {
+  return approver.passwordHash
+    ? Promise.resolve(portalUrl())
+    : approvalService.generateMagicLink(approver.id);
 }
 
-/**
- * When a post hits CLIENT approval: email every enabled portal login for that client,
- * and soft-send WhatsApp text when a phone is set + WhatsApp is connected.
- */
+function enabledApprovers(organizationId: string, customerId: string) {
+  return prisma.clientApprover.findMany({
+    where: { organizationId, customerId, disabledAt: null },
+    select: { id: true, email: true, phone: true, passwordHash: true },
+  });
+}
+
 export const portalApprovalAlertService = {
-  async notifyClientApprovalNeeded(
+  /** Email every enabled approver what is waiting. True when at least one email went out. */
+  async emailApprovers(
     organizationId: string,
     customerId: string,
-    group: string
-  ): Promise<void> {
+    { reminder = false }: { reminder?: boolean } = {}
+  ): Promise<boolean> {
     const [approvers, customer, waiting] = await Promise.all([
-      prisma.clientApprover.findMany({
-        where: { organizationId, customerId, disabledAt: null },
-        select: { email: true, name: true, phone: true },
-      }),
+      enabledApprovers(organizationId, customerId),
       prisma.socialCustomer.findFirst({
         where: { id: customerId, organizationId, deletedAt: null },
         select: { name: true },
@@ -46,43 +51,57 @@ export const portalApprovalAlertService = {
       }),
     ]);
 
-    if (approvers.length === 0) return;
+    if (waiting === 0) return false;
 
     const brand = customer?.name ?? 'your brand';
-    const countLabel = waiting <= 1 ? '1 post is' : `${waiting} posts are`;
-    const subject = `${countLabel} waiting for your approval`;
-    const body = `${countLabel} waiting for your approval for ${brand}. Open the portal to review: ${portalUrl()}`;
-    const link = portalUrl();
+    const countLabel = waiting === 1 ? '1 post is' : `${waiting} posts are`;
+    const title = `${countLabel} waiting for your approval`;
 
-    const emails = approvers.map((row) => row.email).filter(Boolean);
-    if (emails.length > 0) {
-      await sendNotificationEmail({
-        to: emails,
-        subject: `[Client portal] ${subject}`,
-        title: subject,
-        body: `Hi,\n\n${body}\n\n(Post group ${group.slice(0, 8)}…)`,
-        actionUrl: link,
-        actionLabel: 'Open portal',
-      }).catch((err) => console.error('[portal-alert] email soft-fail', err));
-    }
-
-    const phones = [
-      ...new Set(approvers.map((row) => normalizePhone(row.phone)).filter(Boolean)),
-    ] as string[];
-    if (phones.length === 0) return;
-
-    const scope = organizationScope(organizationId, customerId);
-    for (const phone of phones) {
+    let sent = false;
+    for (const approver of approvers) {
+      if (!approver.email) continue;
       try {
-        await whatsappService.send(scope, {
-          type: 'text',
-          to: phone,
-          text: body,
+        const result = await sendNotificationEmail({
+          to: approver.email,
+          subject: `[Client portal] ${reminder ? 'Reminder: ' : ''}${title}`,
+          title,
+          body: [
+            'Hi,',
+            `${countLabel} waiting for your approval for ${brand}. Open the portal to review.`,
+            ...(approver.passwordHash
+              ? []
+              : ['The button signs you in. It works once and expires after 3 days.']),
+          ].join('\n\n'),
+          actionUrl: await approverLink(approver),
+          actionLabel: 'Review posts',
         });
+        sent ||= result.ok;
       } catch (err) {
-        // Outside 24h window / no connection — never block the approval workflow.
-        console.error('[portal-alert] whatsapp soft-fail', phone, err);
+        console.error('[portal-alert] email soft-fail', err);
       }
     }
+    return sent;
+  },
+
+  /**
+   * Posts reached CLIENT approval: email every enabled portal login once, and send the WhatsApp
+   * approval template when the client's switch is on. Call it once per batch, not per post.
+   */
+  async notifyClientApprovalNeeded(organizationId: string, customerId: string): Promise<void> {
+    await this.emailApprovers(organizationId, customerId);
+
+    const recipients: { to: string; buttonUrlParam?: string }[] = [];
+    for (const approver of await enabledApprovers(organizationId, customerId)) {
+      const to = toWaId(approver.phone);
+      if (!to) continue;
+      if (approver.passwordHash) {
+        recipients.push({ to });
+        continue;
+      }
+      // Only ever in the button: message text is stored in the chat, a sign-in token must not be.
+      const link = new URL(await approvalService.generateMagicLink(approver.id));
+      recipients.push({ to, buttonUrlParam: `${link.pathname}${link.search}`.slice(1) });
+    }
+    await agencyWhatsAppService.sendApprovalAlert(organizationId, customerId, recipients);
   },
 };

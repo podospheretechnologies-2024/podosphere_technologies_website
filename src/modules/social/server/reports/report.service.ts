@@ -1,13 +1,15 @@
 import 'server-only';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
+import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { sendEmail } from '@/shared/server/mailer';
 import { legal } from '@/modules/marketing/config/legal';
 import { planOrDefault } from '../../config/plans';
-import { isClaudeConfigured, askClaude } from '../ai/claude.client';
+import { aiSettingsService } from '../ai/ai-settings.service';
+import { askClaude } from '../ai/claude.client';
 import { planService } from '../billing/plan.service';
 import { getStorage } from '../storage/storage.factory';
 import { getReportQueue, REPORT_JOB, type MonthlyReportJobData } from './report.queue';
@@ -31,9 +33,19 @@ function formatNarrative(parts: z.infer<typeof NarrativeFormat>): string {
   ].join('\n\n');
 }
 
-/** Soft-fail: returns null when Claude is off or the call fails. */
+/** A report still goes out without AI text, so a broken key counts as "not set up". */
+async function isAiReady(scope: ClientScope): Promise<boolean> {
+  try {
+    return await aiSettingsService.isTextConfigured(scope);
+  } catch (error) {
+    console.error('[reports] AI settings could not be read', error);
+    return false;
+  }
+}
+
+/** Soft-fail: returns null when no AI provider is set up for this client or the call fails. */
 async function writeNarrative(scope: ClientScope, facts: string): Promise<string | null> {
-  if (!isClaudeConfigured()) return null;
+  if (!(await isAiReady(scope))) return null;
   try {
     const written = await askClaude({
       scope,
@@ -105,6 +117,7 @@ async function emailReportToApprovers(opts: {
   title: string;
   periodLabel: string;
   pdfUrl: string | null;
+  narrative: string | null;
 }) {
   if (!opts.pdfUrl) {
     console.log(`[reports] no pdfUrl for customer ${opts.customerId} — skipping email`);
@@ -112,7 +125,7 @@ async function emailReportToApprovers(opts: {
   }
 
   const approvers = await prisma.clientApprover.findMany({
-    where: { organizationId: opts.organizationId, customerId: opts.customerId },
+    where: { organizationId: opts.organizationId, customerId: opts.customerId, disabledAt: null },
     select: { email: true, name: true },
   });
   const recipients = [...new Set(approvers.map((row) => row.email.trim()).filter(Boolean))];
@@ -124,11 +137,16 @@ async function emailReportToApprovers(opts: {
   const safeTitle = escapeHtml(opts.title);
   const safeClient = escapeHtml(opts.clientName);
   const safePeriod = escapeHtml(opts.periodLabel);
-  const safeUrl = escapeHtml(opts.pdfUrl);
+  // Stored as a path on this server; an email needs the full address.
+  const safeUrl = escapeHtml(new URL(opts.pdfUrl, getServerEnv().APP_URL).toString());
+  const narrative = opts.narrative
+    ? `<p style="white-space:pre-wrap">${escapeHtml(opts.narrative)}</p>`
+    : '';
   const html = `
     <p>Hello,</p>
     <p>Your monthly client report for <strong>${safeClient}</strong> (${safePeriod}) is ready.</p>
     <p><strong>${safeTitle}</strong></p>
+    ${narrative}
     <p><a href="${safeUrl}">Download the PDF report</a></p>
     <p style="color:#666;font-size:12px;">Sent by ${escapeHtml(legal.product)} · ${escapeHtml(legal.company)}</p>
   `.trim();
@@ -191,7 +209,7 @@ export const reportService = {
 
   /**
    * Enqueues one monthly PDF job per client in the current scope (manual UI).
-   * Does not email approvers — use the monthly schedule job for delivery.
+   * Sends nothing to the client — use the monthly schedule job for delivery.
    */
   async enqueueMonthlyPdfs(scope: ClientScope, options: { customerId?: string; month?: string } = {}) {
     await planService.assertFeature(scope.organizationId, 'reports');
@@ -306,7 +324,7 @@ export const reportService = {
 
     let title = 'Monthly client report';
     let body = `# Monthly client report\n\n${facts}\n\nUse this as the agency summary until AI is configured.`;
-    if (isClaudeConfigured()) {
+    if (await isAiReady(scope)) {
       try {
         const written = await askClaude({
           scope,
@@ -455,7 +473,7 @@ export const reportService = {
 
     let title = `Monthly report — ${customer.name}`;
     let body = `Published posts: ${metrics.publishedPosts}. Leads: ${metrics.leads}. Inbox threads: ${metrics.inboxThreads}. Ad spend: ${metrics.adSpend}.`;
-    if (isClaudeConfigured()) {
+    if (await isAiReady(scope)) {
       try {
         const written = await askClaude({
           scope,
@@ -480,6 +498,7 @@ export const reportService = {
       title,
       periodLabel: periodLabel(periodStart, periodEnd),
       body,
+      narrative,
       metrics,
     });
 
@@ -511,23 +530,24 @@ export const reportService = {
         title: row.title,
         periodLabel: periodLabel(periodStart, periodEnd),
         pdfUrl: row.pdfUrl,
+        narrative,
+      });
+
+      // WhatsApp delivery is gated per client (switch + phone + agency report template).
+      const { agencyWhatsAppService } = await import('../whatsapp/agency-whatsapp.service');
+      const leadCount = metrics.leads || metrics.adLeads;
+      await agencyWhatsAppService.sendMonthlyReport({
+        organizationId,
+        customerId,
+        clientName: customer.name,
+        title: row.title,
+        periodLabel: periodLabel(periodStart, periodEnd),
+        pdfUrl: row.pdfUrl,
+        leads: leadCount,
+        spend: metrics.adSpend,
+        costPerLead: leadCount > 0 ? metrics.adSpend / leadCount : null,
       });
     }
-
-    // WhatsApp delivery is gated per client (switch + phone + agency report template).
-    const { agencyWhatsAppService } = await import('../whatsapp/agency-whatsapp.service');
-    const leadCount = metrics.leads || metrics.adLeads;
-    await agencyWhatsAppService.sendMonthlyReport({
-      organizationId,
-      customerId,
-      clientName: customer.name,
-      title: row.title,
-      periodLabel: periodLabel(periodStart, periodEnd),
-      pdfUrl: row.pdfUrl,
-      leads: leadCount,
-      spend: metrics.adSpend,
-      costPerLead: leadCount > 0 ? metrics.adSpend / leadCount : null,
-    });
 
     return {
       id: row.id,

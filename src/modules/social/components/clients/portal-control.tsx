@@ -13,6 +13,7 @@ import {
   type PortalAccessLevel,
   type PortalTabId,
 } from '@/modules/social/config/portal-tabs';
+import type { ClientAutopilot } from '@/modules/social/types/client';
 import type {
   WhatsAppAgencyNotify,
   WhatsAppClientNotify,
@@ -25,7 +26,7 @@ type SettingsPayload = {
   adSpendVisible: boolean;
 };
 
-type ClientRow = { id: string; name: string };
+type ClientRow = { id: string; name: string } & ClientAutopilot;
 type ApproverRow = { id: string; disabledAt: string | null };
 
 const READ_ONLY_LEVELS = [
@@ -39,7 +40,7 @@ const REMINDERS = [
     key: 'approvalEnabled',
     template: 'approvalTemplate',
     label: 'Post approval reminder',
-    hint: 'Once a day while posts wait for this client (10am–7pm, max 3 times).',
+    hint: 'By WhatsApp and email, once a day while posts wait for this client (10am–7pm, max 3 times).',
   },
   {
     key: 'paymentEnabled',
@@ -54,6 +55,24 @@ const REMINDERS = [
     hint: 'Sends the monthly PDF report when it is ready.',
   },
 ] as const;
+
+const AUTOPILOT = [
+  {
+    key: 'weeklyPlanEnabled',
+    label: 'AI weekly plan',
+    hint: "Every Friday, AI drafts next week's posts. They wait for your review unless the next switch is on.",
+  },
+  {
+    key: 'autoSendToClient',
+    label: 'Send the plan straight to the client',
+    hint: 'Skips your review: the client is asked to approve the plan by email, and by WhatsApp when the reminder above is on. Each post they approve is published at its planned time.',
+  },
+  {
+    key: 'autoPlanImages',
+    label: 'AI images for the plan',
+    hint: 'When a channel needs an image, AI makes one and attaches it. Your AI provider charges for each image, and that cost is not counted in the AI budget here. Off, those drafts wait for you to add one.',
+  },
+] as const satisfies readonly { key: keyof ClientAutopilot; label: string; hint: string }[];
 
 function message(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -85,7 +104,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
         })),
       ]);
       setSettings(tabs);
-      setClients(clientList.map((row) => ({ id: row.id, name: row.name })));
+      setClients(clientList);
       setOrgDefaultExists(orgDefaults.exists);
     } catch (err) {
       setError(message(err, 'Could not load portal settings.'));
@@ -108,7 +127,8 @@ export function PortalControl({ clientId }: { clientId: string }) {
     void load();
   }, [load]);
 
-  const clientName = clients.find((row) => row.id === clientId)?.name ?? 'Client';
+  const client = clients.find((row) => row.id === clientId);
+  const clientName = client?.name ?? 'Client';
   const otherClients = useMemo(
     () => clients.filter((row) => row.id !== clientId),
     [clients, clientId]
@@ -238,6 +258,26 @@ export function PortalControl({ clientId }: { clientId: string }) {
       setPhone(next.phone ?? '');
     } catch (err) {
       setError(message(err, 'Could not save the WhatsApp reminder.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveAutopilot(key: keyof ClientAutopilot, value: boolean) {
+    setBusy(key);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await apiFetch<ClientRow>(`/api/social/clients/${clientId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [key]: value }),
+      });
+      setClients((rows) =>
+        rows.map((row) => (row.id === clientId ? { ...row, [key]: saved[key] } : row))
+      );
+    } catch (err) {
+      setError(message(err, 'Could not save the autopilot setting.'));
     } finally {
       setBusy(null);
     }
@@ -523,7 +563,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
                     <p className="text-muted-foreground text-xs">{reminder.hint}</p>
                     {!hasTemplate ? (
                       <p className="text-danger text-xs">
-                        No template picked yet, so nothing is sent.{' '}
+                        No template picked yet, so no WhatsApp is sent.{' '}
                         <Link href="/dashboard/social/whatsapp" className="underline">
                           Pick it in WhatsApp
                         </Link>
@@ -545,6 +585,37 @@ export function PortalControl({ clientId }: { clientId: string }) {
                 </div>
               );
             })}
+          </div>
+        </section>
+      ) : null}
+
+      {client ? (
+        <section className="space-y-3">
+          <div>
+            <h2 className="font-medium">Autopilot for this client</h2>
+            <p className="text-muted-foreground text-sm">
+              What happens by itself. A planned post is only published after the client approves it.
+            </p>
+          </div>
+          <div className="border-border bg-surface divide-border divide-y rounded-xl border">
+            {AUTOPILOT.map((item) => (
+              <div key={item.key} className="flex flex-wrap items-center justify-between gap-3 p-3">
+                <div className="max-w-2xl">
+                  <p className="text-sm font-medium">{item.label}</p>
+                  <p className="text-muted-foreground text-xs">{item.hint}</p>
+                </div>
+                <SegmentedControl
+                  label={item.label}
+                  options={[
+                    { value: 'off', label: 'Off' },
+                    { value: 'on', label: 'On' },
+                  ]}
+                  value={client[item.key] ? 'on' : 'off'}
+                  disabled={busy === item.key}
+                  onChange={(next) => void saveAutopilot(item.key, next === 'on')}
+                />
+              </div>
+            ))}
           </div>
         </section>
       ) : null}

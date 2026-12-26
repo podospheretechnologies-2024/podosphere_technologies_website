@@ -7,8 +7,13 @@ vi.mock('@/shared/lib/env', () => ({
 vi.mock('@/shared/server/mailer', () => ({
   sendNotificationEmail: vi.fn().mockResolvedValue({ ok: true, id: '1' }),
 }));
-vi.mock('../whatsapp/whatsapp.service', () => ({
-  whatsappService: { send: vi.fn().mockResolvedValue({ messageId: 'wamid', waId: null }) },
+vi.mock('../approvals/approval.service', () => ({
+  approvalService: {
+    generateMagicLink: vi.fn(async (id: string) => `http://localhost:4000/magic?token=${id}`),
+  },
+}));
+vi.mock('../whatsapp/agency-whatsapp.service', () => ({
+  agencyWhatsAppService: { sendApprovalAlert: vi.fn().mockResolvedValue(undefined) },
 }));
 vi.mock('@/shared/lib/prisma', () => {
   const model = () => ({
@@ -27,7 +32,7 @@ vi.mock('@/shared/lib/prisma', () => {
 
 import { prisma } from '@/shared/lib/prisma';
 import { sendNotificationEmail } from '@/shared/server/mailer';
-import { whatsappService } from '../whatsapp/whatsapp.service';
+import { agencyWhatsAppService } from '../whatsapp/agency-whatsapp.service';
 import { portalApprovalAlertService } from './portal-approval-alert.service';
 
 type Mocked = Record<string, Record<string, ReturnType<typeof vi.fn>>>;
@@ -38,16 +43,20 @@ function whereOf(fn: ReturnType<typeof vi.fn>) {
 }
 
 describe('portal approval alert tenant isolation', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db.clientApprover.findMany.mockResolvedValue([]);
+  });
 
   it('loads approvers and waiting posts only for the given org + client', async () => {
-    db.clientApprover.findMany.mockResolvedValueOnce([
-      { email: 'a@client.test', name: 'A', phone: '919999999999' },
+    db.clientApprover.findMany.mockResolvedValue([
+      { id: 'a', email: 'a@client.test', phone: '919999999999', passwordHash: 'hash' },
+      { id: 'b', email: 'b@client.test', phone: '98888 88888', passwordHash: null },
     ]);
     db.socialCustomer.findFirst.mockResolvedValueOnce({ name: 'Client A' });
     db.socialPost.count.mockResolvedValueOnce(2);
 
-    await portalApprovalAlertService.notifyClientApprovalNeeded('org-a', 'client-a', 'group-1');
+    await portalApprovalAlertService.notifyClientApprovalNeeded('org-a', 'client-a');
 
     expect(whereOf(db.clientApprover.findMany)).toEqual({
       organizationId: 'org-a',
@@ -59,16 +68,29 @@ describe('portal approval alert tenant isolation', () => {
       customerId: 'client-a',
       approvalStep: 'CLIENT',
     });
-    expect(sendNotificationEmail).toHaveBeenCalled();
-    expect(whatsappService.send).toHaveBeenCalledWith(
-      { organizationId: 'org-a', customerIds: ['client-a'] },
-      expect.objectContaining({ type: 'text', to: '919999999999' })
+    // Each approver gets their own mail: only the one without a password gets a sign-in link.
+    expect(sendNotificationEmail).toHaveBeenCalledTimes(2);
+    expect(sendNotificationEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'a@client.test',
+        actionUrl: 'http://localhost:4000/portal/content',
+      })
     );
+    expect(sendNotificationEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'b@client.test',
+        actionUrl: 'http://localhost:4000/magic?token=b',
+      })
+    );
+    expect(agencyWhatsAppService.sendApprovalAlert).toHaveBeenCalledWith('org-a', 'client-a', [
+      { to: '919999999999' },
+      { to: '919888888888', buttonUrlParam: 'magic?token=b' },
+    ]);
   });
 
   it('does nothing when the client has no portal logins', async () => {
-    await portalApprovalAlertService.notifyClientApprovalNeeded('org-a', 'client-b', 'group-1');
+    await portalApprovalAlertService.notifyClientApprovalNeeded('org-a', 'client-b');
     expect(sendNotificationEmail).not.toHaveBeenCalled();
-    expect(whatsappService.send).not.toHaveBeenCalled();
+    expect(agencyWhatsAppService.sendApprovalAlert).toHaveBeenCalledWith('org-a', 'client-b', []);
   });
 });

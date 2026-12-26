@@ -19,6 +19,8 @@ export type CreateNotificationInput = {
   email?: boolean;
   /** Skip create when the same type was already written recently (default false). */
   dedupeHours?: number | false;
+  /** Narrows the dedupe to notifications that start with this text, e.g. one channel. */
+  dedupePrefix?: string;
 };
 
 export type NotificationDto = {
@@ -87,6 +89,11 @@ function toDto(row: {
   };
 }
 
+/** The unchanging start of a budget alert (`Campaign "X"`, `AI spend`): the amounts after it move. */
+export function budgetSubject(content: string): string {
+  return content.split(/ (?:has spent|is at) /)[0];
+}
+
 export const notificationService = {
   /**
    * Persist a SocialNotification and optionally email org owners/admins.
@@ -95,7 +102,12 @@ export const notificationService = {
   async create(input: CreateNotificationInput): Promise<NotificationDto | null> {
     const dedupeHours = input.dedupeHours === false ? false : (input.dedupeHours ?? false);
     if (dedupeHours !== false) {
-      const exists = await recentlyNotified(input.organizationId, input.type, dedupeHours);
+      const exists = await recentlyNotified(
+        input.organizationId,
+        input.type,
+        dedupeHours,
+        input.dedupePrefix
+      );
       if (exists) return null;
     }
 
@@ -202,12 +214,15 @@ export const notificationService = {
     channelName: string,
     link = '/dashboard/social/channels'
   ) {
+    const content = `Reconnect required: "${channelName}" token expired or was revoked.`;
     return this.create({
       organizationId,
       type: 'token_expired',
-      content: `Reconnect required: "${channelName}" token expired or was revoked.`,
+      content,
       link,
       dedupeHours: DEDUPE_HOURS,
+      // Per channel: a second channel that expires the same day needs its own alert.
+      dedupePrefix: content,
     });
   },
 
@@ -231,6 +246,7 @@ export const notificationService = {
       content,
       link: link ?? '/dashboard/social/ads',
       dedupeHours: DEDUPE_HOURS,
+      dedupePrefix: budgetSubject(content),
     });
   },
 
@@ -242,6 +258,48 @@ export const notificationService = {
       link: leadId
         ? `/dashboard/social/leads?lead=${leadId}`
         : '/dashboard/social/leads',
+    });
+  },
+
+  /** The AI weekly plan wrote new posts for a client. */
+  async planReady(
+    organizationId: string,
+    plan: { customerName: string; created: number; needMedia: number; sentToClient: number }
+  ): Promise<NotificationDto | null> {
+    if (plan.created === 0) return null;
+    const parts = [
+      `Weekly plan for ${plan.customerName}: ${plan.created} new post${plan.created === 1 ? '' : 's'}.`,
+    ];
+    if (plan.sentToClient > 0) parts.push(`${plan.sentToClient} sent to the client for approval.`);
+    if (plan.needMedia > 0) {
+      parts.push(`${plan.needMedia} need${plan.needMedia === 1 ? 's' : ''} an image or video first.`);
+    }
+    return this.create({
+      organizationId,
+      type: 'plan_ready',
+      content: parts.join(' '),
+      link: '/dashboard/social/calendar',
+    });
+  },
+
+  /** A client approved or rejected a post in the portal. */
+  clientDecided(
+    organizationId: string,
+    decision: {
+      customerName: string;
+      decision: 'approved' | 'rejected';
+      reason?: string | null;
+      group: string;
+    }
+  ) {
+    const reason = decision.reason?.trim();
+    return this.create({
+      organizationId,
+      type: 'client_decided',
+      content:
+        `${decision.customerName} ${decision.decision} a post (group ${decision.group.slice(0, 8)}…).` +
+        (reason ? ` Reason: ${reason.slice(0, 280)}` : ''),
+      link: '/dashboard/social/calendar',
     });
   },
 };

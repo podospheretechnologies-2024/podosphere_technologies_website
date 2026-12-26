@@ -6,6 +6,8 @@ export interface MonthlyReportPdfData {
   title: string;
   periodLabel: string;
   body: string;
+  /** AI commentary (wins, losses, next steps); null when AI is off. */
+  narrative: string | null;
   metrics: {
     publishedPosts: number;
     leads: number;
@@ -147,6 +149,13 @@ function MonthlyClientReportDocument({ data }: { data: MonthlyReportPdfData }) {
 
         <Text style={styles.sectionTitle}>Summary</Text>
         <Text style={styles.body}>{data.body}</Text>
+
+        {data.narrative ? (
+          <>
+            <Text style={styles.sectionTitle}>What this means</Text>
+            <Text style={styles.body}>{data.narrative}</Text>
+          </>
+        ) : null}
 
         <Text style={styles.footer}>
           Generated from Podosphere MySQL aggregates. Figures are not live Meta API pulls.

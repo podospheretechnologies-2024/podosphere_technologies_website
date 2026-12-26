@@ -30,6 +30,7 @@ interface PostListItemProps {
   busy: boolean;
   onEdit?: (group: string) => void;
   onDelete?: (post: PostListItemData) => void;
+  onRetry?: (post: PostListItemData) => void;
   onApprovalAction?: (
     post: PostListItemData,
     action: 'submit_internal' | 'submit_client' | 'approve' | 'reject'
@@ -41,6 +42,7 @@ export function PostListItem({
   busy,
   onEdit,
   onDelete,
+  onRetry,
   onApprovalAction,
 }: PostListItemProps) {
   const state = stateStyles[post.state];
@@ -93,6 +95,11 @@ export function PostListItem({
           </div>
         )}
         {extras.length > 0 && <p className="text-muted-foreground text-xs">{extras.join(' · ')}</p>}
+        {post.mediaBrief && post.media.length === 0 && (
+          <p className="text-muted-foreground text-xs break-words">
+            Needs an image or video: {post.mediaBrief}
+          </p>
+        )}
         {post.error && <p className="text-danger text-xs">{post.error}</p>}
         {post.releaseUrl && (
           <a
@@ -150,6 +157,11 @@ export function PostListItem({
       </div>
       {(onEdit || onDelete) && (
         <div className="flex shrink-0 items-start gap-1">
+          {onRetry && post.state === 'error' && (
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => onRetry(post)}>
+              Try again
+            </Button>
+          )}
           {onEdit && post.state !== 'published' && (
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => onEdit(post.group)}>
               Edit

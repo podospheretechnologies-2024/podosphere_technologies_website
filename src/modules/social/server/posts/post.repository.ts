@@ -1,5 +1,10 @@
 import 'server-only';
-import type { Prisma, SocialCreationMethod, SocialPostState } from '@/generated/prisma/client';
+import type {
+  Prisma,
+  SocialApprovalStep,
+  SocialCreationMethod,
+  SocialPostState,
+} from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { customerIdFilter, scopeWhere } from '@/shared/server/client-scope';
@@ -37,6 +42,8 @@ export interface CreateGroupData {
   /** Attached to the first post of every channel. */
   tagIds: string[];
   creationMethod: SocialCreationMethod;
+  /** Review step to keep when a draft is edited; new posts have none. */
+  approvalStep?: SocialApprovalStep | null;
   threads: CreateThreadData[];
 }
 
@@ -79,6 +86,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
           customerId: customerByIntegration.get(thread.integrationId) ?? null,
           group: data.group,
           state: data.state,
+          approvalStep: data.approvalStep ?? null,
           publishDate: data.publishDate,
           content: value.content,
           firstComment: isRoot ? thread.firstComment : null,
@@ -156,6 +164,13 @@ export const postRepository = {
         data: { state: 'QUEUE', error: null },
       }),
     ]);
+  },
+
+  async requeueFailed(scope: ClientScope, group: string, publishDate: Date): Promise<void> {
+    await prisma.socialPost.updateMany({
+      where: { ...scopeWhere(scope), group, deletedAt: null, state: 'ERROR' },
+      data: { state: 'QUEUE', error: null, publishDate },
+    });
   },
 
   // Number of comments (non-root posts) per group + channel.

@@ -15,7 +15,7 @@ import type {
 } from '../../types/integration';
 import { CHANNEL_MAPPING_SELECT, moveChannelRows } from '../customers/channel-mapping';
 import { integrationRegistry } from './core/integration.registry';
-import { ProviderError, RefreshTokenError } from './core/provider.errors';
+import { ProviderError, RefreshTokenError, TransientProviderError } from './core/provider.errors';
 import type { AuthTokenDetails, SocialProvider } from './core/social-provider.interface';
 import { integrationRepository } from './integration.repository';
 import type { CallbackQuery } from './integration.schema';
@@ -227,7 +227,10 @@ export const integrationService = {
     options: { fromPortal?: boolean } = {}
   ): Promise<ConnectUrlResponse> {
     const provider = getProviderOrThrow(identifier);
-    await planService.assertChannelCapacity(organizationId);
+    // Reconnecting a channel does not use a new slot.
+    if (!refreshIntegrationId) {
+      await planService.assertChannelCapacity(organizationId);
+    }
     if (!provider.isConfigured()) {
       throw new HttpError(
         400,
@@ -285,7 +288,7 @@ export const integrationService = {
     const channelCount = await prisma.socialIntegration.count({
       where: { organizationId, deletedAt: null }
     });
-    if (channelCount >= org.maxChannels) {
+    if (!state.refreshIntegrationId && channelCount >= org.maxChannels) {
       throw new HttpError(403, `Plan limit reached: You can only connect up to ${org.maxChannels} channels. Upgrade your plan to connect more.`);
     }
 
@@ -573,7 +576,8 @@ async function refreshAccessToken(integration: SocialIntegration): Promise<strin
     await integrationRepository.updateTokens(integration.id, toTokenFields(details));
     return details.accessToken;
   } catch (error) {
-    if (error instanceof ProviderError) {
+    // A platform outage says nothing about the token: the hourly job tries again.
+    if (error instanceof ProviderError && !(error instanceof TransientProviderError)) {
       await integrationRepository.markRefreshNeeded(integration.id);
     }
     throw error;

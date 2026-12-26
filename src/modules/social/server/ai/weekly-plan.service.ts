@@ -1,26 +1,37 @@
 import 'server-only';
 import { z } from 'zod';
+import { resolveTimeZone } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { type ClientScope, scopeWhere } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { BRAND_KIT_FIELDS } from '../../config/brand-kit';
+import { publishProblem, type PublishRuleMedia } from '../../config/publish-rules';
 import { TAG_DEFAULT_COLOR } from '../../config/settings';
+import { analyticsService } from '../analytics/analytics.service';
+import { approvalService } from '../approvals/approval.service';
 import { planService } from '../billing/plan.service';
+import { notificationService } from '../notifications/notification.service';
+import { portalApprovalAlertService } from '../portal/portal-approval-alert.service';
 import { postService } from '../posts/post.service';
 import { tagRepository } from '../tags/tag.repository';
-import { askClaude, isClaudeConfigured } from './claude.client';
+import { aiService } from './ai.service';
+import { aiSettingsService } from './ai-settings.service';
+import { askClaude } from './claude.client';
 import { brandKitService } from './brand-kit.service';
 import {
   AI_WEEKLY_PLAN_JOB,
   getWeeklyPlanQueue,
   type WeeklyPlanJobData,
 } from './weekly-plan.queue';
+import { nextPlanWeek, planSlot, type BestHour, type PlanWeek } from './weekly-plan.schedule';
 
 const WEEKLY_PLAN_TAG = 'Weekly plan';
 const TOP_POSTS_LIMIT = 8;
 const INSIGHT_LOOKBACK_DAYS = 28;
 const POSTS_PER_WEEK_MIN = 3;
 const POSTS_PER_WEEK_MAX = 7;
+/** What `aiService.generateImage` saves; used to ask whether one image would be enough. */
+const AI_IMAGE: PublishRuleMedia = { type: 'image', format: 'post', mimeType: 'image/png' };
 
 const WeeklyPlanFormat = z.object({
   posts: z
@@ -29,27 +40,74 @@ const WeeklyPlanFormat = z.object({
         dayOffset: z.number().int().min(0).max(6),
         content: z.string().min(1),
         platformHint: z.string().optional(),
+        /** What the image should show; empty for a text-only post. */
+        mediaBrief: z.string().optional(),
       })
     )
     .min(POSTS_PER_WEEK_MIN)
     .max(POSTS_PER_WEEK_MAX),
 });
 
-function startOfUtcDay(date: Date): Date {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+type PlanChannel = { id: string; name: string; providerIdentifier: string };
+
+async function loadPlanWeek(organizationId: string): Promise<{ week: PlanWeek; timeZone: string }> {
+  const organization = await prisma.organization.findUnique({
+    where: { id: organizationId },
+    select: { timeZone: true },
+  });
+  const timeZone = resolveTimeZone(organization?.timeZone);
+  return { week: nextPlanWeek(new Date(), timeZone), timeZone };
 }
 
-/** Next Monday 09:00 UTC (or this Monday if today is Monday and before noon UTC). */
-function weekPlanAnchor(now = new Date()): Date {
-  const day = now.getUTCDay(); // 0 Sun … 6 Sat
-  const daysUntilMonday = day === 0 ? 1 : day === 1 ? 0 : 8 - day;
-  const monday = startOfUtcDay(now);
-  monday.setUTCDate(monday.getUTCDate() + daysUntilMonday);
-  monday.setUTCHours(9, 0, 0, 0);
-  if (day === 1 && now.getUTCHours() >= 12) {
-    monday.setUTCDate(monday.getUTCDate() + 7);
+/** One plan per client and week: covers retries, the sweep and a second click. */
+async function planExists(
+  organizationId: string,
+  customerId: string,
+  week: PlanWeek
+): Promise<boolean> {
+  const post = await prisma.socialPost.findFirst({
+    where: {
+      organizationId,
+      customerId,
+      deletedAt: null,
+      parentPostId: null,
+      publishDate: { gte: week.start, lt: week.end },
+      createdAt: { gte: week.plannedSince },
+      tags: { some: { tag: { name: WEEKLY_PLAN_TAG } } },
+    },
+    select: { id: true },
+  });
+  return post !== null;
+}
+
+/** Why no plan should be made for this client now, in words for the button. */
+async function skipReason(
+  organizationId: string,
+  customerId: string,
+  week: PlanWeek
+): Promise<string | null> {
+  if (!(await aiSettingsService.isTextConfigured({ organizationId, customerIds: [customerId] }))) {
+    return 'AI is not set up. Add an AI provider key for this client on the Agent page.';
   }
-  return monday;
+  if (await planExists(organizationId, customerId, week)) {
+    const { year, month, day } = week.monday;
+    const label = new Date(Date.UTC(year, month - 1, day)).toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      timeZone: 'UTC',
+    });
+    return `The week of ${label} already has a plan. Delete those posts first to make a new one.`;
+  }
+  return null;
+}
+
+/** The job id is shared by the sweep and the button, so a client is never planned twice at once. */
+function enqueueGenerate(payload: WeeklyPlanJobData) {
+  return getWeeklyPlanQueue().add(AI_WEEKLY_PLAN_JOB.generate, payload, {
+    jobId: `weekly_plan_${payload.organizationId}_${payload.customerId}`,
+    removeOnComplete: true,
+    removeOnFail: true,
+  });
 }
 
 function brandKitSummary(kit: Record<string, string>): string {
@@ -82,9 +140,9 @@ async function ensureWeeklyPlanTag(organizationId: string, customerId: string): 
 }
 
 function pickIntegration(
-  integrations: { id: string; providerIdentifier: string }[],
+  integrations: PlanChannel[],
   platformHint: string | undefined
-): string {
+): PlanChannel {
   if (integrations.length === 0) {
     throw new HttpError(400, 'Connect a channel before generating a weekly plan');
   }
@@ -101,9 +159,75 @@ function pickIntegration(
         (hint === 'x' && (id.includes('twitter') || id.includes('x-')))
       );
     });
-    if (match) return match.id;
+    if (match) return match;
   }
-  return integrations[0].id;
+  return integrations[0];
+}
+
+/** Hours that worked best on this channel; empty when there is no history to go by. */
+async function loadBestHours(
+  organizationId: string,
+  customerId: string,
+  integrationId: string,
+  timeZone: string
+): Promise<BestHour[]> {
+  try {
+    const result = await analyticsService.bestTimes(organizationId, { integrationId, timeZone }, [
+      customerId,
+    ]);
+    return result.suggested;
+  } catch (error) {
+    console.error(`[weekly-plan] best times failed for channel ${integrationId}`, error);
+    return [];
+  }
+}
+
+/** Id of a generated image in the client's media library, or null when it could not be made. */
+async function generatePlanImage(scope: ClientScope, brief: string): Promise<string | null> {
+  try {
+    const [image] = await aiService.generateImage(scope, {
+      prompt: brief,
+      orientation: 'square',
+      count: 1,
+    });
+    return image?.id ?? null;
+  } catch (error) {
+    console.error('[weekly-plan] image generation failed', error);
+    return null;
+  }
+}
+
+/** Sends the finished posts to the client and alerts them once. Returns how many were sent. */
+async function sendToClient(
+  organizationId: string,
+  customerId: string,
+  groups: string[]
+): Promise<number> {
+  if (groups.length === 0) return 0;
+  const approvers = await prisma.clientApprover.count({
+    where: { organizationId, customerId, disabledAt: null },
+  });
+  if (approvers === 0) {
+    // Nobody could approve them, so they stay in the agency's own review.
+    console.warn(`[weekly-plan] client ${customerId} has no active portal login, plan not sent`);
+    return 0;
+  }
+
+  let sent = 0;
+  for (const group of groups) {
+    try {
+      await approvalService.submitToClient(organizationId, customerId, group);
+      sent += 1;
+    } catch (error) {
+      console.error(`[weekly-plan] could not send group ${group} to the client`, error);
+    }
+  }
+  if (sent > 0) {
+    await portalApprovalAlertService
+      .notifyClientApprovalNeeded(organizationId, customerId)
+      .catch((error) => console.error('[weekly-plan] client alert failed', error));
+  }
+  return sent;
 }
 
 async function loadContext(organizationId: string, customerId: string) {
@@ -114,7 +238,7 @@ async function loadContext(organizationId: string, customerId: string) {
   const [customer, brandKit, integrations] = await Promise.all([
     prisma.socialCustomer.findFirst({
       where: { id: customerId, organizationId, deletedAt: null },
-      select: { id: true, name: true },
+      select: { id: true, name: true, autoSendToClient: true, autoPlanImages: true },
     }),
     brandKitService.get(scope),
     prisma.socialIntegration.findMany({
@@ -162,9 +286,7 @@ async function loadContext(organizationId: string, customerId: string) {
     }),
   ]);
 
-  const insights = insightRows
-    .map((row) => `${row.metric}: ${row._sum.value ?? 0}`)
-    .join('\n');
+  const insights = insightRows.map((row) => `${row.metric}: ${row._sum.value ?? 0}`).join('\n');
 
   const postsBlock = topPosts
     .map((post, index) => {
@@ -183,7 +305,12 @@ async function loadContext(organizationId: string, customerId: string) {
     integrations,
     facts: [
       `Client: ${customer.name}`,
-      `Channels: ${integrations.map((row) => `${row.name} (${row.providerIdentifier})`).join(', ')}`,
+      `Channels: ${integrations
+        .map((row) => {
+          const problem = publishProblem(row.providerIdentifier, { content: 'Text', media: [] });
+          return `${row.name} (${row.providerIdentifier}${problem ? `; ${problem}` : ''})`;
+        })
+        .join(', ')}`,
       `Brand kit:\n${brandKitSummary(brandKit) || '(empty)'}`,
       `Recent insight totals (${INSIGHT_LOOKBACK_DAYS}d):\n${insights || '(none)'}`,
       `Top recent posts:\n${postsBlock || '(none)'}`,
@@ -194,86 +321,86 @@ async function loadContext(organizationId: string, customerId: string) {
 export const weeklyPlanService = {
   /**
    * Enqueue generate jobs for every client in the current dashboard scope.
-   * Soft-skips when Claude is not configured (no 503).
+   * Soft-skips (no error) when AI is off or every client already has next week's plan.
    */
   async enqueueForScope(scope: ClientScope) {
-    await planService.assertFeature(scope.organizationId, 'ai');
-
-    if (!isClaudeConfigured()) {
-      return {
-        queued: 0,
-        skipped: true as const,
-        reason: 'AI is not configured. Set ANTHROPIC_API_KEY in .env.',
-        jobs: [] as Array<{ customerId: string; jobId: string | undefined }>,
-      };
-    }
+    const { organizationId } = scope;
+    await planService.assertFeature(organizationId, 'ai');
 
     const customerIds = await resolveCustomerIds(scope);
     if (customerIds.length === 0) {
       throw new HttpError(400, 'Select a client before generating a weekly plan');
     }
 
-    const queue = getWeeklyPlanQueue();
+    const { week } = await loadPlanWeek(organizationId);
     const jobs: Array<{ customerId: string; jobId: string | undefined }> = [];
+    let reason: string | null = null;
 
     for (const customerId of customerIds) {
-      const payload: WeeklyPlanJobData = {
-        organizationId: scope.organizationId,
-        customerId,
-      };
-      const job = await queue.add(AI_WEEKLY_PLAN_JOB.generate, payload, {
-        jobId: `weekly_plan_${scope.organizationId}_${customerId}_${Date.now()}`,
-      });
+      const skip = await skipReason(organizationId, customerId, week);
+      if (skip) {
+        reason = skip;
+        continue;
+      }
+      const job = await enqueueGenerate({ organizationId, customerId });
       jobs.push({ customerId, jobId: job.id });
     }
 
+    if (jobs.length === 0) {
+      return {
+        queued: 0,
+        skipped: true as const,
+        reason:
+          customerIds.length > 1
+            ? 'Every client already has a plan for next week or has no AI set up.'
+            : (reason ?? 'Nothing to plan'),
+        jobs,
+      };
+    }
     return { queued: jobs.length, skipped: false as const, jobs };
   },
 
-  /** Worker: find clients with channels and enqueue one generate job each. */
+  /** Worker: enqueue one generate job for every client with channels and the weekly plan on. */
   async sweep(): Promise<{ queued: number }> {
     const channels = await prisma.socialIntegration.findMany({
-      where: { deletedAt: null, disabled: false, customerId: { not: null } },
+      where: {
+        deletedAt: null,
+        disabled: false,
+        customerId: { not: null },
+        customer: { deletedAt: null, weeklyPlanEnabled: true },
+      },
       select: { organizationId: true, customerId: true },
       distinct: ['organizationId', 'customerId'],
     });
 
-    const queue = getWeeklyPlanQueue();
     let queued = 0;
-    for (const row of channels) {
-      if (!row.customerId) continue;
+    for (const { organizationId, customerId } of channels) {
+      if (!customerId) continue;
       try {
-        await planService.assertFeature(row.organizationId, 'ai');
+        await planService.assertFeature(organizationId, 'ai');
+        const scope: ClientScope = { organizationId, customerIds: [customerId] };
+        if (!(await aiSettingsService.isTextConfigured(scope))) continue;
       } catch {
-        continue;
+        continue; // plan without AI, or a stored key that cannot be read
       }
-      if (!isClaudeConfigured()) {
-        return { queued: 0 };
-      }
-      await queue.add(
-        AI_WEEKLY_PLAN_JOB.generate,
-        {
-          organizationId: row.organizationId,
-          customerId: row.customerId,
-        } satisfies WeeklyPlanJobData,
-        {
-          jobId: `weekly_plan_sweep_${row.organizationId}_${row.customerId}`,
-          removeOnComplete: true,
-          removeOnFail: true,
-        }
-      );
+      await enqueueGenerate({ organizationId, customerId });
       queued += 1;
     }
     return { queued };
   },
 
-  /** Worker entry: Claude → DRAFT posts tagged "Weekly plan" at INTERNAL approval. */
+  /**
+   * Worker entry: AI writes next week's posts as drafts tagged "Weekly plan" at INTERNAL approval.
+   * With `autoSendToClient` on, the ones that can be published as they are go on to the client.
+   */
   async generateForClient(data: WeeklyPlanJobData) {
     const { organizationId, customerId } = data;
     await planService.assertFeature(organizationId, 'ai');
 
-    if (!isClaudeConfigured()) {
-      return { created: 0, skipped: true as const, reason: 'AI is not configured' };
+    const { week, timeZone } = await loadPlanWeek(organizationId);
+    const skip = await skipReason(organizationId, customerId, week);
+    if (skip) {
+      return { created: 0, skipped: true as const, reason: skip };
     }
 
     const scope: ClientScope = { organizationId, customerIds: [customerId] };
@@ -288,6 +415,7 @@ export const weeklyPlanService = {
         task: [
           `Write a ${POSTS_PER_WEEK_MIN}–${POSTS_PER_WEEK_MAX} post content calendar for the next week for this client.`,
           'Each post needs dayOffset 0–6 (Mon–Sun), plain-text content (no markdown), and an optional platformHint (instagram, facebook, linkedin, x).',
+          'For a channel that needs an image or video, also write mediaBrief: 1–3 sentences on what the picture shows, without text in the picture. Never mention the brief in the content.',
           'Vary themes: one awareness, one product/value, one engagement/community. Match brand kit tone. Do not invent offers or metrics.',
           'Use only the facts in the input.',
         ].join('\n'),
@@ -295,49 +423,107 @@ export const weeklyPlanService = {
         effort: 'medium',
       });
     } catch (error) {
-      console.error(`[weekly-plan] Claude failed for ${customer.name}`, error);
-      return { created: 0, skipped: true as const, reason: 'AI call failed' };
+      console.error(`[weekly-plan] AI failed for ${customer.name}`, error);
+      if (error instanceof HttpError && error.status < 500) {
+        return { created: 0, skipped: true as const, reason: error.message };
+      }
+      throw error; // Outage: let the queue try again, or the week has no plan and nobody knows.
+    }
+
+    // The AI call takes a while; another run may have finished in the meantime.
+    if (await planExists(organizationId, customerId, week)) {
+      return { created: 0, skipped: true as const, reason: 'This week already has a plan.' };
     }
 
     const tagId = await ensureWeeklyPlanTag(organizationId, customerId);
-    const anchor = weekPlanAnchor();
+    const makeImages = customer.autoPlanImages && (await aiService.status(scope)).imageConfigured;
+    const channels = new Map<string, { bestHours: BestHour[]; taken: Set<number> }>();
     const groups: string[] = [];
+    const ready: string[] = [];
+    let failure: unknown = null;
 
     for (const item of plan.posts) {
-      const publishDate = new Date(anchor);
-      publishDate.setUTCDate(publishDate.getUTCDate() + item.dayOffset);
-      const integrationId = pickIntegration(integrations, item.platformHint);
+      // One bad post must not fail the job: a retry would find the others and stop there.
+      try {
+        const channel = pickIntegration(integrations, item.platformHint);
+        const content = item.content.trim();
+        const brief = item.mediaBrief?.trim() || null;
 
-      const created = await postService.create(
-        scope,
-        {
-          type: 'draft',
-          date: publishDate.toISOString(),
-          tagIds: [tagId],
-          posts: [
-            {
-              integrationId,
-              values: [{ content: item.content.trim(), mediaIds: [], delay: 0 }],
-            },
-          ],
-        },
-        'AI'
-      );
+        let slots = channels.get(channel.id);
+        if (!slots) {
+          slots = {
+            bestHours: await loadBestHours(organizationId, customerId, channel.id, timeZone),
+            taken: new Set(),
+          };
+          channels.set(channel.id, slots);
+        }
+        const publishDate = planSlot({ week, dayOffset: item.dayOffset, timeZone, ...slots });
 
-      await prisma.socialPost.updateMany({
-        where: { organizationId, group: created.group, deletedAt: null },
-        data: { approvalStep: 'INTERNAL' },
-      });
+        const provider = channel.providerIdentifier;
+        let canPublish = publishProblem(provider, { content, media: [] }) === null;
+        let imageId: string | null = null;
+        if (
+          !canPublish &&
+          makeImages &&
+          publishProblem(provider, { content, media: [AI_IMAGE] }) === null
+        ) {
+          imageId = await generatePlanImage(scope, brief ?? content);
+          canPublish = imageId !== null;
+        }
 
-      groups.push(created.group);
+        const { group } = await postService.create(
+          scope,
+          {
+            type: 'draft',
+            date: publishDate.toISOString(),
+            tagIds: [tagId],
+            posts: [
+              {
+                integrationId: channel.id,
+                values: [{ content, mediaIds: imageId ? [imageId] : [], delay: 0 }],
+              },
+            ],
+          },
+          'AI'
+        );
+        groups.push(group);
+
+        await prisma.socialPost.updateMany({
+          where: { organizationId, group, deletedAt: null },
+          // `description` is never published; it keeps the brief for whoever makes the media.
+          data: { approvalStep: 'INTERNAL', ...(canPublish ? {} : { description: brief }) },
+        });
+        if (canPublish) ready.push(group);
+      } catch (error) {
+        failure = error;
+        console.error(`[weekly-plan] could not create a post for ${customer.name}`, error);
+      }
     }
+    if (groups.length === 0) {
+      throw failure ?? new Error('The weekly plan has no posts');
+    }
+
+    const sentToClient = customer.autoSendToClient
+      ? await sendToClient(organizationId, customerId, ready)
+      : 0;
+    const needMedia = groups.length - ready.length;
+    await notificationService
+      .planReady(organizationId, {
+        customerName: customer.name,
+        created: groups.length,
+        needMedia,
+        sentToClient,
+      })
+      .catch((error) => console.error('[weekly-plan] plan_ready notify failed', error));
 
     return {
       created: groups.length,
       skipped: false as const,
       groups,
+      needMedia,
+      sentToClient,
       customerId,
-      weekStart: anchor.toISOString(),
+      weekStart: week.start.toISOString(),
     };
   },
 };

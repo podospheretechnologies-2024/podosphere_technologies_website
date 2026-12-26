@@ -20,6 +20,8 @@ import type {
   WhatsAppTemplate,
 } from '../../types/whatsapp';
 import { resolveAgencyNumber } from './agency-number';
+import { outboundPreview, outboundSenderLabel } from './outbound-message';
+import { isTemporaryGraphFailure } from './send-retry';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
 import {
@@ -86,10 +88,18 @@ function envCredentials(): Credentials | null {
   };
 }
 
-async function resolveCredentials(scope?: ClientScope): Promise<Credentials | null> {
+/** With `phoneNumberId`, only that number's own connection counts, never another one in scope. */
+function connectionWhere(scope: ClientScope, phoneNumberId?: string | null) {
+  return { ...scopeWhere(scope), ...(phoneNumberId ? { phoneNumberId } : {}) };
+}
+
+async function resolveCredentials(
+  scope?: ClientScope,
+  phoneNumberId?: string | null
+): Promise<Credentials | null> {
   if (scope) {
     const connection = await prisma.socialWhatsAppConnection.findFirst({
-      where: scopeWhere(scope),
+      where: connectionWhere(scope, phoneNumberId),
     });
     if (connection) {
       const env = getServerEnv();
@@ -133,6 +143,11 @@ export class WhatsAppWindowError extends HttpError {
   }
 }
 
+/** Meta could not take the message right now; the same send may work later. */
+export class WhatsAppTemporaryError extends HttpError {
+  readonly temporary = true;
+}
+
 // Cloud API error codes: https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes
 function toHttpError(error: unknown): unknown {
   if (!(error instanceof GraphApiError)) {
@@ -167,7 +182,13 @@ function toHttpError(error: unknown): unknown {
     case 131056:
     case 130429:
     case 80007:
-      return new HttpError(429, 'WhatsApp rate limit reached. Try again in a few minutes.');
+      return new WhatsAppTemporaryError(
+        429,
+        'WhatsApp rate limit reached. Try again in a few minutes.'
+      );
+  }
+  if (isTemporaryGraphFailure(error.status, error.code)) {
+    return new WhatsAppTemporaryError(502, `Meta: ${error.message}`);
   }
   return new HttpError(502, `Meta: ${error.message}`);
 }
@@ -355,9 +376,10 @@ export const whatsappService = {
     return Boolean(envCredentials());
   },
 
-  async isConfiguredForScope(scope: ClientScope): Promise<boolean> {
+  /** True when this scope can send, optionally from one given number. */
+  async isConfiguredForScope(scope: ClientScope, phoneNumberId?: string | null): Promise<boolean> {
     const connection = await prisma.socialWhatsAppConnection.findFirst({
-      where: scopeWhere(scope),
+      where: connectionWhere(scope, phoneNumberId),
       select: { id: true },
     });
     return Boolean(connection);
@@ -433,12 +455,13 @@ export const whatsappService = {
     };
   },
 
+  /** `fromPhoneNumberId` pins the business number, e.g. to answer from the one messaged. */
   async send(
     scope: ClientScope,
     input: SendWhatsAppInput,
-    options?: { senderName?: string | null }
+    options?: { senderName?: string | null; fromPhoneNumberId?: string | null }
   ): Promise<SendWhatsAppResult> {
-    const creds = await resolveCredentials(scope);
+    const creds = await resolveCredentials(scope, options?.fromPhoneNumberId);
     if (!creds) {
       throw new HttpError(400, 'Connect WhatsApp first before sending messages.');
     }
@@ -493,13 +516,8 @@ async function dispatch(
     waId: response.contacts?.[0]?.wa_id ?? null,
   };
 
-  const preview =
-    input.type === 'text'
-      ? input.text
-      : `Template: ${input.templateName}${input.variables.length ? ` (${input.variables.join(', ')})` : ''}`;
-  const senderLabel = options?.senderName
-    ? `${options.senderName} (PodoSocial)`
-    : 'PodoSocial';
+  const preview = outboundPreview(input);
+  const senderLabel = outboundSenderLabel(options?.senderName);
   const stored = await recordOutbound(
     scope,
     input.to,

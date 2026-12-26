@@ -1,12 +1,18 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
-import type { Prisma, SocialCreationMethod, SocialPostState } from '@/generated/prisma/client';
+import type {
+  Prisma,
+  SocialApprovalStep,
+  SocialCreationMethod,
+  SocialPostState,
+} from '@/generated/prisma/client';
 import { HttpError } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { organizationScope } from '@/shared/server/client-scope';
 import { CALENDAR_MAX_RANGE_DAYS } from '../../config/calendar';
 import { POST_CONTENT_MAX_LENGTH, POSTS_PAGE_SIZE } from '../../config/posts';
+import { threadPublishProblem } from '../../config/publish-rules';
 import type {
   PostChannel,
   PostGroup,
@@ -23,6 +29,7 @@ import { mediaRepository } from '../media/media.repository';
 import { publishQueue } from '../publishing/publish.queue';
 import { tagRepository } from '../tags/tag.repository';
 import { toTagItem } from '../tags/tag.service';
+import { stepAfterDraftEdit } from './draft-approval';
 import { postRepository, type CreateGroupData } from './post.repository';
 import type {
   CalendarQuery,
@@ -113,7 +120,10 @@ async function buildGroupData(
   scope: ClientScope,
   group: string,
   body: SavePostBody,
-  creationMethod: SocialCreationMethod
+  creationMethod: SocialCreationMethod,
+  // Off for RSS posts: nobody is there to read the message, and one channel that needs a
+  // picture must not stop the others. That channel fails with the same reason later.
+  { checkRules = true }: { checkRules?: boolean } = {}
 ): Promise<CreateGroupData> {
   const organizationId = scope.organizationId;
   const isDraft = body.type === 'draft';
@@ -140,6 +150,7 @@ async function buildGroupData(
     if (item.customerId == null) return true;
     return scope.customerIds.includes(item.customerId);
   });
+  const mimeTypeById = new Map(mediaInScope.map((item) => [item.id, item.mimeType]));
   const mediaById = new Map<string, PostMedia>(
     mediaInScope.map((item) => [
       item.id,
@@ -207,6 +218,24 @@ async function buildGroupData(
       };
     });
 
+    const problem =
+      !isDraft && checkRules
+        ? threadPublishProblem(
+            integration.providerIdentifier,
+            values.map((value) => ({
+              content: value.content,
+              media: value.media.map((item) => ({
+                type: item.type,
+                format: item.format,
+                mimeType: mimeTypeById.get(item.id),
+              })),
+            }))
+          )
+        : null;
+    if (problem) {
+      throw new HttpError(400, `${integration.name}: ${problem}`);
+    }
+
     return { integrationId: integration.id, firstComment, values };
   });
 
@@ -244,10 +273,10 @@ function assertChannelsInScope(
 // Queues the first post of every channel; comments are queued by the worker
 // once the item before them is published. The save itself already succeeded,
 // so a queue outage is only logged: the worker's sweep picks the posts up later.
-async function queueForPublishing(organizationId: string, group: string) {
+async function queueForPublishing(organizationId: string, group: string, onlyIds?: Set<string>) {
   const rows = await postRepository.findGroup(organizationScope(organizationId), group);
   const jobs = rows
-    .filter((row) => !row.parentPostId && row.state === 'QUEUE')
+    .filter((row) => (onlyIds ? onlyIds.has(row.id) : !row.parentPostId) && row.state === 'QUEUE')
     .map((row) => ({ postId: row.id, publishDate: row.publishDate, runAt: row.publishDate }));
 
   try {
@@ -270,6 +299,7 @@ async function toListItems(organizationId: string, posts: PostRow[]): Promise<Po
     customerId: post.customerId,
     publishDate: post.publishDate.toISOString(),
     content: post.content,
+    mediaBrief: post.state === 'DRAFT' ? post.description : null,
     media: readMedia(post.media),
     commentsCount: comments.get(`${post.group}:${post.integrationId}`) ?? 0,
     releaseUrl: post.releaseUrl,
@@ -361,6 +391,48 @@ export const postService = {
     return end;
   },
 
+  // Queues the channels that failed again, now. Channels that are already live are left
+  // alone, so a partly published group can be finished without posting anything twice.
+  async retryFailed(scope: ClientScope, group: string): Promise<void> {
+    const rows = await findGroupOrThrow(scope, group);
+    const failed = rows.filter((row) => row.state === 'ERROR');
+    if (failed.length === 0) {
+      throw new HttpError(409, 'Nothing failed in this post');
+    }
+
+    const integrations = await integrationRepository.findManyByIds(scope.organizationId, [
+      ...new Set(failed.map((row) => row.integrationId)),
+    ]);
+    const blocked = integrations.find((row) => row.disabled || row.refreshNeeded);
+    if (blocked) {
+      throw new HttpError(
+        400,
+        blocked.disabled
+          ? `${blocked.name} is disabled. Enable it first.`
+          : `${blocked.name} must be reconnected first`
+      );
+    }
+
+    await postRepository.requeueFailed(scope, group, new Date());
+
+    // First posts and comments under a live post can go out now; the rest of a thread
+    // follows once the item before it is published.
+    const stateById = new Map(rows.map((row) => [row.id, row.state]));
+    const retryIds = new Set(
+      failed
+        .filter((row) => !row.parentPostId || stateById.get(row.parentPostId) === 'PUBLISHED')
+        .map((row) => row.id)
+    );
+    await queueForPublishing(scope.organizationId, group, retryIds);
+
+    await logAudit({
+      action: 'post.retry',
+      targetType: 'post_group',
+      targetId: group,
+      metadata: { posts: failed.length },
+    });
+  },
+
   async getGroup(scope: ClientScope, group: string): Promise<PostGroup> {
     const rows = await findGroupOrThrow(scope, group);
     return toPostGroup(group, rows, await recurrenceService.getForGroup(group));
@@ -375,7 +447,9 @@ export const postService = {
   ): Promise<{ group: string }> {
     const group = randomUUID();
     await postRepository.createGroup(
-      await buildGroupData(scope, group, body, creationMethod)
+      await buildGroupData(scope, group, body, creationMethod, {
+        checkRules: creationMethod !== 'AUTOPOST',
+      })
     );
     await recurrenceService.saveForGroup(scope.organizationId, group, body.recurrence);
     await queueForPublishing(scope.organizationId, group);
@@ -399,9 +473,20 @@ export const postService = {
     if (rows.some((row) => row.state === 'PUBLISHED')) {
       throw new HttpError(409, 'Published posts cannot be edited');
     }
-    await postRepository.replaceGroup(
-      await buildGroupData(scope, group, body, rows[0].creationMethod)
-    );
+    const data = await buildGroupData(scope, group, body, rows[0].creationMethod);
+    const approvalStep: SocialApprovalStep | null =
+      data.state === 'DRAFT'
+        ? stepAfterDraftEdit(
+            rows[0].approvalStep,
+            toPostGroup(group, rows, null).posts.map((post) => ({
+              integrationId: post.channel.id,
+              firstComment: post.firstComment,
+              values: post.values,
+            })),
+            data.threads
+          )
+        : null;
+    await postRepository.replaceGroup({ ...data, approvalStep });
     await recurrenceService.saveForGroup(scope.organizationId, group, body.recurrence);
     await queueForPublishing(scope.organizationId, group);
 

@@ -15,6 +15,7 @@ export function PortalApprovalActions({ group, initialNotes = [] }: PortalApprov
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [notes, setNotes] = useState(initialNotes);
+  const [movedTo, setMovedTo] = useState<string | null>(null);
 
   async function decide(action: 'approve' | 'reject' | 'note') {
     if (action === 'reject' && note.trim().length < 2) {
@@ -41,6 +42,7 @@ export function PortalApprovalActions({ group, initialNotes = [] }: PortalApprov
       const payload = (await response.json().catch(() => ({}))) as {
         error?: string;
         notes?: { at: string; text: string }[];
+        movedTo?: string;
       };
       if (!response.ok) {
         throw new Error(payload.error || 'Could not update approval');
@@ -48,6 +50,9 @@ export function PortalApprovalActions({ group, initialNotes = [] }: PortalApprov
       if (action === 'note' && payload.notes) {
         setNotes(payload.notes);
         setNote('');
+      } else if (payload.movedTo) {
+        // Stay on the card, or the client never learns that the date changed.
+        setMovedTo(payload.movedTo);
       } else {
         router.refresh();
       }
@@ -56,6 +61,14 @@ export function PortalApprovalActions({ group, initialNotes = [] }: PortalApprov
     } finally {
       setBusy(false);
     }
+  }
+
+  if (movedTo) {
+    return (
+      <p className="mt-auto border-t border-border pt-4 text-sm" role="status">
+        Approved. The planned time had already passed, so this post now goes out on {movedTo}.
+      </p>
+    );
   }
 
   return (

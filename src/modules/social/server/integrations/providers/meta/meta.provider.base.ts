@@ -18,7 +18,9 @@ const PAGE_FIELDS =
 
 // https://developers.facebook.com/docs/graph-api/guides/error-handling
 const INVALID_TOKEN_CODE = 190;
-const RETRY_CODES = new Set([1, 2, 4, 17, 32, 613]);
+const RATE_LIMIT_CODES = new Set([4, 17, 32, 613]);
+// Unknown / service error: Meta may have handled the request anyway.
+const RETRY_CODES = new Set([1, 2]);
 
 interface MetaTokenResponse {
   access_token: string;
@@ -55,6 +57,8 @@ export interface GraphRequestOptions {
   form?: FormData;
   /** Video uploads go to graph-video.facebook.com. */
   host?: string;
+  /** The request that makes the post visible, see ProviderFetchOptions.commit. */
+  commit?: boolean;
 }
 
 // Facebook Pages and Instagram business accounts share one Facebook Login app: the
@@ -150,6 +154,7 @@ export abstract class MetaProviderBase extends SocialProviderBase {
       params = {},
       form,
       host = 'graph.facebook.com',
+      commit,
     }: GraphRequestOptions
   ): Promise<T> {
     const url = new URL(`https://${host}/${getServerEnv().META_GRAPH_VERSION}/${path}`);
@@ -175,7 +180,7 @@ export abstract class MetaProviderBase extends SocialProviderBase {
       entries.forEach(([key, value]) => url.searchParams.set(key, value));
     }
 
-    const response = await this.fetch(url.toString(), { action, method, body });
+    const response = await this.fetch(url.toString(), { action, method, body, commit });
     return (await response.json()) as T;
   }
 
@@ -193,6 +198,9 @@ export abstract class MetaProviderBase extends SocialProviderBase {
     const message = `${this.name}: ${error.error_user_msg || error.message || 'request failed'}`;
     if (error.code === INVALID_TOKEN_CODE) {
       return { kind: 'refresh-token', message };
+    }
+    if (error.code !== undefined && RATE_LIMIT_CODES.has(error.code)) {
+      return { kind: 'rate-limit', message };
     }
     if (error.code !== undefined && RETRY_CODES.has(error.code)) {
       return { kind: 'retry', message };

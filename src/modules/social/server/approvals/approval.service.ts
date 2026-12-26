@@ -2,11 +2,13 @@ import 'server-only';
 import { Prisma, type SocialApprovalStep } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
+import { resolveTimeZone } from '@/shared/lib/metric-window';
 import { SignJWT, jwtVerify } from 'jose';
 import { requireClient } from '@/shared/server/access';
-import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
+import { integrationRegistry } from '../integrations/core/integration.registry';
 import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { publishQueue } from '../publishing/publish.queue';
@@ -15,6 +17,8 @@ import {
   resolvePortalApprovalTransition,
   type AgencyApprovalAction,
 } from './approval-transitions';
+import { isLateApproval, lateApprovalSlot } from './late-approval';
+import { groupPublishProblem, storedMedia } from './publishable';
 
 /**
  * Two distinct, non-interchangeable token kinds, both signed with SESSION_SECRET but tagged
@@ -101,6 +105,10 @@ async function loadDraftGroup(scope: ClientScope, group: string) {
       customerId: true,
       parentPostId: true,
       publishDate: true,
+      integrationId: true,
+      content: true,
+      media: true,
+      integration: { select: { name: true, providerIdentifier: true } },
     },
   });
   if (rows.length === 0) {
@@ -119,19 +127,108 @@ async function loadDraftGroup(scope: ClientScope, group: string) {
 async function setGroupStep(
   organizationId: string,
   group: string,
-  data: {
-    approvalStep: SocialApprovalStep;
-    state?: 'DRAFT' | 'QUEUE';
-    error?: string | null;
-  }
+  data: { approvalStep: SocialApprovalStep; error?: string | null }
 ) {
   await prisma.socialPost.updateMany({
     where: { organizationId, group, deletedAt: null },
     data: {
       approvalStep: data.approvalStep,
-      ...(data.state ? { state: data.state } : {}),
       ...(data.error !== undefined ? { error: data.error } : {}),
     },
+  });
+}
+
+type DraftGroup = Awaited<ReturnType<typeof loadDraftGroup>>;
+
+/** A client must never be asked to approve something the channel will refuse to publish. */
+async function assertPublishable(organizationId: string, rows: DraftGroup['rows']) {
+  const mediaIds = [
+    ...new Set(rows.flatMap((row) => storedMedia(row.media).map((item) => item.id))),
+  ];
+  const media = mediaIds.length
+    ? await prisma.socialMedia.findMany({
+        where: { organizationId, id: { in: mediaIds }, deletedAt: null },
+        select: { id: true, mimeType: true },
+      })
+    : [];
+  if (media.length !== mediaIds.length) {
+    throw new HttpError(400, 'Some attached media files no longer exist. Attach them again first.');
+  }
+  for (const row of rows) {
+    const { name, providerIdentifier } = row.integration;
+    const limit = integrationRegistry.get(providerIdentifier)?.maxLength();
+    if (limit && row.content.length > limit) {
+      throw new HttpError(
+        400,
+        `This post cannot go to the client yet. ${name}: the text is ${row.content.length} characters, the limit is ${limit}.`
+      );
+    }
+  }
+  const problem = groupPublishProblem(rows, new Map(media.map((row) => [row.id, row.mimeType])));
+  if (problem) {
+    throw new HttpError(400, `This post cannot go to the client yet. ${problem}`);
+  }
+}
+
+/** New slot when the client approved after the planned time; null when the slot still stands. */
+async function rescheduleIfLate(
+  organizationId: string,
+  group: string,
+  rows: { publishDate: Date; integrationId: string }[]
+): Promise<{ publishDate: Date; label: string } | null> {
+  const now = new Date();
+  const publishDate = rows[0].publishDate;
+  if (!isLateApproval(publishDate, now)) return null;
+  // The next runs are counted from this date, so moving it would move the whole series.
+  const series = await prisma.socialRecurrence.count({
+    where: { organizationId, group, active: true },
+  });
+  if (series > 0) return null;
+
+  const [organization, queued] = await Promise.all([
+    prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { timeZone: true },
+    }),
+    prisma.socialPost.findMany({
+      where: {
+        organizationId,
+        integrationId: { in: [...new Set(rows.map((row) => row.integrationId))] },
+        group: { not: group },
+        state: 'QUEUE',
+        deletedAt: null,
+        parentPostId: null,
+        publishDate: { gte: now },
+      },
+      select: { publishDate: true },
+    }),
+  ]);
+  const timeZone = resolveTimeZone(organization?.timeZone);
+  const slot = lateApprovalSlot({
+    publishDate,
+    now,
+    timeZone,
+    queued: queued.map((row) => row.publishDate),
+  });
+  const label = slot.toLocaleString('en-IN', { timeZone, dateStyle: 'medium', timeStyle: 'short' });
+  return { publishDate: slot, label };
+}
+
+async function notifyClientDecided(
+  session: PortalSession,
+  group: string,
+  decision: 'approved' | 'rejected',
+  reason: string | null
+) {
+  const customer = await prisma.socialCustomer.findFirst({
+    where: { id: session.customerId, organizationId: session.organizationId },
+    select: { name: true },
+  });
+  await notificationService.clientDecided(session.organizationId, {
+    customerName: customer?.name ?? 'Client',
+    decision,
+    reason,
+    group,
   });
 }
 
@@ -259,6 +356,20 @@ export const approvalService = {
   },
 
   /**
+   * Move a draft group to the client's approval queue. No session needed, so background jobs can
+   * call it; callers check access and alert the client themselves (once per batch).
+   */
+  async submitToClient(organizationId: string, customerId: string, group: string): Promise<void> {
+    const { rows } = await loadDraftGroup(organizationScope(organizationId, customerId), group);
+    const next = resolveAgencyApprovalTransition(rows[0].approvalStep, 'submit_client');
+    await assertPublishable(organizationId, rows);
+    await setGroupStep(organizationId, group, {
+      approvalStep: next.approvalStep,
+      error: next.error ?? null,
+    });
+  },
+
+  /**
    * Agency workflow actions. Requires `approve` on the post's client.
    * - submit_internal: draft → INTERNAL (optional step)
    * - submit_client: draft / INTERNAL / REJECTED → CLIENT
@@ -277,10 +388,14 @@ export const approvalService = {
     const step = rows[0].approvalStep;
     const next = resolveAgencyApprovalTransition(step, action, reason);
 
-    await setGroupStep(scope.organizationId, group, {
-      approvalStep: next.approvalStep,
-      error: next.error ?? null,
-    });
+    if (next.approvalStep === 'CLIENT') {
+      await this.submitToClient(scope.organizationId, customerId, group);
+    } else {
+      await setGroupStep(scope.organizationId, group, {
+        approvalStep: next.approvalStep,
+        error: next.error ?? null,
+      });
+    }
 
     const auditAction =
       action === 'approve'
@@ -307,11 +422,7 @@ export const approvalService = {
     if (next.approvalStep === 'CLIENT') {
       void import('../portal/portal-approval-alert.service')
         .then(({ portalApprovalAlertService }) =>
-          portalApprovalAlertService.notifyClientApprovalNeeded(
-            scope.organizationId,
-            customerId,
-            group
-          )
+          portalApprovalAlertService.notifyClientApprovalNeeded(scope.organizationId, customerId)
         )
         .catch((err) => console.error('[approvals] client portal alert failed', err));
     }
@@ -327,7 +438,7 @@ export const approvalService = {
     group: string,
     action: 'approve' | 'reject',
     reason?: string
-  ): Promise<{ approvalStep: SocialApprovalStep }> {
+  ): Promise<{ approvalStep: SocialApprovalStep; movedTo?: string }> {
     const rows = await prisma.socialPost.findMany({
       where: {
         organizationId: session.organizationId,
@@ -337,18 +448,43 @@ export const approvalService = {
         state: 'DRAFT',
         approvalStep: 'CLIENT',
       },
-      select: { id: true, parentPostId: true, publishDate: true, settings: true },
+      select: {
+        id: true,
+        parentPostId: true,
+        publishDate: true,
+        settings: true,
+        integrationId: true,
+      },
     });
     if (rows.length === 0) {
       throw new HttpError(404, 'Post not found or not waiting for client approval');
     }
 
     const next = resolvePortalApprovalTransition(action, reason);
-    await setGroupStep(session.organizationId, group, {
-      approvalStep: next.approvalStep,
-      ...(next.state ? { state: next.state } : {}),
-      error: next.error ?? null,
+    const moved =
+      next.approvalStep === 'APPROVED'
+        ? await rescheduleIfLate(session.organizationId, group, rows)
+        : null;
+    // Only from CLIENT, so a second click cannot queue a post again that is already going out.
+    const decided = await prisma.socialPost.updateMany({
+      where: {
+        organizationId: session.organizationId,
+        customerId: session.customerId,
+        group,
+        deletedAt: null,
+        state: 'DRAFT',
+        approvalStep: 'CLIENT',
+      },
+      data: {
+        approvalStep: next.approvalStep,
+        error: next.error ?? null,
+        ...(next.state ? { state: next.state } : {}),
+        ...(moved ? { publishDate: moved.publishDate } : {}),
+      },
     });
+    if (decided.count === 0) {
+      throw new HttpError(409, 'This post was already decided');
+    }
 
     if (reason?.trim()) {
       await appendClientNoteOnRoot(rows, session.approverId, reason.trim());
@@ -366,8 +502,17 @@ export const approvalService = {
         customerId: session.customerId,
         approverId: session.approverId,
         ...(next.approvalStep === 'REJECTED' ? { reason: next.error } : {}),
+        ...(moved ? { movedTo: moved.publishDate.toISOString() } : {}),
       },
     });
+    void notifyClientDecided(
+      session,
+      group,
+      next.approvalStep === 'APPROVED' ? 'approved' : 'rejected',
+      moved
+        ? `Approved after its planned time, so it now goes out on ${moved.label}.`
+        : (next.error ?? reason?.trim() ?? null)
+    ).catch((err) => console.error('[approvals] client_decided notify failed', err));
     void portalEvents.postDecision({
       organizationId: session.organizationId,
       customerId: session.customerId,
@@ -376,7 +521,7 @@ export const approvalService = {
       approved: next.approvalStep === 'APPROVED',
       comment: next.error,
     });
-    return { approvalStep: next.approvalStep };
+    return { approvalStep: next.approvalStep, ...(moved ? { movedTo: moved.label } : {}) };
   },
 
   /**
