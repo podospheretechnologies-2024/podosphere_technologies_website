@@ -485,7 +485,7 @@ export function InboxPanel() {
             </p>
           )}
           {messages.map((message) => (
-            <p key={message.id} className={`text-sm ${message.hiddenAt ? 'text-muted-foreground line-through' : ''}`}>
+            <p key={message.id} className={`text-sm break-words whitespace-pre-wrap ${message.hiddenAt ? 'text-muted-foreground line-through' : ''}`}>
               {message.direction === 'inbound' ? 'Them' : 'You'}: {message.body}
               {message.hiddenAt ? ' (hidden)' : ''}
             </p>
