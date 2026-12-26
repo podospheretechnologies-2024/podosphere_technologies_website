@@ -71,6 +71,8 @@ model Organization {
   clientApprovers       ClientApprover[]
   apiClients            SocialApiClient[]
   inboxThreads          SocialInboxThread[]
+  inboxAutoSettings     SocialInboxAutoSettings[]
+  inboxAutoRules        SocialInboxAutoRule[]
   leads                 SocialLead[]
   clientReports         SocialClientReport[]
   subscription          SocialSubscription?

@@ -9,6 +9,7 @@ import {
   type ClientScope,
 } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { isWhatsAppUserId } from '../../config/whatsapp';
 import type {
   SendWhatsAppInput,
   SendWhatsAppResult,
@@ -498,6 +499,12 @@ async function dispatch(
   options?: { senderName?: string | null },
   recordType?: 'text' | 'template'
 ) {
+  if (isWhatsAppUserId(input.to)) {
+    throw new HttpError(
+      422,
+      'WhatsApp hides the phone number of this person, so messages cannot be sent from here yet.'
+    );
+  }
   const message =
     input.type === 'text'
       ? { type: 'text', text: { body: input.text, preview_url: true } }
