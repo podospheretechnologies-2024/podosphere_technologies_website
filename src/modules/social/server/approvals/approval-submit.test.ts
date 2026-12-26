@@ -40,6 +40,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { notificationService } from '../notifications/notification.service';
 import { publishQueue } from '../publishing/publish.queue';
 import { approvalService } from './approval.service';
+import { postVersion } from './post-version';
 
 type Mocked = Record<string, Record<string, ReturnType<typeof vi.fn>>>;
 const db = prisma as unknown as Mocked;
@@ -78,6 +79,20 @@ describe('submitToClient', () => {
     expect(db.socialPost.updateMany).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['text', { content: '[HOLD: price] Now cheaper' }],
+    ['first comment', { firstComment: ' [hold: link]' }],
+  ])('refuses a post with an open [HOLD] in its %s', async (_name, fields) => {
+    db.socialPost.findMany.mockResolvedValueOnce([{ ...draft('facebook'), ...fields }]);
+    await expect(
+      approvalService.submitToClient('org-a', 'client-a', 'group-1')
+    ).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining('Finish the [HOLD] part first'),
+    });
+    expect(db.socialPost.updateMany).not.toHaveBeenCalled();
+  });
+
   it('refuses a post whose media was deleted', async () => {
     db.socialPost.findMany.mockResolvedValueOnce([
       draft('instagram', [{ id: 'media-1', url: '/a.png', type: 'image', alt: null }]),
@@ -98,6 +113,7 @@ describe('submitToClient', () => {
       where: { organizationId: 'org-a', customerId: { in: ['client-a'] }, group: 'group-1' },
     });
     expect(db.socialPost.updateMany.mock.calls[0]?.[0]).toMatchObject({
+      where: { id: { in: ['post-1'] } },
       data: { approvalStep: 'CLIENT' },
     });
   });
@@ -106,11 +122,34 @@ describe('submitToClient', () => {
 describe('portalDecide', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('does not schedule a post with an open [HOLD], but takes a no', async () => {
+    const post = { ...draft('facebook'), settings: {}, content: '[HOLD: price] Hello' };
+    db.socialPost.findMany.mockResolvedValue([post]);
+    await expect(
+      approvalService.portalDecide(session, 'group-1', 'approve', undefined, {
+        version: postVersion([post as never]),
+      })
+    ).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('Finish the [HOLD] part first'),
+    });
+    expect(db.socialPost.updateMany).not.toHaveBeenCalled();
+    expect(publishQueue.schedule).not.toHaveBeenCalled();
+    await expect(
+      approvalService.portalDecide(session, 'group-1', 'reject', 'Price?')
+    ).resolves.toMatchObject({ approvalStep: 'REJECTED' });
+  });
+
   it('gives a late approval a new slot on every row and tells the agency', async () => {
-    db.socialPost.findMany.mockResolvedValueOnce([
-      { ...draft('facebook'), settings: {}, publishDate: new Date('2020-01-06T05:30:00Z') },
-    ]);
-    const result = await approvalService.portalDecide(session, 'group-1', 'approve');
+    const post = {
+      ...draft('facebook'),
+      settings: {},
+      publishDate: new Date('2020-01-06T05:30:00Z'),
+    };
+    db.socialPost.findMany.mockResolvedValueOnce([post]);
+    const result = await approvalService.portalDecide(session, 'group-1', 'approve', undefined, {
+      version: postVersion([post as never]),
+    });
 
     const { data } = db.socialPost.updateMany.mock.calls[0]?.[0] as {
       data: { state: string; publishDate: Date };
@@ -127,13 +166,18 @@ describe('portalDecide', () => {
   });
 
   it('does not queue a post twice when the client clicks twice', async () => {
-    db.socialPost.findMany.mockResolvedValueOnce([
-      { ...draft('facebook'), settings: {}, publishDate: new Date(Date.now() + 86_400_000) },
-    ]);
+    const post = {
+      ...draft('facebook'),
+      settings: {},
+      publishDate: new Date(Date.now() + 86_400_000),
+    };
+    db.socialPost.findMany.mockResolvedValueOnce([post]);
     db.socialPost.updateMany.mockResolvedValueOnce({ count: 0 });
-    await expect(approvalService.portalDecide(session, 'group-1', 'approve')).rejects.toMatchObject(
-      { status: 409 }
-    );
+    await expect(
+      approvalService.portalDecide(session, 'group-1', 'approve', undefined, {
+        version: postVersion([post as never]),
+      })
+    ).rejects.toMatchObject({ status: 409 });
     expect(publishQueue.schedule).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
@@ -25,7 +25,6 @@ const FIELDS: Record<Mode, { name: string; label: string; type: string; autoComp
 };
 
 export function AuthForm({ mode }: { mode: Mode }) {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -42,14 +41,14 @@ export function AuthForm({ mode }: { mode: Mode }) {
         body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))),
       });
       const next = searchParams.get('next');
+      // A full page load: a session that ran out can leave another person's data in memory.
       if (user.isPlatformAdmin && next?.startsWith('/admin')) {
-        router.replace(next);
+        window.location.replace(next);
       } else if (next?.startsWith('/dashboard')) {
-        router.replace(next);
+        window.location.replace(next);
       } else {
-        router.replace('/dashboard');
+        window.location.replace('/dashboard');
       }
-      router.refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not reach the server. Check your connection.');
       setPending(false);

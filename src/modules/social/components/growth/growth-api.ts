@@ -71,6 +71,7 @@ export interface GrowthSettings {
   contentSheetUrl: string | null;
   brandContext: string | null;
   insightsEnabled: boolean;
+  adAdviceEnabled: boolean;
   lastInsightsAt: string | null;
 }
 

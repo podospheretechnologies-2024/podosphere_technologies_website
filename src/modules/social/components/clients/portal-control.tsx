@@ -18,6 +18,7 @@ import type {
   WhatsAppAgencyNotify,
   WhatsAppClientNotify,
 } from '@/modules/social/types/whatsapp-agency';
+import { ClientApprovalControl } from './client-approval-control';
 
 type SettingsPayload = {
   config: { tabs?: Partial<Record<PortalTabId, PortalAccessLevel>> };
@@ -520,6 +521,14 @@ export function PortalControl({ clientId }: { clientId: string }) {
         </div>
       )}
 
+      {settings && client ? (
+        <ClientApprovalControl
+          clientId={clientId}
+          clientName={clientName}
+          canApprove={settings.levels.content === 'act'}
+        />
+      ) : null}
+
       {notify ? (
         <section className="space-y-3">
           <div>
@@ -594,7 +603,9 @@ export function PortalControl({ clientId }: { clientId: string }) {
           <div>
             <h2 className="font-medium">Autopilot for this client</h2>
             <p className="text-muted-foreground text-sm">
-              What happens by itself. A planned post is only published after the client approves it.
+              What happens by itself. A planned post is only published after someone approves it:
+              the client when client approval is on or the plan goes straight to them, otherwise your
+              team.
             </p>
           </div>
           <div className="border-border bg-surface divide-border divide-y rounded-xl border">

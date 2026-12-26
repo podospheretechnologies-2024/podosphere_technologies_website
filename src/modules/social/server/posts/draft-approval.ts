@@ -7,7 +7,7 @@ export interface DraftThread {
 }
 
 // What the client sees when reviewing. Moving the date or changing a tag is not a new version.
-function contentKey(threads: DraftThread[]): string {
+export function contentKey(threads: DraftThread[]): string {
   return JSON.stringify(
     threads
       .map((thread) => [

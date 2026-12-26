@@ -33,3 +33,13 @@ export function isSafeFileUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   return /^\/[^/\\]/.test(value) || (/^https?:\/\//i.test(value) && isHttpUrl(value));
 }
+
+/** Some providers store the platform's home page when it gives no post link. That is not a permalink. */
+export function postLink(...candidates: (string | null | undefined)[]): string | null {
+  for (const candidate of candidates) {
+    if (!candidate || !URL.canParse(candidate)) continue;
+    const url = new URL(candidate);
+    if (['http:', 'https:'].includes(url.protocol) && url.pathname !== '/') return candidate;
+  }
+  return null;
+}

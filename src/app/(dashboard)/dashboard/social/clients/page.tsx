@@ -21,7 +21,10 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/shared/lib/fetcher';
 import { useClientScopeKey } from '@/modules/social/hooks/use-client-scope';
+import { ConfirmMoveModal } from '@/modules/social/components/clients/confirm-move-modal';
 import { PortalAccessModal } from '@/modules/social/components/clients/portal-access-modal';
+import { movesToConfirm } from '@/modules/social/lib/clients.client';
+import type { AssetMove } from '@/modules/social/types/client';
 
 type ClientTemplateListItem = {
   id: string;
@@ -184,6 +187,8 @@ export default function ClientsPage() {
   const [savedTemplateId, setSavedTemplateId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  /** Set when the save needs a yes, because it takes something from another client. */
+  const [movesToAsk, setMovesToAsk] = useState<AssetMove[] | null>(null);
   const [portalAccessClient, setPortalAccessClient] = useState<{ id: string; name: string } | null>(null);
 
   // `?requests=<client id>` (from a notification) opens that client's requests. The client may be
@@ -236,58 +241,51 @@ export default function ClientsPage() {
     setFormError(null);
   }
 
-  async function handleAddClient(e: React.FormEvent) {
-    e.preventDefault();
+  /** Creates the client or saves its links, whichever form is open. `force` is the confirmed move. */
+  async function saveForm(force: boolean) {
+    const links = {
+      integrationIds: form.integrationIds,
+      adAccountIds: form.adAccountIds,
+      googleAdAccountIds: form.googleAdAccountIds,
+      ...(force ? { force: true } : {}),
+    };
     setSaving(true);
     setFormError(null);
     try {
-      await apiFetch('/api/social/clients', {
-        method: 'POST',
+      await apiFetch(editingClient ? `/api/social/clients/${editingClient.id}` : '/api/social/clients', {
+        method: editingClient ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: form.name,
-          clientType: form.clientType || undefined,
-          approverName: form.approverName,
-          approverEmail: form.approverEmail,
-          integrationIds: form.integrationIds,
-          adAccountIds: form.adAccountIds,
-          googleAdAccountIds: form.googleAdAccountIds,
-        }),
+        body: JSON.stringify(
+          editingClient
+            ? { clientType: form.clientType || null, ...links }
+            : {
+                name: form.name,
+                clientType: form.clientType || undefined,
+                approverName: form.approverName,
+                approverEmail: form.approverEmail,
+                ...links,
+              }
+        ),
       });
+      setMovesToAsk(null);
       closeForms();
       mutate();
       mutateAssignable();
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Could not create client');
+      const moves = force ? null : movesToConfirm(error);
+      setMovesToAsk(moves);
+      if (!moves) {
+        const fallback = editingClient ? 'Could not update links' : 'Could not create client';
+        setFormError(error instanceof Error ? error.message : fallback);
+      }
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleUpdateLinks(e: React.FormEvent) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!editingClient) return;
-    setSaving(true);
-    setFormError(null);
-    try {
-      await apiFetch(`/api/social/clients/${editingClient.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          clientType: form.clientType || null,
-          integrationIds: form.integrationIds,
-          adAccountIds: form.adAccountIds,
-          googleAdAccountIds: form.googleAdAccountIds,
-        }),
-      });
-      closeForms();
-      mutate();
-      mutateAssignable();
-    } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Could not update links');
-    } finally {
-      setSaving(false);
-    }
+    void saveForm(false);
   }
 
   async function handleCreateFromTemplate(e: React.FormEvent) {
@@ -420,7 +418,7 @@ export default function ClientsPage() {
       <div className="col-span-2">
         <AssetPicker
           label="Link social channels (optional)"
-          description="Select every Instagram, Facebook, LinkedIn, or other channel this client owns. Picking a channel already on another client moves it here."
+          description="Select every Instagram, Facebook, LinkedIn, or other channel this client owns. Picking a channel already on another client asks you first, then moves it here."
           items={channelItems}
           selectedIds={form.integrationIds}
           onToggle={(id) => setForm((current) => ({ ...current, integrationIds: toggleId(current.integrationIds, id) }))}
@@ -581,7 +579,7 @@ export default function ClientsPage() {
       {isAdding && (
         <div className="bg-surface-muted rounded-xl border p-6">
           <h3 className="text-lg font-medium mb-4">Add New Client</h3>
-          <form onSubmit={handleAddClient} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <label className="text-sm font-medium">Agency Client Name</label>
@@ -644,7 +642,7 @@ export default function ClientsPage() {
         <div className="bg-surface-muted rounded-xl border p-6">
           <h3 className="text-lg font-medium mb-1">Link channels &amp; ad accounts</h3>
           <p className="text-muted-foreground mb-4 text-sm">{editingClient.name}</p>
-          <form onSubmit={handleUpdateLinks} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               {clientTypePicker}
               {linkPickers}
@@ -835,6 +833,14 @@ export default function ClientsPage() {
           </tbody>
         </table>
       </div>
+
+      <ConfirmMoveModal
+        moves={movesToAsk}
+        target={editingClient?.name ?? (form.name.trim() || 'the new client')}
+        busy={saving}
+        onConfirm={() => void saveForm(true)}
+        onClose={() => setMovesToAsk(null)}
+      />
 
       <PortalAccessModal
         open={Boolean(accessClient)}

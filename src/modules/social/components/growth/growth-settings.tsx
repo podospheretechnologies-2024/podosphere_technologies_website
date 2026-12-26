@@ -501,6 +501,7 @@ function GoalsPanel({ canReview, onChange }: { canReview: boolean; onChange: () 
         reportEveryDays: form!.reportEveryDays,
         brandContext: form!.brandContext || null,
         insightsEnabled: form!.insightsEnabled,
+        adAdviceEnabled: form!.adAdviceEnabled,
       });
       setMsg('Saved.');
       void mutate();
@@ -543,6 +544,20 @@ function GoalsPanel({ canReview, onChange }: { canReview: boolean; onChange: () 
           Daily AI check
         </label>
       </div>
+      <label className="text-muted-foreground flex items-start gap-2 text-xs">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={form.adAdviceEnabled}
+          disabled={!canReview}
+          onChange={(e) => set('adAdviceEnabled', e.target.checked)}
+        />
+        <span>
+          <span className="text-foreground font-medium">Ad suggestions</span>
+          <br />
+          Suggestions only. Podo Social never changes a budget or pauses an ad.
+        </span>
+      </label>
       <Field label="Brand facts the AI may use (promise, founder, stores, season). No offers or prices it should invent.">
         <textarea
           className={textareaClass}

@@ -1,12 +1,16 @@
 import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
-import { contentStage } from '../growth/records.service';
+import { resolveTimeZone } from '@/shared/lib/metric-window';
+import { dayIn } from '../../lib/portal-calendar';
+import { WORKING_ON_CHANGE } from '../../config/portal-post-states';
+import type { PortalPostState } from '../../types/portal-content';
 import type { PortalSession } from '../approvals/approval.service';
+import { CLIENT_VISIBLE_POSTS, clientView } from './portal-post-visibility';
 
 export type PortalGrowthContentItem = {
   id: string;
   title: string;
-  stage: string;
+  stage: PortalPostState;
   publishDate: string;
   channel: string;
   provider: string;
@@ -17,25 +21,24 @@ export type PortalGrowthContentItem = {
 export type PortalGrowthContentSummary = {
   since: string;
   until: string;
-  counts: {
-    draft: number;
-    scheduled: number;
-    posted: number;
-    review: number;
-    other: number;
-  };
+  timeZone: string;
+  counts: Record<PortalPostState, number>;
   items: PortalGrowthContentItem[];
 };
 
 function postTitle(post: { title: string | null; content: string }): string {
   const raw =
     post.title?.trim() ||
-    post.content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    post.content
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   return (raw || 'Untitled post').slice(0, 90);
 }
 
 /**
- * Portal-safe content schedule for Growth desk. No boost budget/spend, staff notes, or captions.
+ * Portal-safe content schedule for Growth desk: only posts the client may see, and no boost
+ * budget/spend or staff notes.
  */
 export const portalGrowthContentService = {
   async summary(
@@ -45,52 +48,58 @@ export const portalGrowthContentService = {
     const since = new Date(now - 45 * 86_400_000);
     const until = new Date(now + 60 * 86_400_000);
 
-    const posts = await prisma.socialPost.findMany({
-      where: {
-        organizationId: session.organizationId,
-        customerId: session.customerId,
-        deletedAt: null,
-        parentPostId: null,
-        publishDate: { gte: since, lte: until },
-      },
-      orderBy: { publishDate: 'asc' },
-      take: 200,
-      select: {
-        id: true,
-        state: true,
-        approvalStep: true,
-        publishDate: true,
-        title: true,
-        content: true,
-        releaseUrl: true,
-        integration: { select: { name: true, providerIdentifier: true } },
-      },
-    });
+    const [organization, posts] = await Promise.all([
+      prisma.organization.findUnique({
+        where: { id: session.organizationId },
+        select: { timeZone: true },
+      }),
+      prisma.socialPost.findMany({
+        where: {
+          organizationId: session.organizationId,
+          customerId: session.customerId,
+          deletedAt: null,
+          ...CLIENT_VISIBLE_POSTS,
+          parentPostId: null,
+          publishDate: { gte: since, lte: until },
+        },
+        orderBy: { publishDate: 'asc' },
+        take: 200,
+        select: {
+          id: true,
+          group: true,
+          state: true,
+          approvalStep: true,
+          error: true,
+          settings: true,
+          publishDate: true,
+          title: true,
+          content: true,
+          releaseUrl: true,
+          integration: { select: { name: true, providerIdentifier: true } },
+        },
+      }),
+    ]);
+    const timeZone = resolveTimeZone(organization?.timeZone);
 
-    const counts = { draft: 0, scheduled: 0, posted: 0, review: 0, other: 0 };
-    const items: PortalGrowthContentItem[] = posts.map((p) => {
-      const stage = contentStage(p);
-      if (stage === 'draft') counts.draft += 1;
-      else if (stage === 'scheduled') counts.scheduled += 1;
-      else if (stage === 'posted') counts.posted += 1;
-      else if (stage === 'internal_review' || stage === 'client_review') counts.review += 1;
-      else counts.other += 1;
-
+    const counts = { needs_you: 0, changes_asked: 0, approved: 0, published: 0 };
+    const items = clientView(posts).map(({ post, state, working }): PortalGrowthContentItem => {
+      counts[state] += 1;
       return {
-        id: p.id,
-        title: postTitle(p),
-        stage,
-        publishDate: p.publishDate.toISOString(),
-        channel: p.integration.name,
-        provider: p.integration.providerIdentifier,
-        url: p.releaseUrl,
-        late: !['posted', 'scheduled'].includes(stage) && p.publishDate.getTime() < now,
+        id: post.id,
+        title: working ? WORKING_ON_CHANGE : postTitle(post),
+        stage: state,
+        publishDate: post.publishDate.toISOString(),
+        channel: post.integration.name,
+        provider: post.integration.providerIdentifier,
+        url: state === 'published' ? post.releaseUrl : null,
+        late: state === 'needs_you' && post.publishDate.getTime() < now,
       };
     });
 
     return {
-      since: since.toISOString().slice(0, 10),
-      until: until.toISOString().slice(0, 10),
+      since: dayIn(timeZone, since),
+      until: dayIn(timeZone, until),
+      timeZone,
       counts,
       items,
     };

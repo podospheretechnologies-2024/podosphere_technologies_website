@@ -19,6 +19,7 @@ import type {
   ChatSide,
 } from '../../types/client-chat';
 import type { PortalSession } from '../approvals/approval.service';
+import { clientView } from '../portal/portal-post-visibility';
 import { clientChatAlertService } from './client-chat-alert.service';
 import { chatFileService, type ChatUpload } from './chat-file.service';
 import type { SendChatBody } from './client-chat.schema';
@@ -48,7 +49,7 @@ function tenantOf({ organizationId, customerId }: ChatTenant): ChatTenant {
   return { organizationId, customerId };
 }
 
-function readFiles(value: Prisma.JsonValue): ChatFile[] {
+export function readFiles(value: Prisma.JsonValue): ChatFile[] {
   if (!Array.isArray(value)) return [];
   return (value as unknown as ChatFile[]).filter((file) => isSafeFileUrl(file?.url));
 }
@@ -65,8 +66,11 @@ export function chatTabLevel(portalTabs: unknown): PortalAccessLevel {
   });
 }
 
-/** Short names of the posts and requests these messages are about, from this client only. */
-async function aboutLabels(tenant: ChatTenant, rows: MessageRow[]) {
+/**
+ * Short names of the posts and requests these messages are about, from this client only. A client
+ * does not read the text of a post that was not sent to them yet.
+ */
+async function aboutLabels(tenant: ChatTenant, viewer: ChatSide, rows: MessageRow[]) {
   const groups = [...new Set(rows.flatMap((row) => row.postGroup ?? []))];
   const requestIds = [...new Set(rows.flatMap((row) => row.requestId ?? []))];
   const [posts, requests] = await Promise.all([
@@ -78,7 +82,14 @@ async function aboutLabels(tenant: ChatTenant, rows: MessageRow[]) {
             parentPostId: null,
             deletedAt: null,
           },
-          select: { group: true, content: true },
+          select: {
+            group: true,
+            content: true,
+            state: true,
+            approvalStep: true,
+            error: true,
+            settings: true,
+          },
         })
       : [],
     requestIds.length
@@ -88,14 +99,25 @@ async function aboutLabels(tenant: ChatTenant, rows: MessageRow[]) {
         })
       : [],
   ]);
+  const visible = new Set(
+    clientView(posts).flatMap(({ post, working }) => (working ? [] : [post.group]))
+  );
+  const postLabel = (post: (typeof posts)[number]) =>
+    viewer === 'AGENCY' || visible.has(post.group)
+      ? post.content.trim() || 'Post without text'
+      : 'A post we are still working on';
   return {
-    post: new Map(posts.map((post) => [post.group, post.content.trim() || 'Post without text'])),
+    post: new Map(posts.map((post) => [post.group, postLabel(post)])),
     request: new Map(requests.map((request) => [request.id, request.title])),
   };
 }
 
-async function toMessages(tenant: ChatTenant, rows: MessageRow[]): Promise<ChatMessage[]> {
-  const labels = await aboutLabels(tenant, rows);
+async function toMessages(
+  tenant: ChatTenant,
+  viewer: ChatSide,
+  rows: MessageRow[]
+): Promise<ChatMessage[]> {
+  const labels = await aboutLabels(tenant, viewer, rows);
   const short = (label: string) => label.slice(0, ABOUT_LABEL_LENGTH);
   return rows.map((row) => ({
     id: row.id,
@@ -122,7 +144,11 @@ async function findMessage(tenant: ChatTenant, id: string) {
 }
 
 /** The newest page, or the page before the message `before`. */
-async function listMessages(tenant: ChatTenant, before?: string | null): Promise<ChatPage> {
+async function listMessages(
+  tenant: ChatTenant,
+  viewer: ChatSide,
+  before?: string | null
+): Promise<ChatPage> {
   const edge = before ? await findMessage(tenant, before) : null;
   const rows = await prisma.socialClientMessage.findMany({
     where: {
@@ -143,23 +169,24 @@ async function listMessages(tenant: ChatTenant, before?: string | null): Promise
   const page = rows.slice(0, CHAT_PAGE_SIZE).reverse();
   return {
     chatId: tenant.customerId,
-    messages: await toMessages(tenant, page),
+    messages: await toMessages(tenant, viewer, page),
     hasMore: rows.length > CHAT_PAGE_SIZE,
   };
 }
 
 /** A post or request can only be mentioned in the chat of the client it belongs to. */
-async function assertAbout(tenant: ChatTenant, body: SendChatBody): Promise<void> {
+async function assertAbout(sender: ChatSender, body: SendChatBody): Promise<void> {
   if (body.postGroup) {
-    const post = await prisma.socialPost.findFirst({
-      where: { ...tenantOf(tenant), group: body.postGroup, deletedAt: null },
-      select: { id: true },
+    const posts = await prisma.socialPost.findMany({
+      where: { ...tenantOf(sender), group: body.postGroup, deletedAt: null },
+      select: { group: true, state: true, approvalStep: true, error: true, settings: true },
     });
-    if (!post) throw new HttpError(404, 'Post not found');
+    const found = sender.side === 'CLIENT' ? clientView(posts) : posts;
+    if (found.length === 0) throw new HttpError(404, 'Post not found');
   }
   if (body.requestId) {
     const request = await prisma.socialPortalRequest.findFirst({
-      where: { ...tenantOf(tenant), id: body.requestId },
+      where: { ...tenantOf(sender), id: body.requestId },
       select: { id: true },
     });
     if (!request) throw new HttpError(404, 'Request not found');
@@ -186,7 +213,7 @@ async function createMessage(sender: ChatSender, body: SendChatBody): Promise<Ch
     },
     select: messageSelect,
   });
-  const [message] = await toMessages(sender, [row]);
+  const [message] = await toMessages(sender, sender.side, [row]);
   return message!;
 }
 
@@ -288,7 +315,8 @@ async function lastMessages(organizationId: string, clientIds: string[]) {
       {
         from: row.senderType,
         senderName: row.senderName,
-        text: row.body.slice(0, PREVIEW_LENGTH) || (readFiles(row.media).length ? 'Sent a file' : ''),
+        text:
+          row.body.slice(0, PREVIEW_LENGTH) || (readFiles(row.media).length ? 'Sent a file' : ''),
         createdAt: row.createdAt.toISOString(),
       },
     ])
@@ -303,7 +331,7 @@ const portalTenant = (session: PortalSession): ChatTenant => ({
 /** "Login as client" is for looking. Writing there would put words in the client's mouth. */
 function assertRealClient(session: PortalSession): void {
   if (session.agencyPreview) {
-    throw new HttpError(403, 'You are viewing the portal as the client. Write from Client chat.');
+    throw new HttpError(403, 'You are viewing the portal as the client. Write from Chat.');
   }
 }
 
@@ -311,7 +339,7 @@ export const clientChatService = {
   /* Portal: organization and client only ever come from the session. */
 
   listForPortal(session: PortalSession, before?: string | null): Promise<ChatPage> {
-    return listMessages(portalTenant(session), before);
+    return listMessages(portalTenant(session), 'CLIENT', before);
   },
 
   async sendFromPortal(session: PortalSession, body: SendChatBody): Promise<ChatMessage> {
@@ -393,13 +421,29 @@ export const clientChatService = {
       .sort((a, b) => (b.last?.createdAt ?? '').localeCompare(a.last?.createdAt ?? ''));
   },
 
+  /** Unread client messages of all clients in scope, for the menu. */
+  async unreadForAgency(scope: ClientScope, userId: string): Promise<number> {
+    const clients = await prisma.socialCustomer.findMany({
+      where: {
+        organizationId: scope.organizationId,
+        deletedAt: null,
+        ...socialCustomerIdWhere(scope),
+      },
+      select: { id: true },
+    });
+    if (clients.length === 0) return 0;
+    const ids = clients.map((client) => client.id);
+    const unread = await agencyUnread(scope.organizationId, userId, ids);
+    return [...unread.values()].reduce((sum, count) => sum + count, 0);
+  },
+
   async getForAgency(
     tenant: ChatTenant,
     before?: string | null
   ): Promise<Omit<AgencyChatPage, 'canManagePortal'>> {
     const client = await requireChatClient(tenant);
     const [page, logins] = await Promise.all([
-      listMessages(tenant, before),
+      listMessages(tenant, 'AGENCY', before),
       prisma.clientApprover.count({ where: { ...tenantOf(tenant), disabledAt: null } }),
     ]);
     return { ...page, client: { ...client, logins } };

@@ -3,6 +3,9 @@
  * No I/O here so it is easy to unit test.
  */
 
+/** Cost per lead the desk aims for when a client has no target set (₹200). */
+export const DEFAULT_TARGET_CPL = 200;
+
 /** "YYYY-MM-DD" of an instant in an IANA time zone (falls back to UTC on a bad zone). */
 export function localDay(instant: string | Date, timeZone: string): string {
   const date = typeof instant === 'string' ? new Date(instant) : instant;

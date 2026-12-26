@@ -70,9 +70,17 @@ export function csvImportButtonLabel(mode: CsvImportMode, count: number | null):
 export function csvImportSuccessText({
   mode,
   created,
+  sentToClient,
   mediaFailed,
 }: CsvImportCreateResponse): string {
-  if (mode === 'schedule') return `Scheduled ${plural(created, 'post')} from CSV`;
+  if (mode === 'schedule') {
+    const scheduled = created - sentToClient;
+    const parts = [
+      scheduled > 0 || sentToClient === 0 ? `Scheduled ${plural(scheduled, 'post')} from CSV` : '',
+      sentToClient > 0 ? `Sent ${plural(sentToClient, 'post')} to the client for approval` : '',
+    ];
+    return parts.filter(Boolean).join('. ');
+  }
   const saved = `Saved ${plural(created, 'draft')} from CSV for review`;
   return mediaFailed > 0
     ? `${saved}. ${plural(mediaFailed, 'media link')} could not be added; see the media note on the draft.`
