@@ -112,11 +112,11 @@ export async function fetchPublicUrl(
   }
 }
 
-// Reads at most `maxBytes` of the body as text; the rest is discarded.
-export async function readTextLimited(response: Response, maxBytes: number): Promise<string> {
+// Reads at most `maxBytes` of the body; the rest is discarded.
+export async function readBytesLimited(response: Response, maxBytes: number): Promise<Buffer> {
   const reader = response.body?.getReader();
   if (!reader) {
-    return '';
+    return Buffer.alloc(0);
   }
 
   const chunks: Uint8Array[] = [];
@@ -131,5 +131,9 @@ export async function readTextLimited(response: Response, maxBytes: number): Pro
   }
   await reader.cancel();
 
-  return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, maxBytes));
+  return Buffer.concat(chunks).subarray(0, maxBytes);
+}
+
+export async function readTextLimited(response: Response, maxBytes: number): Promise<string> {
+  return new TextDecoder().decode(await readBytesLimited(response, maxBytes));
 }

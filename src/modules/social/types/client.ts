@@ -7,3 +7,16 @@ export interface ClientAutopilot {
   /** AI makes an image for plan posts whose channel needs one. */
   autoPlanImages: boolean;
 }
+
+/** One channel or ad account that would leave its present owner. Sent with the 409 that asks to confirm. */
+export interface AssetMove {
+  kind: 'channel' | 'meta_ad' | 'google_ad';
+  id: string;
+  name: string;
+  /** Client it is on now; null when it is on none (then it is the agency's own ad account). */
+  fromClient: string | null;
+  /** Marked as the agency's own ad account. */
+  agency: boolean;
+  /** Rows that move along with a channel. */
+  follows?: { posts: number; threads: number; leads: number };
+}

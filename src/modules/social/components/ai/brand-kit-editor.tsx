@@ -1,23 +1,33 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { apiFetch } from '@/shared/lib/fetcher';
 import { Button } from '@/shared/components/ui/button';
 import { BRAND_KIT_FIELDS, emptyBrandKit, type BrandKit } from '../../config/brand-kit';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
+import { BrandResearchPanel } from './brand-research-panel';
 
+/** A new client starts a new form, so one client's values or suggestions never reach another. */
 export function BrandKitEditor() {
   const scopeKey = useClientScopeKey();
+  return <BrandKitForm key={scopeKey} />;
+}
+
+function BrandKitForm() {
   const [kit, setKit] = useState<BrandKit>(emptyBrandKit());
   const [status, setStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** Until the saved values are here, an empty field does not mean there is nothing to lose. */
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    setStatus(null);
-    void fetch('/api/social/ai/brand-kit')
-      .then((response) => response.json())
-      .then((data: BrandKit) => setKit({ ...emptyBrandKit(), ...data }))
-      .catch(() => setStatus('Could not load the brand kit'));
-  }, [scopeKey]);
+    void apiFetch<Partial<BrandKit>>('/api/social/ai/brand-kit')
+      .then((data) => {
+        setKit({ ...emptyBrandKit(), ...data });
+        setLoaded(true);
+      })
+      .catch(() => setStatus('Could not load the brand kit. Reload the page to try again.'));
+  }, []);
 
   async function save() {
     setSaving(true);
@@ -46,6 +56,12 @@ export function BrandKitEditor() {
           Voice, logo and colours for AI copy and branded image templates.
         </p>
       </div>
+      {loaded && (
+        <BrandResearchPanel
+          kit={kit}
+          onUse={(values) => setKit((current) => ({ ...current, ...values }))}
+        />
+      )}
       <div className="grid gap-3 md:grid-cols-2">
         {BRAND_KIT_FIELDS.map((field) => (
           <label key={field.key} className={field.long ? 'md:col-span-2' : ''}>
@@ -70,7 +86,7 @@ export function BrandKitEditor() {
         ))}
       </div>
       <div className="flex items-center gap-3">
-        <Button type="button" onClick={() => void save()} disabled={saving}>
+        <Button type="button" onClick={() => void save()} disabled={saving || !loaded}>
           {saving ? 'Saving…' : 'Save brand kit'}
         </Button>
         {status && <p className="text-muted-foreground text-xs">{status}</p>}
