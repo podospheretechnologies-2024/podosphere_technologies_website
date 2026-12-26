@@ -26,6 +26,8 @@ import { slaDueFromNow } from './store-inbound';
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Stops a runaway: automatic messages one client's accounts may send in an hour. */
 export const AUTO_CLIENT_MAX_PER_HOUR = 200;
+/** "We are closed" once per evening is enough, however much the person writes. */
+const CATCH_ALL_REPEAT_MS = 12 * 60 * 60 * 1000;
 /** Instagram's limit for one direct message. */
 const DM_MAX_BYTES = 1000;
 /** An outside message this soon after the person's own came from another tool, not a person. */
@@ -253,6 +255,20 @@ async function sendClaimed(
   }
 }
 
+/** A fixed text for "any other message" says the same each time, so a chat gets it once. */
+function repeatsCatchAll(run: AutoRun, rule: InboxAutoRuleItem): boolean {
+  const { dmText } = rule;
+  if (rule.trigger !== 'any' || rule.replyWith !== 'text' || !dmText) return false;
+  const since = Date.now() - CATCH_ALL_REPEAT_MS;
+  return run.thread.messages.some(
+    (row) =>
+      row.sentBy === 'auto' &&
+      row.kind === 'dm' &&
+      row.createdAt.getTime() > since &&
+      row.body.startsWith(dmText)
+  );
+}
+
 /**
  * The fixed texts of a rule. The private message goes first: a public "we sent you a message" must
  * not appear when that message could not be sent.
@@ -398,6 +414,7 @@ export const inboxAutoService = {
     }
 
     const { rule } = decision;
+    if (repeatsCatchAll(run, rule)) return 'skipped';
     let needsPerson = rule.handOver;
     if (rule.replyWith === 'text') {
       await answerWithText(run, rule, true);
@@ -412,7 +429,8 @@ export const inboxAutoService = {
       return 'handover';
     }
     if (!run.sentAny) return 'skipped';
-    await markAnswered(run);
+    // A greeting or "we are closed" is no answer: the chat keeps waiting for the team.
+    if (rule.trigger === 'keyword' || rule.replyWith !== 'text') await markAnswered(run);
     return 'sent';
   },
 

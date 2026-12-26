@@ -107,3 +107,30 @@ export async function storeInbound(input: InboundMessage): Promise<StoredInbound
   });
   return { threadId: thread.id, messageId: message.id, edited };
 }
+
+export const UNSENT_TEXT = '[Message unsent by the person]';
+
+/** The person took a message back. Meta asks us to drop its text too; the chat keeps a marker. */
+export async function forgetUnsent(
+  organizationId: string,
+  platform: string,
+  messageExternalId: string
+): Promise<void> {
+  const message = await prisma.socialInboxMessage.findFirst({
+    where: {
+      externalId: messageExternalId,
+      direction: 'inbound',
+      thread: { organizationId, platform },
+    },
+    select: { id: true, body: true, threadId: true },
+  });
+  if (!message) return;
+  await prisma.socialInboxMessage.update({
+    where: { id: message.id },
+    data: { body: UNSENT_TEXT },
+  });
+  await prisma.socialInboxThread.updateMany({
+    where: { id: message.threadId, lastPreview: message.body.slice(0, 500) },
+    data: { lastPreview: UNSENT_TEXT },
+  });
+}

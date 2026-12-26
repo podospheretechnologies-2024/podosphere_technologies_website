@@ -52,10 +52,15 @@ export interface UpdateInboxThreadInput {
   autoPaused?: boolean;
 }
 
-function sendJson<T>(url: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown): Promise<T> {
+function sendJson<T>(
+  url: string,
+  method: 'POST' | 'PUT' | 'PATCH',
+  body: unknown,
+  headers?: Record<string, string>
+): Promise<T> {
   return apiFetch<T>(url, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
 }
@@ -92,38 +97,45 @@ export function removeInboxComment(id: string): Promise<unknown> {
 }
 
 /**
- * The latest state, right before a change. The server saves for the client that is picked at the
- * moment, and that may have been switched in another browser tab.
+ * Names the client the screen shows. The server otherwise uses the client picked at that moment,
+ * and that may have been switched in another browser tab.
  */
-export async function loadInboxAutoReplies(clientId: string): Promise<InboxAutoOverview> {
-  const overview = await apiFetch<InboxAutoOverview>(INBOX_AUTO_API_ROUTE);
-  if (overview.clientId !== clientId) {
-    throw new Error('Another client is picked now. Reload the page and try again.');
-  }
-  return overview;
+const forClient = (clientId: string) => ({ 'x-podo-client': clientId });
+
+export function loadInboxAutoReplies(clientId: string): Promise<InboxAutoOverview> {
+  return apiFetch(INBOX_AUTO_API_ROUTE, { headers: forClient(clientId) });
 }
 
 export function saveInboxAutoSettings(
+  clientId: string,
   input: SaveInboxAutoSettingsInput
 ): Promise<InboxAutoOverview> {
-  return sendJson(INBOX_AUTO_API_ROUTE, 'PUT', input);
+  return sendJson(INBOX_AUTO_API_ROUTE, 'PUT', input, forClient(clientId));
 }
 
 export function saveInboxAutoRule(
+  clientId: string,
   input: SaveInboxAutoRuleInput,
   id?: string
 ): Promise<InboxAutoRuleItem> {
+  const url = `${INBOX_AUTO_API_ROUTE}/rules`;
   return id
-    ? sendJson(`${INBOX_AUTO_API_ROUTE}/rules/${id}`, 'PUT', input)
-    : sendJson(`${INBOX_AUTO_API_ROUTE}/rules`, 'POST', input);
+    ? sendJson(`${url}/${id}`, 'PUT', input, forClient(clientId))
+    : sendJson(url, 'POST', input, forClient(clientId));
 }
 
-export function deleteInboxAutoRule(id: string): Promise<{ ok: true }> {
-  return apiFetch(`${INBOX_AUTO_API_ROUTE}/rules/${id}`, { method: 'DELETE' });
+export function deleteInboxAutoRule(clientId: string, id: string): Promise<{ ok: true }> {
+  return apiFetch(`${INBOX_AUTO_API_ROUTE}/rules/${id}`, {
+    method: 'DELETE',
+    headers: forClient(clientId),
+  });
 }
 
-export function testInboxAutoReply(input: InboxAutoTestInput): Promise<InboxAutoTestResult> {
-  return sendJson(`${INBOX_AUTO_API_ROUTE}/test`, 'POST', input);
+export function testInboxAutoReply(
+  clientId: string,
+  input: InboxAutoTestInput
+): Promise<InboxAutoTestResult> {
+  return sendJson(`${INBOX_AUTO_API_ROUTE}/test`, 'POST', input, forClient(clientId));
 }
 
 export interface InboxFilters {

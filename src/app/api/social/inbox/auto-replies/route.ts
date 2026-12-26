@@ -24,7 +24,8 @@ export async function GET() {
 export async function PUT(request: NextRequest) {
   try {
     const { user } = await requireRole('ADMIN');
-    const owner = await requireAutoOwner(await getClientScope('inbox'));
+    const scope = await getClientScope('inbox');
+    const owner = await requireAutoOwner(scope);
     const body = saveInboxAutoSettingsSchema.parse(await request.json());
     const { settings, switched } = await inboxAutoAdminService.saveSettings(owner, body, user.id);
     await logAudit({
@@ -33,7 +34,7 @@ export async function PUT(request: NextRequest) {
       targetId: owner.customerId,
       metadata: { enabled: settings.enabled },
     });
-    return Response.json(settings);
+    return Response.json(await inboxAutoAdminService.overview(scope, true));
   } catch (error) {
     return errorResponse(error);
   }

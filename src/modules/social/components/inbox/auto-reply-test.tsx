@@ -17,7 +17,7 @@ const OUTCOMES: Record<InboxAutoTestResult['outcome'], string> = {
   none: 'No automatic reply',
 };
 
-export function AutoReplyTest() {
+export function AutoReplyTest({ clientId }: { clientId: string }) {
   const [input, setInput] = useState<InboxAutoTestInput>({
     text: '',
     kind: 'dm',
@@ -40,7 +40,7 @@ export function AutoReplyTest() {
     setResult(null);
     try {
       setResult(
-        await testInboxAutoReply({
+        await testInboxAutoReply(clientId, {
           ...input,
           text: input.text.trim(),
           firstMessage: input.kind === 'dm' && input.firstMessage,

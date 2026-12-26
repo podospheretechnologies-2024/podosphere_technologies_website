@@ -20,7 +20,6 @@ import {
   cleanAutoRule,
   errorText,
   INBOX_AUTO_NAME_MAX,
-  loadInboxAutoReplies,
   newAutoRule,
   saveInboxAutoRule,
 } from '../../lib/inbox.client';
@@ -74,8 +73,7 @@ function RuleForm({
     if (problem) return;
     setSaving(true);
     try {
-      if (!id) await loadInboxAutoReplies(clientId);
-      await saveInboxAutoRule(cleanAutoRule(form), id);
+      await saveInboxAutoRule(clientId, cleanAutoRule(form), id);
       await onSaved();
     } catch (err) {
       setError(errorText(err, 'Could not save'));

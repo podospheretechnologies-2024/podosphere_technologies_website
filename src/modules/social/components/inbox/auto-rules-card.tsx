@@ -17,7 +17,7 @@ export function AutoRulesCard({
   overview: InboxAutoOverview;
   onChanged: () => Promise<void>;
 }) {
-  const { rules, canEdit, settings } = overview;
+  const { clientId, rules, canEdit, settings } = overview;
   // 'new' opens an empty form.
   const [editing, setEditing] = useState<InboxAutoRuleItem | 'new' | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -38,12 +38,12 @@ export function AutoRulesCard({
   }
 
   function toggle({ id, ...rule }: InboxAutoRuleItem) {
-    void change(id, () => saveInboxAutoRule({ ...rule, active: !rule.active }, id));
+    void change(id, () => saveInboxAutoRule(clientId, { ...rule, active: !rule.active }, id));
   }
 
   function remove(rule: InboxAutoRuleItem) {
     if (window.confirm(`Delete the rule “${rule.name}”?`)) {
-      void change(rule.id, () => deleteInboxAutoRule(rule.id));
+      void change(rule.id, () => deleteInboxAutoRule(clientId, rule.id));
     }
   }
 

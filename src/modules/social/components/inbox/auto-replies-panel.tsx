@@ -51,7 +51,7 @@ export function AutoRepliesPanel() {
   /** Changes only what is given, on top of what is stored now. */
   async function saveSettings(change: Partial<SaveInboxAutoSettingsInput>) {
     const latest = await loadInboxAutoReplies(clientId);
-    const saved = await saveInboxAutoSettings({
+    const saved = await saveInboxAutoSettings(clientId, {
       ...toAutoSettingsInput(latest.settings),
       ...change,
     });
@@ -70,7 +70,7 @@ export function AutoRepliesPanel() {
       <AutoStatusCard overview={overview} onSwitch={(enabled) => saveSettings({ enabled })} />
       <AutoRulesCard overview={overview} onChanged={refresh} />
       <div className="grid items-start gap-4 xl:grid-cols-2">
-        <AutoReplyTest />
+        <AutoReplyTest clientId={clientId} />
         <AutoActivityCard items={overview.recent} />
       </div>
       <AutoSettingsCard

@@ -307,6 +307,30 @@ describe('inboxAutoService.run', () => {
     expect(db.threadUpdateMany).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['a greeting', { trigger: 'first_message', keywords: [] }],
+    ['a closed-hours message', { trigger: 'any', keywords: [] }],
+  ])('keeps the chat waiting for the team after %s', async (_name, over) => {
+    db.rules.mockResolvedValue([rule({ dmText: 'We will reply soon.', ...over })]);
+    expect(await inboxAutoService.run(job)).toBe('sent');
+    expect(db.threadUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('says "we are closed" once, not under every message', async () => {
+    db.rules.mockResolvedValue([rule({ trigger: 'any', keywords: [], dmText: 'We are closed.' })]);
+    const earlier = {
+      id: 'a1',
+      direction: 'outbound',
+      kind: 'dm',
+      sentBy: 'auto',
+      body: 'We are closed.\n\nAutomatic reply.',
+      createdAt: new Date(Date.now() - 3 * 3600_000),
+    };
+    db.message.mockResolvedValue(incoming({}, {}, [earlier]));
+    expect(await inboxAutoService.run(job)).toBe('skipped');
+    nothingSent();
+  });
+
   it('answers and then hands over when the rule says so', async () => {
     db.rules.mockResolvedValue([rule({ handOver: true })]);
     expect(await inboxAutoService.run(job)).toBe('handover');

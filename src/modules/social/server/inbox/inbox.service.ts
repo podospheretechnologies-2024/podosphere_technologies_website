@@ -29,7 +29,7 @@ import { isAutoReplyOn, mayAnswerComment, queueAutoReply, queueEcho } from './in
 import { channelFor } from './inbox-channels';
 import { callGraph, graphConfig, resolveChannel } from './meta-channel';
 import { commentNeedsReply } from './inbox-sla';
-import { storeInbound } from './store-inbound';
+import { forgetUnsent, storeInbound } from './store-inbound';
 import {
   LEAD_STAGES,
   triageResultSchema,
@@ -1084,6 +1084,10 @@ export const inboxService = {
       const platform = payload.object === 'instagram' ? 'instagram' : 'facebook';
 
       for (const event of entry.messaging ?? []) {
+        if (event.message?.is_deleted && event.message.mid) {
+          await forgetUnsent(organizationId, platform, event.message.mid);
+          continue;
+        }
         const content = dmText(event.message);
         const sender = event.sender?.id;
         if (!content || !sender) continue;

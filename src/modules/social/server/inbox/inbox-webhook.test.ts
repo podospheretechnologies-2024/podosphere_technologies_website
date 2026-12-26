@@ -9,6 +9,8 @@ const threadFindUnique = vi.fn();
 const threadUpsert = vi.fn();
 const messageFindFirst = vi.fn();
 const messageCreate = vi.fn();
+const messageUpdate = vi.fn();
+const threadUpdateMany = vi.fn();
 
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
@@ -18,10 +20,12 @@ vi.mock('@/shared/lib/prisma', () => ({
     socialInboxThread: {
       findUnique: (...args: unknown[]) => threadFindUnique(...args),
       upsert: (...args: unknown[]) => threadUpsert(...args),
+      updateMany: (...args: unknown[]) => threadUpdateMany(...args),
     },
     socialInboxMessage: {
       findFirst: (...args: unknown[]) => messageFindFirst(...args),
       create: (...args: unknown[]) => messageCreate(...args),
+      update: (...args: unknown[]) => messageUpdate(...args),
     },
   },
 }));
@@ -213,6 +217,21 @@ describe('inboxService.ingestPageWebhook', () => {
       expect(messageCreate).not.toHaveBeenCalled();
     }
   );
+
+  it('drops the text of a message the person took back, in this workspace only', async () => {
+    messageFindFirst.mockResolvedValue({ id: 'message-1', threadId: 'thread-1', body: 'Oops' });
+    await inboxService.ingestPageWebhook(instagramDm({ mid: 'mid-7', is_deleted: true }));
+    expect(messageFindFirst.mock.calls[0][0].where).toEqual({
+      externalId: 'mid-7',
+      direction: 'inbound',
+      thread: { organizationId: 'org-1', platform: 'instagram' },
+    });
+    expect(messageUpdate).toHaveBeenCalledWith({
+      where: { id: 'message-1' },
+      data: { body: '[Message unsent by the person]' },
+    });
+    expect(messageCreate).not.toHaveBeenCalled();
+  });
 
   describe('auto replies', () => {
     const owner = expect.objectContaining({ organizationId: 'org-1', customerId: 'client-1' });
