@@ -1,16 +1,19 @@
-import { apiFetch } from '@/shared/lib/fetcher';
+import { ApiError, apiFetch } from '@/shared/lib/fetcher';
 import { BRAND_KIT_FIELDS, type BrandKit } from '../config/brand-kit';
 import { segmentLine } from '../config/brand-research';
 import type { AudienceSegment, BrandResearch, BrandSuggestion } from '../types/brand-research';
 
 export const BRAND_RESEARCH_ROUTE = '/api/social/ai/brand-kit/research';
 
-export function researchBrand(input: { website: string; note?: string }): Promise<BrandResearch> {
-  return apiFetch<BrandResearch>(BRAND_RESEARCH_ROUTE, {
+export async function researchBrand(input: { website: string; note?: string }): Promise<BrandResearch> {
+  const answer = await apiFetch<BrandResearch | { error: string }>(BRAND_RESEARCH_ROUTE, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
+  // An error after a long wait comes with status 200, see keepAliveJson.
+  if ('error' in answer) throw new ApiError(502, answer.error);
+  return answer;
 }
 
 /** One field in the review: what is suggested, and whether the person takes it over. */

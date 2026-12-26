@@ -3,6 +3,7 @@ import { brandResearchSchema } from '@/modules/social/server/ai/brand-research.s
 import { brandResearchService } from '@/modules/social/server/ai/brand-research.service';
 import { getClientScope } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
+import { keepAliveJson } from '@/shared/server/keep-alive-json';
 
 /** What the research box starts with: the client and its website, when one is saved. */
 export async function GET() {
@@ -19,7 +20,7 @@ export async function POST(request: NextRequest) {
   try {
     const scope = await getClientScope('draft');
     const body = brandResearchSchema.parse(await request.json());
-    return Response.json(await brandResearchService.research(scope, body));
+    return await keepAliveJson(brandResearchService.research(scope, body));
   } catch (error) {
     return errorResponse(error);
   }

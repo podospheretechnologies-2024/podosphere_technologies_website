@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyBrandKit } from '../config/brand-kit';
 import type { BrandSuggestion } from '../types/brand-research';
-import { buildReview, hasSegment, tickedValues, toggleSegment } from './brand-research.client';
+import { buildReview, hasSegment, researchBrand, tickedValues, toggleSegment } from './brand-research.client';
 
 const suggest = (item: Pick<BrandSuggestion, 'field' | 'value'> & Partial<BrandSuggestion>): BrandSuggestion => ({
   confidence: 'high',
@@ -45,5 +45,16 @@ describe('reviewing suggestions', () => {
     );
     expect(hasSegment(both, homes)).toBe(true);
     expect(toggleSegment(both, cafes)).toBe('Written by hand\nHomes: Families.');
+  });
+});
+
+describe('asking for research', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows an error that came late, with status 200', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('  {"error":"Budget reached"}')));
+    await expect(researchBrand({ website: 'acme.in' })).rejects.toThrow('Budget reached');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('  {"clientName":"Acme"}')));
+    await expect(researchBrand({ website: 'acme.in' })).resolves.toEqual({ clientName: 'Acme' });
   });
 });
