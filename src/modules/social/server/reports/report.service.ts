@@ -280,7 +280,8 @@ export const reportService = {
     const rows = await prisma.socialClientReport.findMany({
       where: {
         ...scopeWhere(scope),
-        ...(filters.customerId ? { customerId: filters.customerId } : {}),
+        // The filter narrows the scope, it never replaces it.
+        ...(filters.customerId ? { AND: [{ customerId: filters.customerId }] } : {}),
         ...(period ? { periodStart: { gte: period.periodStart, lte: period.periodEnd } } : {}),
       },
       orderBy: { createdAt: 'desc' },
