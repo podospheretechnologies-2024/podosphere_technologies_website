@@ -13,6 +13,7 @@ import {
   type GrowthTab,
 } from '../../config/growth-tabs';
 import { useClientScope } from '../../hooks/use-client-scope';
+import { DEFAULT_TARGET_CPL } from '../../server/growth/growth-metrics';
 import { replaceQueryParam } from '../../lib/query-param.client';
 import { count, money, pct, times, useGrowth, type Overview } from './growth-api';
 import { Empty, ErrorLine, Pill } from './growth-ui';
@@ -213,7 +214,7 @@ function ClientDesk({
         : !data.store.connected && (leadObjective || (t.metaLeads ?? 0) > 0 || data.hasAds);
   const cpl =
     t.metaLeads && t.metaSpend && t.metaLeads > 0 ? Math.round((t.metaSpend / t.metaLeads) * 100) / 100 : null;
-  const targetCpl = data.settings.targetCpl ?? 200;
+  const targetCpl = data.settings.targetCpl ?? DEFAULT_TARGET_CPL;
   const roasPct = t.roas == null ? 0 : Math.min(100, (t.roas / target) * 100);
   // CPL bar: on target when CPL is at/under goal (lower is better).
   const cplPct =
@@ -440,7 +441,7 @@ function ClientDesk({
         ))}
       </nav>
 
-      {tab === 'today' && <TodayTab onChange={() => void mutate()} />}
+      {tab === 'today' && <TodayTab adAdvice={data.settings.adAdviceEnabled} onChange={() => void mutate()} />}
       {tab === 'review' && <ReviewTab onChange={() => void mutate()} />}
       {tab === 'performance' && <PerformanceTab data={data} />}
       {tab === 'campaigns' && <CampaignPlanTab onChange={() => void mutate()} />}

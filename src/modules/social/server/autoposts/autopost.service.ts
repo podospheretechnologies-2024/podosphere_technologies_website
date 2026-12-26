@@ -7,6 +7,7 @@ import { AUTOPOST_DEFAULT_TEMPLATE, AUTOPOST_MAX_ITEMS_PER_RUN } from '../../con
 import { POST_CONTENT_MAX_LENGTH } from '../../config/posts';
 import type { AutopostItem, AutopostRunResult } from '../../types/automation';
 import { aiService } from '../ai/ai.service';
+import { findApprovingClients } from '../approvals/client-approval';
 import { automationQueue } from '../automation/automation.queue';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { integrationRepository } from '../integrations/integration.repository';
@@ -163,6 +164,26 @@ async function createPicture(autopost: SocialAutoPost, item: FeedItem): Promise<
   }
 }
 
+/**
+ * Channels that share one post. A client who approves posts gets a post of their own, so that
+ * the channels of other clients do not wait for their yes.
+ */
+async function channelBatches(
+  organizationId: string,
+  integrations: { id: string; customerId: string | null }[]
+): Promise<string[][]> {
+  const approving = await findApprovingClients(
+    organizationId,
+    integrations.map((integration) => integration.customerId)
+  );
+  const batches = new Map<string, string[]>();
+  for (const { id, customerId } of integrations) {
+    const key = customerId && approving.has(customerId) ? customerId : '';
+    batches.set(key, [...(batches.get(key) ?? []), id]);
+  }
+  return [...batches.values()];
+}
+
 async function runFeed(autopost: SocialAutoPost): Promise<AutopostRunResult> {
   const feed = await fetchFeed(autopost.url);
   const newest = feed.items[0];
@@ -191,6 +212,7 @@ async function runFeed(autopost: SocialAutoPost): Promise<AutopostRunResult> {
     )
   );
   const integrationIds = integrations.map((integration) => integration.id);
+  const batches = await channelBatches(autopost.organizationId, integrations);
 
   let created = 0;
   for (const item of items) {
@@ -202,19 +224,27 @@ async function runFeed(autopost: SocialAutoPost): Promise<AutopostRunResult> {
       ? await postService.nextFreeSlot(autopost.organizationId, integrationIds)
       : new Date();
 
-    await postService.create(
-      organizationScope(autopost.organizationId),
-      {
-        type: autopost.onSlot ? 'schedule' : 'now',
-        date: date.toISOString(),
-        tagIds: [],
-        posts: integrationIds.map((integrationId) => ({
-          integrationId,
-          values: [{ content, mediaIds, delay: 0 }],
-        })),
-      },
-      'AUTOPOST'
-    );
+    for (const [index, channelIds] of batches.entries()) {
+      try {
+        await postService.create(
+          organizationScope(autopost.organizationId),
+          {
+            type: autopost.onSlot ? 'schedule' : 'now',
+            date: date.toISOString(),
+            tagIds: [],
+            posts: channelIds.map((integrationId) => ({
+              integrationId,
+              values: [{ content, mediaIds, delay: 0 }],
+            })),
+          },
+          'AUTOPOST'
+        );
+      } catch (error) {
+        // The first batch exists already: running the item again would post it twice there.
+        if (index === 0) throw error;
+        console.error(`[social] autopost ${autopost.id} failed for some channels`, error);
+      }
+    }
     // Saved after every post so a failure halfway never posts an item twice.
     await autopostRepository.updateLastUrl(autopost.id, item.url);
     created++;

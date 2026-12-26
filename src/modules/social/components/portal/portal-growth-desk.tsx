@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
+import { PORTAL_POST_STATE_LABEL } from '@/modules/social/config/portal-post-states';
+import { formatDayTime } from '@/modules/social/lib/portal-calendar';
 import type { PortalGrowthOverview } from '@/modules/social/server/portal/portal-growth.service';
 import type { PortalGrowthContentSummary } from '@/modules/social/server/portal/portal-growth-content.service';
 import type { PortalGrowthDeskReport } from '@/modules/social/server/portal/portal-growth-reports.service';
@@ -601,6 +603,8 @@ function WebsitePanel({ website }: { website: PortalGrowthOverview['hero']['webs
   );
 }
 
+const CONTENT_STATES = ['needs_you', 'changes_asked', 'approved', 'published'] as const;
+
 function ContentPanel() {
   const [data, setData] = useState<PortalGrowthContentSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -626,10 +630,9 @@ function ContentPanel() {
   return (
     <div className="space-y-4">
       <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
-        <Stat label="Draft" value={count(data.counts.draft)} />
-        <Stat label="In review" value={count(data.counts.review)} />
-        <Stat label="Scheduled" value={count(data.counts.scheduled)} />
-        <Stat label="Posted" value={count(data.counts.posted)} />
+        {CONTENT_STATES.map((state) => (
+          <Stat key={state} label={PORTAL_POST_STATE_LABEL[state]} value={count(data.counts[state])} />
+        ))}
       </div>
       {data.items.length === 0 ? (
         <Empty>No posts in the schedule window yet.</Empty>
@@ -645,11 +648,11 @@ function ContentPanel() {
                     item.late ? 'bg-red-50 text-red-700' : 'bg-surface-muted text-muted-foreground'
                   )}
                 >
-                  {item.stage.replace('_', ' ')}
+                  {PORTAL_POST_STATE_LABEL[item.stage]}
                 </span>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
-                {item.channel} · {new Date(item.publishDate).toLocaleDateString()}
+                {item.channel} · {formatDayTime(data.timeZone, item.publishDate)}
                 {item.url ? (
                   <>
                     {' · '}

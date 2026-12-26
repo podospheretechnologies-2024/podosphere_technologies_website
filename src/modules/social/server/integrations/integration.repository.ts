@@ -37,7 +37,7 @@ export const integrationRepository = {
   async list(scope: ClientScope) {
     return prisma.socialIntegration.findMany({
       where: { ...scopeWhere(scope), deletedAt: null },
-      include: { customer: { select: { id: true, name: true } } },
+      include: { customer: { select: { id: true, name: true, clientApprovalSince: true } } },
       orderBy: { createdAt: 'asc' },
     });
   },

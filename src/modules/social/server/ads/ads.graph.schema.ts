@@ -21,6 +21,15 @@ export const adSetNodeSchema = z
     name: z.string().optional().catch(undefined),
     effective_status: z.string().optional().catch(undefined),
     campaign_id: z.string().optional().catch(undefined),
+    learning_stage_info: z
+      .object({
+        /** LEARNING | SUCCESS | FAIL */
+        status: z.string().optional().catch(undefined),
+        /** Unix seconds of the last edit that restarted learning. */
+        last_sig_edit_ts: optionalGraphString,
+      })
+      .optional()
+      .catch(undefined),
   })
   .passthrough();
 

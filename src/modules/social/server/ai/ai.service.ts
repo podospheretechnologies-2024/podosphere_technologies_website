@@ -40,6 +40,7 @@ import { askClaude } from './claude.client';
 import { aiSettingsService } from './ai-settings.service';
 import { geminiGenerateImage } from './providers/gemini-image';
 import { captionTonePromptRule } from './presets';
+import { writingRulesService } from './writing-rules.service';
 import { fetchWebPage } from './web-page';
 
 // Text (posts, threads, image prompts) is written by Claude (claude.client.ts).
@@ -259,6 +260,7 @@ async function writeVariations(
       ? 'Each variation is a thread of 2 to 6 posts that read well in order; the first post must make people want to read on.'
       : 'Each variation is a single post, so its posts array has exactly one element.';
   const toneRule = captionTonePromptRule(tonePresetId);
+  const preferences = await writingRulesService.promptLines(scope);
 
   const { variations } = await askClaude({
     scope,
@@ -268,9 +270,12 @@ async function writeVariations(
       `Write ${AI_POST_VARIATIONS} clearly different social media post variations based on the input.`,
       shape,
       lengthRule(maxLength),
-      'Write in the language of the input.',
+      preferences.length > 0
+        ? 'Write in the language of the input, unless a writing preference below asks for another one.'
+        : 'Write in the language of the input.',
       toneRule,
       ...extraRules,
+      ...preferences,
     ]
       .filter(Boolean)
       .join('\n'),

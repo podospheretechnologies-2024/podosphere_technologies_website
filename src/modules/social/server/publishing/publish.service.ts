@@ -1,7 +1,9 @@
 import 'server-only';
 import { UnrecoverableError } from 'bullmq';
 import { getServerEnv } from '@/shared/lib/env';
+import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import type { MediaFormat } from '../../config/media';
+import { waitsForClientApproval } from '../approvals/client-approval';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import {
   BadBodyError,
@@ -33,7 +35,7 @@ const SWEEP_LOOKAHEAD_MS = 60 * 60 * 1000;
 const SAVE_ATTEMPTS = 3;
 const SAVE_RETRY_MS = 2000;
 
-export type PublishOutcome = 'published' | 'failed' | 'skipped';
+export type PublishOutcome = 'published' | 'failed' | 'skipped' | 'held';
 
 type PublishablePost = NonNullable<Awaited<ReturnType<typeof publishRepository.findPost>>>;
 
@@ -116,10 +118,12 @@ async function publishFirstComment(
   }
 }
 
-function integrationSettings(
-  additionalSettings: unknown
-): Record<string, unknown> | undefined {
-  if (additionalSettings && typeof additionalSettings === 'object' && !Array.isArray(additionalSettings)) {
+function integrationSettings(additionalSettings: unknown): Record<string, unknown> | undefined {
+  if (
+    additionalSettings &&
+    typeof additionalSettings === 'object' &&
+    !Array.isArray(additionalSettings)
+  ) {
     return additionalSettings as Record<string, unknown>;
   }
   return undefined;
@@ -167,6 +171,27 @@ async function failPost(
   return 'failed';
 }
 
+// Back to the agency's review instead of going out; nothing is lost and the team is told once.
+async function holdPost(
+  post: PublishablePost,
+  reason: 'not_approved' | 'open_hold'
+): Promise<'held'> {
+  const moved =
+    reason === 'open_hold'
+      ? await publishRepository.returnHeld(post, `Not published: ${HOLD_MESSAGE}.`)
+      : await publishRepository.returnToReview(post);
+  if (moved > 0) {
+    void notificationService
+      .publishHeld(post.organizationId, {
+        customerName: post.customer?.name ?? 'a client',
+        group: post.group,
+        reason,
+      })
+      .catch((err) => console.error('[publish] publish_held notify failed', err));
+  }
+  return 'held';
+}
+
 // The post is live now. If that cannot be saved, the job must end here: running it again
 // would post it twice. The sweep then marks the post for a person to check.
 async function savePublished(postId: string, result: PublishResult): Promise<void> {
@@ -211,15 +236,22 @@ export const publishService = {
     if (post.parentPostId && post.parentPost?.state !== 'PUBLISHED') {
       return 'skipped';
     }
+    // The last guard: however this post got into the queue, the client's yes is missing.
+    if (waitsForClientApproval(post, post.customer?.clientApprovalSince)) {
+      return holdPost(post, 'not_approved');
+    }
+    const texts = await publishRepository.findGroupTexts(post);
+    if (hasHold(texts.filter((row) => row.state === 'QUEUE'))) {
+      // A post that is partly live cannot be edited as a draft any more, so there it fails.
+      return texts.some((row) => row.state === 'PUBLISHED')
+        ? failPost(post, post.integration.providerIdentifier, `${HOLD_MESSAGE}.`)
+        : holdPost(post, 'open_hold');
+    }
 
     const provider = integrationRegistry.get(post.integration.providerIdentifier);
     const blocked = blockedReason(post, provider);
     if (blocked || !provider) {
-      return failPost(
-        post,
-        post.integration.providerIdentifier,
-        blocked ?? 'Unknown provider'
-      );
+      return failPost(post, post.integration.providerIdentifier, blocked ?? 'Unknown provider');
     }
 
     let result: PublishResult;

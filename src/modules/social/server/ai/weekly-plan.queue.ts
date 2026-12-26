@@ -8,11 +8,32 @@ export const AI_WEEKLY_PLAN_JOB = {
   generate: 'ai.weekly-plan.generate',
   /** Cron: enqueue generate jobs for every client with active channels. */
   sweep: 'ai.weekly-plan.sweep',
+  /** One week of a campaign theme's month; it queues the next week when it is done. */
+  campaignWeek: 'ai.weekly-plan.campaign-week',
 } as const;
 
 export interface WeeklyPlanJobData {
   organizationId: string;
   customerId: string;
+}
+
+export interface CampaignWeekJobData {
+  organizationId: string;
+  customerId: string;
+  themeId: string;
+  /** `draftRunId` of the theme: a job of an earlier run does nothing. */
+  runId: string;
+  /** Position in the weeks of the run. */
+  index: number;
+}
+
+/** The job id makes a week that is queued twice run once. */
+export function enqueueCampaignWeek(payload: CampaignWeekJobData) {
+  return getWeeklyPlanQueue().add(AI_WEEKLY_PLAN_JOB.campaignWeek, payload, {
+    jobId: `campaign_${payload.runId}_${payload.index}`,
+    removeOnComplete: true,
+    removeOnFail: true,
+  });
 }
 
 let queue: Queue | undefined;
