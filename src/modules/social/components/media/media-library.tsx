@@ -46,6 +46,13 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState<MediaItem | null>(null);
 
+  // Page 4 of one client means nothing for the next one.
+  const [pageScope, setPageScope] = useState(scopeKey);
+  if (pageScope !== scopeKey) {
+    setPageScope(scopeKey);
+    setPage(1);
+  }
+
   const { data, error, isLoading, mutate } = useMediaLibrary(
     page,
     search,
@@ -59,9 +66,6 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timeout);
   }, [searchInput]);
-
-  // Page 4 of one client means nothing for the next one.
-  useEffect(() => setPage(1), [scopeKey]);
 
   function handleFilterChange(value: MediaFilter) {
     setFilter(value);
