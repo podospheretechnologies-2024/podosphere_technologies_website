@@ -34,6 +34,7 @@ vi.mock('@/shared/lib/prisma', () => ({
 import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { mailer } from '@/shared/server/mailer';
+import { notificationService } from '../notifications/notification.service';
 import { clientChatAlertService } from './client-chat-alert.service';
 
 const db = prisma as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>>;
@@ -145,5 +146,27 @@ describe('bell for the agency', () => {
     await alert();
     expect(bells.create).toHaveBeenCalledTimes(1);
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('bell for a client note on a post', () => {
+  const alert = () =>
+    notificationService.clientNote('org-a', { customerName: 'Aroma', group: 'group-12345' });
+
+  it('is in the app only', async () => {
+    await alert();
+    expect(bells.create).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('is not repeated while the last one for this post is unread', async () => {
+    await alert();
+    const { content } = (bells.create!.mock.calls[0]![0] as { data: { content: string } }).data;
+    bells.findFirst!.mockResolvedValue({ id: 'n1' });
+    await alert();
+    expect(bells.findFirst!.mock.calls.at(-1)![0]).toMatchObject({
+      where: { organizationId: 'org-a', type: 'client_note', content, readAt: null, deletedAt: null },
+    });
+    expect(bells.create).toHaveBeenCalledTimes(1);
   });
 });

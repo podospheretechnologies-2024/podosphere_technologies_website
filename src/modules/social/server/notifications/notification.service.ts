@@ -380,13 +380,27 @@ export const notificationService = {
     });
   },
 
-  /** A client left a note on a post that waits for their approval. */
-  clientNote(organizationId: string, note: { customerName: string; group: string }) {
+  /**
+   * A client left a note on a post that waits for their approval. In the app only, and one unread
+   * bell per post: a client may leave many notes in a row.
+   */
+  async clientNote(
+    organizationId: string,
+    note: { customerName: string; group: string }
+  ): Promise<NotificationDto | null> {
+    const type = 'client_note';
+    const content = `${note.customerName} left a note on a post (group ${note.group.slice(0, 8)}…). Open it in the Calendar.`;
+    const unread = await prisma.socialNotification.findFirst({
+      where: { organizationId, type, content, readAt: null, deletedAt: null },
+      select: { id: true },
+    });
+    if (unread) return null;
     return this.create({
       organizationId,
-      type: 'client_note',
-      content: `${note.customerName} left a note on a post (group ${note.group.slice(0, 8)}…). Open it in the Calendar.`,
+      type,
+      content,
       link: '/dashboard/social/calendar',
+      email: false,
     });
   },
 
