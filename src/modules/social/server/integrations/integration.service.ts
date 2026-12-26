@@ -6,6 +6,7 @@ import { getServerEnv } from '@/shared/lib/env';
 import { HttpError } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
 import type { ClientScope } from '@/shared/server/client-scope';
+import type { PortalSession } from '../approvals/approval.service';
 import type {
   AvailableProvider,
   ChannelItem,
@@ -19,8 +20,9 @@ import { ProviderError, RefreshTokenError, TransientProviderError } from './core
 import type { AuthTokenDetails, SocialProvider } from './core/social-provider.interface';
 import { integrationRepository } from './integration.repository';
 import type { CallbackQuery } from './integration.schema';
-import { metaPagesPendingStore } from './meta-pages-pending';
-import { oauthStateStore } from './oauth-state';
+import { metaPagesPendingStore, type MetaPagesPendingAccount } from './meta-pages-pending';
+import { oauthStateStore, startedByClient, type OAuthState } from './oauth-state';
+import { PortalConnectError } from './portal-connect-error';
 import { getIntegrationQueue, INTEGRATION_JOB } from './integration.queue';
 import {
   trySubscribePageAfterConnect,
@@ -211,6 +213,76 @@ async function persistConnectedAccounts(
   return integrations;
 }
 
+/**
+ * A connection made by a client never touches a channel the agency already has under another client
+ * or as Unassigned, and never switches a channel back on that the agency paused.
+ */
+async function keepOwnAccounts<T extends { internalId: string }>(
+  organizationId: string,
+  identifier: string,
+  accounts: T[],
+  customerId: string | undefined
+): Promise<{ accounts: T[]; added: T[] }> {
+  const taken = await prisma.socialIntegration.findMany({
+    where: {
+      organizationId,
+      providerIdentifier: identifier,
+      internalId: { in: accounts.map((details) => details.internalId) },
+      deletedAt: null,
+    },
+    select: { internalId: true, customerId: true, disabled: true },
+  });
+  const notOwn = new Set(
+    taken
+      .filter((row) => row.customerId !== customerId || row.disabled)
+      .map((row) => row.internalId)
+  );
+  const own = accounts.filter((details) => !notOwn.has(details.internalId));
+  if (accounts.length > 0 && own.length === 0) {
+    throw new PortalConnectError(409, 'managed');
+  }
+  const known = new Set(taken.map((row) => row.internalId));
+  return { accounts: own, added: own.filter((details) => !known.has(details.internalId)) };
+}
+
+function toPendingAccount(details: AuthTokenDetails): MetaPagesPendingAccount {
+  const tokens = toTokenFields(details);
+  return {
+    internalId: details.internalId,
+    name: details.name,
+    username: details.username ?? null,
+    picture: details.picture ?? null,
+    accessTokenEncrypted: tokens.accessToken,
+    refreshTokenEncrypted: tokens.refreshToken,
+    tokenExpiration: tokens.tokenExpiration?.toISOString() ?? null,
+    metadata: details.metadata,
+  };
+}
+
+function fromPendingAccount(account: MetaPagesPendingAccount): ConnectedAccountInput {
+  return {
+    internalId: account.internalId,
+    name: account.name,
+    username: account.username,
+    picture: account.picture,
+    metadata: account.metadata,
+    accessTokenPlain: decrypt(account.accessTokenEncrypted),
+    tokens: {
+      accessToken: account.accessTokenEncrypted,
+      refreshToken: account.refreshTokenEncrypted,
+      tokenExpiration: account.tokenExpiration ? new Date(account.tokenExpiration) : null,
+    },
+  };
+}
+
+/** The signed-in person who comes back from the provider. */
+export type ConnectStarter = {
+  organizationId: string;
+  startedBy: string;
+  /** Set for a client: their own record. */
+  customerId?: string;
+};
+
 export const integrationService = {
   async list(scope: ClientScope): Promise<ChannelsResponse> {
     const rows = await integrationRepository.list(scope);
@@ -223,16 +295,26 @@ export const integrationService = {
   async getConnectUrl(
     organizationId: string,
     identifier: string,
-    refreshIntegrationId?: string,
-    customerId?: string,
-    options: { fromPortal?: boolean } = {}
+    refreshIntegrationId: string | undefined,
+    customerId: string | undefined,
+    options: { startedBy: string; fromPortal?: boolean }
   ): Promise<ConnectUrlResponse> {
     const provider = getProviderOrThrow(identifier);
+    // Clients add Facebook and Instagram only; any own channel can be reconnected.
+    if (options.fromPortal && !refreshIntegrationId && !isMetaPagesProvider(identifier)) {
+      throw new PortalConnectError(403, 'not_allowed');
+    }
     // Reconnecting a channel does not use a new slot.
     if (!refreshIntegrationId) {
-      await planService.assertChannelCapacity(organizationId);
+      await planService.assertChannelCapacity(organizationId).catch((error: unknown) => {
+        if (options.fromPortal && error instanceof HttpError) {
+          throw new PortalConnectError(403, 'no_room');
+        }
+        throw error;
+      });
     }
     if (!provider.isConfigured()) {
+      if (options.fromPortal) throw new PortalConnectError(400, 'unavailable');
       throw new HttpError(
         400,
         `${provider.name} is not configured. Set ${provider.requiredEnv.join(' and ')} in .env.`
@@ -241,7 +323,11 @@ export const integrationService = {
 
     if (refreshIntegrationId) {
       const existing = await integrationRepository.findById(organizationId, refreshIntegrationId);
-      if (!existing || existing.providerIdentifier !== identifier) {
+      if (
+        !existing ||
+        existing.providerIdentifier !== identifier ||
+        (options.fromPortal && existing.customerId !== customerId)
+      ) {
         throw new HttpError(404, 'Channel not found');
       }
     }
@@ -254,15 +340,23 @@ export const integrationService = {
       refreshIntegrationId,
       customerId,
       fromPortal: options.fromPortal || undefined,
+      startedBy: options.startedBy,
     });
 
     return { url };
   },
 
+  /** What was saved when this connection started. Works once: a callback cannot be repeated. */
+  async takeConnectState(identifier: string, query: CallbackQuery): Promise<OAuthState | null> {
+    const state = query.state ? await oauthStateStore.consume(query.state) : null;
+    return state?.providerIdentifier === identifier ? state : null;
+  },
+
+  /** `starter` is who is signed in now: only the person who started a connection can finish it. */
   async completeConnect(
-    organizationId: string,
-    identifier: string,
-    query: CallbackQuery
+    state: OAuthState | null,
+    query: CallbackQuery,
+    starter: ConnectStarter
   ): Promise<{
     integrations: SocialIntegration[];
     customerId?: string;
@@ -270,18 +364,20 @@ export const integrationService = {
     pendingPages?: boolean;
   }> {
     if ('error' in query) {
+      if (state?.fromPortal) throw new PortalConnectError(400, 'cancelled');
       throw new HttpError(400, query.error_description || 'The connection was cancelled');
     }
 
-    const provider = getProviderOrThrow(identifier);
-    const state = await oauthStateStore.consume(query.state);
     if (
       !state ||
-      state.organizationId !== organizationId ||
-      state.providerIdentifier !== identifier
+      state.organizationId !== starter.organizationId ||
+      state.startedBy !== starter.startedBy ||
+      (state.fromPortal && state.customerId !== starter.customerId)
     ) {
-      throw new HttpError(400, 'The connection link expired. Please try again.');
+      throw new PortalConnectError(400, 'expired');
     }
+    const { organizationId, providerIdentifier: identifier } = state;
+    const provider = getProviderOrThrow(identifier);
 
     const org = await prisma.organization.findUnique({ where: { id: organizationId } });
     if (!org) throw new HttpError(404, 'Organization not found');
@@ -290,6 +386,7 @@ export const integrationService = {
       where: { organizationId, deletedAt: null }
     });
     if (!state.refreshIntegrationId && channelCount >= org.maxChannels) {
+      if (state.fromPortal) throw new PortalConnectError(403, 'no_room');
       throw new HttpError(403, `Plan limit reached: You can only connect up to ${org.maxChannels} channels. Upgrade your plan to connect more.`);
     }
 
@@ -311,10 +408,26 @@ export const integrationService = {
       }
       accounts = accounts.filter((details) => details.internalId === existing.internalId);
       if (accounts.length === 0) {
+        if (state.fromPortal) throw new PortalConnectError(400, 'different_account');
         throw new HttpError(
           400,
           'You signed in with a different account. Reconnect using the original account.'
         );
+      }
+    }
+
+    if (state.fromPortal) {
+      const own = await keepOwnAccounts(organizationId, identifier, accounts, state.customerId);
+      accounts = own.accounts;
+      // Several new Pages: the client ticks the right ones first (see savePortalPages).
+      if (own.added.length > 1) {
+        await metaPagesPendingStore.save(state.startedBy, {
+          organizationId,
+          providerIdentifier: identifier,
+          customerId: state.customerId,
+          accounts: own.added.map(toPendingAccount),
+        });
+        return { integrations: [], customerId: state.customerId, fromPortal: true, pendingPages: true };
       }
     }
 
@@ -330,19 +443,7 @@ export const integrationService = {
         organizationId,
         providerIdentifier: identifier,
         customerId: state.customerId ?? null,
-        accounts: accounts.map((details) => {
-          const tokens = toTokenFields(details);
-          return {
-            internalId: details.internalId,
-            name: details.name,
-            username: details.username ?? null,
-            picture: details.picture ?? null,
-            accessTokenEncrypted: tokens.accessToken,
-            refreshTokenEncrypted: tokens.refreshToken,
-            tokenExpiration: tokens.tokenExpiration?.toISOString() ?? null,
-            metadata: details.metadata,
-          };
-        }),
+        accounts: accounts.map(toPendingAccount),
       });
       return { integrations: [], customerId: state.customerId, fromPortal: false, pendingPages: true };
     }
@@ -454,22 +555,64 @@ export const integrationService = {
       organizationId,
       pending.providerIdentifier,
       provider,
-      picked.map((account) => ({
-        internalId: account.internalId,
-        name: account.name,
-        username: account.username,
-        picture: account.picture,
-        metadata: account.metadata,
-        accessTokenPlain: decrypt(account.accessTokenEncrypted),
-        tokens: {
-          accessToken: account.accessTokenEncrypted,
-          refreshToken: account.refreshTokenEncrypted,
-          tokenExpiration: account.tokenExpiration ? new Date(account.tokenExpiration) : null,
-        },
-      })),
+      picked.map(fromPendingAccount),
       customerId
     );
     return { integrations };
+  },
+
+  /** Client portal: the Pages held for this login after Facebook sent several, without tokens. */
+  async listPortalPages(
+    session: PortalSession
+  ): Promise<{ internalId: string; name: string; username: string | null }[]> {
+    const pending = await metaPagesPendingStore.get(startedByClient(session));
+    return (pending?.accounts ?? []).map(({ internalId, name, username }) => ({
+      internalId,
+      name,
+      username,
+    }));
+  },
+
+  /** Client portal: saves the ticked Pages under the client's own record. The rest is dropped. */
+  async savePortalPages(session: PortalSession, internalIds: string[]): Promise<void> {
+    const { organizationId, customerId } = session;
+    const owner = startedByClient(session);
+    const pending = await metaPagesPendingStore.get(owner);
+    if (
+      !pending ||
+      pending.organizationId !== organizationId ||
+      pending.customerId !== customerId
+    ) {
+      throw new PortalConnectError(400, 'expired');
+    }
+    const identifier = pending.providerIdentifier;
+    const own = await keepOwnAccounts(
+      organizationId,
+      identifier,
+      pending.accounts.filter((account) => internalIds.includes(account.internalId)),
+      customerId
+    );
+    const [org, channelCount] = await Promise.all([
+      prisma.organization.findUnique({
+        where: { id: organizationId },
+        select: { maxChannels: true },
+      }),
+      prisma.socialIntegration.count({ where: { organizationId, deletedAt: null } }),
+    ]);
+    if (!org || channelCount + own.added.length > org.maxChannels) {
+      throw new PortalConnectError(403, 'no_room');
+    }
+    // Held until here so the client can tick fewer Pages; taken once, so two clicks save once.
+    if (!(await metaPagesPendingStore.consume(owner))) {
+      throw new PortalConnectError(400, 'expired');
+    }
+    await persistConnectedAccounts(
+      organizationId,
+      identifier,
+      getProviderOrThrow(identifier),
+      own.accounts.map(fromPendingAccount),
+      customerId
+    );
   },
 
   async setDisabled(organizationId: string, id: string, disabled: boolean): Promise<void> {
@@ -487,7 +630,7 @@ export const integrationService = {
     });
   },
 
-  // Soft delete only: posts that were already published keep their channel.
+  // Hidden at once; the worker then deletes the channel, its posts and its saved numbers for good.
   async remove(organizationId: string, id: string): Promise<void> {
     const integration = await integrationRepository.findById(organizationId, id);
     if (!integration) {

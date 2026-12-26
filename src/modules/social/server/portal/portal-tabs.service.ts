@@ -3,6 +3,7 @@ import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 import {
+  canPortalConnectNew,
   enabledPortalTabs,
   isPortalAdSpendVisible,
   orderedPortalTabs,
@@ -15,6 +16,7 @@ import {
   type PortalTabId,
   type PortalTabsConfig,
 } from '../../config/portal-tabs';
+import { PortalConnectError } from '../integrations/portal-connect-error';
 import type { UpdatePortalTabsBody } from './portal-tabs.schema';
 
 export type PortalTabsSettingsDto = {
@@ -26,6 +28,8 @@ export type PortalTabsSettingsDto = {
   levels: Record<string, PortalAccessLevel>;
   /** All tab ids in this client's left-menu order. */
   order: PortalTabId[];
+  /** The client may add new Facebook and Instagram accounts themselves. */
+  connectNewChannels: boolean;
   adSpendVisible: boolean;
 };
 
@@ -41,6 +45,7 @@ function toStoredJson(config: PortalTabsConfig): Prisma.InputJsonValue | typeof 
   const hasOrder = config.order && config.order.length > 0;
   const hasCaps =
     config.adSpendVisible !== undefined ||
+    config.connectNewChannels === true ||
     config.whatsappDailyCap !== undefined ||
     config.whatsappBroadcastNeedsApproval !== undefined;
   if (!hasTabs && !hasOrder && !hasCaps) return Prisma.DbNull;
@@ -48,6 +53,7 @@ function toStoredJson(config: PortalTabsConfig): Prisma.InputJsonValue | typeof 
     ...(hasTabs ? { tabs: config.tabs } : {}),
     ...(hasOrder ? { order: config.order } : {}),
     ...(config.adSpendVisible !== undefined ? { adSpendVisible: config.adSpendVisible } : {}),
+    ...(config.connectNewChannels ? { connectNewChannels: true } : {}),
     ...(config.whatsappDailyCap !== undefined ? { whatsappDailyCap: config.whatsappDailyCap } : {}),
     ...(config.whatsappBroadcastNeedsApproval !== undefined
       ? { whatsappBroadcastNeedsApproval: config.whatsappBroadcastNeedsApproval }
@@ -108,6 +114,7 @@ function toSettingsDto(flags: PortalClientFlags): PortalTabsSettingsDto {
     effective,
     levels,
     order: orderedPortalTabs(flags.portalTabs?.order).map((tab) => tab.id),
+    connectNewChannels: flags.portalTabs?.connectNewChannels === true,
     adSpendVisible: isPortalAdSpendVisible(flags),
   };
 }
@@ -154,6 +161,7 @@ export const portalTabsService = {
       order: body.order ?? current.order,
       adSpendVisible:
         body.adSpendVisible !== undefined ? body.adSpendVisible : current.adSpendVisible,
+      connectNewChannels: body.connectNewChannels ?? current.connectNewChannels,
       whatsappDailyCap:
         body.whatsappDailyCap === null
           ? undefined
@@ -195,6 +203,12 @@ export const portalTabsService = {
         ? 'This section is not switched on for your account'
         : 'Your account can only view this section. Ask your agency to allow changes.'
     );
+  },
+
+  /** Adding a new account: the agency switched it on for this client (Portal control). */
+  async requireConnectNew(organizationId: string, customerId: string): Promise<void> {
+    if (canPortalConnectNew(await this.getClientFlags(organizationId, customerId))) return;
+    throw new PortalConnectError(403, 'not_allowed');
   },
 
   /** Copy one client's tab settings (levels, order, ad spend) onto other clients of the same org. */

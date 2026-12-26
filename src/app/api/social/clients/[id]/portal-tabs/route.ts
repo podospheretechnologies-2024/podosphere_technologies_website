@@ -30,6 +30,7 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
       targetId: id,
       metadata: {
         tabs: body.tabs ?? null,
+        connectNewChannels: body.connectNewChannels ?? null,
         order: body.order ?? null,
         adSpendVisible: body.adSpendVisible ?? null,
       },

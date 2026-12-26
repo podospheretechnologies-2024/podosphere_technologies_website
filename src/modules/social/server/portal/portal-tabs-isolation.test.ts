@@ -188,6 +188,31 @@ describe('portal tab access levels', () => {
     );
   });
 
+  it('lets a client add new accounts only after the agency switched it on', async () => {
+    for (const tabs of [
+      null,
+      { tabs: { channels: 'act' } },
+      { tabs: { channels: 'view' }, connectNewChannels: true },
+    ]) {
+      storedTabs(tabs);
+      await expect(portalTabsService.requireConnectNew(ORG, CLIENT_A)).rejects.toMatchObject({
+        status: 403,
+      });
+    }
+    storedTabs(null);
+    await expect(
+      portalTabsService.requireLevel(ORG, CLIENT_A, 'channels', 'act')
+    ).resolves.toBeUndefined();
+    await portalTabsService.updateSettings(ORG, CLIENT_A, { connectNewChannels: true });
+    const saved = db.socialCustomer.update.mock.calls[0]?.[0].data.portalTabs;
+    expect(saved).toEqual({ connectNewChannels: true });
+    storedTabs(saved);
+    await expect(portalTabsService.requireConnectNew(ORG, CLIENT_A)).resolves.toBeUndefined();
+    expect(await portalTabsService.getSettings(ORG, CLIENT_A)).toMatchObject({
+      connectNewChannels: true,
+    });
+  });
+
   it('blocks reads of a hidden tab', async () => {
     storedTabs({ tabs: { reports: 'off' } });
     await expect(portalTabsService.requireLevel(ORG, CLIENT_A, 'reports', 'view')).rejects.toThrow(
