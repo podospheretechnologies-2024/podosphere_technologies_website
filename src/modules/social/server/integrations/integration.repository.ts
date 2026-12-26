@@ -109,7 +109,12 @@ export const integrationRepository = {
     if (result.count > 0) {
       const { notificationService } = await import('../notifications/notification.service');
       void notificationService
-        .tokenExpired(integration.organizationId, integration.name)
+        .tokenExpired(
+          integration.organizationId,
+          integration.name,
+          undefined,
+          integration.customerId
+        )
         .catch((err) => console.error('[integrations] token_expired notify failed', err));
     }
     return integration;

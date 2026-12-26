@@ -230,6 +230,7 @@ async function notifyClientDecided(
   reason: string | null
 ) {
   await notificationService.clientDecided(session.organizationId, {
+    customerId: session.customerId,
     customerName: await clientName(session),
     decision,
     reason,
@@ -239,6 +240,7 @@ async function notifyClientDecided(
 
 async function notifyClientNote(session: PortalSession, group: string) {
   await notificationService.clientNote(session.organizationId, {
+    customerId: session.customerId,
     customerName: await clientName(session),
     group,
   });
@@ -427,7 +429,7 @@ export const approvalService = {
 
     if (next.approvalStep === 'INTERNAL' || next.approvalStep === 'CLIENT') {
       void notificationService
-        .approvalNeeded(scope.organizationId, group, next.approvalStep)
+        .approvalNeeded(scope.organizationId, customerId, group, next.approvalStep)
         .catch((err) => console.error('[approvals] approval_needed notify failed', err));
     }
 

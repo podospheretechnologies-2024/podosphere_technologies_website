@@ -390,7 +390,7 @@ export const contentSheetDraftsService = {
         created += result.created;
         if (result.message) console.warn(`[content-sheet] ${customer.name}: ${result.message}`);
         if (result.created > 0) {
-          await notificationService.sheetDraftsReady(organizationId, customer.name, result.created);
+          await notificationService.sheetDraftsReady(organizationId, customer, result.created);
         }
       } catch (error) {
         console.error(`[content-sheet] daily drafts failed for ${customer.name}`, error);

@@ -7,6 +7,7 @@ import { CHAT_ALERT_MINUTES } from '../../config/client-chat';
 import {
   NOTIFICATION_TYPE_LABELS,
   clientChatLink,
+  clientLink,
   clientRequestsLink,
   type SocialNotificationType,
 } from '../../config/notifications';
@@ -20,6 +21,8 @@ export type CreateNotificationInput = {
   type: SocialNotificationType;
   content: string;
   link?: string | null;
+  /** The client it is about. Without one, only owners and admins see it. */
+  customerId?: string | null;
   /** When true (default), email OWNER/ADMIN if RESEND_API_KEY is set. Soft-fails. */
   email?: boolean;
   /** Skip create when the same type was already written recently (default false). */
@@ -98,7 +101,7 @@ function toDto(row: {
  * Notifications belong to the whole organization, except client requests and chat messages:
  * those are only for staff who may open that client's requests or chat.
  */
-function visibleWhere({ requests, chats }: BellClients): Prisma.SocialNotificationWhereInput {
+function visibleWhere({ requests, chats, clients }: BellClients): Prisma.SocialNotificationWhereInput {
   if (requests === 'all' && chats === 'all') return {};
   const linkOf = (clientIds: 'all' | string[], link: (customerId: string) => string) =>
     clientIds === 'all' ? {} : { link: { in: clientIds.map(link) } };
@@ -108,6 +111,19 @@ function visibleWhere({ requests, chats }: BellClients): Prisma.SocialNotificati
       { type: 'client_request', ...linkOf(requests, clientRequestsLink) },
       { type: 'client_message', ...linkOf(chats, clientChatLink) },
     ],
+    // Every other alert: only when it names one of this member's clients.
+    ...(clients === 'all'
+      ? {}
+      : {
+          AND: [
+            {
+              OR: [
+                { type: { in: ['client_request', 'client_message'] } },
+                ...clients.map((id) => ({ link: { contains: clientLink('', id).slice(1) } })),
+              ],
+            },
+          ],
+        }),
   };
 }
 
@@ -133,12 +149,16 @@ export const notificationService = {
       if (exists) return null;
     }
 
+    const link =
+      input.link && input.customerId
+        ? clientLink(input.link, input.customerId)
+        : (input.link ?? null);
     const row = await prisma.socialNotification.create({
       data: {
         organizationId: input.organizationId,
         type: input.type,
         content: input.content,
-        link: input.link ?? null,
+        link,
       },
     });
 
@@ -152,7 +172,7 @@ export const notificationService = {
             subject: `[Podo Social] ${label}`,
             title: label,
             body: input.content,
-            actionUrl: absoluteLink(input.link),
+            actionUrl: absoluteLink(link),
           });
         }
       } catch (err) {
@@ -226,29 +246,42 @@ export const notificationService = {
 
   /** Convenience helpers used at hook points. */
 
-  approvalNeeded(organizationId: string, group: string, step: 'INTERNAL' | 'CLIENT') {
+  approvalNeeded(
+    organizationId: string,
+    customerId: string,
+    group: string,
+    step: 'INTERNAL' | 'CLIENT'
+  ) {
     const who = step === 'INTERNAL' ? 'internal review' : 'client approval';
     return this.create({
       organizationId,
       type: 'approval_needed',
       content: `A post is waiting for ${who} (group ${group.slice(0, 8)}…).`,
       link: `/dashboard/social/calendar`,
+      customerId,
     });
   },
 
-  postFailed(organizationId: string, postId: string, platform: string, message: string) {
+  postFailed(
+    organizationId: string,
+    customerId: string | null,
+    platform: string,
+    message: string
+  ) {
     return this.create({
       organizationId,
       type: 'post_failed',
       content: `Publish failed on ${platform}: ${message.slice(0, 280)}`,
       link: `/dashboard/social/calendar`,
+      customerId,
     });
   },
 
   tokenExpired(
     organizationId: string,
     channelName: string,
-    link = '/dashboard/social/channels'
+    link = '/dashboard/social/channels',
+    customerId?: string | null
   ) {
     const content = `Reconnect required: "${channelName}" token expired or was revoked.`;
     return this.create({
@@ -256,6 +289,7 @@ export const notificationService = {
       type: 'token_expired',
       content,
       link,
+      customerId,
       dedupeHours: DEDUPE_HOURS,
       // Per channel: a second channel that expires the same day needs its own alert.
       dedupePrefix: content,
@@ -265,13 +299,15 @@ export const notificationService = {
   slaBreached(
     organizationId: string,
     content: string,
-    link: string
+    link: string,
+    customerId: string | null
   ) {
     return this.create({
       organizationId,
       type: 'sla_breached',
       content,
       link,
+      customerId,
     });
   },
 
@@ -299,7 +335,12 @@ export const notificationService = {
     });
   },
 
-  newLead(organizationId: string, source: string, leadId?: string) {
+  newLead(
+    organizationId: string,
+    customerId: string | null,
+    source: string,
+    leadId?: string
+  ) {
     return this.create({
       organizationId,
       type: 'new_lead',
@@ -307,13 +348,14 @@ export const notificationService = {
       link: leadId
         ? `/dashboard/social/leads?lead=${leadId}`
         : '/dashboard/social/leads',
+      customerId,
     });
   },
 
   /** The AI weekly plan wrote new posts for a client. */
   async planReady(
     organizationId: string,
-    plan: { customerName: string; created: number; needMedia: number; sentToClient: number }
+    plan: { customerId: string; customerName: string; created: number; needMedia: number; sentToClient: number }
   ): Promise<NotificationDto | null> {
     if (plan.created === 0) return null;
     const parts = [
@@ -328,16 +370,22 @@ export const notificationService = {
       type: 'plan_ready',
       content: parts.join(' '),
       link: '/dashboard/social/calendar',
+      customerId: plan.customerId,
     });
   },
 
   /** The daily run made drafts from a client's content sheet. In the app only, no email. */
-  sheetDraftsReady(organizationId: string, customerName: string, created: number) {
+  sheetDraftsReady(
+    organizationId: string,
+    customer: { id: string; name: string },
+    created: number
+  ) {
     return this.create({
       organizationId,
       type: 'sheet_drafts',
-      content: `${customerName}: ${created} new draft${created === 1 ? '' : 's'} from the content sheet to review.`,
+      content: `${customer.name}: ${created} new draft${created === 1 ? '' : 's'} from the content sheet to review.`,
       link: '/dashboard/social/calendar',
+      customerId: customer.id,
       email: false,
     });
   },
@@ -346,6 +394,7 @@ export const notificationService = {
   clientDecided(
     organizationId: string,
     decision: {
+      customerId: string;
       customerName: string;
       decision: 'approved' | 'rejected';
       reason?: string | null;
@@ -360,6 +409,7 @@ export const notificationService = {
         `${decision.customerName} ${decision.decision} a post (group ${decision.group.slice(0, 8)}…).` +
         (reason ? ` Reason: ${reason.slice(0, 280)}` : ''),
       link: '/dashboard/social/calendar',
+      customerId: decision.customerId,
     });
   },
 
@@ -399,7 +449,7 @@ export const notificationService = {
    */
   async clientNote(
     organizationId: string,
-    note: { customerName: string; group: string }
+    note: { customerId: string; customerName: string; group: string }
   ): Promise<NotificationDto | null> {
     const type = 'client_note';
     const content = `${note.customerName} left a note on a post (group ${note.group.slice(0, 8)}…). Open it in the Calendar.`;
@@ -413,6 +463,7 @@ export const notificationService = {
       type,
       content,
       link: '/dashboard/social/calendar',
+      customerId: note.customerId,
       email: false,
     });
   },

@@ -546,6 +546,7 @@ export const weeklyPlanService = {
     const needMedia = groups.length - ready.length;
     await notificationService
       .planReady(organizationId, {
+        customerId,
         customerName: customer.name,
         created: groups.length,
         needMedia,

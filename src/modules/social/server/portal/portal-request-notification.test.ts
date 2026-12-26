@@ -85,12 +85,21 @@ describe('who sees a client request or chat notification', () => {
   beforeEach(() => vi.clearAllMocks());
 
   // May answer requests of client B, and chat with client C.
-  const member = { requests: ['client-b'], chats: ['client-c'] };
+  const member = { requests: ['client-b'], chats: ['client-c'], clients: ['client-b', 'client-c'] };
   const onlyTheirs = {
     OR: [
       { type: { notIn: ['client_request', 'client_message'] } },
       { type: 'client_request', link: { in: [clientRequestsLink('client-b')] } },
       { type: 'client_message', link: { in: [clientChatLink('client-c')] } },
+    ],
+    AND: [
+      {
+        OR: [
+          { type: { in: ['client_request', 'client_message'] } },
+          { link: { contains: 'client=client-b' } },
+          { link: { contains: 'client=client-c' } },
+        ],
+      },
     ],
   };
 
@@ -111,8 +120,19 @@ describe('who sees a client request or chat notification', () => {
     }
   });
 
+  it('names the client in the link of an alert, so its members can see it', async () => {
+    await notificationService.postFailed('org-a', 'client-b', 'instagram', 'No image');
+    await notificationService.slaBreached('org-a', 'Late', '/dashboard/social/inbox?thread=t1', 'client-b');
+    await notificationService.budget80('org-a', 'AI spend is at 80%.');
+    expect(db.socialNotification.create.mock.calls.map(([{ data }]) => data.link)).toEqual([
+      '/dashboard/social/calendar?client=client-b',
+      '/dashboard/social/inbox?thread=t1&client=client-b',
+      '/dashboard/social/ads',
+    ]);
+  });
+
   it('shows every client to owners and admins', async () => {
-    await notificationService.list('org-a', { requests: 'all', chats: 'all' });
+    await notificationService.list('org-a', { requests: 'all', chats: 'all', clients: 'all' });
     expect(db.socialNotification.findMany.mock.calls[0]?.[0].where).toEqual({
       organizationId: 'org-a',
       deletedAt: null,

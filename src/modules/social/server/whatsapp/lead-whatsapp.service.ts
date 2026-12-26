@@ -405,7 +405,7 @@ export const leadWhatsAppService = {
         },
       });
       void notificationService
-        .newLead(input.organizationId, 'a WhatsApp ad', lead.id)
+        .newLead(input.organizationId, input.customerId, 'a WhatsApp ad', lead.id)
         .catch((error) => console.error('[lead-flow] new_lead notify failed', error));
       await alertTeam(lead, await flowFor(lead.organizationId, lead.customerId));
     } catch (error) {

@@ -85,6 +85,7 @@ export const alertService = {
       select: {
         id: true,
         organizationId: true,
+        customerId: true,
         contactName: true,
         platform: true,
         slaDueAt: true,
@@ -105,7 +106,8 @@ export const alertService = {
         await notificationService.slaBreached(
           thread.organizationId,
           `SLA breached: ${thread.platform} thread with ${who} (due ${due}).`,
-          `${socialSections.inbox.href}?thread=${thread.id}`
+          `${socialSections.inbox.href}?thread=${thread.id}`,
+          thread.customerId
         );
         await prisma.socialInboxThread.update({
           where: { id: thread.id },

@@ -1203,7 +1203,7 @@ export const inboxService = {
           });
           if (!existingLead) {
             void notificationService
-              .newLead(organizationId, platform, lead.id)
+              .newLead(organizationId, lead.customerId, platform, lead.id)
               .catch((err) => console.error('[inbox] new_lead notify failed', err));
             // Welcome template + team alert on WhatsApp (never blocks webhook ingest).
             void leadWhatsAppService.onNewLead(lead.id);
