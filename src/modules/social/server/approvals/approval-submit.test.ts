@@ -40,6 +40,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { notificationService } from '../notifications/notification.service';
 import { publishQueue } from '../publishing/publish.queue';
 import { approvalService } from './approval.service';
+import { postVersion } from './post-version';
 
 type Mocked = Record<string, Record<string, ReturnType<typeof vi.fn>>>;
 const db = prisma as unknown as Mocked;
@@ -107,10 +108,15 @@ describe('portalDecide', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('gives a late approval a new slot on every row and tells the agency', async () => {
-    db.socialPost.findMany.mockResolvedValueOnce([
-      { ...draft('facebook'), settings: {}, publishDate: new Date('2020-01-06T05:30:00Z') },
-    ]);
-    const result = await approvalService.portalDecide(session, 'group-1', 'approve');
+    const post = {
+      ...draft('facebook'),
+      settings: {},
+      publishDate: new Date('2020-01-06T05:30:00Z'),
+    };
+    db.socialPost.findMany.mockResolvedValueOnce([post]);
+    const result = await approvalService.portalDecide(session, 'group-1', 'approve', undefined, {
+      version: postVersion([post as never]),
+    });
 
     const { data } = db.socialPost.updateMany.mock.calls[0]?.[0] as {
       data: { state: string; publishDate: Date };
@@ -127,13 +133,18 @@ describe('portalDecide', () => {
   });
 
   it('does not queue a post twice when the client clicks twice', async () => {
-    db.socialPost.findMany.mockResolvedValueOnce([
-      { ...draft('facebook'), settings: {}, publishDate: new Date(Date.now() + 86_400_000) },
-    ]);
+    const post = {
+      ...draft('facebook'),
+      settings: {},
+      publishDate: new Date(Date.now() + 86_400_000),
+    };
+    db.socialPost.findMany.mockResolvedValueOnce([post]);
     db.socialPost.updateMany.mockResolvedValueOnce({ count: 0 });
-    await expect(approvalService.portalDecide(session, 'group-1', 'approve')).rejects.toMatchObject(
-      { status: 409 }
-    );
+    await expect(
+      approvalService.portalDecide(session, 'group-1', 'approve', undefined, {
+        version: postVersion([post as never]),
+      })
+    ).rejects.toMatchObject({ status: 409 });
     expect(publishQueue.schedule).not.toHaveBeenCalled();
   });
 });

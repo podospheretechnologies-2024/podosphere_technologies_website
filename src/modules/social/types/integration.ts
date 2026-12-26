@@ -9,6 +9,8 @@ export interface ChannelItem {
   refreshNeeded: boolean;
   inBetweenSteps: boolean;
   customer: { id: string; name: string } | null;
+  /** The channel's client approves posts before they go out. */
+  clientApproval: boolean;
   createdAt: string;
 }
 

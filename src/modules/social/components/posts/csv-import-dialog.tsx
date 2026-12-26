@@ -33,7 +33,7 @@ const MODE_TEXT: Record<CsvImportMode, { title: string; hint: string }> = {
   },
   schedule: {
     title: 'Schedule posts from CSV',
-    hint: 'Every row is published by itself at its date and time.',
+    hint: 'Every row is published by itself at its date and time. A client who approves posts is asked first.',
   },
 };
 

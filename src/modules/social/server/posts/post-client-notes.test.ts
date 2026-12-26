@@ -103,3 +103,26 @@ describe('client notes on posts', () => {
     ]);
   });
 });
+
+describe('rows of a post that keeps its plan', () => {
+  it('keep their age and their order in the thread', async () => {
+    vi.clearAllMocks();
+    const old = [new Date('2026-12-26T09:00:00.000Z'), new Date('2026-12-26T09:00:00.005Z')];
+    const value = { content: 'Post', media: [], delay: 0 };
+    const data = {
+      organizationId: 'org-a',
+      group: 'group-1',
+      state: 'QUEUE' as const,
+      publishDate: new Date('2026-12-30T05:30:00Z'),
+      tagIds: [],
+      creationMethod: 'WEB' as const,
+      threads: [{ integrationId: 'ig-a', firstComment: null, values: [value, value] }],
+    };
+    const ages = () => posts.create!.mock.calls.map(([call]) => call.data.createdAt);
+    await postRepository.replaceGroup({ ...data, createdAt: old });
+    expect(ages()).toEqual(old);
+    posts.create!.mockClear();
+    await postRepository.replaceGroup(data);
+    expect(ages()).toEqual([undefined, undefined]);
+  });
+});

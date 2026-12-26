@@ -5,6 +5,15 @@ vi.mock('@/shared/server/audit.service', () => ({ logAudit: vi.fn() }));
 vi.mock('@/shared/server/client-scope', () => ({
   organizationScope: (organizationId: string) => ({ organizationId, customerIds: 'all' }),
 }));
+vi.mock('@/shared/lib/prisma', () => ({
+  prisma: {
+    socialCustomer: { findMany: vi.fn().mockResolvedValue([]) },
+    clientApprover: { count: vi.fn().mockResolvedValue(1) },
+  },
+}));
+vi.mock('../portal/portal-approval-alert.service', () => ({
+  portalApprovalAlertService: { notifyClientApprovalNeeded: vi.fn().mockResolvedValue(undefined) },
+}));
 vi.mock('../integrations/integration.repository', () => ({
   integrationRepository: { list: vi.fn(), findManyByIds: vi.fn() },
 }));
@@ -14,11 +23,13 @@ vi.mock('./post.repository', () => ({
   postRepository: { createGroups: vi.fn(), findGroup: vi.fn().mockResolvedValue([]) },
 }));
 
+import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { csvTemplate } from '../../lib/csv-import.client';
 import { integrationRepository } from '../integrations/integration.repository';
 import { mediaService } from '../media/media.service';
+import { portalApprovalAlertService } from '../portal/portal-approval-alert.service';
 import { publishQueue } from '../publishing/publish.queue';
 import { csvImportCreateSchema, csvImportPreviewSchema } from './csv-import.schema';
 import { csvImportService } from './csv-import.service';
@@ -60,6 +71,7 @@ const savedGroups = () => mocked(postRepository.createGroups).mock.calls[0]?.[0]
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocked(prisma.socialCustomer.findMany).mockResolvedValue([]);
   mocked(integrationRepository.list).mockResolvedValue([IG, LI]);
   mocked(integrationRepository.findManyByIds).mockImplementation(async (_org, ids: string[]) =>
     [IG, LI].filter((row) => ids.includes(row.id))
@@ -198,6 +210,54 @@ describe('CSV import', () => {
     expect(logAudit).toHaveBeenCalledWith(
       expect.objectContaining({ metadata: expect.objectContaining({ mode: 'schedule' }) })
     );
+  });
+
+  describe('for a client who approves posts', () => {
+    const LI_B = { ...LI, id: 'li-b', name: 'Other page', customerId: 'client-b' };
+    const wide: ClientScope = { organizationId: 'org-a', customerIds: 'all' };
+    const schedule = (rows: unknown[]) =>
+      csvImportService.create(wide, csvImportCreateSchema.parse({ rows, mode: 'schedule' }));
+
+    beforeEach(() => {
+      mocked(prisma.socialCustomer.findMany).mockResolvedValue([
+        { id: 'client-a', name: 'Brand A' },
+      ]);
+      mocked(integrationRepository.findManyByIds).mockImplementation(async (_org, ids: string[]) =>
+        [LI, LI_B].filter((row) => ids.includes(row.id))
+      );
+    });
+
+    it('sends their rows to them, alerts them once and schedules the others', async () => {
+      const result = await schedule([
+        createRow({ channelIds: ['li'] }),
+        createRow({ rowIndex: 3, channelIds: ['li'] }),
+        createRow({ rowIndex: 4, channelIds: ['li-b'] }),
+      ]);
+      expect(result).toMatchObject({ created: 3, sentToClient: 2 });
+      expect(savedGroups()).toMatchObject([
+        { state: 'DRAFT', approvalStep: 'CLIENT' },
+        { state: 'DRAFT', approvalStep: 'CLIENT' },
+        { state: 'QUEUE', approvalStep: null },
+      ]);
+      await vi.waitFor(() =>
+        expect(portalApprovalAlertService.notifyClientApprovalNeeded).toHaveBeenCalledWith(
+          'org-a',
+          'client-a'
+        )
+      );
+      expect(portalApprovalAlertService.notifyClientApprovalNeeded).toHaveBeenCalledTimes(1);
+    });
+
+    it('saves nothing when nobody could approve, or when a row mixes clients', async () => {
+      await expect(schedule([createRow({ channelIds: ['li', 'li-b'] })])).rejects.toThrow(
+        'Row 2: Brand A approves posts'
+      );
+      mocked(prisma.clientApprover.count).mockResolvedValueOnce(0);
+      await expect(schedule([createRow({ channelIds: ['li'] })])).rejects.toThrow(
+        'no active portal login'
+      );
+      expect(postRepository.createGroups).not.toHaveBeenCalled();
+    });
   });
 
   it('still refuses to schedule what the channel cannot publish', async () => {

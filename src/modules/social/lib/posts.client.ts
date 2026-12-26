@@ -2,6 +2,7 @@ import dayjs from 'dayjs';
 import { mutate } from 'swr';
 import { apiFetch } from '@/shared/lib/fetcher';
 import { POSTS_API_ROUTE } from '../hooks/use-posts';
+import { isLateApproval } from '../server/approvals/late-approval';
 import type { SavePostInput } from '../types/post';
 
 const DATETIME_LOCAL_FORMAT = 'YYYY-MM-DDTHH:mm';
@@ -29,12 +30,15 @@ export function postApprovalAction(
   group: string,
   action: ApprovalAction,
   reason?: string
-): Promise<{ approvalStep: string }> {
-  return apiFetch<{ approvalStep: string }>(`${POSTS_API_ROUTE}/${group}/approval`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, reason }),
-  });
+): Promise<{ approvalStep: string; publishDate?: string; movedTo?: string }> {
+  return apiFetch<{ approvalStep: string; publishDate?: string; movedTo?: string }>(
+    `${POSTS_API_ROUTE}/${group}/approval`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, reason }),
+    }
+  );
 }
 
 export function reschedulePost(group: string, date: Date): Promise<void> {
@@ -52,6 +56,17 @@ export function revalidatePosts(): Promise<unknown> {
     if (Array.isArray(key) && typeof key[0] === 'string') return key[0].startsWith(POSTS_API_ROUTE);
     return false;
   });
+}
+
+/** Shown before the agency approves a draft: who is asked next and when the post goes out. */
+export function approveConfirmText(
+  post: { publishDate: string; clientApproval: boolean },
+  now: Date = new Date()
+): string {
+  const when = isLateApproval(new Date(post.publishDate), now)
+    ? 'Its time has passed, so it goes out at the same time on the next free day.'
+    : `It goes out on ${formatPostDate(post.publishDate)}.`;
+  return post.clientApproval ? `The client is asked first. After their yes: ${when}` : when;
 }
 
 /** Value for an <input type="datetime-local"> in the user's timezone. */

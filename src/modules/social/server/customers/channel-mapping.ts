@@ -41,6 +41,17 @@ export async function moveChannelRows(
 ): Promise<ChannelRowCounts> {
   if (from === to) return { posts: 0, threads: 0, leads: 0 };
 
+  // The yes was the previous client's. It must not count as the yes of the next one.
+  await tx.socialPost.updateMany({
+    where: {
+      organizationId,
+      integrationId: channel.id,
+      customerId: customerIdEquals(from),
+      state: { in: ['QUEUE', 'ERROR'] },
+      approvalStep: 'APPROVED',
+    },
+    data: { approvalStep: null },
+  });
   const posts = await tx.socialPost.updateMany({
     where: { organizationId, integrationId: channel.id, customerId: customerIdEquals(from) },
     data: { customerId: to },

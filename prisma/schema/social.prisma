@@ -125,6 +125,8 @@ model SocialCustomer {
   autoSendToClient       Boolean @default(false) @map("auto_send_to_client")
   /// Generate an AI image for weekly plan posts whose channel needs one.
   autoPlanImages         Boolean @default(false) @map("auto_plan_images")
+  /// Client approval: null = off. A post made after this moment is only published once it is APPROVED.
+  clientApprovalSince    DateTime? @map("client_approval_since")
   /// Client id in the agency's Operations portal when the two are linked (unique per organization).
   opsPortalClientId String? @db.VarChar(64)
   createdAt      DateTime  @default(now())
