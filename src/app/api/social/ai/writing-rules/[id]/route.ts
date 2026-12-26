@@ -12,7 +12,10 @@ type Params = { params: Promise<{ id: string }> };
 /** Use, edit or dismiss one rule. Same permission as saving the brand kit. */
 export async function PATCH(request: NextRequest, { params }: Params) {
   try {
-    const scope = await getClientScope('draft');
+    const scope = await getClientScope(
+      'draft',
+      request.nextUrl.searchParams.get('client') ?? undefined
+    );
     const { user } = await getAccess();
     const { id } = await params;
     const change = writingRuleChangeSchema.parse(await request.json());

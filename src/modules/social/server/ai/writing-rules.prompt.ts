@@ -135,7 +135,7 @@ const ABOUT_WRITING = new RegExp(
   `\\b(?:${[
     'tones?|voice|styles?|formal\\w*|informal\\w*|casual\\w*|friendly|playful|salesy|pushy|humou?r\\w*|jokes?',
     'short\\w*|long\\w*|length|concise|simple|words?|wording|lines?|sentences?|paragraphs?|characters?|phrases?',
-    'hooks?|openings?|closings?|captions?|texts?|write|writing|headlines?|titles?|questions?|stor(?:y|ies)|lists?',
+    'hooks?|openings?|closings?|(?:start|begin|open|end|close|finish) with|captions?|texts?|write|writing|headlines?|titles?|questions?|stor(?:y|ies)|lists?',
     'language|english|hindi|hinglish|gujarati|marathi|punjabi|bengali|tamil|telugu|kannada|malayalam|jargon|slang',
     'emojis?|hashtags?|cta|calls?[- ]to[- ]action|punctuation|exclamation|capital\\w*|caps|spelling|bullets?',
     'images?|photos?|pictures?|visuals?|videos?|reels?|carousels?|colou?rs?|fonts?|backgrounds?|designs?|layouts?',

@@ -41,9 +41,11 @@ export function WritingRulesCard() {
 }
 
 function ClientRules({ clientId }: { clientId: string }) {
+  // Named in the address, so the rules are those of the client on screen in every open tab.
+  const query = `?client=${encodeURIComponent(clientId)}`;
   const { data, error, mutate } = useSWR<WritingRulesResponse>(
-    [WRITING_RULES_API_ROUTE, clientId],
-    ([url]: [string, string]) => fetcher<WritingRulesResponse>(url)
+    `${WRITING_RULES_API_ROUTE}${query}`,
+    fetcher
   );
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -53,7 +55,7 @@ function ClientRules({ clientId }: { clientId: string }) {
     setBusy(true);
     setActionError(null);
     try {
-      await apiFetch(`${WRITING_RULES_API_ROUTE}/${id}`, {
+      await apiFetch(`${WRITING_RULES_API_ROUTE}/${id}${query}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
