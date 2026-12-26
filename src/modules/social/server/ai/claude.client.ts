@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
-import { BRAND_KIT_FIELDS, type BrandKit } from '../../config/brand-kit';
+import { BRAND_KIT_FIELDS, emptyBrandKit, type BrandKit } from '../../config/brand-kit';
 import { singleAssignedCustomerId, organizationScope, type ClientScope } from '@/shared/server/client-scope';
 import { brandKitService } from './brand-kit.service';
 import { aiSettingsService } from './ai-settings.service';
@@ -390,6 +390,11 @@ export interface AskOptions<Schema extends z.ZodType> {
   history?: ClaudeHistoryTurn[];
   effort?: 'low' | 'medium' | 'high';
   /**
+   * 'omit' leaves the brand kit out of the system prompt. For research about a client: an empty kit
+   * falls back to the agency's own, whose facts must not end up in the client's.
+   */
+  brandKit?: 'include' | 'omit';
+  /**
    * Portal Agent: use only this client's saved API key — never agency workspace or .env keys.
    */
   clientOwnedOnly?: boolean;
@@ -410,13 +415,14 @@ export async function askAI<Schema extends z.ZodType>({
   images,
   history = [],
   effort = 'medium',
+  brandKit: brandKitMode = 'include',
   clientOwnedOnly = false,
 }: AskOptions<Schema>): Promise<z.infer<Schema>> {
   const organizationId = scope.organizationId;
   const customerId = customerIdFromScope(scope);
   const config = await aiSettingsService.resolveTextConfig(scope, { clientOwnedOnly });
   await ensureWithinBudget(scope);
-  const brandKit = await resolveBrandKit(scope);
+  const brandKit = brandKitMode === 'omit' ? emptyBrandKit() : await resolveBrandKit(scope);
 
   const result = await generateStructured(config, {
     system: systemParts(brandKit),

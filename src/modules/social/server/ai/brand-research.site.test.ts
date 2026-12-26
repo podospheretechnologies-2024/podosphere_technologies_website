@@ -1,0 +1,140 @@
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('server-only', () => ({}));
+
+import {
+  findColours,
+  findLogos,
+  parseColour,
+  pickPages,
+  registrableHost,
+  sameSite,
+  styleSheetUrls,
+} from './brand-research.site';
+
+const HOME = 'https://www.acme.co.in/';
+
+describe('registrableHost', () => {
+  it.each([
+    ['www.acme.com', 'acme.com'],
+    ['shop.acme.co.in', 'acme.co.in'],
+    ['acme.in', 'acme.in'],
+    ['one.myshopify.com', 'one.myshopify.com'],
+    ['10.0.0.1', '10.0.0.1'],
+  ])('%s gives %s', (host, expected) => expect(registrableHost(host)).toBe(expected));
+
+  it('keeps two shops on one platform apart', () => {
+    expect(sameSite('https://one.myshopify.com', 'https://two.myshopify.com')).toBe(false);
+    expect(sameSite('https://a.co.in', 'https://b.co.in')).toBe(false);
+  });
+});
+
+describe('pickPages', () => {
+  const link = (href: string, label = 'x') => `<a class="nav" href="${href}">${label}</a>`;
+
+  it('takes useful pages of the same site, one per topic first', () => {
+    const html = [
+      link('/products/blue-shirt'),
+      link('/products'),
+      link('/pages/about-us#team'),
+      link('/pages/about-us?ref=footer'),
+      link('https://help.acme.co.in/faq'),
+      link('https://other.co.in/pricing'),
+      link('https://instagram.com/acme/about'),
+      link('/company', '<span>About us</span>'),
+      link('/contact'),
+      link('/collections/all'),
+      link('/pricing'),
+      link('/services'),
+      link('/cart'),
+      link('/about.pdf'),
+      link('mailto:about@acme.co.in'),
+      link('javascript:about()'),
+      link('/blog/a-long-story', 'A long story that happens to talk about our services'),
+      link('/'),
+    ].join('\n');
+    expect(pickPages(html, HOME, 6)).toEqual([
+      'https://www.acme.co.in/company',
+      'https://www.acme.co.in/services',
+      'https://www.acme.co.in/pricing',
+      'https://www.acme.co.in/products',
+      'https://help.acme.co.in/faq',
+      'https://www.acme.co.in/contact',
+    ]);
+    expect(pickPages(html, HOME, 20)).toContain('https://www.acme.co.in/pages/about-us');
+    expect(pickPages(html, HOME, 20)).toHaveLength(9);
+  });
+
+  it('copes with a page without links and with broken HTML', () => {
+    expect(pickPages('<p>Hello</p>', HOME, 6)).toEqual([]);
+    expect(pickPages('<a href="/about">About <a href="http://[">', HOME, 6)).toEqual([]);
+  });
+
+  it('stays fast on a hostile page', () => {
+    const started = Date.now();
+    for (const piece of ['<a ', '<a>', '<style>', '<meta "', '<a href="/about">']) {
+      const html = piece.repeat(200_000);
+      pickPages(html, HOME, 6);
+      findColours(html, []);
+      findLogos(html, HOME);
+    }
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});
+
+describe('colours', () => {
+  it('reads the ways themes write a colour', () => {
+    expect(parseColour('#abc')).toBe('#AABBCC');
+    expect(parseColour(' #0b1f3a ')).toBe('#0B1F3A');
+    expect(parseColour('rgb(97, 43, 211)')).toBe('#612BD3');
+    expect(parseColour('rgba(97 43 211 / 50%)')).toBe('#612BD3');
+    expect(parseColour('97, 43, 211')).toBe('#612BD3');
+    expect(parseColour('300, 0, 0')).toBeNull();
+    expect(parseColour('var(--x)')).toBeNull();
+  });
+
+  it('puts the theme colour first, then named properties, then the most used', () => {
+    const html = `
+      <meta name="theme-color" content="#612bd3">
+      <style>:root { --color-accent: 216, 45, 126; --gap: 12px; --wp--preset--color--vivid-theme: #cf2e2e }</style>
+      <p style="color:#0a7">&#169; &#169; &#169; 2026</p><p style="color:#0a7">x</p>`;
+    const css = 'a{color:#e65100}b{color:#e65100}i{color:#e65100}u{color:#333}s{color:#333}em{color:#123abc}';
+    expect(findColours(html, [css])).toEqual([
+      { hex: '#612BD3', from: 'theme colour' },
+      { hex: '#D82D7E', from: '--color-accent' },
+      { hex: '#E65100', from: 'used 3 times' },
+      { hex: '#00AA77', from: 'used 2 times' },
+    ]);
+  });
+
+  it('reads only style sheets of the same site', () => {
+    const html = `<link rel="stylesheet" href="/a.css"><link rel='stylesheet' href='https://cdn.other.com/b.css'>
+      <link rel="preload" href="/c.css"><link href="//static.acme.co.in/d.css" rel="stylesheet">`;
+    expect(styleSheetUrls(html, HOME, 3)).toEqual([
+      'https://www.acme.co.in/a.css',
+      'https://static.acme.co.in/d.css',
+    ]);
+  });
+});
+
+describe('logos', () => {
+  it('prefers structured data, then the share image, then a large icon', () => {
+    const data = { '@graph': [{ '@type': 'Organization', logo: { '@type': 'ImageObject', url: '/logo.png' } }] };
+    const html = `
+      <link rel="icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple.png">
+      <meta property="og:image" content="https://cdn.x.com/share.jpg?v=1&amp;w=2">
+      <script type="application/ld+json">{ broken</script>
+      <script type="application/ld+json">${JSON.stringify(data)}</script>`;
+    expect(findLogos(html, HOME)).toEqual([
+      { url: 'https://www.acme.co.in/logo.png', from: "logo in the site's data" },
+      { url: 'https://cdn.x.com/share.jpg?v=1&w=2', from: 'share image' },
+      { url: 'https://www.acme.co.in/apple.png', from: 'site icon' },
+      { url: 'https://www.acme.co.in/favicon.ico', from: 'site icon' },
+    ]);
+  });
+
+  it('ignores addresses that are not on the web', () => {
+    const html = `<link rel="icon" href="data:image/png;base64,AAAA"><meta property="og:image" content="file:///etc/passwd">`;
+    expect(findLogos(html, HOME)).toEqual([]);
+  });
+});

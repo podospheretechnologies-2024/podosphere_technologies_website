@@ -26,8 +26,8 @@ function extractText(html: string): string {
   return htmlToText(body);
 }
 
-// Loads a public web page and returns its readable text for the AI.
-export async function fetchWebPage(url: string): Promise<WebPage> {
+// Loads a public web page. `text` is empty when the page has nothing readable (built by scripts).
+export async function loadWebPage(url: string): Promise<WebPage & { html: string }> {
   const { url: finalUrl, response } = await fetchPublicUrl(url, {
     headers: { Accept: 'text/html,text/plain;q=0.9' },
   });
@@ -47,13 +47,19 @@ export async function fetchWebPage(url: string): Promise<WebPage> {
   const title = isHtml ? raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] : undefined;
   const text = (isHtml ? extractText(raw) : raw.trim()).slice(0, MAX_TEXT_LENGTH);
 
-  if (!text) {
-    throw new HttpError(400, 'No readable text was found on the page');
-  }
-
   return {
     url: finalUrl.toString(),
     title: title ? decodeEntities(title).replace(/\s+/g, ' ').trim() || null : null,
     text,
+    html: isHtml ? raw : '',
   };
+}
+
+// A public web page as readable text for the AI.
+export async function fetchWebPage(url: string): Promise<WebPage> {
+  const { url: finalUrl, title, text } = await loadWebPage(url);
+  if (!text) {
+    throw new HttpError(400, 'No readable text was found on the page');
+  }
+  return { url: finalUrl, title, text };
 }
