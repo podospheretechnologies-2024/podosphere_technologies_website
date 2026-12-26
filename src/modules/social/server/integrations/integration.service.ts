@@ -210,6 +210,44 @@ async function persistConnectedAccounts(
   return integrations;
 }
 
+/**
+ * A connection made by a client never touches a channel the agency already has under another client
+ * or as Unassigned, and never switches a channel back on that the agency paused.
+ */
+async function keepOwnAccounts(
+  organizationId: string,
+  identifier: string,
+  accounts: AuthTokenDetails[],
+  customerId: string | undefined
+): Promise<{ accounts: AuthTokenDetails[]; added: number }> {
+  const taken = await prisma.socialIntegration.findMany({
+    where: {
+      organizationId,
+      providerIdentifier: identifier,
+      internalId: { in: accounts.map((details) => details.internalId) },
+      deletedAt: null,
+    },
+    select: { internalId: true, customerId: true, disabled: true },
+  });
+  const notOwn = new Set(
+    taken
+      .filter((row) => row.customerId !== customerId || row.disabled)
+      .map((row) => row.internalId)
+  );
+  const own = accounts.filter((details) => !notOwn.has(details.internalId));
+  if (accounts.length > 0 && own.length === 0) {
+    throw new HttpError(
+      409,
+      'Your agency manages this account. Ask them to add it to your portal or switch it on.'
+    );
+  }
+  const known = new Set(taken.map((row) => row.internalId));
+  return {
+    accounts: own,
+    added: own.filter((details) => !known.has(details.internalId)).length,
+  };
+}
+
 export const integrationService = {
   async list(scope: ClientScope): Promise<ChannelsResponse> {
     const rows = await integrationRepository.list(scope);
@@ -240,7 +278,11 @@ export const integrationService = {
 
     if (refreshIntegrationId) {
       const existing = await integrationRepository.findById(organizationId, refreshIntegrationId);
-      if (!existing || existing.providerIdentifier !== identifier) {
+      if (
+        !existing ||
+        existing.providerIdentifier !== identifier ||
+        (options.fromPortal && existing.customerId !== customerId)
+      ) {
         throw new HttpError(404, 'Channel not found');
       }
     }
@@ -261,7 +303,9 @@ export const integrationService = {
   async completeConnect(
     organizationId: string,
     identifier: string,
-    query: CallbackQuery
+    query: CallbackQuery,
+    /** Set when a client (not the agency) is signed in: they may only finish their own connection. */
+    portalCustomerId?: string
   ): Promise<{
     integrations: SocialIntegration[];
     customerId?: string;
@@ -277,7 +321,8 @@ export const integrationService = {
     if (
       !state ||
       state.organizationId !== organizationId ||
-      state.providerIdentifier !== identifier
+      state.providerIdentifier !== identifier ||
+      (portalCustomerId && state.customerId !== portalCustomerId)
     ) {
       throw new HttpError(400, 'The connection link expired. Please try again.');
     }
@@ -314,6 +359,14 @@ export const integrationService = {
           400,
           'You signed in with a different account. Reconnect using the original account.'
         );
+      }
+    }
+
+    if (state.fromPortal) {
+      const own = await keepOwnAccounts(organizationId, identifier, accounts, state.customerId);
+      accounts = own.accounts;
+      if (channelCount + own.added > org.maxChannels) {
+        throw new HttpError(403, 'There is no room for more channels. Ask your agency to add them.');
       }
     }
 
@@ -486,7 +539,7 @@ export const integrationService = {
     });
   },
 
-  // Soft delete only: posts that were already published keep their channel.
+  // Hidden at once; the worker then deletes the channel, its posts and its saved numbers for good.
   async remove(organizationId: string, id: string): Promise<void> {
     const integration = await integrationRepository.findById(organizationId, id);
     if (!integration) {

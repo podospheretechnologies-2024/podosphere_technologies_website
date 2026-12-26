@@ -24,7 +24,9 @@ export async function GET(
 
   try {
     const { provider } = await ctx.params;
-    const { organization } = await getCurrentOrganizationOrClient();
+    const { organization, customerId } = await getCurrentOrganizationOrClient();
+    // A client also sees a failed connection in their own portal.
+    if (customerId) redirectUrl = new URL('/portal/channels', getServerEnv().APP_URL);
     const query = callbackQuerySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
     if (!query.success) {
       throw new HttpError(400, 'Invalid response from the provider');
@@ -33,7 +35,8 @@ export async function GET(
     const { integrations, fromPortal, pendingPages } = await integrationService.completeConnect(
       organization.id,
       provider,
-      query.data
+      query.data,
+      customerId
     );
 
     // Only a connect started from the client portal goes back to the portal. An agency connect with

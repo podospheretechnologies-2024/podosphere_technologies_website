@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 export const connectQuerySchema = z.object({
   refresh: z.string().min(1).optional(),
+  /** `1` = pressed in the client portal. */
+  portal: z.literal('1').optional(),
 });
 
 export const callbackQuerySchema = z.union([
