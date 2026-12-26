@@ -80,6 +80,8 @@ function HoursInput({
   value: number;
   onChange: (hours: number) => void;
 }) {
+  // What is being typed. Emptying the field to type a new number must not put a 1 in it.
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <label className="block space-y-1">
       <span className="text-sm font-medium">Send after (hours)</span>
@@ -88,8 +90,13 @@ function HoursInput({
         min={1}
         max={720}
         className={fieldClass}
-        value={value}
-        onChange={(event) => onChange(Math.max(1, Math.round(Number(event.target.value) || 1)))}
+        value={draft ?? value}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          const hours = Math.round(Number(event.target.value));
+          if (hours >= 1) onChange(hours);
+        }}
+        onBlur={() => setDraft(null)}
       />
     </label>
   );
