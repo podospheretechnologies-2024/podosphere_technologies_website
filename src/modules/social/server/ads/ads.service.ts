@@ -37,6 +37,7 @@ import {
   type GraphConfig,
   type GraphList,
 } from '../integrations/providers/meta/graph-client';
+import { mayUseServerCredentials } from '../operator-credentials';
 import type { AdsOverviewDateQuery } from './ads.schema';
 import {
   metaAdsOAuthState,
@@ -261,12 +262,18 @@ function graphConfig(): GraphConfig {
  * Bootstrap token for agency `me/adaccounts` sync only.
  * Live reads and the ads worker use per-account `accessTokenEncrypted` — never this env value.
  */
-function bootstrapSyncToken(): string {
+async function bootstrapSyncToken(organizationId: string): Promise<string> {
   const token = getServerEnv().META_SYSTEM_USER_TOKEN;
   if (!token) {
     throw new HttpError(
       503,
       'Ads sync is not configured. Set META_SYSTEM_USER_TOKEN for initial account discovery, or set a per-account token via the admin API.'
+    );
+  }
+  if (!(await mayUseServerCredentials(organizationId))) {
+    throw new HttpError(
+      403,
+      'Connect your own Meta ad account to this workspace. Press "Connect ad account" and log in with Facebook.'
     );
   }
   return token;
@@ -756,7 +763,8 @@ export const adsService = {
    * Ads UI is usable when system-user sync, user OAuth, or any scoped account token is available.
    */
   async isConfiguredForOrg(organizationId: string): Promise<boolean> {
-    if (this.isConfigured() || this.isOAuthConfigured()) return true;
+    if (this.isOAuthConfigured()) return true;
+    if (this.isConfigured() && (await mayUseServerCredentials(organizationId))) return true;
     const withToken = await prisma.adAccount.count({
       where: { organizationId, accessTokenEncrypted: { not: null } },
     });
@@ -1101,11 +1109,12 @@ export const adsService = {
 
   /**
    * Agency sync: pulls Meta `me/adaccounts` into `ad_accounts` for this organization.
+   * Only for the operator's own workspace; any other one connects with Facebook Login.
    * Uses META_SYSTEM_USER_TOKEN for discovery only and stores that token on each upserted account.
    * Does not change customerId assignment; UI lists still come from listAccounts(scope).
    */
   async syncAccounts(organizationId: string): Promise<void> {
-    const token = bootstrapSyncToken();
+    const token = await bootstrapSyncToken(organizationId);
     const encrypted = encrypt(token);
     const result = await getPaged<{
       id: string;

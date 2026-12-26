@@ -5,6 +5,7 @@ import type { Prisma } from '@/generated/prisma/client';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { z } from 'zod';
+import { mayUseServerCredentials } from '../../operator-credentials';
 import { askAI, isClaudeConfigured, prepareClaudeSession, recordClaudeUsage } from '../claude.client';
 import { aiSettingsService } from '../ai-settings.service';
 import type { HistoryTurn } from '../providers/types';
@@ -162,7 +163,8 @@ export async function runAgentTurn(input: {
     });
   }
 
-  if (!isClaudeConfigured()) {
+  // The tool-calling agent runs on the server's own Claude key.
+  if (!isClaudeConfigured() || !(await mayUseServerCredentials(input.scope.organizationId))) {
     if (await aiSettingsService.isTextConfigured(input.scope)) {
       return runGroundedAskTurn({ scope: input.scope, history: input.history, feature });
     }
