@@ -8,6 +8,7 @@ import { HttpError } from '@/shared/server/http-error';
 import { askClaude, isClaudeConfigured } from '../ai/claude.client';
 import { integrationService } from '../integrations/integration.service';
 import { notificationService } from '../notifications/notification.service';
+import { mayUseServerCredentials } from '../operator-credentials';
 import { graphDelete, graphGet, graphPost } from '../integrations/providers/meta/graph-client';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
 import { toWaId } from '../whatsapp/wa-id';
@@ -80,20 +81,25 @@ interface LeadFormDetails {
 /**
  * Meta's leadgen webhook only carries ids. The person's answers (name, phone, email) have to be
  * read from the lead itself (needs the leads_retrieval permission). The Page token is tried
- * first; Pages connected before that permission was requested fall back to the agency's
- * system-user token, which already reads leads for the Ads page.
+ * first; Pages connected before that permission was requested fall back to the server's
+ * system-user token, in the operator's own workspace only (see operator-credentials.ts).
  * Returns null when neither works; the lead is then saved without contact details.
  */
-async function fetchLeadFormDetails(pageId: string, leadgenId: string): Promise<LeadFormDetails | null> {
+async function fetchLeadFormDetails(
+  organizationId: string,
+  pageId: string,
+  leadgenId: string
+): Promise<LeadFormDetails | null> {
   try {
     const integration = await prisma.socialIntegration.findFirst({
-      where: { internalId: pageId, providerIdentifier: 'facebook', deletedAt: null },
+      where: { organizationId, internalId: pageId, providerIdentifier: 'facebook', deletedAt: null },
     });
     const tokens: string[] = [];
     if (integration) {
       tokens.push(await integrationService.getAccessToken(integration).catch(() => ''));
     }
-    tokens.push(getServerEnv().META_SYSTEM_USER_TOKEN ?? '');
+    const serverToken = getServerEnv().META_SYSTEM_USER_TOKEN;
+    if (serverToken && (await mayUseServerCredentials(organizationId))) tokens.push(serverToken);
 
     type GraphLeadDetails = {
       field_data?: { name: string; values?: string[] }[];
@@ -1134,7 +1140,7 @@ export const inboxService = {
           const value = change.value;
           const leadgenId = String(value.leadgen_id ?? '');
           if (!leadgenId) continue;
-          const details = await fetchLeadFormDetails(entry.id, leadgenId);
+          const details = await fetchLeadFormDetails(organizationId, entry.id, leadgenId);
           const payload = JSON.parse(JSON.stringify({ ...value, ...details?.extra })) as object;
           const name =
             details?.name ??
