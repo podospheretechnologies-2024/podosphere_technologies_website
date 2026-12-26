@@ -164,7 +164,7 @@ async function failPost(
 ): Promise<'failed'> {
   await publishRepository.markFailed(post, { platform, message, body });
   void notificationService
-    .postFailed(post.organizationId, post.id, platform, message)
+    .postFailed(post.organizationId, post.customerId, platform, message)
     .catch((err) => console.error('[publish] post_failed notify failed', err));
   void portalEvents.postFailed(post.organizationId, post.id, message);
   await continueRecurrence(post);

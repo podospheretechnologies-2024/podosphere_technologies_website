@@ -56,7 +56,8 @@ export function listableClientIds(
  * Pure: builds the scope from an already-loaded access context.
  * `selectedClientId` is the client picked in the switcher (cookie or `?client=`). A MEMBER only gets the
  * clients where they hold `permission`; asking for any other client gives 404, the same as `requireClient()`.
- * A MEMBER with no pick is pinned to their first assigned client so Instagram/Facebook lists never mix.
+ * A MEMBER with no pick is pinned to their first assigned client so Instagram/Facebook lists never mix;
+ * holding `permission` on no client at all gives 403 (`view` gives an empty scope, for empty lists).
  */
 export function scopeFromAccess(
   ctx: AccessContext,
@@ -80,6 +81,10 @@ export function scopeFromAccess(
         throw new HttpError(404, 'Not found');
       }
       return { organizationId, customerIds: [selectedClientId] };
+    }
+    // Without this a member would act on workspace-level rows (customerId null).
+    if (ids.length === 0 && permission !== 'view') {
+      throw new HttpError(403, 'You do not have permission to perform this action');
     }
     return { organizationId, customerIds: ids[0] ? [ids[0]] : [] };
   }

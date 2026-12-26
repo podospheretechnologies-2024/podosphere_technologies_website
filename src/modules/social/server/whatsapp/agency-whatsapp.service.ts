@@ -274,9 +274,16 @@ export const agencyWhatsAppService = {
     return toAgency(row);
   },
 
-  async listClientNotify(organizationId: string): Promise<WhatsAppClientNotify[]> {
+  async listClientNotify(
+    organizationId: string,
+    clientIds: 'all' | string[]
+  ): Promise<WhatsAppClientNotify[]> {
     const rows = await prisma.socialCustomer.findMany({
-      where: { organizationId, deletedAt: null },
+      where: {
+        organizationId,
+        deletedAt: null,
+        ...(clientIds === 'all' ? {} : { id: { in: clientIds } }),
+      },
       orderBy: { name: 'asc' },
       select: {
         id: true,

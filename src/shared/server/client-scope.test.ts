@@ -77,6 +77,15 @@ describe('client scope', () => {
     expect(() => scopeFromAccess(c, 'client-b', 'inbox')).toThrow('Not found');
   });
 
+  it('MEMBER who holds the permission on no client is refused', () => {
+    const viewer = ctx(['client-a']);
+    for (const permission of ['draft', 'publish', 'inbox', 'leads', 'reports'] as const) {
+      expect(() => scopeFromAccess(viewer, null, permission)).toThrow('do not have permission');
+      expect(() => scopeFromAccess(ctx([]), null, permission)).toThrow('do not have permission');
+    }
+    expect(scopeFromAccess(viewer, null, 'view').customerIds).toEqual(['client-a']);
+  });
+
   it('MEMBER can pick one of their own clients', () => {
     const scope = scopeFromAccess(ctx(['client-a', 'client-b']), 'client-b');
     expect(scope.customerIds).toEqual(['client-b']);

@@ -49,8 +49,8 @@ vi.mock('../storage/storage.factory', () => ({
   getStorage: () => ({ save: vi.fn().mockResolvedValue({ url: '/api/social/media/files/a.pdf' }) }),
 }));
 vi.mock('./report.queue', () => ({ getReportQueue: vi.fn(), REPORT_JOB: {} }));
-vi.mock('./report-pdf', () => ({
-  renderMonthlyClientReport: vi.fn().mockResolvedValue(Buffer.from('pdf')),
+vi.mock('./report-pdf.process', () => ({
+  renderReportPdf: vi.fn().mockResolvedValue(Buffer.from('pdf')),
 }));
 vi.mock('../whatsapp/agency-whatsapp.service', () => ({
   agencyWhatsAppService: {
@@ -123,8 +123,8 @@ describe('making a report', () => {
       model.count.mockResolvedValue(0);
     }
     db.socialClientReport.create.mockImplementation(async ({ data }) => ({ id: 'new', ...data }));
-    const { renderMonthlyClientReport } = await import('./report-pdf');
-    vi.mocked(renderMonthlyClientReport).mockResolvedValue(Buffer.from('pdf'));
+    const { renderReportPdf } = await import('./report-pdf.process');
+    vi.mocked(renderReportPdf).mockResolvedValue(Buffer.from('pdf'));
 
     const staleJob = { organizationId: 'org-a', customerId: 'client-a', deliverEmail: true };
     await reportService.generateMonthlyPdf(staleJob);

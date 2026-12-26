@@ -192,6 +192,7 @@ describe('weekly plan', () => {
     expect(portalApprovalAlertService.notifyClientApprovalNeeded).not.toHaveBeenCalled();
     expect(aiService.generateImage).not.toHaveBeenCalled();
     expect(notificationService.planReady).toHaveBeenCalledWith('org-a', {
+      customerId: 'client-a',
       customerName: 'Client A',
       created: 3,
       needMedia: 1,

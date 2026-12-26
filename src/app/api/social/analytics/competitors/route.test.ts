@@ -1,7 +1,10 @@
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const picked = vi.hoisted(() => ({ client: undefined as string | undefined }));
+const picked = vi.hoisted(() => ({
+  client: undefined as string | undefined,
+  rights: ['view', 'draft'],
+}));
 
 vi.mock('server-only', () => ({}));
 vi.mock('next/headers', () => ({
@@ -15,7 +18,7 @@ vi.mock('@/shared/lib/prisma', () => {
     $queryRaw: vi.fn(),
     $transaction: vi.fn(async (work: (tx: unknown) => unknown) => work(prisma)),
     socialClientMember: {
-      findMany: async () => [{ customerId: 'client-a', permissions: ['view'] }],
+      findMany: async () => [{ customerId: 'client-a', permissions: picked.rights }],
     },
     socialCustomer: { findFirst: vi.fn() },
     socialIntegration: {
@@ -184,6 +187,16 @@ describe('competitors belong to one client', () => {
     const mine = { organizationId: 'org-a', customerId: { in: ['client-a'] } };
     expect(db.socialCompetitor.findMany.mock.calls[0][0].where).toEqual(mine);
     expect(db.socialCompetitor.deleteMany.mock.calls[0][0].where).toEqual({ ...mine, id: 'c1' });
+  });
+
+  it('is only shown to a member who may just look', async () => {
+    signInAs('MEMBER', 'client-a');
+    picked.rights = ['view'];
+    expect((await add()).status).toBe(404);
+    expect((await remove()).status).toBe(404);
+    picked.rights = ['view', 'draft'];
+    expect(db.socialCompetitor.create).not.toHaveBeenCalled();
+    expect(db.socialCompetitor.deleteMany).not.toHaveBeenCalled();
   });
 
   it('shows older rows without a client to admins under All clients', async () => {

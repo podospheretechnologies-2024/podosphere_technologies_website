@@ -6,6 +6,7 @@ import {
   closeAnalyticsQueue,
   ANALYTICS_JOB,
   ANALYTICS_QUEUE_NAME,
+  type AnalyticsSyncJobData,
 } from './analytics.queue';
 import { prisma } from '@/shared/lib/prisma';
 import {
@@ -211,10 +212,14 @@ async function markBackfillRun(
   });
 }
 
-async function syncPosts() {
+async function syncPosts({ organizationId }: AnalyticsSyncJobData) {
   console.log('[analytics-worker] Syncing posts (external posts + basic counts)...');
   const integrations = await prisma.socialIntegration.findMany({
-    where: { providerIdentifier: { in: [...META_PROVIDERS] }, ...SYNCABLE_INTEGRATION },
+    where: {
+      organizationId,
+      providerIdentifier: { in: [...META_PROVIDERS] },
+      ...SYNCABLE_INTEGRATION,
+    },
   });
   const config = getGraphConfig();
 
@@ -318,7 +323,7 @@ async function syncPosts() {
   }
 }
 
-async function syncPostMetrics() {
+async function syncPostMetrics({ organizationId }: AnalyticsSyncJobData) {
   console.log('[analytics-worker] Syncing post metrics (reach, impressions, saves)...');
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
@@ -331,7 +336,7 @@ async function syncPostMetrics() {
 
   const integrationIds = Array.from(new Set(recentPosts.map((p) => p.integrationId)));
   const integrations = await prisma.socialIntegration.findMany({
-    where: { id: { in: integrationIds }, ...SYNCABLE_INTEGRATION },
+    where: { organizationId, id: { in: integrationIds }, ...SYNCABLE_INTEGRATION },
     select: { id: true, providerIdentifier: true, accessToken: true },
   });
   const integrationMap = new Map<string, any>(integrations.map((i: any) => [i.id, i]));
@@ -767,12 +772,16 @@ async function upsertDailyMetric(
   });
 }
 
-async function syncDailyInsights() {
+async function syncDailyInsights({ organizationId }: AnalyticsSyncJobData) {
   console.log(
     '[analytics-worker] Syncing daily insights (followers, reach, impressions, profile views, website clicks)...'
   );
   const integrations = await prisma.socialIntegration.findMany({
-    where: { providerIdentifier: { in: [...META_PROVIDERS] }, ...SYNCABLE_INTEGRATION },
+    where: {
+      organizationId,
+      providerIdentifier: { in: [...META_PROVIDERS] },
+      ...SYNCABLE_INTEGRATION,
+    },
   });
   const config = getGraphConfig();
 
@@ -844,9 +853,9 @@ function mapDiscoveryMedia(rows: CompetitorDiscoveryMedia[]): CompetitorMediaIte
   }));
 }
 
-async function syncCompetitors() {
+async function syncCompetitors({ organizationId }: AnalyticsSyncJobData) {
   console.log('[analytics-worker] Syncing competitor stats + recent media...');
-  const competitors = await prisma.socialCompetitor.findMany();
+  const competitors = await prisma.socialCompetitor.findMany({ where: { organizationId } });
 
   if (competitors.length === 0) return;
 
@@ -917,16 +926,17 @@ async function syncCompetitors() {
   }
 }
 
-function processJob(job: Job) {
+export function processJob(job: Pick<Job, 'name' | 'data'>): Promise<unknown> {
+  const data = (job.data ?? {}) as AnalyticsSyncJobData;
   switch (job.name) {
     case ANALYTICS_JOB.syncPosts:
-      return syncPosts();
+      return syncPosts(data);
     case ANALYTICS_JOB.syncPostMetrics:
-      return syncPostMetrics();
+      return syncPostMetrics(data);
     case ANALYTICS_JOB.captureStories:
       return captureStories();
     case ANALYTICS_JOB.syncDailyInsights:
-      return syncDailyInsights().then(syncCompetitors);
+      return syncDailyInsights(data).then(() => syncCompetitors(data));
     case ANALYTICS_JOB.backfill:
       return runBackfill((job.data ?? {}) as BackfillJobData);
     case ANALYTICS_JOB.inboxNamesBackfill:

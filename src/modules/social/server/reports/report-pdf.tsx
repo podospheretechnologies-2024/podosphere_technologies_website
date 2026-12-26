@@ -1,4 +1,6 @@
-import { Document, Page, StyleSheet, Text, View, renderToBuffer } from '@react-pdf/renderer';
+import type { Styles } from '@react-pdf/renderer';
+
+type PdfRenderer = typeof import('@react-pdf/renderer');
 
 export interface MonthlyReportPdfData {
   clientName: string;
@@ -21,7 +23,7 @@ export interface MonthlyReportPdfData {
   };
 }
 
-const styles = StyleSheet.create({
+const styles = {
   page: {
     padding: 40,
     fontSize: 11,
@@ -84,21 +86,24 @@ const styles = StyleSheet.create({
     fontSize: 8,
     color: '#999999',
   },
-});
+} satisfies Styles;
 
 function formatNumber(value: number): string {
   return new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(value);
 }
 
-function formatMoney(value: number): string {
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(value);
+/** "Rs", because the PDF's built-in font has no rupee sign. */
+export function formatMoney(value: number): string {
+  return `Rs ${formatNumber(value)}`;
 }
 
-function MonthlyClientReportDocument({ data }: { data: MonthlyReportPdfData }) {
+function MonthlyClientReportDocument({
+  data,
+  pdf: { Document, Page, Text, View },
+}: {
+  data: MonthlyReportPdfData;
+  pdf: PdfRenderer;
+}) {
   const { metrics } = data;
   return (
     <Document title={data.title} author="Podosphere">
@@ -166,5 +171,7 @@ function MonthlyClientReportDocument({ data }: { data: MonthlyReportPdfData }) {
 }
 
 export async function renderMonthlyClientReport(data: MonthlyReportPdfData): Promise<Buffer> {
-  return renderToBuffer(<MonthlyClientReportDocument data={data} />);
+  // import(), not a top-level import: the PDF library is ESM only and tsx would load it as CommonJS.
+  const pdf = await import('@react-pdf/renderer');
+  return pdf.renderToBuffer(<MonthlyClientReportDocument data={data} pdf={pdf} />);
 }

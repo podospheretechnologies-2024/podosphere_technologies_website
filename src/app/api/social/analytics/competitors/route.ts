@@ -19,7 +19,7 @@ const assignSchema = z.object({ id: z.string().min(1), customerId: z.string().mi
 export async function POST(request: NextRequest) {
   try {
     const { organizationId, customerId } = await growthClientFromScope(
-      await getClientScope('view')
+      await getClientScope('draft')
     );
     const input = competitorSchema.parse(await request.json());
 
@@ -43,7 +43,7 @@ export async function PATCH(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const scope = await getClientScope('view');
+    const scope = await getClientScope('draft');
     const id = request.nextUrl.searchParams.get('id');
     if (!id) throw new HttpError(400, 'Missing ID');
 

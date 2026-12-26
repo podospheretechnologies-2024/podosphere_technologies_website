@@ -297,7 +297,8 @@ export const reportService = {
     const rows = await prisma.socialClientReport.findMany({
       where: {
         ...scopeWhere(scope),
-        ...(filters.customerId ? { customerId: filters.customerId } : {}),
+        // The filter narrows the scope, it never replaces it.
+        ...(filters.customerId ? { AND: [{ customerId: filters.customerId }] } : {}),
         ...(period ? { periodStart: { gte: period.periodStart, lte: period.periodEnd } } : {}),
       },
       orderBy: { createdAt: 'desc' },
@@ -453,6 +454,8 @@ export const reportService = {
       where: {
         deletedAt: null,
         organization: { deletedAt: null, status: 'ACTIVE' },
+        // Not again when someone already made it by hand after the month had ended.
+        reports: { none: { periodStart, createdAt: { gt: periodEnd } } },
       },
       select: {
         id: true,
@@ -680,8 +683,8 @@ export const reportService = {
     }
     const narrative = await writeNarrative(scope, facts);
 
-    const { renderMonthlyClientReport } = await import('./report-pdf');
-    const pdfBuffer = await renderMonthlyClientReport({
+    const { renderReportPdf } = await import('./report-pdf.process');
+    const pdfBuffer = await renderReportPdf({
       clientName: customer.name,
       organizationName: organization?.name ?? 'Organization',
       title,
