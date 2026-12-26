@@ -20,19 +20,43 @@ export function decodeEntities(text: string): string {
   });
 }
 
+/**
+ * Replaces everything from an opening match to its closing match with a space. One pass, forward only:
+ * a lazy regex starts over at every opening that is never closed, and a page of 2 MB made of those
+ * keeps the whole server busy for minutes.
+ */
+function dropBetween(html: string, open: RegExp, closeOf: (opening: RegExpExecArray) => string): string {
+  const unclosed = new Set<string>(); // Nothing closes these in the rest of the page.
+  const kept: string[] = [];
+  let from = 0;
+  for (let start = open.exec(html); start; start = open.exec(html)) {
+    const name = closeOf(start);
+    if (unclosed.has(name)) continue;
+    const close = new RegExp(name, 'gi');
+    close.lastIndex = open.lastIndex;
+    if (!close.test(html)) {
+      unclosed.add(name);
+      continue;
+    }
+    kept.push(html.slice(from, start.index));
+    from = open.lastIndex = close.lastIndex;
+  }
+  return [...kept, html.slice(from)].join(' ');
+}
+
 // Readable plain text from an HTML fragment: scripts and chrome are dropped,
 // block elements become line breaks.
 export function htmlToText(html: string): string {
-  return decodeEntities(
-    html
-      .replace(
-        /<(script|style|noscript|svg|template|iframe|nav|footer|form)\b[\s\S]*?<\/\1>/gi,
-        ' '
-      )
-      .replace(/<!--[\s\S]*?-->/g, ' ')
-      .replace(/<br\s*\/?>|<\/(p|div|h[1-6]|li|tr|section|article|blockquote)>/gi, '\n')
-      .replace(/<[^>]+>/g, ' ')
-  )
+  const content = dropBetween(
+    dropBetween(
+      html,
+      /<(script|style|noscript|svg|template|iframe|nav|footer|form)\b/gi,
+      ([, tag]) => `</${tag.toLowerCase()}>`
+    ),
+    /<!--/g,
+    () => '-->'
+  ).replace(/<br\s*\/?>|<\/(p|div|h[1-6]|li|tr|section|article|blockquote)>/gi, '\n');
+  return decodeEntities(dropBetween(content, /<(?=[^>])/g, () => '>'))
     .replace(/[^\S\n]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')
