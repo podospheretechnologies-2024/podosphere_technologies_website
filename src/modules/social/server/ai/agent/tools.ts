@@ -1,8 +1,10 @@
 import 'server-only';
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
+import { lastDays } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { analyticsService } from '../../analytics/analytics.service';
 import { inboxService } from '../../inbox/inbox.service';
 import { customerIdFromScope } from '../claude.client';
@@ -194,13 +196,14 @@ export function buildAgentTools(ctx: AgentToolContext) {
  */
 export async function gatherClientAgentContext(scope: ClientScope): Promise<string> {
   const now = new Date();
-  const start = new Date(now.getTime() - 30 * DAY_MS);
+  // The same 30 days as Home and the Analytics page.
+  const window = lastDays(30, await orgTimeZone(scope.organizationId), now);
   const end = new Date(now.getTime() + 30 * DAY_MS);
 
   const [summary, scheduled, leads] = await Promise.all([
     analyticsService.summary(
       scope.organizationId,
-      { startDate: start.toISOString(), endDate: now.toISOString() },
+      { startDate: window.fromAt.toISOString(), endDate: window.until.toISOString() },
       scope.customerIds
     ),
     prisma.socialPost.findMany({
@@ -224,6 +227,8 @@ export async function gatherClientAgentContext(scope: ClientScope): Promise<stri
 
   return compactJson({
     analyticsLast30Days: {
+      from: window.fromDay,
+      to: window.toDay,
       totals: summary.totals,
       successRate: summary.successRate,
       channels: summary.channels.map((c) => ({

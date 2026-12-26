@@ -196,7 +196,7 @@ export async function resolveRange(
   if (preset === 'month') return { from: `${today.slice(0, 8)}01`, to: today, label: 'This month' };
   if (preset === 'life') {
     const accountIds = await customerAdAccountIds(organizationId, customerId);
-    const [firstStore, firstAd] = await Promise.all([
+    const [firstStore, firstAd, firstVisit] = await Promise.all([
       prisma.shopifyDailyMetric.findFirst({ where: { organizationId, customerId }, orderBy: { date: 'asc' }, select: { date: true } }),
       accountIds.length
         ? prisma.adInsightDaily.findFirst({
@@ -205,8 +205,9 @@ export async function resolveRange(
             select: { date: true },
           })
         : null,
+      prisma.ga4DailyMetric.findFirst({ where: { organizationId, customerId }, orderBy: { date: 'asc' }, select: { date: true } }),
     ]);
-    const candidates = [firstStore?.date, firstAd?.date].filter(Boolean) as Date[];
+    const candidates = [firstStore?.date, firstAd?.date, firstVisit?.date].filter(Boolean) as Date[];
     const earliest = candidates.length
       ? candidates.reduce((a, b) => (a < b ? a : b)).toISOString().slice(0, 10)
       : shiftDay(today, -89);

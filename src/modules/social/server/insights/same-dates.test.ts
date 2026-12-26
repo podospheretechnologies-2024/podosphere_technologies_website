@@ -10,6 +10,14 @@ vi.mock('../growth/shopify.service', () => ({
 vi.mock('../growth/ga4.service', () => ({
   ga4Service: { website: vi.fn().mockResolvedValue({ property: null, snapshot: null }) },
 }));
+vi.mock('../analytics/analytics.service', () => ({
+  analyticsService: {
+    summary: vi.fn().mockResolvedValue({ totals: {}, successRate: null, channels: [], posts: [] }),
+  },
+}));
+vi.mock('../inbox/inbox.service', () => ({
+  inboxService: { listLeads: vi.fn().mockResolvedValue([]) },
+}));
 vi.mock('../portal/portal-tabs.service', () => ({
   portalTabsService: {
     getClientFlags: vi.fn().mockResolvedValue({ hasAds: true, portalTabs: null }),
@@ -39,6 +47,8 @@ vi.mock('@/shared/lib/prisma', () => {
 });
 
 import { prisma } from '@/shared/lib/prisma';
+import { gatherClientAgentContext } from '../ai/agent/tools';
+import { analyticsService } from '../analytics/analytics.service';
 import { overviewService } from '../overview/overview.service';
 import { resolveRange } from '../growth/growth.service';
 import { portalAdsService } from '../portal/portal-ads.service';
@@ -111,5 +121,40 @@ describe('the last 30 days are the same days on every page', () => {
     expect(analytics).toMatchObject({ since: '2026-12-03', until: '2027-01-01' });
     const daily = db.socialInsightDaily.findMany.mock.calls.map(([args]) => args.where.date);
     expect(daily).toContainEqual(THIRTY);
+  });
+  it('the AI assistant', async () => {
+    const context = await gatherClientAgentContext({ organizationId: 'org', customerIds: ['client'] });
+    expect(vi.mocked(analyticsService.summary).mock.calls[0][1]).toEqual({
+      startDate: '2026-12-02T18:30:00.000Z',
+      endDate: '2027-01-01T18:30:00.000Z',
+    });
+    expect(JSON.parse(context).analyticsLast30Days).toMatchObject({ from: '2026-12-03', to: '2027-01-01' });
+  });
+});
+
+describe('Lifetime', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-31T19:30:00.000Z'));
+    db.adAccount.findMany.mockResolvedValue([{ id: 'acc' }]);
+  });
+  afterEach(() => vi.useRealTimers());
+  const life = () => resolveRange('org', 'client', 'life', null, null, 'Asia/Kolkata');
+
+  it('starts on the first saved day of the store, the ads or the website', async () => {
+    db.shopifyDailyMetric.findFirst.mockResolvedValueOnce({ date: day('2026-10-10') });
+    db.adInsightDaily.findFirst.mockResolvedValueOnce({ date: day('2026-09-05') });
+    db.ga4DailyMetric.findFirst.mockResolvedValueOnce({ date: day('2026-08-01') });
+    expect(await life()).toMatchObject({ from: '2026-08-01', to: '2027-01-01' });
+    expect(db.ga4DailyMetric.findFirst.mock.calls[0][0].where).toEqual({
+      organizationId: 'org',
+      customerId: 'client',
+    });
+  });
+
+  it('shows at most 400 days', async () => {
+    db.ga4DailyMetric.findFirst.mockResolvedValueOnce({ date: day('2024-01-01') });
+    expect(await life()).toMatchObject({ from: '2025-11-28', to: '2027-01-01' });
   });
 });
