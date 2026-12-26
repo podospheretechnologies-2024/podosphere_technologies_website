@@ -1,5 +1,5 @@
 import 'server-only';
-import { BadBodyError } from '../../core/provider.errors';
+import { BadBodyError, UnconfirmedPublishError } from '../../core/provider.errors';
 import type {
   AuthTokenDetails,
   PublishItem,
@@ -124,12 +124,7 @@ export class InstagramProvider extends MetaProviderBase {
       });
     }
 
-    const { id } = await this.graph<GraphCreated>(`${target.internalId}/media_publish`, {
-      action: 'publish post',
-      token: target.accessToken,
-      method: 'POST',
-      params: { creation_id: creationId },
-    });
+    const id = await this.publishContainer(target, creationId);
     return { releaseId: id, releaseUrl: await this.permalink(target, id) };
   }
 
@@ -144,6 +139,7 @@ export class InstagramProvider extends MetaProviderBase {
       token: target.accessToken,
       method: 'POST',
       params: { message: item.content },
+      commit: true,
     });
     return { releaseId: id, releaseUrl: await this.permalink(target, thread.rootReleaseId) };
   }
@@ -207,12 +203,48 @@ export class InstagramProvider extends MetaProviderBase {
     throw new BadBodyError(this.identifier, 'Instagram took too long to process the media');
   }
 
+  // A container can be published only once. After an unclear answer its status shows
+  // whether the post went out, and asking again for the same one cannot post twice.
+  private async publishContainer(target: PublishTarget, creationId: string): Promise<string> {
+    const publish = () =>
+      this.graph<GraphCreated>(`${target.internalId}/media_publish`, {
+        action: 'publish post',
+        token: target.accessToken,
+        method: 'POST',
+        params: { creation_id: creationId },
+        commit: true,
+      });
+
+    try {
+      return (await publish()).id;
+    } catch (error) {
+      if (!(error instanceof UnconfirmedPublishError)) {
+        throw error;
+      }
+      await this.wait(CONTAINER_POLL_INTERVAL_MS);
+      const container = await this.graph<ContainerStatus>(creationId, {
+        action: 'check media status',
+        token: target.accessToken,
+        params: { fields: 'status_code' },
+      }).catch(() => null);
+      if (container?.status_code !== 'FINISHED') {
+        throw error;
+      }
+      return (await publish()).id;
+    }
+  }
+
+  // Best effort: the post is already live, so a missing link must not fail it.
   private async permalink(target: PublishTarget, mediaId: string): Promise<string> {
-    const { permalink } = await this.graph<{ permalink?: string }>(mediaId, {
-      action: 'load post link',
-      token: target.accessToken,
-      params: { fields: 'permalink' },
-    });
-    return permalink ?? PROFILE_URL;
+    try {
+      const { permalink } = await this.graph<{ permalink?: string }>(mediaId, {
+        action: 'load post link',
+        token: target.accessToken,
+        params: { fields: 'permalink' },
+      });
+      return permalink ?? PROFILE_URL;
+    } catch {
+      return PROFILE_URL;
+    }
   }
 }

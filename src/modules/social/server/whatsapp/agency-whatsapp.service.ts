@@ -1,10 +1,13 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
+import type { Prisma } from '@/generated/prisma/client';
 import { z } from 'zod';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
 import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { mailer } from '@/shared/server/mailer';
+import type { SendWhatsAppInput, WhatsAppTemplate } from '../../types/whatsapp';
 import type {
   WhatsAppAdChatRow,
   WhatsAppAgencyNotify,
@@ -65,6 +68,165 @@ function absoluteUrl(pathOrUrl: string): string {
 
 function portalContentUrl(): string {
   return absoluteUrl('/portal/content');
+}
+
+type TemplateInput = Omit<
+  Extract<SendWhatsAppInput, { type: 'template' }>,
+  'type' | 'to' | 'templateName' | 'language'
+>;
+
+/**
+ * One approved template to a client, from the agency number. The client's own connection is only
+ * used when the picked template exists there and not on the agency number.
+ */
+async function templateSender(
+  organizationId: string,
+  customerId: string,
+  templateName: string,
+  language: string
+) {
+  const scope = organizationScope(organizationId, customerId);
+  const matches = (item: { name: string; language: string }) =>
+    item.name === templateName && item.language === language;
+  const onAgency = (
+    await whatsappService.agencyTemplates(organizationId).catch((error): WhatsAppTemplate[] => {
+      console.error(`[agency-wa] agency templates failed: ${errorText(error)}`);
+      return [];
+    })
+  ).find(matches);
+  const onClient = onAgency
+    ? undefined
+    : (await whatsappService.templates(scope).catch((): WhatsAppTemplate[] => [])).find(matches);
+
+  return {
+    template: onAgency ?? onClient,
+    async send(to: string, input: TemplateInput): Promise<void> {
+      const message = { type: 'template' as const, to, templateName, language, ...input };
+      if (onClient) await whatsappService.send(scope, message, { senderName: SENDER });
+      else await whatsappService.sendFromAgency(organizationId, message, { senderName: SENDER });
+    },
+  };
+}
+
+const APPROVAL_CLIENT_SELECT = {
+  id: true,
+  name: true,
+  organizationId: true,
+  whatsappPhone: true,
+  whatsappApprovalLastAt: true,
+  whatsappApprovalRemindCount: true,
+  whatsappApprovalRemindKey: true,
+} as const;
+
+type ApprovalClient = Prisma.SocialCustomerGetPayload<{ select: typeof APPROVAL_CLIENT_SELECT }>;
+
+/** `buttonUrlParam` replaces the portal path in the template's link button. */
+export type ApprovalRecipient = { to: string; buttonUrlParam?: string };
+
+/** WhatsApp approval template to each number. True when at least one was sent. */
+async function sendApprovalTemplate(
+  client: ApprovalClient,
+  agency: WhatsAppAgencyNotify,
+  waiting: number,
+  recipients: ApprovalRecipient[]
+): Promise<boolean> {
+  if (!agency.approvalTemplate || !agency.approvalLanguage || recipients.length === 0) return false;
+  const { template, send } = await templateSender(
+    client.organizationId,
+    client.id,
+    agency.approvalTemplate,
+    agency.approvalLanguage
+  );
+  const pool = [client.name, String(waiting), portalContentUrl()];
+  let sent = false;
+  for (const { to, buttonUrlParam } of recipients) {
+    try {
+      await send(to, {
+        variables: pool.slice(0, template?.variables.length ?? 2),
+        buttonUrlParams:
+          (template?.buttonUrlParamCount ?? 0) > 0
+            ? [buttonUrlParam ?? 'portal/content']
+            : undefined,
+      });
+      sent = true;
+    } catch (error) {
+      console.error(`[agency-wa] approval remind failed client=${client.id}: ${errorText(error)}`);
+    }
+  }
+  return sent;
+}
+
+/**
+ * One approval message to a client with posts waiting: at most one a day, and at most 3 for the
+ * same set of posts, counted over WhatsApp and email together. `recipients` are extra numbers
+ * for the first alert; without them this is the hourly reminder run.
+ */
+async function remindApproval(
+  client: ApprovalClient,
+  agency: WhatsAppAgencyNotify,
+  now: Date,
+  recipients?: ApprovalRecipient[]
+): Promise<boolean> {
+  const lastAt = client.whatsappApprovalLastAt;
+  if (lastAt && now.getTime() - lastAt.getTime() < DAY_MS) return false;
+
+  const pendingPosts = await prisma.socialPost.findMany({
+    where: {
+      organizationId: client.organizationId,
+      customerId: client.id,
+      deletedAt: null,
+      state: 'DRAFT',
+      approvalStep: 'CLIENT',
+    },
+    select: { id: true, parentPostId: true, updatedAt: true },
+    orderBy: { id: 'asc' },
+  });
+  if (pendingPosts.length === 0) {
+    if (client.whatsappApprovalRemindCount > 0 || client.whatsappApprovalRemindKey) {
+      await prisma.socialCustomer.update({
+        where: { id: client.id },
+        data: { whatsappApprovalRemindCount: 0, whatsappApprovalRemindKey: null },
+      });
+    }
+    return false;
+  }
+
+  const remindKey = createHash('sha256')
+    .update(pendingPosts.map((post) => post.id).join(','))
+    .digest('hex')
+    .slice(0, 40);
+  const sameBatch = client.whatsappApprovalRemindKey === remindKey;
+  const remindCount = sameBatch ? client.whatsappApprovalRemindCount : 0;
+  if (remindCount >= MAX_APPROVAL_REMINDERS) return false;
+
+  const byNumber = new Map<string, ApprovalRecipient>();
+  const clientNumber = toWaId(client.whatsappPhone);
+  if (clientNumber) byNumber.set(clientNumber, { to: clientNumber });
+  for (const recipient of recipients ?? []) byNumber.set(recipient.to, recipient);
+  const waiting = pendingPosts.filter((post) => !post.parentPostId).length;
+  const whatsappSent = await sendApprovalTemplate(client, agency, waiting, [...byNumber.values()]);
+
+  // An email already went out when the posts were sent to the client, so only a day later.
+  const newest = Math.max(...pendingPosts.map((post) => post.updatedAt.getTime()));
+  let emailSent = false;
+  if (!recipients && mailer.isConfigured() && now.getTime() - newest >= DAY_MS) {
+    // Imported here because the alert service imports this file.
+    const { portalApprovalAlertService } = await import('../portal/portal-approval-alert.service');
+    emailSent = await portalApprovalAlertService.emailApprovers(client.organizationId, client.id, {
+      reminder: true,
+    });
+  }
+  if (!whatsappSent && !emailSent) return false;
+
+  await prisma.socialCustomer.update({
+    where: { id: client.id },
+    data: {
+      whatsappApprovalLastAt: now,
+      whatsappApprovalRemindKey: remindKey,
+      whatsappApprovalRemindCount: remindCount + 1,
+    },
+  });
+  return true;
 }
 
 function startOfUtcDay(date: Date): Date {
@@ -129,10 +291,10 @@ export const agencyWhatsAppService = {
     if (body.phone && !toWaId(body.phone)) {
       throw new HttpError(400, 'Client WhatsApp number needs a country code, e.g. +9198…');
     }
-    if (
-      (body.reportEnabled || body.approvalEnabled || body.paymentEnabled) &&
-      !toWaId(body.phone)
-    ) {
+    // Approval reminders also go out by email, so they can be on without a number.
+    const needsNumber =
+      body.reportEnabled || body.paymentEnabled || (body.approvalEnabled && !mailer.isConfigured());
+    if (needsNumber && !toWaId(body.phone)) {
       throw new HttpError(400, 'Add a WhatsApp number before switching a reminder on');
     }
     const row = await prisma.socialCustomer.updateMany({
@@ -189,7 +351,6 @@ export const agencyWhatsAppService = {
       const agency = await this.getAgencyNotify(opts.organizationId);
       if (!agency.reportTemplate || !agency.reportLanguage) return;
 
-      const scope = organizationScope(opts.organizationId, opts.customerId);
       const leads = opts.leads ?? 0;
       const spend = opts.spend ?? 0;
       const cpl =
@@ -200,22 +361,17 @@ export const agencyWhatsAppService = {
             : '-';
       const spendText = `₹${Math.round(spend).toLocaleString('en-IN')}`;
       const pool = [opts.clientName, String(leads), spendText, cpl === '-' ? '-' : `₹${cpl}`];
-      const template = (await whatsappService.templates(scope)).find(
-        (item) => item.name === agency.reportTemplate && item.language === agency.reportLanguage
+      const { template, send } = await templateSender(
+        opts.organizationId,
+        opts.customerId,
+        agency.reportTemplate,
+        agency.reportLanguage
       );
-      await whatsappService.send(
-        scope,
-        {
-          type: 'template',
-          to,
-          templateName: agency.reportTemplate,
-          language: agency.reportLanguage,
-          variables: pool.slice(0, template?.variables.length ?? pool.length),
-          headerDocumentUrl: absoluteUrl(opts.pdfUrl),
-          headerDocumentFilename: `${opts.title.replace(/[^\w.-]+/g, '_')}.pdf`,
-        },
-        { senderName: SENDER }
-      );
+      await send(to, {
+        variables: pool.slice(0, template?.variables.length ?? pool.length),
+        headerDocumentUrl: absoluteUrl(opts.pdfUrl),
+        headerDocumentFilename: `${opts.title.replace(/[^\w.-]+/g, '_')}.pdf`,
+      });
     } catch (error) {
       console.error(
         `[agency-wa] monthly report failed customer=${opts.customerId}: ${errorText(error)}`
@@ -223,103 +379,51 @@ export const agencyWhatsAppService = {
     }
   },
 
-  /** Daily: remind clients with posts waiting on client approval (max 3 for the same set). */
+  /**
+   * Posts were just sent to the client: WhatsApp them now instead of at the next hourly run.
+   * Same switch, hours, spacing and count as the reminders. Never throws.
+   */
+  async sendApprovalAlert(
+    organizationId: string,
+    customerId: string,
+    recipients: ApprovalRecipient[]
+  ): Promise<void> {
+    try {
+      const now = new Date();
+      if (!insideSendingHours(now)) return;
+      const client = await prisma.socialCustomer.findFirst({
+        where: { id: customerId, organizationId, deletedAt: null, whatsappApprovalEnabled: true },
+        select: APPROVAL_CLIENT_SELECT,
+      });
+      if (!client) return;
+      await remindApproval(client, await this.getAgencyNotify(organizationId), now, recipients);
+    } catch (error) {
+      console.error(`[agency-wa] approval alert failed client=${customerId}: ${errorText(error)}`);
+    }
+  },
+
+  /** Hourly: remind clients with posts waiting on approval, by WhatsApp and email (see `remindApproval`). */
   async runApprovalReminders(): Promise<{ sent: number }> {
-    if (!insideSendingHours(new Date())) return { sent: 0 };
+    const now = new Date();
+    if (!insideSendingHours(now)) return { sent: 0 };
     const agencyByOrg = new Map<string, WhatsAppAgencyNotify>();
     const clients = await prisma.socialCustomer.findMany({
-      where: { deletedAt: null, whatsappApprovalEnabled: true, whatsappPhone: { not: null } },
-      select: {
-        id: true,
-        name: true,
-        organizationId: true,
-        whatsappPhone: true,
-        whatsappApprovalLastAt: true,
-        whatsappApprovalRemindCount: true,
-        whatsappApprovalRemindKey: true,
-      },
+      where: { deletedAt: null, whatsappApprovalEnabled: true },
+      select: APPROVAL_CLIENT_SELECT,
     });
     let sent = 0;
-    const now = new Date();
-
     for (const client of clients) {
-      const to = toWaId(client.whatsappPhone);
-      if (!to) continue;
-      if (
-        client.whatsappApprovalLastAt &&
-        now.getTime() - client.whatsappApprovalLastAt.getTime() < DAY_MS
-      ) {
-        continue;
-      }
-
-      const pendingPosts = await prisma.socialPost.findMany({
-        where: {
-          organizationId: client.organizationId,
-          customerId: client.id,
-          deletedAt: null,
-          state: 'DRAFT',
-          approvalStep: 'CLIENT',
-        },
-        select: { id: true },
-        orderBy: { id: 'asc' },
-      });
-      if (pendingPosts.length === 0) {
-        if (client.whatsappApprovalRemindCount > 0 || client.whatsappApprovalRemindKey) {
-          await prisma.socialCustomer.update({
-            where: { id: client.id },
-            data: { whatsappApprovalRemindCount: 0, whatsappApprovalRemindKey: null },
-          });
-        }
-        continue;
-      }
-
-      const remindKey = createHash('sha256')
-        .update(pendingPosts.map((post) => post.id).join(','))
-        .digest('hex')
-        .slice(0, 40);
-      const sameBatch = client.whatsappApprovalRemindKey === remindKey;
-      const remindCount = sameBatch ? client.whatsappApprovalRemindCount : 0;
-      if (remindCount >= MAX_APPROVAL_REMINDERS) continue;
-
-      let agency = agencyByOrg.get(client.organizationId);
-      if (!agency) {
-        agency = await this.getAgencyNotify(client.organizationId);
-        agencyByOrg.set(client.organizationId, agency);
-      }
-      if (!agency.approvalTemplate || !agency.approvalLanguage) continue;
-
       try {
-        const scope = organizationScope(client.organizationId, client.id);
-        const template = (await whatsappService.templates(scope)).find(
-          (item) =>
-            item.name === agency.approvalTemplate && item.language === agency.approvalLanguage
-        );
-        const pool = [client.name, String(pendingPosts.length), portalContentUrl()];
-        const buttonUrlParams =
-          (template?.buttonUrlParamCount ?? 0) > 0 ? ['portal/content'] : undefined;
-        await whatsappService.send(
-          scope,
-          {
-            type: 'template',
-            to,
-            templateName: agency.approvalTemplate,
-            language: agency.approvalLanguage,
-            variables: pool.slice(0, template?.variables.length ?? 2),
-            buttonUrlParams,
-          },
-          { senderName: SENDER }
-        );
-        await prisma.socialCustomer.update({
-          where: { id: client.id },
-          data: {
-            whatsappApprovalLastAt: now,
-            whatsappApprovalRemindKey: remindKey,
-            whatsappApprovalRemindCount: remindCount + 1,
-          },
-        });
-        sent += 1;
+        let agency = agencyByOrg.get(client.organizationId);
+        if (!agency) {
+          agency = await this.getAgencyNotify(client.organizationId);
+          agencyByOrg.set(client.organizationId, agency);
+        }
+        if (await remindApproval(client, agency, now)) sent += 1;
       } catch (error) {
-        console.error(`[agency-wa] approval remind failed client=${client.id}: ${errorText(error)}`);
+        console.error(
+          `[agency-wa] approval remind failed client=${client.id}: ${errorText(error)}`
+        );
       }
     }
     return { sent };
@@ -399,30 +503,25 @@ export const agencyWhatsAppService = {
       const amount = due.hasAmount ? `₹${due.total.toLocaleString('en-IN')}` : 'your invoice';
       const dueText = due.dueDate.toISOString().slice(0, 10);
       try {
-        const scope = organizationScope(due.organizationId, customer.id);
-        const template = (await whatsappService.templates(scope)).find(
-          (item) =>
-            item.name === agency.paymentTemplate && item.language === agency.paymentLanguage
+        const { template, send } = await templateSender(
+          due.organizationId,
+          customer.id,
+          agency.paymentTemplate,
+          agency.paymentLanguage
         );
         const pool = [customer.name, amount, dueText];
-        await whatsappService.send(
-          scope,
-          {
-            type: 'template',
-            to,
-            templateName: agency.paymentTemplate,
-            language: agency.paymentLanguage,
-            variables: pool.slice(0, template?.variables.length ?? pool.length),
-          },
-          { senderName: SENDER }
-        );
+        await send(to, {
+          variables: pool.slice(0, template?.variables.length ?? pool.length),
+        });
         await prisma.socialCustomer.update({
           where: { id: customer.id },
           data: { whatsappPaymentLastKey: dayKey },
         });
         sent += 1;
       } catch (error) {
-        console.error(`[agency-wa] payment remind failed client=${customer.id}: ${errorText(error)}`);
+        console.error(
+          `[agency-wa] payment remind failed client=${customer.id}: ${errorText(error)}`
+        );
       }
     }
     return { sent };

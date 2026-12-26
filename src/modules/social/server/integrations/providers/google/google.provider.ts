@@ -1,6 +1,14 @@
 import 'server-only';
-import { BadBodyError, RefreshTokenError } from '../../core/provider.errors';
-import { SocialProviderBase } from '../../core/social-provider.base';
+import {
+  BadBodyError,
+  RefreshTokenError,
+  TransientProviderError,
+} from '../../core/provider.errors';
+import {
+  kindForStatus,
+  SocialProviderBase,
+  type ProviderErrorClassification,
+} from '../../core/social-provider.base';
 import type {
   AuthenticateParams,
   AuthTokenDetails,
@@ -48,16 +56,43 @@ async function refreshGoogleToken(clientId: string, clientSecret: string, refres
     client_secret: clientSecret,
     grant_type: 'refresh_token',
   });
-  const response = await fetch(TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body,
-  });
-  const payload = (await response.json().catch(() => ({}))) as GoogleTokenResponse;
-  if (!response.ok || !payload.access_token) {
-    throw new RefreshTokenError('google', payload.error_description || 'Google token refresh failed');
+  let response: Response;
+  try {
+    response = await fetch(TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+  } catch (error) {
+    throw new TransientProviderError('google', 'Google could not be reached', String(error));
   }
-  return payload;
+  const payload = (await response.json().catch(() => ({}))) as GoogleTokenResponse;
+  if (response.ok && payload.access_token) {
+    return payload;
+  }
+
+  const message = payload.error_description || 'Google token refresh failed';
+  // Only a refused grant needs a reconnect. An outage, a rate limit or a wrong client
+  // secret on our side must not switch the channel off.
+  const isRefused =
+    (response.status === 400 || response.status === 401) && payload.error !== 'invalid_client';
+  throw isRefused
+    ? new RefreshTokenError('google', message)
+    : new TransientProviderError('google', message);
+}
+
+// Google API errors look like { error: { message } }; the status says what to do.
+function classifyGoogleError(
+  name: string,
+  body: string,
+  status: number
+): ProviderErrorClassification | undefined {
+  try {
+    const message = (JSON.parse(body) as { error?: { message?: string } }).error?.message;
+    return message ? { kind: kindForStatus(status), message: `${name}: ${message}` } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 interface YouTubeChannelList {
@@ -150,9 +185,10 @@ export class YouTubeProvider extends SocialProviderBase {
       throw new BadBodyError(this.identifier, 'YouTube posts need a video file');
     }
     const buffer = await video.read();
-    const init = await fetch(
+    const init = await this.fetch(
       'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
       {
+        action: 'start upload',
         method: 'POST',
         headers: {
           Authorization: `Bearer ${target.accessToken}`,
@@ -170,24 +206,30 @@ export class YouTubeProvider extends SocialProviderBase {
       }
     );
     const uploadUrl = init.headers.get('location');
-    if (!init.ok || !uploadUrl) {
-      const detail = await init.text().catch(() => '');
-      throw new BadBodyError(this.identifier, detail || 'YouTube upload could not start');
+    if (!uploadUrl) {
+      throw new BadBodyError(this.identifier, 'YouTube upload could not start');
     }
-    const uploaded = await fetch(uploadUrl, {
+    // The video goes live as soon as the last byte arrives.
+    const uploaded = await this.fetch(uploadUrl, {
+      action: 'upload video',
+      commit: true,
       method: 'PUT',
       headers: { 'Content-Type': video.mimeType, 'Content-Length': String(buffer.length) },
       body: new Uint8Array(buffer),
     });
-    const payload = (await uploaded.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
-    if (!uploaded.ok || !payload.id) {
-      throw new BadBodyError(this.identifier, payload.error?.message || 'YouTube rejected the video');
+    const payload = (await uploaded.json().catch(() => ({}))) as { id?: string };
+    if (!payload.id) {
+      throw new BadBodyError(this.identifier, 'YouTube did not return the id of the new video');
     }
     return { releaseId: payload.id, releaseUrl: `https://www.youtube.com/watch?v=${payload.id}` };
   }
 
   async comment(): Promise<PublishResult> {
     throw new BadBodyError(this.identifier, 'YouTube comments are not published from Podo Social');
+  }
+
+  protected override classifyError(body: string, status: number) {
+    return classifyGoogleError(this.name, body, status);
   }
 }
 
@@ -257,28 +299,46 @@ export class GoogleBusinessProvider extends SocialProviderBase {
   }
 
   async post(target: PublishTarget, item: PublishItem): Promise<PublishResult> {
-    const locations = await fetch(
+    const locations = await this.fetch(
       `https://mybusinessbusinessinformation.googleapis.com/v1/${target.internalId}/locations?readMask=name,title&pageSize=1`,
-      { headers: { Authorization: `Bearer ${target.accessToken}` } }
+      { action: 'load location', headers: { Authorization: `Bearer ${target.accessToken}` } }
     );
     const listed = (await locations.json().catch(() => ({}))) as { locations?: { name: string }[] };
     const location = listed.locations?.[0]?.name;
     if (!location) {
       throw new BadBodyError(this.identifier, 'No Google Business location is available on this account');
     }
-    const response = await fetch(`https://mybusiness.googleapis.com/v4/${location}/localPosts`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${target.accessToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ languageCode: 'en', summary: item.content.slice(0, 1500), topicType: 'STANDARD' }),
-    });
-    const payload = (await response.json().catch(() => ({}))) as { name?: string; error?: { message?: string } };
-    if (!response.ok || !payload.name) {
-      throw new BadBodyError(this.identifier, payload.error?.message || 'Google Business rejected the post');
+    // The posts API (v4) needs the account in the path; internalId is "accounts/{id}" and the
+    // location name from the v1 API is only "locations/{id}".
+    const response = await this.fetch(
+      `https://mybusiness.googleapis.com/v4/${target.internalId}/${location}/localPosts`,
+      {
+        action: 'publish post',
+        commit: true,
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${target.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          languageCode: 'en',
+          summary: item.content.slice(0, 1500),
+          topicType: 'STANDARD',
+        }),
+      }
+    );
+    const payload = (await response.json().catch(() => ({}))) as { name?: string };
+    if (!payload.name) {
+      throw new BadBodyError(this.identifier, 'Google Business did not return the new post');
     }
     return { releaseId: payload.name, releaseUrl: `https://business.google.com/` };
   }
 
   async comment(): Promise<PublishResult> {
     throw new BadBodyError(this.identifier, 'Google Business replies are not published from the composer yet');
+  }
+
+  protected override classifyError(body: string, status: number) {
+    return classifyGoogleError(this.name, body, status);
   }
 }

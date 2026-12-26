@@ -2,10 +2,16 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { decrypt } from '@/shared/lib/crypto';
 import { buildSignature } from '@/shared/lib/podo-signature';
+import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
+import { parseScoreReasons } from '../inbox/lead-score';
+import { leadPushRetryRanges } from './lead-push-retry';
 import { podoCrmWhatsAppSyncRepository } from './podocrm-whatsapp-sync.repository';
 
 const SIGNED_TIMEOUT_MS = 12_000;
+const RETRY_BATCH = 50;
+/** Only leads from these sources are pushed automatically when they arrive. */
+const AUTO_PUSHED_SOURCES = ['facebook', 'instagram'];
 
 export interface PodoCrmLeadPushInput {
   organizationId: string;
@@ -121,5 +127,54 @@ export const podoCrmLeadSyncService = {
     );
 
     return { ok: true, crmExternalId };
+  },
+
+  /**
+   * Worker job: push again new ad leads whose automatic push failed (crmSyncedAt still empty).
+   * Bounded by the lead's age, see leadPushRetryRanges. Never throws.
+   */
+  async retryFailedPushes(): Promise<{ pushed: number }> {
+    let pushed = 0;
+    try {
+      const links = await podoCrmWhatsAppSyncRepository.listAll();
+      if (links.length === 0) return { pushed };
+      const linkedAt = new Map(links.map((link) => [link.organizationId, link.createdAt]));
+
+      const leads = await prisma.socialLead.findMany({
+        where: {
+          organizationId: { in: [...linkedAt.keys()] },
+          source: { in: AUTO_PUSHED_SOURCES },
+          crmSyncedAt: null,
+          OR: leadPushRetryRanges().map((range) => ({ createdAt: range })),
+        },
+        orderBy: { createdAt: 'desc' },
+        take: RETRY_BATCH,
+      });
+      for (const lead of leads) {
+        // Leads from before the CRM was linked were never meant to go out by themselves.
+        const since = linkedAt.get(lead.organizationId);
+        if (!since || lead.createdAt < since) continue;
+        try {
+          const result = await this.pushLead({
+            organizationId: lead.organizationId,
+            lead: { ...lead, scoreReasons: parseScoreReasons(lead.scoreReasons) },
+          });
+          await prisma.socialLead.update({
+            where: { id: lead.id },
+            data: {
+              crmSyncedAt: new Date(),
+              ...(result.crmExternalId ? { crmExternalId: result.crmExternalId } : {}),
+            },
+          });
+          pushed += 1;
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : 'unknown';
+          console.error(`[podocrm-leads] retry failed lead=${lead.id}: ${reason}`);
+        }
+      }
+    } catch (error) {
+      console.error('[podocrm-leads] retry run failed', error);
+    }
+    return { pushed };
   },
 };

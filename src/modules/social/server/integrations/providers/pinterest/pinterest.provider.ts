@@ -121,6 +121,7 @@ export class PinterestProvider extends SocialProviderBase {
 
     const response = await this.fetch(`${API_URL}/pins`, {
       action: 'publish pin',
+      commit: true,
       method: 'POST',
       headers: this.apiHeaders(target.accessToken),
       body: JSON.stringify({

@@ -10,7 +10,8 @@ export const PUBLISH_JOB = {
   refreshTokens: 'refresh-tokens',
 } as const;
 
-export const PUBLISH_JOB_ATTEMPTS = 3;
+// Waits of 1, 2, 4 and 8 minutes between tries outlast a short outage or rate limit.
+export const PUBLISH_JOB_ATTEMPTS = 5;
 
 export interface PublishPostJobData {
   postId: string;
@@ -25,6 +26,19 @@ export interface SchedulePublishJob {
 }
 
 const globalForQueue = globalThis as unknown as { socialPublishQueue?: Queue };
+
+// Finished jobs stay in Redis for a while and block a new job with the same id. A post that
+// is still queued although its job ended (e.g. it stalled twice) would then never go out.
+async function removeEndedJob(queue: Queue, jobId: string): Promise<void> {
+  const job = await queue.getJob(jobId);
+  if (!job) {
+    return;
+  }
+  const state = await job.getState();
+  if (state === 'failed' || state === 'completed') {
+    await job.remove();
+  }
+}
 
 // Created on first use so importing this file (e.g. during `next build`)
 // never opens a Redis connection.
@@ -50,7 +64,7 @@ export const publishQueue = {
   // The post id is the job id, so a post can only be queued once. With
   // `replace` an existing job is swapped for the new one (e.g. after a
   // reschedule) unless it is running right now; without it, posts that already
-  // have a job keep it, including its retry state.
+  // have a pending job keep it, including its retry state.
   async schedule(jobs: SchedulePublishJob[], { replace = true } = {}): Promise<void> {
     if (jobs.length === 0) {
       return;
@@ -59,6 +73,8 @@ export const publishQueue = {
     const queue = getPublishQueue();
     if (replace) {
       await Promise.all(jobs.map((job) => queue.remove(job.postId)));
+    } else {
+      await Promise.all(jobs.map((job) => removeEndedJob(queue, job.postId)));
     }
     await queue.addBulk(
       jobs.map((job) => ({

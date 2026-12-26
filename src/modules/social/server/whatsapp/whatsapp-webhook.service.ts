@@ -215,12 +215,16 @@ export const whatsappWebhookService = {
   },
 
   assertSignature(rawBody: string, signatureHeader: string | null): void {
-    const secret = getServerEnv().META_APP_SECRET;
-    if (!secret) {
-      // Allow in local/dev when secret is not set yet; production should set META_APP_SECRET.
+    const env = getServerEnv();
+    if (!env.META_APP_SECRET) {
+      // Fine in local/dev only; in production anyone could post fake messages.
+      if (env.NODE_ENV === 'production') {
+        console.error('[meta-webhook] rejected: META_APP_SECRET is not set');
+        throw new HttpError(503, 'META_APP_SECRET is not set');
+      }
       return;
     }
-    verifyMetaHubSignature(rawBody, signatureHeader, secret);
+    verifyMetaHubSignature(rawBody, signatureHeader, env.META_APP_SECRET);
   },
 
   /**
@@ -319,25 +323,6 @@ export const whatsappWebhookService = {
             webhookPhoneNumberId
           );
 
-          // Skip auto-reply on Meta webhook retries (same wamid already stored).
-          const alreadyStored = message.id
-            ? await prisma.whatsAppMessage.findUnique({
-                where: { wamid: message.id },
-                select: { id: true },
-              })
-            : null;
-
-          // F15: match + send before saving the inbound message.
-          if (!alreadyStored) {
-            await autoReplyService.maybeReply({
-              organizationId,
-              customerId,
-              waId: message.from,
-              body,
-              skip: isBroadcastOptOut(body),
-            });
-          }
-
           const conversation = await whatsappChatRepository.upsertConversation({
             organizationId,
             customerId,
@@ -347,7 +332,8 @@ export const whatsappWebhookService = {
             timestamp,
             inbound: true,
           });
-          const saved = await whatsappChatRepository.createMessage({
+          // Answers and notifications below run once: only for the delivery that stored it.
+          const { message: saved, isNew } = await whatsappChatRepository.claimMessage({
             organizationId,
             conversationId: conversation.id,
             wamid: message.id,
@@ -365,7 +351,15 @@ export const whatsappWebhookService = {
               data: { optedOutAt: timestamp },
             });
           }
-          if (!alreadyStored) {
+          if (isNew) {
+            await autoReplyService.maybeReply({
+              organizationId,
+              customerId,
+              waId: message.from,
+              body,
+              phoneNumberId: webhookPhoneNumberId,
+              skip: isBroadcastOptOut(body),
+            });
             void portalEvents.whatsappReceived({
               organizationId,
               phoneNumberId: webhookPhoneNumberId,

@@ -1,5 +1,5 @@
 import 'server-only';
-import { commentNeedsReply } from './inbox-sla';
+import { commentNeedsReply, slaChangeForInbound } from './inbox-sla';
 import type { SocialIntegration } from '@/generated/prisma/client';
 import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
@@ -102,12 +102,28 @@ async function callGraph<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function ensureSlaIfUnset(threadId: string, slaDueAt: Date | null) {
-  if (slaDueAt) return;
-  await prisma.socialInboxThread.update({
-    where: { id: threadId },
-    data: { slaDueAt: slaDueFromNow() },
+function findThreadForInbound(organizationId: string, platform: string, externalId: string) {
+  return prisma.socialInboxThread.findUnique({
+    where: { organizationId_platform_externalId: { organizationId, platform, externalId } },
+    select: { id: true, lastDirection: true, firstResponseAt: true, slaDueAt: true },
   });
+}
+
+/**
+ * Meta delivers a webhook again when our answer was slow or lost. `body` is given for comments:
+ * an edited comment keeps its id, and the new text is still worth storing.
+ */
+async function isStoredInbound(
+  threadId: string,
+  externalId: string | null | undefined,
+  body?: string
+): Promise<boolean> {
+  if (!externalId) return false;
+  const stored = await prisma.socialInboxMessage.findFirst({
+    where: { threadId, direction: 'inbound', externalId, ...(body === undefined ? {} : { body }) },
+    select: { id: true },
+  });
+  return Boolean(stored);
 }
 
 // Webhook -> Page/IG id -> channel -> organization + client (PODO_SOCIAL_CLIENT_PLAN.md 4.1, rule 3).
@@ -964,12 +980,10 @@ export const inboxService = {
         if (!text || !sender) continue;
         // Echo of a message the Page itself sent (sender = the Page) is not a customer message.
         if (sender === entry.id || event.message?.is_echo) continue;
-        const existingThread = await prisma.socialInboxThread.findUnique({
-          where: {
-            organizationId_platform_externalId: { organizationId, platform, externalId: sender },
-          },
-          select: { id: true },
-        });
+        const existingThread = await findThreadForInbound(organizationId, platform, sender);
+        if (existingThread && (await isStoredInbound(existingThread.id, event.message?.mid))) {
+          continue;
+        }
         const resolvedName = existingThread ? null : await resolveContactName(entry.id, platform, sender);
         const thread = await prisma.socialInboxThread.upsert({
           where: {
@@ -998,9 +1012,9 @@ export const inboxService = {
             lastDirection: 'inbound',
             kind: 'dm',
             channelInternalId: entry.id,
+            ...slaChangeForInbound(existingThread, true, slaDueFromNow()),
           },
         });
-        await ensureSlaIfUnset(thread.id, thread.slaDueAt);
         await prisma.socialInboxMessage.create({
           data: {
             threadId: thread.id,
@@ -1138,6 +1152,10 @@ export const inboxService = {
           // The Page's own comments/replies are not customer messages; counting them made "waiting" wrong.
           if (from.id && from.id === entry.id) continue;
           const externalId = from.id || commentId;
+          const existingThread = await findThreadForInbound(organizationId, platform, externalId);
+          if (existingThread && (await isStoredInbound(existingThread.id, commentId, message))) {
+            continue;
+          }
           const thread = await prisma.socialInboxThread.upsert({
             where: {
               organizationId_platform_externalId: {
@@ -1166,9 +1184,9 @@ export const inboxService = {
               lastDirection: 'inbound',
               kind: 'comment',
               channelInternalId: entry.id,
+              ...slaChangeForInbound(existingThread, commentNeedsReply(message), slaDueFromNow()),
             },
           });
-          if (commentNeedsReply(message)) await ensureSlaIfUnset(thread.id, thread.slaDueAt);
           await prisma.socialInboxMessage.create({
             data: { threadId: thread.id, direction: 'inbound', body: message, externalId: commentId },
           });

@@ -5,7 +5,7 @@ import { logAudit } from '@/shared/server/audit.service';
 import { updateClientLinksSchema } from '@/modules/social/server/customers/customer.schema';
 import { customerService } from '@/modules/social/server/customers/customer.service';
 
-/** Admin: replace the social channels and Meta/Google ad accounts linked to this client. */
+/** Admin: replace the channels and ad accounts linked to this client, or change its switches. */
 export async function PATCH(request: NextRequest, props: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await props.params;
@@ -21,6 +21,9 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
         channels: body.integrationIds?.length ?? 0,
         metaAds: body.adAccountIds?.length ?? 0,
         googleAds: body.googleAdAccountIds?.length ?? 0,
+        weeklyPlanEnabled: body.weeklyPlanEnabled,
+        autoSendToClient: body.autoSendToClient,
+        autoPlanImages: body.autoPlanImages,
       },
     });
 

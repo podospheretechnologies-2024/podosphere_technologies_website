@@ -1,0 +1,19 @@
+import type { NextRequest } from 'next/server';
+import { postService } from '@/modules/social/server/posts/post.service';
+import { getClientScope } from '@/shared/server/client-scope';
+import { errorResponse } from '@/shared/server/http-error';
+
+// Publishes the failed channels of a post again; channels that are live stay as they are.
+export async function POST(
+  _request: NextRequest,
+  ctx: RouteContext<'/api/social/posts/[group]/retry'>
+) {
+  try {
+    const { group } = await ctx.params;
+    const scope = await getClientScope('publish');
+    await postService.retryFailed(scope, group);
+    return new Response(null, { status: 204 });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

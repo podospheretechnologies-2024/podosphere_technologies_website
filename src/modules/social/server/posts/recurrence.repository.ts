@@ -61,11 +61,11 @@ export const recurrenceRepository = {
   },
 
   /**
-   * After every root in `sourceGroup` is PUBLISHED, clone threads into a new
+   * After every root in `sourceGroup` is PUBLISHED or ERROR, clone threads into a new
    * group at `publishDate` and move the recurrence onto that group.
    * Returns the new group id, or null when no clone was created (race / limits).
    */
-  async cloneGroupAfterPublish(input: {
+  async cloneFinishedGroup(input: {
     organizationId: string;
     sourceGroup: string;
     publishDate: Date;
@@ -82,16 +82,16 @@ export const recurrenceRepository = {
         return null;
       }
 
-      const unpublished = await tx.socialPost.count({
+      const unfinished = await tx.socialPost.count({
         where: {
           organizationId: input.organizationId,
           group: input.sourceGroup,
           deletedAt: null,
           parentPostId: null,
-          state: { not: 'PUBLISHED' },
+          state: { notIn: ['PUBLISHED', 'ERROR'] },
         },
       });
-      if (unpublished > 0) {
+      if (unfinished > 0) {
         return null;
       }
 

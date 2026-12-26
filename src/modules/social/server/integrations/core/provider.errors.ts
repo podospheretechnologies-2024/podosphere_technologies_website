@@ -17,6 +17,21 @@ export class RefreshTokenError extends ProviderError {}
 // The platform rejected the request content; retrying will not help.
 export class BadBodyError extends ProviderError {}
 
+// The platform is busy, rate limiting or unreachable; the same request can work later.
+export class TransientProviderError extends ProviderError {}
+
+// The platform may have published the item but never confirmed it. Sending it again
+// could post it twice, so a person has to look first.
+export class UnconfirmedPublishError extends ProviderError {
+  constructor(identifier: string, name: string, body?: string) {
+    super(
+      identifier,
+      `${name} did not confirm this post. It may already be live, so check ${name} before trying again.`,
+      body
+    );
+  }
+}
+
 // The channel lost access permanently (app removed, account banned, ...).
 export class DisconnectError extends ProviderError {}
 

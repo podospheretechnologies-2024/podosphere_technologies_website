@@ -7,6 +7,7 @@ import {
 } from '../../config/posts';
 import type { PostRecurrence } from '../../types/post';
 import { publishQueue } from '../publishing/publish.queue';
+import { nextRunDate } from './recurrence-date';
 import { postRepository } from './post.repository';
 import { recurrenceRepository, type UpsertRecurrenceData } from './recurrence.repository';
 
@@ -46,21 +47,6 @@ export function toPostRecurrence(
   };
 }
 
-export function addRecurrenceInterval(from: Date, rule: SocialRecurrenceRule): Date {
-  const next = new Date(from.getTime());
-  switch (rule) {
-    case 'DAILY':
-      next.setUTCDate(next.getUTCDate() + 1);
-      break;
-    case 'WEEKLY':
-      next.setUTCDate(next.getUTCDate() + 7);
-      break;
-    case 'MONTHLY':
-      next.setUTCMonth(next.getUTCMonth() + 1);
-      break;
-  }
-  return next;
-}
 
 function toUpsertData(
   organizationId: string,
@@ -85,9 +71,12 @@ function toUpsertData(
 async function nextEvergreenSlot(
   organizationId: string,
   integrationIds: string[],
-  notBefore: Date
+  lastDate: Date
 ): Promise<Date> {
-  const gapStart = new Date(notBefore.getTime() + EVERGREEN_MIN_GAP_DAYS * DAY_MS);
+  const gapStart = nextRunDate(lastDate, 'DAILY', {
+    minIntervals: EVERGREEN_MIN_GAP_DAYS,
+    after: new Date(),
+  });
   const end = new Date(gapStart.getTime() + 60 * DAY_MS);
   const taken = new Set(
     (await postRepository.findTakenDates(organizationId, integrationIds, gapStart, end)).map(
@@ -139,10 +128,10 @@ export const recurrenceService = {
   },
 
   /**
-   * Called after a root post publishes. When every channel in the group has
-   * published, clones the group for the next run and queues it.
+   * Called after a root post published or failed. When every channel in the group is
+   * done, clones the group for the next run and queues it.
    */
-  async afterGroupPublished(organizationId: string, group: string): Promise<string | null> {
+  async afterGroupFinished(organizationId: string, group: string): Promise<string | null> {
     const recurrence = await recurrenceRepository.findByGroup(group);
     if (!recurrence?.active) {
       return null;
@@ -150,19 +139,21 @@ export const recurrenceService = {
 
     const roots = await postRepository.findGroup(organizationScope(organizationId), group);
     const rootRows = roots.filter((row) => !row.parentPostId);
-    if (rootRows.length === 0 || rootRows.some((row) => row.state !== 'PUBLISHED')) {
+    const isFinished = rootRows.every((row) => row.state === 'PUBLISHED' || row.state === 'ERROR');
+    if (rootRows.length === 0 || !isFinished) {
       return null;
     }
 
     const baseDate = rootRows[0].publishDate;
-    let nextDate = addRecurrenceInterval(baseDate, recurrence.rule);
+    // Missed runs (e.g. the worker was down for days) are skipped, not posted all at once.
+    let nextDate = nextRunDate(baseDate, recurrence.rule, { after: new Date() });
 
     if (recurrence.evergreen) {
       const integrationIds = [...new Set(rootRows.map((row) => row.integrationId))];
       nextDate = await nextEvergreenSlot(organizationId, integrationIds, baseDate);
     }
 
-    const newGroup = await recurrenceRepository.cloneGroupAfterPublish({
+    const newGroup = await recurrenceRepository.cloneFinishedGroup({
       organizationId,
       sourceGroup: group,
       publishDate: nextDate,

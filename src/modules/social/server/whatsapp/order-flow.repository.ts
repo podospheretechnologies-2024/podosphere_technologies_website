@@ -241,6 +241,34 @@ export const orderFlowRepository = {
     }
   },
 
+  /**
+   * A cart whose first event had no phone or no consent was stored as skipped. When a later event
+   * of the same checkout has both, that row becomes the reminder. Sent, cancelled and opted-out
+   * rows never match. Null when there was nothing to reopen.
+   */
+  async reopenSkippedMessage(
+    dedupeKey: string,
+    data: {
+      phone: string;
+      customerName: string | null;
+      orderLabel: string | null;
+      cartTotal: number | null;
+      currency: string | null;
+      dueAt: Date;
+    }
+  ): Promise<OrderMessageRow | null> {
+    const reopened = await prisma.socialWhatsAppOrderMessage.updateMany({
+      where: {
+        dedupeKey,
+        status: 'skipped',
+        statusReason: { in: ['no_phone', 'no_marketing_consent'] },
+      },
+      data: { ...data, status: 'waiting', statusReason: null },
+    });
+    if (reopened.count === 0) return null;
+    return prisma.socialWhatsAppOrderMessage.findUnique({ where: { dedupeKey } });
+  },
+
   async findDueMessages(limit = 100): Promise<OrderMessageRow[]> {
     return prisma.socialWhatsAppOrderMessage.findMany({
       where: { status: 'waiting', dueAt: { lte: new Date() } },
@@ -266,14 +294,28 @@ export const orderFlowRepository = {
     if (input.checkoutToken) or.push({ checkoutToken: input.checkoutToken });
     // Match waiting abandoned reminders; phone is stored normalized digits when possible.
     if (input.phone) or.push({ phone: input.phone });
-    if (or.length === 0 && !input.email) return { count: 0 };
+    // Without either we cannot tell the cart, and must not cancel the whole store's reminders.
+    if (or.length === 0) return { count: 0 };
+
+    // The order is placed, so a skipped reminder of this checkout must not be reopened later.
+    if (input.checkoutToken) {
+      await prisma.socialWhatsAppOrderMessage.updateMany({
+        where: {
+          storeId: input.storeId,
+          status: 'skipped',
+          flowKey: { in: ['abandoned_checkout_1', 'abandoned_checkout_2'] },
+          checkoutToken: input.checkoutToken,
+        },
+        data: { status: 'cancelled', statusReason: 'order_placed' },
+      });
+    }
 
     return prisma.socialWhatsAppOrderMessage.updateMany({
       where: {
         storeId: input.storeId,
         status: 'waiting',
         flowKey: { in: ['abandoned_checkout_1', 'abandoned_checkout_2'] },
-        ...(or.length ? { OR: or } : {}),
+        OR: or,
       },
       data: { status: 'cancelled', statusReason: 'order_placed' },
     });

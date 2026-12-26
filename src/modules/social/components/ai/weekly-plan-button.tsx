@@ -34,8 +34,8 @@ export function WeeklyPlanButton() {
       }
       setHint(
         payload.queued === 1
-          ? 'Weekly plan queued — drafts appear under Internal review when ready.'
-          : `${payload.queued ?? 0} weekly plans queued — drafts appear under Internal review when ready.`
+          ? "Next week's plan is queued. Drafts appear in the calendar when ready."
+          : `${payload.queued ?? 0} plans for next week are queued. Drafts appear in the calendar when ready.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not generate weekly plan');
@@ -50,8 +50,8 @@ export function WeeklyPlanButton() {
         <h2 className="text-sm font-semibold">Weekly plan</h2>
         <p className="text-muted-foreground text-xs">
           {selectedClientId
-            ? 'Generate draft posts for the selected client from brand kit and recent performance.'
-            : 'Select a client (or run for all) to generate a week of draft posts for internal review.'}
+            ? "Draft next week's posts for the selected client from brand kit and recent performance."
+            : "Select a client (or run for all) to draft next week's posts."}
         </p>
       </div>
       <Button type="button" onClick={() => void generate()} disabled={busy}>

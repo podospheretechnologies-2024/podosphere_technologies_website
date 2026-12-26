@@ -11,6 +11,7 @@ import {
 } from '../../config/portal-tabs';
 import { planService } from '../billing/plan.service';
 import { whatsappService } from '../whatsapp/whatsapp.service';
+import { toWaId } from './wa-id';
 
 /** Single selected client → that id; 'all' → null (agency-shared connection). */
 function customerIdForWrite(scope: ClientScope): string | null {
@@ -445,7 +446,8 @@ export const whatsappOnboardingService = {
 };
 
 function normalizePhones(phones: string[]) {
-  return [...new Set(phones.map((phone) => phone.replace(/\D/g, '')).filter(Boolean))];
+  const waIds = phones.map((phone) => toWaId(phone));
+  return [...new Set(waIds.filter((waId): waId is string => Boolean(waId)))];
 }
 
 async function filterSendablePhones(organizationId: string, phones: string[]) {
@@ -522,7 +524,8 @@ async function deliverBroadcast(
     try {
       const result = await whatsappService.send(scope, {
         type: 'template',
-        to: recipient.phone,
+        // Rows saved before numbers were normalized may lack the country code.
+        to: toWaId(recipient.phone) ?? recipient.phone,
         templateName: broadcast.templateName,
         language: broadcast.language,
         variables,
@@ -733,9 +736,21 @@ export const broadcastService = {
       throw new HttpError(400, 'Broadcast is not linked to a client');
     }
 
-    const sendableCount = broadcast.recipients.filter(
-      (row) => row.status !== 'skipped_opted_out'
-    ).length;
+    // People may have sent STOP since the client prepared this broadcast.
+    const waIdOf = (phone: string) => toWaId(phone) ?? phone;
+    const pending = broadcast.recipients.filter((row) => row.status !== 'skipped_opted_out');
+    const { optedOut } = await filterSendablePhones(
+      scope.organizationId,
+      pending.map((row) => waIdOf(row.phone))
+    );
+    const optedOutNow = new Set(optedOut);
+    const recipients = broadcast.recipients.map((row) =>
+      optedOutNow.has(waIdOf(row.phone)) ? { ...row, status: 'skipped_opted_out' } : row
+    );
+    const sendableCount = recipients.filter((row) => row.status !== 'skipped_opted_out').length;
+    if (sendableCount === 0) {
+      throw new HttpError(400, 'All recipients have opted out of broadcasts');
+    }
     const startOfDay = new Date(
       Date.UTC(
         new Date().getUTCFullYear(),
@@ -769,14 +784,37 @@ export const broadcastService = {
       );
     }
 
+    if (optedOutNow.size > 0) {
+      await prisma.whatsAppBroadcastRecipient.updateMany({
+        where: {
+          broadcastId: broadcast.id,
+          id: {
+            in: pending.filter((row) => optedOutNow.has(waIdOf(row.phone))).map((row) => row.id),
+          },
+        },
+        data: { status: 'skipped_opted_out' },
+      });
+    }
+    // Only one approval can move it out of pending, so a double click never sends twice.
+    const claimed = await prisma.whatsAppBroadcast.updateMany({
+      where: { id: broadcast.id, organizationId: scope.organizationId, status: 'pending_approval' },
+      data: { status: 'sending', recipientCount: sendableCount },
+    });
+    if (claimed.count === 0) {
+      throw new HttpError(409, 'This broadcast was already approved or rejected');
+    }
+
     const sendScope: ClientScope = {
       organizationId: scope.organizationId,
       customerIds: [broadcast.customerId],
     };
     const variables = variablesFromJson(broadcast.variables);
-    const { sent, total } = await deliverBroadcast(sendScope, broadcast, variables);
-    const skippedOptedOut = broadcast.recipients.filter((row) => row.status === 'skipped_opted_out')
-      .length;
+    const { sent, total } = await deliverBroadcast(
+      sendScope,
+      { ...broadcast, recipients },
+      variables
+    );
+    const skippedOptedOut = recipients.length - sendableCount;
 
     return {
       id: broadcast.id,

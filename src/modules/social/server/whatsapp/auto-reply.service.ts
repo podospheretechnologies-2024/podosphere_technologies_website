@@ -9,10 +9,13 @@ import {
   type WhatsAppAutoReplyMatchType,
   type WhatsAppAutoReplyReplyType,
 } from '../../config/whatsapp-auto-reply';
+import type { SendWhatsAppInput } from '../../types/whatsapp';
 import type { WhatsAppAutoReplyItem } from '../../types/whatsapp-auto-reply';
+import { AUTO_REPLY_WINDOW_MS, autoReplyAllowed } from './auto-reply.limit';
 import { findMatchingAutoReply } from './auto-reply.match';
 import { autoReplyRepository } from './auto-reply.repository';
 import type { SaveWhatsAppAutoReplyBody } from './auto-reply.schema';
+import { outboundPreview, outboundSenderLabel } from './outbound-message';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 import { whatsappService } from './whatsapp.service';
 
@@ -66,6 +69,22 @@ function customerIdForWrite(scope: ClientScope): string | null {
   return singleAssignedCustomerId(scope);
 }
 
+/** What a matched rule sends, or null when the rule is incomplete. */
+function replyMessage(rule: SocialWhatsAppAutoReply, to: string): SendWhatsAppInput | null {
+  if (rule.replyType === 'template') {
+    if (!rule.templateName || !rule.templateLanguage) return null;
+    return {
+      type: 'template',
+      to,
+      templateName: rule.templateName,
+      language: rule.templateLanguage,
+      variables: asStringArray(rule.templateVariables),
+    };
+  }
+  const text = rule.replyText?.trim();
+  return text ? { type: 'text', to, text } : null;
+}
+
 async function findOrThrow(scope: ClientScope, id: string) {
   const row = await autoReplyRepository.findById(scope, id);
   if (!row) throw new HttpError(404, 'Auto-reply not found');
@@ -98,7 +117,8 @@ export const autoReplyService = {
   },
 
   /**
-   * Match + send before the inbound row is saved (F15).
+   * Match + send (F15). Call it only after the inbound message was stored as new, so a
+   * redelivered webhook can never answer twice.
    * Never throws to the webhook — failures are logged only.
    */
   async maybeReply(input: {
@@ -106,17 +126,21 @@ export const autoReplyService = {
     customerId: string | null;
     waId: string;
     body: string;
-    /** Skip when STOP/opt-out or duplicate webhook delivery. */
+    /** Business number that received the message; the reply goes out from the same one. */
+    phoneNumberId?: string | null;
+    /** Skip when STOP/opt-out. */
     skip?: boolean;
   }): Promise<{ matched: boolean; ruleId?: string }> {
     if (input.skip || !input.body.trim()) {
       return { matched: false };
     }
-    if (!whatsappService.isConfigured()) {
-      return { matched: false };
-    }
 
     try {
+      const scope = organizationScope(input.organizationId, input.customerId);
+      if (!(await whatsappService.isConfiguredForScope(scope, input.phoneNumberId))) {
+        return { matched: false };
+      }
+
       const existing = await whatsappChatRepository.findConversation(
         input.organizationId,
         input.waId
@@ -134,33 +158,27 @@ export const autoReplyService = {
         return { matched: false };
       }
 
-      const scope = organizationScope(input.organizationId, input.customerId);
-      if (matched.replyType === 'template') {
-        if (!matched.templateName || !matched.templateLanguage) {
-          return { matched: false };
-        }
-        await whatsappService.send(
-          scope,
-          {
-            type: 'template',
-            to: input.waId,
-            templateName: matched.templateName,
-            language: matched.templateLanguage,
-            variables: asStringArray(matched.templateVariables),
-          },
-          { senderName: WHATSAPP_AUTO_REPLY_SENDER_LABEL }
-        );
-      } else {
-        const text = matched.replyText?.trim();
-        if (!text) {
-          return { matched: false };
-        }
-        await whatsappService.send(
-          scope,
-          { type: 'text', to: input.waId, text },
-          { senderName: WHATSAPP_AUTO_REPLY_SENDER_LABEL }
-        );
+      const message = replyMessage(matched, input.waId);
+      if (!message) {
+        return { matched: false };
       }
+      if (existing) {
+        const recent = await whatsappChatRepository.listSentBy(
+          input.organizationId,
+          existing.id,
+          outboundSenderLabel(WHATSAPP_AUTO_REPLY_SENDER_LABEL),
+          new Date(Date.now() - AUTO_REPLY_WINDOW_MS)
+        );
+        if (!autoReplyAllowed(recent, outboundPreview(message))) {
+          console.warn(`[whatsapp] auto-reply limit reached waId=${input.waId}`);
+          return { matched: false };
+        }
+      }
+
+      await whatsappService.send(scope, message, {
+        senderName: WHATSAPP_AUTO_REPLY_SENDER_LABEL,
+        fromPhoneNumberId: input.phoneNumberId,
+      });
 
       return { matched: true, ruleId: matched.id };
     } catch (error) {

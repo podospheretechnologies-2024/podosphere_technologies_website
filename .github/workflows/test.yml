@@ -1,0 +1,29 @@
+# Runs the unit tests on every pull request. The Deploy workflow already checks that it builds.
+name: Test
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Only checked for being set. No test talks to a real service.
+      DATABASE_URL: mysql://test:test@127.0.0.1:3306/test
+      REDIS_URL: redis://127.0.0.1:6379
+      APP_URL: http://localhost:4000
+      SESSION_SECRET: placeholder-for-the-tests-not-a-secret-000
+      ENCRYPTION_KEY: placeholder-for-the-tests-not-a-secret-000
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm install -g pnpm@10.6.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run

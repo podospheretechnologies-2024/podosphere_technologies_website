@@ -26,6 +26,11 @@ import {
 import { toWaId } from '../whatsapp/wa-id';
 import { verifyShopifyWebhookSignature } from './shopify-webhook-signature';
 
+const CART_FLOWS: ReadonlySet<OrderFlowKey> = new Set<OrderFlowKey>([
+  'abandoned_checkout_1',
+  'abandoned_checkout_2',
+]);
+
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -226,7 +231,7 @@ async function scheduleOrSend(input: {
       delayMs(def.defaultDelay?.value ?? 0, def.defaultDelay?.unit ?? 'minutes');
   const dueAt = new Date(Date.now() + waitMs);
 
-  const message = await orderFlowRepository.createMessage({
+  let message = await orderFlowRepository.createMessage({
     organizationId: input.store.organizationId,
     customerId: input.store.customerId,
     storeId: input.store.id,
@@ -243,6 +248,16 @@ async function scheduleOrSend(input: {
     dedupeKey,
     dueAt,
   });
+  if (!message && CART_FLOWS.has(input.flowKey)) {
+    message = await orderFlowRepository.reopenSkippedMessage(dedupeKey, {
+      phone,
+      customerName: extractCustomerName(input.payload),
+      orderLabel: orderLabelFrom(input.payload),
+      cartTotal: cartTotalFromPayload(input.payload),
+      currency: typeof input.payload.currency === 'string' ? input.payload.currency : null,
+      dueAt,
+    });
+  }
   if (!message) return 'duplicate';
 
   // Immediate utility messages send now; delayed ones wait for the worker.
@@ -379,6 +394,17 @@ async function handleRefund(
   });
 }
 
+/** True when an order for this checkout arrived after the given moment. */
+async function orderPlacedSince(storeId: string, token: string, since: Date): Promise<boolean> {
+  const orders = await prisma.socialShopifyWebhookEvent.findMany({
+    where: { storeId, topic: 'orders/create', createdAt: { gte: since } },
+    select: { payload: true },
+    orderBy: { createdAt: 'desc' },
+    take: 200,
+  });
+  return orders.some((order) => asObject(order.payload).checkout_token === token);
+}
+
 async function handleCheckout(
   store: Parameters<typeof scheduleOrSend>[0]['store'],
   payload: ShopifyOrderLike
@@ -417,7 +443,8 @@ async function handleFulfilled(
 export const shopifyWebhookService = {
   /**
    * Ingest a Shopify webhook: verify HMAC, dedupe by webhook id, dispatch flows.
-   * Always safe to call; duplicate webhook ids are ignored.
+   * Safe to call again: a processed webhook id is ignored, one that failed midway is processed
+   * again. Every message has a unique dedupeKey, so a repeated or parallel run cannot send twice.
    */
   async ingest(input: {
     rawBody: string;
@@ -465,6 +492,8 @@ export const shopifyWebhookService = {
     const shopifyWebhookId = input.webhookIdHeader.trim();
     const resourceId = resourceIdFrom(topic, payload);
 
+    /** When this delivery is a retry: the moment the first one arrived. */
+    let firstReceivedAt: Date | null = null;
     try {
       await prisma.socialShopifyWebhookEvent.create({
         data: {
@@ -485,9 +514,17 @@ export const shopifyWebhookService = {
         'code' in error &&
         (error as { code?: string }).code === 'P2002'
       ) {
-        return { ok: true, duplicate: true, topic };
+        const stored = await prisma.socialShopifyWebhookEvent.findUnique({
+          where: { shopifyWebhookId },
+          select: { storeId: true, processedAt: true, createdAt: true },
+        });
+        if (!stored || stored.processedAt || stored.storeId !== store.id) {
+          return { ok: true, duplicate: true, topic };
+        }
+        firstReceivedAt = stored.createdAt;
+      } else {
+        throw error;
       }
-      throw error;
     }
 
     await prisma.socialShopifyStore.update({
@@ -521,9 +558,14 @@ export const shopifyWebhookService = {
         await handleRefund(storeCtx, payload);
         break;
       case 'checkouts/create':
-      case 'checkouts/update':
-        await handleCheckout(storeCtx, payload);
+      case 'checkouts/update': {
+        // A retry can come hours later, when the cart is already an order.
+        const converted =
+          firstReceivedAt !== null &&
+          (await orderPlacedSince(store.id, String(payload.token || ''), firstReceivedAt));
+        if (!converted) await handleCheckout(storeCtx, payload);
         break;
+      }
       case 'orders/fulfilled':
         await handleFulfilled(storeCtx, payload);
         break;

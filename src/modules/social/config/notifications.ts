@@ -6,6 +6,8 @@ export const SOCIAL_NOTIFICATION_TYPES = [
   'sla_breached',
   'budget_80',
   'new_lead',
+  'plan_ready',
+  'client_decided',
   /** Legacy / uncategorised alerts from the hourly rules runner. */
   'alert',
 ] as const;
@@ -19,5 +21,7 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
   sla_breached: 'SLA breached',
   budget_80: 'Budget at 80%',
   new_lead: 'New lead',
+  plan_ready: 'Weekly plan ready',
+  client_decided: 'Client decision',
   alert: 'Alert',
 };

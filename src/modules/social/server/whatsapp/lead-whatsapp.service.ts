@@ -8,6 +8,8 @@ import type { WhatsAppTemplate } from '../../types/whatsapp';
 import type { WhatsAppLeadFlow } from '../../types/whatsapp-lead-flow';
 import { computeLeadScore, scoreReasonsToJson } from '../inbox/lead-score';
 import { notificationService } from '../notifications/notification.service';
+import { podoCrmLeadSyncService } from '../podocrm/podocrm-lead-sync.service';
+import { isTemporarySendError, nextWelcomeRetryAt } from './send-retry';
 import { toWaId } from './wa-id';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 import { whatsappService } from './whatsapp.service';
@@ -125,6 +127,45 @@ async function sendToLead(lead: SocialLead, waId: string, name: string, language
   );
 }
 
+/**
+ * Sends the welcome and schedules the first follow-up. After a temporary failure the lead keeps
+ * waStep 0 with waNextAt set, and the follow-up worker tries again; other failures end here.
+ */
+async function sendWelcome(
+  lead: SocialLead,
+  waId: string,
+  template: { name: string; language: string },
+  flow: SocialWhatsAppLeadFlow
+): Promise<boolean> {
+  try {
+    await sendToLead(lead, waId, template.name, template.language);
+  } catch (error) {
+    await prisma.socialLead.update({
+      where: { id: lead.id },
+      data: {
+        waId,
+        waError: errorText(error),
+        waNextAt: isTemporarySendError(error) ? nextWelcomeRetryAt(lead.createdAt) : null,
+      },
+    });
+    return false;
+  }
+  const now = new Date();
+  await prisma.socialLead.update({
+    where: { id: lead.id },
+    data: {
+      waId,
+      waStep: 1,
+      waLastSentAt: now,
+      waError: null,
+      waNextAt: flow.followUp1Template
+        ? new Date(now.getTime() + flow.followUp1AfterHours * HOUR_MS)
+        : null,
+    },
+  });
+  return true;
+}
+
 /** Tells the sales person about a new lead. Never throws. */
 async function alertTeam(lead: SocialLead, flow: SocialWhatsAppLeadFlow | null) {
   const to = toWaId(flow?.alertPhone);
@@ -195,33 +236,21 @@ export const leadWhatsAppService = {
         });
         return;
       }
-      try {
-        await sendToLead(lead, waId, flow.welcomeTemplate, flow.welcomeLanguage);
-        const now = new Date();
-        await prisma.socialLead.update({
-          where: { id: lead.id },
-          data: {
-            waId,
-            waStep: 1,
-            waLastSentAt: now,
-            waError: null,
-            waNextAt: flow.followUp1Template
-              ? new Date(now.getTime() + flow.followUp1AfterHours * HOUR_MS)
-              : null,
-          },
-        });
-      } catch (error) {
-        await prisma.socialLead.update({
-          where: { id: lead.id },
-          data: { waId, waError: errorText(error) },
-        });
-      }
+      await sendWelcome(
+        lead,
+        waId,
+        { name: flow.welcomeTemplate, language: flow.welcomeLanguage },
+        flow
+      );
     } catch (error) {
       console.error(`[lead-flow] onNewLead failed lead=${leadId}: ${errorText(error)}`);
     }
   },
 
-  /** Worker job: send follow-ups that are due to leads who have not replied. */
+  /**
+   * Worker job: send follow-ups that are due to leads who have not replied, and retry welcome
+   * messages and CRM pushes that failed in the last 24 hours.
+   */
   async runFollowUps(): Promise<{ sent: number; stopped: number }> {
     const due = await prisma.socialLead.findMany({
       where: { waNextAt: { lte: new Date() } },
@@ -241,14 +270,23 @@ export const leadWhatsAppService = {
 
       const flow = await flowFor(lead.organizationId, lead.customerId);
       const step =
-        lead.waStep === 1
-          ? { name: flow?.followUp1Template, language: flow?.followUp1Language }
-          : lead.waStep === 2
-            ? { name: flow?.followUp2Template, language: flow?.followUp2Language }
-            : null;
+        lead.waStep === 0
+          ? { name: flow?.welcomeTemplate, language: flow?.welcomeLanguage }
+          : lead.waStep === 1
+            ? { name: flow?.followUp1Template, language: flow?.followUp1Language }
+            : lead.waStep === 2
+              ? { name: flow?.followUp2Template, language: flow?.followUp2Language }
+              : null;
       const stillOpen = lead.stage === 'new' || lead.stage === 'contacted';
       if (!flow?.enabled || !step?.name || !step.language || !lead.waId || lead.waRepliedAt || !stillOpen) {
         stopped += 1;
+        continue;
+      }
+
+      if (lead.waStep === 0) {
+        const welcome = { name: step.name, language: step.language };
+        if (await sendWelcome(lead, lead.waId, welcome, flow)) sent += 1;
+        else stopped += 1;
         continue;
       }
 
@@ -277,6 +315,7 @@ export const leadWhatsAppService = {
         stopped += 1;
       }
     }
+    await podoCrmLeadSyncService.retryFailedPushes();
     return { sent, stopped };
   },
 
@@ -396,6 +435,8 @@ export const leadWhatsAppService = {
             waStep: Math.max(lead.waStep, 1),
             waLastSentAt: new Date(),
             waError: null,
+            // Replaces a welcome that was waiting for a retry; no early follow-up either.
+            ...(lead.waStep === 0 ? { waNextAt: null } : {}),
           },
         });
         sent.push(lead.id);

@@ -1,6 +1,6 @@
 import 'server-only';
 import { getServerEnv } from '@/shared/lib/env';
-import { BadBodyError } from '../../core/provider.errors';
+import { BadBodyError, UnconfirmedPublishError } from '../../core/provider.errors';
 import {
   SocialProviderBase,
   type ProviderErrorClassification,
@@ -25,7 +25,9 @@ const LOCAL_HOSTS = /^(localhost|127\.|0\.0\.0\.0|\[::1\])/;
 
 // Threads Graph error codes (THApiException / Graph).
 const INVALID_TOKEN_CODE = 190;
-const RETRY_CODES = new Set([1, 2, 4, 17, 32, 613]);
+const RATE_LIMIT_CODES = new Set([4, 17, 32, 613]);
+// Unknown / service error: the request may have been handled anyway.
+const RETRY_CODES = new Set([1, 2]);
 
 interface ThreadsTokenResponse {
   access_token: string;
@@ -270,13 +272,38 @@ export class ThreadsProvider extends SocialProviderBase {
       await this.waitUntilFinished(target, creationId);
     }
 
-    const { id } = await this.threadsForm<GraphCreated>(
-      `${target.internalId}/threads_publish`,
-      { creation_id: creationId, access_token: target.accessToken },
-      'publish post'
-    );
-
+    const id = await this.publishOnce(target, creationId);
     return { releaseId: id, releaseUrl: await this.permalink(target, id) };
+  }
+
+  // A container can be published only once. After an unclear answer its status shows
+  // whether the post went out, and asking again for the same one cannot post twice.
+  private async publishOnce(target: PublishTarget, creationId: string): Promise<string> {
+    const publish = () =>
+      this.threadsForm<GraphCreated>(
+        `${target.internalId}/threads_publish`,
+        { creation_id: creationId, access_token: target.accessToken },
+        'publish post',
+        true
+      );
+
+    try {
+      return (await publish()).id;
+    } catch (error) {
+      if (!(error instanceof UnconfirmedPublishError)) {
+        throw error;
+      }
+      await this.wait(CONTAINER_POLL_INTERVAL_MS);
+      const container = await this.threadsGet<ContainerStatus>(
+        creationId,
+        { fields: 'status', access_token: target.accessToken },
+        'check media status'
+      ).catch(() => null);
+      if (container?.status !== 'FINISHED') {
+        throw error;
+      }
+      return (await publish()).id;
+    }
   }
 
   private assertPublishableImage(media: PublishMedia) {
@@ -367,7 +394,8 @@ export class ThreadsProvider extends SocialProviderBase {
   private async threadsForm<T>(
     path: string,
     params: Record<string, string | boolean | number | undefined>,
-    action: string
+    action: string,
+    commit = false
   ): Promise<T> {
     const url = `${this.graphBase()}/${path.replace(/^\//, '')}`;
     const body = new URLSearchParams();
@@ -381,6 +409,7 @@ export class ThreadsProvider extends SocialProviderBase {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
+      commit,
     });
     return (await response.json()) as T;
   }
@@ -408,6 +437,9 @@ export class ThreadsProvider extends SocialProviderBase {
     }
     if (error.code === INVALID_TOKEN_CODE) {
       return { kind: 'refresh-token', message };
+    }
+    if (error.code !== undefined && RATE_LIMIT_CODES.has(error.code)) {
+      return { kind: 'rate-limit', message };
     }
     if (error.code !== undefined && RETRY_CODES.has(error.code)) {
       return { kind: 'retry', message };

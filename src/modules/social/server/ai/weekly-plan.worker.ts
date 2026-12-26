@@ -10,8 +10,8 @@ import {
 } from './weekly-plan.queue';
 import { weeklyPlanService } from './weekly-plan.service';
 
-/** Weekly Monday 04:00 UTC sweep. */
-const WEEKLY_SWEEP_PATTERN = '0 4 * * 1';
+/** Friday 04:00 UTC: next week's plan, with time left for media and the client's approval. */
+const WEEKLY_SWEEP_PATTERN = '0 4 * * 5';
 
 function processJob(job: Job) {
   switch (job.name) {

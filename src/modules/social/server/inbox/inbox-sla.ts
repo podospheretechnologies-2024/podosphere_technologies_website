@@ -12,3 +12,29 @@ export function commentNeedsReply(text: string): boolean {
   if (text.includes('?')) return true;
   return words.length >= 3 || words.join(' ').length >= 12;
 }
+
+export interface InboundSlaChange {
+  slaDueAt?: Date;
+  firstResponseAt?: null;
+  slaBreachedAt?: null;
+}
+
+/**
+ * SLA fields to write when a customer message lands on an existing thread. After we answered, a
+ * new message starts a new clock. A second message while we still owe an answer changes nothing,
+ * so writing again never buys us more time.
+ */
+export function slaChangeForInbound(
+  thread: {
+    lastDirection: string | null;
+    firstResponseAt: Date | null;
+    slaDueAt: Date | null;
+  } | null,
+  needsReply: boolean,
+  dueAt: Date
+): InboundSlaChange {
+  if (!thread || !needsReply) return {};
+  const answered = thread.firstResponseAt !== null || thread.lastDirection === 'outbound';
+  if (answered) return { slaDueAt: dueAt, firstResponseAt: null, slaBreachedAt: null };
+  return thread.slaDueAt ? {} : { slaDueAt: dueAt };
+}

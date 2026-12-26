@@ -299,10 +299,18 @@ export const customerService = {
     if (body.adAccountIds) links.adAccountIds = [...new Set(body.adAccountIds)];
     if (body.googleAdAccountIds) links.googleAdAccountIds = [...new Set(body.googleAdAccountIds)];
 
+    // Fields left out of the request are undefined, which Prisma does not touch.
+    const settings = {
+      clientType: body.clientType,
+      weeklyPlanEnabled: body.weeklyPlanEnabled,
+      autoSendToClient: body.autoSendToClient,
+      autoPlanImages: body.autoPlanImages,
+    };
+
     await prisma.$transaction(async (tx) => {
       await assignLinks(tx, organizationId, customerId, links, true, body.force === true);
-      if (body.clientType !== undefined) {
-        await tx.socialCustomer.update({ where: { id: customerId }, data: { clientType: body.clientType } });
+      if (Object.values(settings).some((value) => value !== undefined)) {
+        await tx.socialCustomer.update({ where: { id: customerId }, data: settings });
       }
     });
     if ((links.integrationIds?.length ?? 0) > 0) {

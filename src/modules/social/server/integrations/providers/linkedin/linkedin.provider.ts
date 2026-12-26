@@ -137,6 +137,7 @@ export class LinkedInProvider extends SocialProviderBase {
 
     const response = await this.fetch(`${REST_URL}/posts`, {
       action: 'publish post',
+      commit: true,
       method: 'POST',
       headers: this.restHeaders(target.accessToken),
       body: JSON.stringify({
@@ -174,6 +175,7 @@ export class LinkedInProvider extends SocialProviderBase {
       `${REST_URL}/socialActions/${encodeURIComponent(thread.rootReleaseId)}/comments`,
       {
         action: 'publish comment',
+        commit: true,
         method: 'POST',
         headers: this.restHeaders(target.accessToken),
         body: JSON.stringify({

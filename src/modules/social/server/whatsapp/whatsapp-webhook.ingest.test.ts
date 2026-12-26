@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-const env = {
+const env: Record<string, string | undefined> = {
   WHATSAPP_PHONE_NUMBER_ID: 'env-phone-number-id',
   META_APP_SECRET: 'test-secret',
   META_WEBHOOK_VERIFY_TOKEN: 'verify',
@@ -13,7 +13,6 @@ vi.mock('@/shared/lib/env', () => ({
 }));
 
 const findUniqueConnection = vi.fn();
-const findUniqueMessage = vi.fn();
 const findFirstConversation = vi.fn();
 const findFirstOrganization = vi.fn();
 const updateConversation = vi.fn();
@@ -22,9 +21,6 @@ vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialWhatsAppConnection: {
       findUnique: (...args: unknown[]) => findUniqueConnection(...args),
-    },
-    whatsAppMessage: {
-      findUnique: (...args: unknown[]) => findUniqueMessage(...args),
     },
     whatsAppConversation: {
       findFirst: (...args: unknown[]) => findFirstConversation(...args),
@@ -38,18 +34,21 @@ vi.mock('@/shared/lib/prisma', () => ({
 
 const upsertConversation = vi.fn();
 const createMessage = vi.fn();
+const claimMessage = vi.fn();
+const maybeReply = vi.fn();
 const updateMessageStatus = vi.fn();
 
 vi.mock('./whatsapp-chat.repository', () => ({
   whatsappChatRepository: {
     upsertConversation: (...args: unknown[]) => upsertConversation(...args),
     createMessage: (...args: unknown[]) => createMessage(...args),
+    claimMessage: (...args: unknown[]) => claimMessage(...args),
     updateMessageStatus: (...args: unknown[]) => updateMessageStatus(...args),
   },
 }));
 
 vi.mock('./auto-reply.service', () => ({
-  autoReplyService: { maybeReply: vi.fn().mockResolvedValue(undefined) },
+  autoReplyService: { maybeReply: (...args: unknown[]) => maybeReply(...args) },
 }));
 
 vi.mock('./lead-whatsapp.service', () => ({
@@ -65,6 +64,10 @@ vi.mock('./order-flow.repository', () => ({
   },
 }));
 
+vi.mock('../ops-portal/portal-events.service', () => ({
+  portalEvents: { whatsappReceived: vi.fn().mockResolvedValue(undefined) },
+}));
+
 vi.mock('../podocrm/podocrm-whatsapp-sync.service', () => ({
   podoCrmWhatsAppSyncService: {
     relayStatus: vi.fn().mockResolvedValue(undefined),
@@ -75,17 +78,46 @@ vi.mock('./meta-webhook-signature', () => ({
   verifyMetaHubSignature: vi.fn(),
 }));
 
+import { leadWhatsAppService } from './lead-whatsapp.service';
 import { whatsappWebhookService } from './whatsapp-webhook.service';
+
+function inboundPayload(body: string) {
+  return {
+    object: 'whatsapp_business_account',
+    entry: [
+      {
+        id: 'waba-1',
+        changes: [
+          {
+            field: 'messages',
+            value: {
+              metadata: { phone_number_id: 'phone-of-client' },
+              messages: [
+                {
+                  from: '919999000011',
+                  id: 'wamid.in-1',
+                  timestamp: '1700000000',
+                  type: 'text',
+                  text: { body },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
 
 describe('whatsappWebhookService.ingest phone_number_id gate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     env.WHATSAPP_PHONE_NUMBER_ID = 'env-phone-number-id';
-    findUniqueMessage.mockResolvedValue(null);
     findFirstConversation.mockResolvedValue(null);
     findFirstOrganization.mockResolvedValue({ id: 'org-fallback' });
     upsertConversation.mockResolvedValue({ id: 'conv-1', adSourceId: null });
     createMessage.mockResolvedValue({ id: 'msg-1' });
+    claimMessage.mockResolvedValue({ message: { id: 'msg-1' }, isNew: true });
     updateMessageStatus.mockResolvedValue({ count: 1 });
   });
 
@@ -141,7 +173,7 @@ describe('whatsappWebhookService.ingest phone_number_id gate', () => {
         inbound: true,
       })
     );
-    expect(createMessage).toHaveBeenCalledWith(
+    expect(claimMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         organizationId: 'org-embedded',
         conversationId: 'conv-1',
@@ -184,7 +216,7 @@ describe('whatsappWebhookService.ingest phone_number_id gate', () => {
     });
 
     expect(result).toEqual({ stored: 0 });
-    expect(createMessage).not.toHaveBeenCalled();
+    expect(claimMessage).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(
       '[whatsapp] ignoring webhook for unknown phone_number_id=unknown-phone-id'
     );
@@ -225,5 +257,56 @@ describe('whatsappWebhookService.ingest phone_number_id gate', () => {
 
     expect(result).toEqual({ stored: 0 });
     expect(updateMessageStatus).toHaveBeenCalledWith('wamid.outbound-1', 'failed');
+  });
+});
+
+describe('whatsappWebhookService.ingest redelivery', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    findUniqueConnection.mockResolvedValue({ organizationId: 'org-1', customerId: 'client-1' });
+    upsertConversation.mockResolvedValue({ id: 'conv-1', adSourceId: null });
+    maybeReply.mockResolvedValue({ matched: false });
+  });
+
+  it('answers a new message only after it was stored, from the number that got it', async () => {
+    claimMessage.mockResolvedValue({ message: { id: 'msg-1' }, isNew: true });
+
+    await whatsappWebhookService.ingest(inboundPayload('price'));
+
+    expect(maybeReply).toHaveBeenCalledTimes(1);
+    expect(maybeReply).toHaveBeenCalledWith(
+      expect.objectContaining({ waId: '919999000011', phoneNumberId: 'phone-of-client' })
+    );
+    expect(claimMessage.mock.invocationCallOrder[0]).toBeLessThan(
+      maybeReply.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('does not answer or notify again when Meta delivers the same message twice', async () => {
+    claimMessage.mockResolvedValue({ message: { id: 'msg-1' }, isNew: false });
+
+    await whatsappWebhookService.ingest(inboundPayload('price'));
+
+    expect(maybeReply).not.toHaveBeenCalled();
+    expect(leadWhatsAppService.onInbound).not.toHaveBeenCalled();
+  });
+});
+
+describe('whatsappWebhookService.assertSignature without META_APP_SECRET', () => {
+  afterEach(() => {
+    env.META_APP_SECRET = 'test-secret';
+    env.NODE_ENV = undefined;
+  });
+
+  it('rejects in production and accepts in development', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    env.META_APP_SECRET = undefined;
+    env.NODE_ENV = 'production';
+    expect(() => whatsappWebhookService.assertSignature('{}', null)).toThrow(
+      'META_APP_SECRET is not set'
+    );
+    env.NODE_ENV = 'development';
+    expect(() => whatsappWebhookService.assertSignature('{}', null)).not.toThrow();
+    error.mockRestore();
   });
 });

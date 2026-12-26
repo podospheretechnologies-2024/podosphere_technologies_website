@@ -91,6 +91,7 @@ export class FacebookProvider extends MetaProviderBase {
         host: 'graph-video.facebook.com',
         form: await this.fileForm(videos[0]),
         params: { description: item.content },
+        commit: true,
       });
       return { releaseId: id, releaseUrl: `${POST_URL}/${target.internalId}/videos/${id}` };
     }
@@ -112,6 +113,7 @@ export class FacebookProvider extends MetaProviderBase {
       token: target.accessToken,
       method: 'POST',
       params: { message: item.content, ...attached },
+      commit: true,
     });
     return { releaseId: id, releaseUrl: `${POST_URL}/${id}` };
   }
@@ -128,6 +130,7 @@ export class FacebookProvider extends MetaProviderBase {
       token: target.accessToken,
       method: 'POST',
       params: { message: item.content },
+      commit: true,
     });
     return { releaseId: id, releaseUrl: `${POST_URL}/${id}` };
   }
@@ -147,6 +150,7 @@ export class FacebookProvider extends MetaProviderBase {
         token: target.accessToken,
         method: 'POST',
         params: { video_id: id },
+        commit: true,
       });
       const releaseId = published.post_id ?? published.id ?? id;
       return { releaseId, releaseUrl: `${POST_URL}/${releaseId}` };
@@ -164,6 +168,7 @@ export class FacebookProvider extends MetaProviderBase {
       token: target.accessToken,
       method: 'POST',
       params: { photo_id: id },
+      commit: true,
     });
     const releaseId = published.post_id ?? published.id ?? id;
     return { releaseId, releaseUrl: `${POST_URL}/${releaseId}` };

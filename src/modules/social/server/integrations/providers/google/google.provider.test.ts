@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-const { YouTubeProvider } = await import('./google.provider');
+const { GoogleBusinessProvider, YouTubeProvider } = await import('./google.provider');
+const { RefreshTokenError, TransientProviderError } = await import('../../core/provider.errors');
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -66,5 +67,31 @@ describe('YouTubeProvider', () => {
     const out = await new YouTubeProvider().refreshToken('rt');
     expect(out).toMatchObject({ accessToken: 'new', refreshToken: 'rt', expiresIn: 3599 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for a reconnect only when Google refused the grant', async () => {
+    fetchMock.mockResolvedValueOnce(json({ error: 'invalid_grant' }, 400));
+    await expect(new YouTubeProvider().refreshToken('rt')).rejects.toBeInstanceOf(RefreshTokenError);
+
+    fetchMock.mockResolvedValueOnce(json({ error: 'backend_error' }, 503));
+    await expect(new YouTubeProvider().refreshToken('rt')).rejects.toBeInstanceOf(
+      TransientProviderError
+    );
+  });
+});
+
+describe('GoogleBusinessProvider', () => {
+  it('posts to the location under its account', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ locations: [{ name: 'locations/9' }] }))
+      .mockResolvedValueOnce(json({ name: 'accounts/1/locations/9/localPosts/5' }));
+    const out = await new GoogleBusinessProvider().post(
+      { internalId: 'accounts/1', accessToken: 'at' },
+      { content: 'Open on Sunday', media: [] }
+    );
+    expect(out.releaseId).toBe('accounts/1/locations/9/localPosts/5');
+    expect(calledUrls()[1]).toBe(
+      'https://mybusiness.googleapis.com/v4/accounts/1/locations/9/localPosts'
+    );
   });
 });

@@ -31,6 +31,10 @@ export const createClientSchema = z.object({
 
 export const updateClientLinksSchema = z.object({
   clientType: clientTypeSchema.nullable().optional(),
+  /** Autopilot switches (see `ClientAutopilot`). */
+  weeklyPlanEnabled: z.boolean().optional(),
+  autoSendToClient: z.boolean().optional(),
+  autoPlanImages: z.boolean().optional(),
   integrationIds: z.array(integrationIdSchema).max(50).optional(),
   adAccountIds: z.array(adAccountIdSchema).max(50).optional(),
   googleAdAccountIds: z.array(googleAdsCustomerIdSchema).max(50).optional(),

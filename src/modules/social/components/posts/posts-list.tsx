@@ -13,6 +13,7 @@ import { usePostsList } from '../../hooks/use-posts';
 import {
   deletePostGroup,
   postApprovalAction,
+  retryFailedPosts,
   revalidatePosts,
   type ApprovalAction,
 } from '../../lib/posts.client';
@@ -64,6 +65,27 @@ export function PostsList({ onEdit }: PostsListProps) {
       await revalidatePosts();
     } catch (deleteError) {
       setActionError(deleteError instanceof Error ? deleteError.message : 'Delete failed');
+    } finally {
+      setBusyGroup(null);
+    }
+  }
+
+  async function handleRetry(post: PostListItemData) {
+    if (
+      !window.confirm(
+        'Publish the failed channels of this post again now? Channels that are already live are not posted twice.'
+      )
+    ) {
+      return;
+    }
+
+    setActionError(null);
+    setBusyGroup(post.group);
+    try {
+      await retryFailedPosts(post.group);
+      await revalidatePosts();
+    } catch (retryError) {
+      setActionError(retryError instanceof Error ? retryError.message : 'Retry failed');
     } finally {
       setBusyGroup(null);
     }
@@ -145,6 +167,7 @@ export function PostsList({ onEdit }: PostsListProps) {
               busy={busyGroup === post.group}
               onEdit={canManageCampaigns ? onEdit : undefined}
               onDelete={canManageCampaigns ? handleDelete : undefined}
+              onRetry={canManageCampaigns ? handleRetry : undefined}
               onApprovalAction={handleApproval}
             />
           ))}

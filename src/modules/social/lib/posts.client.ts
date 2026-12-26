@@ -18,6 +18,11 @@ export function deletePostGroup(group: string): Promise<void> {
   return apiFetch<void>(`${POSTS_API_ROUTE}/${group}`, { method: 'DELETE' });
 }
 
+/** Publishes the channels of a post that failed again, now. */
+export function retryFailedPosts(group: string): Promise<void> {
+  return apiFetch<void>(`${POSTS_API_ROUTE}/${group}/retry`, { method: 'POST' });
+}
+
 export type ApprovalAction = 'submit_internal' | 'submit_client' | 'approve' | 'reject';
 
 export function postApprovalAction(

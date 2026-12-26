@@ -30,6 +30,62 @@ export interface CreateMessageInput {
   timestamp: Date;
 }
 
+/** The stored message with this wamid, with missing source/sender/number filled in. */
+async function fillKnownMessage(input: CreateMessageInput) {
+  if (input.wamid) {
+    const existing = await prisma.whatsAppMessage.findUnique({ where: { wamid: input.wamid } });
+    if (existing) {
+      const needsSource = !existing.source && input.source;
+      const needsSender = !existing.senderLabel && input.senderLabel;
+      const needsNumber = !existing.phoneNumberId && input.phoneNumberId;
+      if (needsSource || needsSender || needsNumber) {
+        return prisma.whatsAppMessage.update({
+          where: { id: existing.id },
+          data: {
+            source: needsSource ? input.source : existing.source,
+            senderLabel: needsSender ? input.senderLabel : existing.senderLabel,
+            ...(needsNumber ? { phoneNumberId: input.phoneNumberId } : {}),
+          },
+        });
+      }
+      return existing;
+    }
+  }
+  return null;
+}
+
+function insertMessage(input: CreateMessageInput) {
+  return prisma.whatsAppMessage.create({
+    data: {
+      organizationId: input.organizationId,
+      conversationId: input.conversationId,
+      wamid: input.wamid ?? null,
+      direction: input.direction,
+      type: input.type ?? 'text',
+      body: input.body,
+      status: input.status ?? null,
+      source: input.source ?? null,
+      senderLabel: input.senderLabel?.slice(0, 191) ?? null,
+      phoneNumberId: input.phoneNumberId,
+      timestamp: input.timestamp,
+    },
+  });
+}
+
+async function storeMessage(input: CreateMessageInput) {
+  const known = await fillKnownMessage(input);
+  if (known) return { message: known, isNew: false };
+  try {
+    return { message: await insertMessage(input), isNew: true };
+  } catch (error) {
+    // Lost the race on the unique wamid: another delivery stored it in between.
+    if ((error as { code?: string } | null)?.code !== 'P2002') throw error;
+    const stored = await fillKnownMessage(input);
+    if (!stored) throw error;
+    return { message: stored, isNew: false };
+  }
+}
+
 export const whatsappChatRepository = {
   listConversations(scope: ClientScope) {
     return prisma.whatsAppConversation.findMany({
@@ -107,41 +163,37 @@ export const whatsappChatRepository = {
     });
   },
 
-  async createMessage(input: CreateMessageInput) {
-    if (input.wamid) {
-      const existing = await prisma.whatsAppMessage.findUnique({ where: { wamid: input.wamid } });
-      if (existing) {
-        const needsSource = !existing.source && input.source;
-        const needsSender = !existing.senderLabel && input.senderLabel;
-        const needsNumber = !existing.phoneNumberId && input.phoneNumberId;
-        if (needsSource || needsSender || needsNumber) {
-          return prisma.whatsAppMessage.update({
-            where: { id: existing.id },
-            data: {
-              source: needsSource ? input.source : existing.source,
-              senderLabel: needsSender ? input.senderLabel : existing.senderLabel,
-              ...(needsNumber ? { phoneNumberId: input.phoneNumberId } : {}),
-            },
-          });
-        }
-        return existing;
-      }
-    }
-    return prisma.whatsAppMessage.create({
-      data: {
-        organizationId: input.organizationId,
-        conversationId: input.conversationId,
-        wamid: input.wamid ?? null,
-        direction: input.direction,
-        type: input.type ?? 'text',
-        body: input.body,
-        status: input.status ?? null,
-        source: input.source ?? null,
-        senderLabel: input.senderLabel?.slice(0, 191) ?? null,
-        phoneNumberId: input.phoneNumberId,
-        timestamp: input.timestamp,
+  /** Automatic replies sent in one chat since a moment (loop protection). */
+  listSentBy(
+    organizationId: string,
+    conversationId: string,
+    senderLabel: string,
+    since: Date
+  ): Promise<{ body: string; timestamp: Date }[]> {
+    return prisma.whatsAppMessage.findMany({
+      where: {
+        organizationId,
+        conversationId,
+        direction: 'outbound',
+        senderLabel,
+        timestamp: { gte: since },
       },
+      select: { body: true, timestamp: true },
+      orderBy: { timestamp: 'desc' },
+      take: 20,
     });
+  },
+
+  /**
+   * Stores a message once per wamid. `isNew` is true for exactly one caller, also when Meta
+   * delivers the same webhook twice at the same time.
+   */
+  claimMessage(input: CreateMessageInput) {
+    return storeMessage(input);
+  },
+
+  async createMessage(input: CreateMessageInput) {
+    return (await storeMessage(input)).message;
   },
 
   markRead(scope: ClientScope, conversationId: string) {

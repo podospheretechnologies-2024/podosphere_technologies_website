@@ -1,0 +1,57 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { queue } = vi.hoisted(() => ({
+  queue: { getJob: vi.fn(), remove: vi.fn(), addBulk: vi.fn() },
+}));
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/shared/lib/queue', () => ({ createQueueConnection: vi.fn() }));
+vi.mock('bullmq', () => ({
+  Queue: class {
+    getJob = queue.getJob;
+    remove = queue.remove;
+    addBulk = queue.addBulk;
+  },
+}));
+
+const { publishQueue } = await import('./publish.queue');
+
+const date = new Date('2026-12-26T10:00:00Z');
+const job = { postId: 'post-1', publishDate: date, runAt: date };
+
+function existingJob(state: string) {
+  const existing = { getState: vi.fn().mockResolvedValue(state), remove: vi.fn() };
+  queue.getJob.mockResolvedValue(existing);
+  return existing;
+}
+
+beforeEach(() => {
+  queue.getJob.mockReset();
+  queue.remove.mockReset();
+  queue.addBulk.mockReset();
+});
+
+describe('publishQueue.schedule from the sweep', () => {
+  it('replaces a job that ended while its post is still waiting', async () => {
+    for (const state of ['failed', 'completed']) {
+      const existing = existingJob(state);
+      await publishQueue.schedule([job], { replace: false });
+      expect(existing.remove).toHaveBeenCalledTimes(1);
+    }
+    expect(queue.addBulk).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a job that is still pending or running', async () => {
+    for (const state of ['delayed', 'waiting', 'active']) {
+      const existing = existingJob(state);
+      await publishQueue.schedule([job], { replace: false });
+      expect(existing.remove).not.toHaveBeenCalled();
+    }
+  });
+
+  it('adds a job that was lost', async () => {
+    queue.getJob.mockResolvedValue(undefined);
+    await publishQueue.schedule([job], { replace: false });
+    expect(queue.addBulk).toHaveBeenCalledTimes(1);
+  });
+});
