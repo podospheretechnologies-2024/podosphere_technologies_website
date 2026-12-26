@@ -284,6 +284,9 @@ export async function refreshOfflineToken(
       refresh_token: refreshToken,
     }).toString(),
   });
+  if (response.status === 402) {
+    throw new ShopifyApiError('Shopify has frozen this store (unpaid plan). The sync goes on when the store is open again.', 402);
+  }
   if (response.status >= 400 && response.status < 500 && response.status !== 429) {
     throw new ShopifyApiError(
       'Shopify access for this store has ended. Press Connect with Shopify again in Growth → Setup.',

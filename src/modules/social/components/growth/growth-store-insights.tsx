@@ -90,27 +90,27 @@ export function StoreInsightsPanels() {
           {data.insightsAt ? ` · read ${new Date(data.insightsAt).toLocaleString('en-IN')}` : ''}
         </p>
         {sales ? (
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
             <Stat label="Total sales" value={money(sales.totalSales, currency)} note={changeText(sales.totalSales, sales.previousTotalSales)} />
             <Stat label="Orders" value={count(sales.orders)} note={changeText(sales.orders, sales.previousOrders)} />
             <Stat label="Average order" value={money(sales.averageOrder, currency)} />
             <Stat label="Discounts given" value={money(sales.discounts, currency)} />
             <Stat label="Returns" value={money(sales.returns, currency)} />
+            <Stat
+              label="Returning customers"
+              value={sales.returningRate === null ? '–' : `${Math.round(sales.returningRate * 100)}%`}
+              note="of customers who ordered"
+            />
           </div>
         ) : (
           <Nothing error={errors.sales}>No sales in these 30 days.</Nothing>
         )}
         {funnel ? (
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Sessions" value={count(funnel.sessions)} note={changeText(funnel.sessions, funnel.previousSessions)} />
             <Stat label="Added to cart" value={count(funnel.addedToCart)} note={pct(funnel.addedToCart, funnel.sessions)} />
             <Stat label="Reached checkout" value={count(funnel.reachedCheckout)} note={pct(funnel.reachedCheckout, funnel.sessions)} />
             <Stat label="Bought" value={count(funnel.purchased)} note={pct(funnel.purchased, funnel.sessions)} />
-            <Stat
-              label="Returning customers"
-              value={sales?.returningRate == null ? '–' : `${Math.round(sales.returningRate * 100)}%`}
-              note="of customers who ordered"
-            />
           </div>
         ) : (
           <Nothing error={errors.funnel}>No visits in these 30 days.</Nothing>
@@ -122,8 +122,8 @@ export function StoreInsightsPanels() {
           {insights.products.length ? (
             <Table
               headers={['Product', 'Units', 'Orders', 'Sales']}
-              rows={insights.products.map((r) => ({
-                key: r.name ?? '-',
+              rows={insights.products.map((r, i) => ({
+                key: `${r.name}-${i}`,
                 cells: [r.name, count(r.units ?? null), count(r.orders), money(r.sales, currency)],
               }))}
             />

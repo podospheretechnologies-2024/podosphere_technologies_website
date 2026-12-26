@@ -6,8 +6,8 @@ import type { SocialShopifyStore } from '@/generated/prisma/client';
 import { ShopifyApiError, exchangeClientCredentials, refreshOfflineToken } from './shopify.client';
 
 const LOCK_PREFIX = 'social:shopify-refresh:';
-/** Longer than the 30 second limit of the request to Shopify that runs under the lock. */
-const LOCK_SECONDS = 60;
+/** Longer than the few requests to Shopify (30 seconds each at most) that run under the lock. */
+const LOCK_SECONDS = 120;
 const WAIT_MS = 500;
 const MAX_WAITS = 70;
 
@@ -29,64 +29,78 @@ export async function resolveStoreToken(store: SocialShopifyStore): Promise<stri
   }
   if (!store.accessTokenEncrypted) throw new ShopifyApiError('No access token saved. Connect again.', 401, true);
   if (store.authMode === 'oauth' && store.tokenExpiresAt && !isCurrent(store.tokenExpiresAt)) {
-    return renewOAuthToken(store.id);
+    return renewOAuthToken(store.id, store.shopDomain);
   }
   return decrypt(store.accessTokenEncrypted);
 }
 
 /**
- * Renews the token pair of an approved store. The website and the background worker can both need
- * it at the same moment, and using a newer pair retires the older one, so only one of them asks
- * Shopify; the other waits and reads what was saved.
+ * Runs `work` as the only one that asks Shopify for a token of this store. Getting a token twice at
+ * the same moment (website and background worker, or a renewal during "Connect with Shopify") makes
+ * Shopify retire one of them. While another holds the lock, `done` can end the wait with its result.
  */
-async function renewOAuthToken(storeId: string): Promise<string> {
-  const key = `${LOCK_PREFIX}${storeId}`;
+export async function withTokenLock<T>(
+  shopDomain: string,
+  work: () => Promise<T>,
+  done?: () => Promise<T | null>
+): Promise<T> {
+  const key = `${LOCK_PREFIX}${shopDomain}`;
   const owner = randomToken(12);
   for (let waits = 0; waits < MAX_WAITS; waits += 1) {
-    const locked = await redis.set(key, owner, 'EX', LOCK_SECONDS, 'NX');
-    const store = await prisma.socialShopifyStore.findUnique({ where: { id: storeId } });
-    if (!store?.accessTokenEncrypted) {
-      if (locked) await redis.del(key);
-      throw new ShopifyApiError('This store was disconnected. Connect it again.', 401, true);
-    }
-    if (locked) {
+    if (await redis.set(key, owner, 'EX', LOCK_SECONDS, 'NX')) {
       try {
-        return await renewLocked(store);
+        return await work();
       } finally {
         if ((await redis.get(key)) === owner) await redis.del(key);
       }
     }
-    if (!store.tokenExpiresAt || isCurrent(store.tokenExpiresAt)) return decrypt(store.accessTokenEncrypted);
+    const result = await done?.();
+    if (result != null) return result;
     await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
   }
   throw new ShopifyApiError('The Shopify access is being renewed. Try again in a minute.', 503);
 }
 
-async function renewLocked(store: SocialShopifyStore): Promise<string> {
-  // Someone else renewed it, or the store was connected again, between our read and the lock.
-  if (!store.tokenExpiresAt || isCurrent(store.tokenExpiresAt)) return decrypt(store.accessTokenEncrypted!);
-  if (!store.refreshTokenEncrypted || !store.clientId || !store.clientSecretEncrypted) {
-    throw new ShopifyApiError(
-      'The Shopify approval has expired. Press Connect with Shopify again in Growth → Setup.',
-      401,
-      true
-    );
-  }
-  const fresh = await refreshOfflineToken(
-    store.shopDomain,
-    store.clientId,
-    decrypt(store.clientSecretEncrypted),
-    decrypt(store.refreshTokenEncrypted)
-  );
-  // Only over the pair we started from: a store connected again meanwhile keeps its new approval.
-  await prisma.socialShopifyStore.updateMany({
-    where: { id: store.id, refreshTokenEncrypted: store.refreshTokenEncrypted },
-    data: {
-      accessTokenEncrypted: encrypt(fresh.accessToken),
-      tokenExpiresAt: fresh.expiresAt,
-      refreshTokenEncrypted: fresh.refreshToken ? encrypt(fresh.refreshToken) : store.refreshTokenEncrypted,
-      refreshTokenExpiresAt: fresh.refreshExpiresAt ?? store.refreshTokenExpiresAt,
+/** The saved token when it still works, null when it has to be renewed. */
+function savedToken(store: SocialShopifyStore | null): string | null {
+  if (!store?.accessTokenEncrypted) throw new ShopifyApiError('This store was disconnected. Connect it again.', 401, true);
+  return !store.tokenExpiresAt || isCurrent(store.tokenExpiresAt) ? decrypt(store.accessTokenEncrypted) : null;
+}
+
+/** Renews the token pair of an approved store, or takes the one somebody else just renewed. */
+async function renewOAuthToken(storeId: string, shopDomain: string): Promise<string> {
+  const reload = () => prisma.socialShopifyStore.findUnique({ where: { id: storeId } });
+  return withTokenLock(
+    shopDomain,
+    async () => {
+      const store = await reload();
+      const saved = savedToken(store);
+      if (saved) return saved;
+      if (!store!.refreshTokenEncrypted || !store!.clientId || !store!.clientSecretEncrypted) {
+        throw new ShopifyApiError(
+          'The Shopify approval has expired. Press Connect with Shopify again in Growth → Setup.',
+          401,
+          true
+        );
+      }
+      const fresh = await refreshOfflineToken(
+        store!.shopDomain,
+        store!.clientId,
+        decrypt(store!.clientSecretEncrypted),
+        decrypt(store!.refreshTokenEncrypted)
+      );
+      // Only over the pair we started from: a store connected in another way meanwhile keeps its login.
+      const { count } = await prisma.socialShopifyStore.updateMany({
+        where: { id: store!.id, refreshTokenEncrypted: store!.refreshTokenEncrypted },
+        data: {
+          accessTokenEncrypted: encrypt(fresh.accessToken),
+          tokenExpiresAt: fresh.expiresAt,
+          refreshTokenEncrypted: fresh.refreshToken ? encrypt(fresh.refreshToken) : store!.refreshTokenEncrypted,
+          refreshTokenExpiresAt: fresh.refreshExpiresAt ?? store!.refreshTokenExpiresAt,
+        },
+      });
+      return count ? fresh.accessToken : (savedToken(await reload()) ?? fresh.accessToken);
     },
-  });
-  return fresh.accessToken;
+    async () => savedToken(await reload())
+  );
 }

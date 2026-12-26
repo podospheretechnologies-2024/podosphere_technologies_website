@@ -41,7 +41,7 @@ vi.mock('@/shared/lib/prisma', () => ({
 }));
 
 import { exchangeAuthorizationCode, describeForbidden, shopifyGraphql } from './shopify.client';
-import { resolveStoreToken } from './shopify-token';
+import { resolveStoreToken, withTokenLock } from './shopify-token';
 
 const PAST = new Date(Date.now() - 1000);
 const PAIR = { access_token: 'new', expires_in: 3600, refresh_token: 'refresh-2', refresh_token_expires_in: 7776000 };
@@ -126,18 +126,34 @@ describe('resolveStoreToken for an approved store', () => {
   it('does not overwrite a store that was connected again meanwhile', async () => {
     const stale = store();
     h.fetch.mockImplementation(async () => {
-      Object.assign(h.row!, { accessTokenEncrypted: 'enc(again)', refreshTokenEncrypted: 'enc(refresh-9)' });
+      Object.assign(h.row!, { accessTokenEncrypted: 'enc(again)', refreshTokenEncrypted: 'enc(refresh-9)', tokenExpiresAt: null });
       return answer(200, PAIR);
     });
-    await resolveStoreToken(stale);
+    expect(await resolveStoreToken(stale)).toBe('again');
     expect(h.row).toMatchObject({ accessTokenEncrypted: 'enc(again)', refreshTokenEncrypted: 'enc(refresh-9)' });
   });
 
   it('asks to connect again when Shopify ended the access, and frees the lock', async () => {
     h.fetch.mockResolvedValue(answer(401, { error: 'invalid_grant' }));
-    await expect(resolveStoreToken(store())).rejects.toMatchObject({ isAuthError: true, message: /Connect with Shopify again/ });
+    await expect(resolveStoreToken(store())).rejects.toMatchObject({ isAuthError: true, message: expect.stringMatching(/Connect with Shopify again/) });
     expect(h.row).toMatchObject({ refreshTokenEncrypted: 'enc(refresh-1)' });
     expect(h.locks.size).toBe(0);
+  });
+
+  it('does not ask to connect again when the store is only frozen', async () => {
+    h.fetch.mockResolvedValue(answer(402, 'frozen'));
+    await expect(resolveStoreToken(store())).rejects.toMatchObject({ status: 402, isAuthError: false });
+  });
+
+  it('waits while the store is being connected again', async () => {
+    const stale = store();
+    const connecting = withTokenLock('demo-store.myshopify.com', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      Object.assign(h.row!, { accessTokenEncrypted: 'enc(again)', tokenExpiresAt: null });
+    });
+    expect(await resolveStoreToken(stale)).toBe('again');
+    await connecting;
+    expect(h.fetch).not.toHaveBeenCalled();
   });
 
   it('keeps the pair for the next try when Shopify is down', async () => {

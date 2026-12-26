@@ -41,7 +41,7 @@ import {
   type TrafficDay,
 } from './growth-metrics';
 import { fetchStoreInsights, insightsDue, type StoreInsights } from './shopify-insights';
-import { resolveStoreToken } from './shopify-token';
+import { resolveStoreToken, withTokenLock } from './shopify-token';
 
 export { resolveStoreToken } from './shopify-token';
 
@@ -318,42 +318,44 @@ export const shopifyService = {
     }
 
     try {
-      const fresh = await exchangeAuthorizationCode(pending.shopDomain, pending.clientId, clientSecret, code);
-      const shopInfo = await fetchShopInfo(pending.shopDomain, fresh.accessToken);
-      const scopes = fresh.scope ? fresh.scope.split(',').map((s) => s.trim()).filter(Boolean) : await fetchGrantedScopes(pending.shopDomain, fresh.accessToken);
-      if (scopes.length && !hasShopifyScope(scopes, 'read_orders')) {
-        throw new HttpError(400, 'The app needs the read_orders permission. Add it in the app settings, release the version, then connect again.');
-      }
-      const data = {
-        organizationId: pending.organizationId,
-        customerId: pending.customerId,
-        shopDomain: pending.shopDomain,
-        shopName: shopInfo.name,
-        primaryUrl: shopInfo.primaryUrl,
-        currency: shopInfo.currencyCode,
-        timeZone: shopInfo.ianaTimezone || 'Asia/Kolkata',
-        authMode: 'oauth',
-        accessTokenEncrypted: encrypt(fresh.accessToken),
-        clientId: pending.clientId,
-        clientSecretEncrypted: pending.clientSecretEncrypted,
-        tokenExpiresAt: fresh.expiresAt,
-        refreshTokenEncrypted: fresh.refreshToken ? encrypt(fresh.refreshToken) : null,
-        refreshTokenExpiresAt: fresh.refreshExpiresAt,
-        scopes: scopes.join(','),
-        status: 'active',
-        lastError: null,
-        trafficAvailable: null,
-        trafficError: null,
-        // Read again on the first sync: the numbers may belong to another store.
-        insights: Prisma.DbNull,
-        insightsAt: null,
-      };
-      const store = await prisma.socialShopifyStore.upsert({
-        where: { customerId: pending.customerId },
-        update: data,
-        create: data,
+      return await withTokenLock(pending.shopDomain, async () => {
+        const fresh = await exchangeAuthorizationCode(pending.shopDomain, pending.clientId, clientSecret, code);
+        const shopInfo = await fetchShopInfo(pending.shopDomain, fresh.accessToken);
+        const scopes = fresh.scope ? fresh.scope.split(',').map((s) => s.trim()).filter(Boolean) : await fetchGrantedScopes(pending.shopDomain, fresh.accessToken);
+        if (scopes.length && !hasShopifyScope(scopes, 'read_orders')) {
+          throw new HttpError(400, 'The app needs the read_orders permission. Add it in the app settings, release the version, then connect again.');
+        }
+        const data = {
+          organizationId: pending.organizationId,
+          customerId: pending.customerId,
+          shopDomain: pending.shopDomain,
+          shopName: shopInfo.name,
+          primaryUrl: shopInfo.primaryUrl,
+          currency: shopInfo.currencyCode,
+          timeZone: shopInfo.ianaTimezone || 'Asia/Kolkata',
+          authMode: 'oauth',
+          accessTokenEncrypted: encrypt(fresh.accessToken),
+          clientId: pending.clientId,
+          clientSecretEncrypted: pending.clientSecretEncrypted,
+          tokenExpiresAt: fresh.expiresAt,
+          refreshTokenEncrypted: fresh.refreshToken ? encrypt(fresh.refreshToken) : null,
+          refreshTokenExpiresAt: fresh.refreshExpiresAt,
+          scopes: scopes.join(','),
+          status: 'active',
+          lastError: null,
+          trafficAvailable: null,
+          trafficError: null,
+          // Read again on the first sync: the numbers may belong to another store.
+          insights: Prisma.DbNull,
+          insightsAt: null,
+        };
+        const store = await prisma.socialShopifyStore.upsert({
+          where: { customerId: pending.customerId },
+          update: data,
+          create: data,
+        });
+        return { customerId: store.customerId, storeId: store.id };
       });
-      return { customerId: store.customerId, storeId: store.id };
     } catch (error) {
       if (error instanceof ShopifyApiError) {
         throw new HttpError(error.isAuthError ? 400 : 502, error.message);

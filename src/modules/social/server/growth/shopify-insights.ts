@@ -21,7 +21,7 @@ export type { StoreInsights } from '@/modules/social/types/store-insights';
 const PERIOD_DAYS = 30;
 const RANGE = `SINCE -${PERIOD_DAYS - 1}d UNTIL today`;
 const TOP = 10;
-/** Products looked at to mark a low-stock item as one that sells. */
+/** Products whose stock is always looked at, however many other items are sold out. */
 const SELLING_PRODUCTS = 50;
 const LOW_STOCK_AT = 5;
 const STOCK_ROWS = 25;
@@ -30,7 +30,7 @@ const REFRESH_EVERY_MS = 5.5 * 60 * 60 * 1000;
 const QUERIES = {
   sales: `FROM sales SHOW total_sales, discounts, returns, orders, average_order_value, returning_customer_rate ${RANGE} COMPARE TO previous_period`,
   funnel: `FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout, sessions_that_completed_checkout, conversion_rate ${RANGE} COMPARE TO previous_period`,
-  products: `FROM sales SHOW net_items_sold, orders, total_sales GROUP BY product_title ${RANGE} ORDER BY total_sales DESC LIMIT ${SELLING_PRODUCTS}`,
+  products: `FROM sales SHOW net_items_sold, orders, total_sales GROUP BY product_id, product_title ${RANGE} ORDER BY total_sales DESC LIMIT ${SELLING_PRODUCTS}`,
   customers: `FROM sales SHOW customers, orders, total_sales GROUP BY new_or_returning_customer ${RANGE}`,
   coupons: `FROM sales SHOW orders, total_sales GROUP BY discount_code ${RANGE} ORDER BY orders DESC LIMIT ${TOP}`,
   regions: `FROM sales SHOW orders, total_sales GROUP BY shipping_region ${RANGE} ORDER BY total_sales DESC LIMIT ${TOP}`,
@@ -38,7 +38,7 @@ const QUERIES = {
 
 const STOCK_QUERY = `query LowStock($query: String!) {
   productVariants(first: 100, query: $query, sortKey: INVENTORY_QUANTITY) {
-    nodes { title sku inventoryQuantity inventoryItem { tracked } product { title } }
+    nodes { id title sku inventoryQuantity inventoryItem { tracked } product { id title } }
   }
 }`;
 
@@ -108,24 +108,25 @@ export function parseRows(table: ShopifyqlTable, nameColumn: string): InsightRow
 }
 
 interface VariantNode {
+  id: string;
   title: string;
   sku: string | null;
   inventoryQuantity: number | null;
   inventoryItem: { tracked: boolean } | null;
-  product: { title: string };
+  product: { id: string; title: string };
 }
 
-/** Low-stock variants, the ones of selling products first, then the emptiest. */
-export function parseStock(nodes: readonly VariantNode[], sellingProducts: readonly string[]): InsightStockRow[] {
-  const selling = new Set(sellingProducts);
-  return nodes
+/** Low-stock variants, the ones of selling products first, then the emptiest. The lists may overlap. */
+export function parseStock(nodes: readonly VariantNode[], sellingProductIds: readonly string[]): InsightStockRow[] {
+  const selling = new Set(sellingProductIds.map((id) => `gid://shopify/Product/${id}`));
+  return [...new Map(nodes.map((node) => [node.id, node])).values()]
     .filter((node) => node.inventoryItem?.tracked && node.inventoryQuantity !== null)
     .map((node) => ({
       product: node.product.title,
       variant: node.title && node.title !== 'Default Title' ? node.title : null,
       sku: node.sku || null,
       quantity: node.inventoryQuantity!,
-      selling: selling.has(node.product.title.trim()),
+      selling: selling.has(node.product.id),
     }))
     .sort((a, b) => Number(b.selling) - Number(a.selling) || a.quantity - b.quantity)
     .slice(0, STOCK_ROWS);
@@ -140,8 +141,8 @@ function reasonOf(error: unknown): string {
 
 /**
  * Reads every section one after the other, because Shopify counts these reports per minute. A
- * section Shopify refuses stays empty with its reason. Throws when nothing should be saved: the
- * rate limit is reached, the login no longer works, or no section could be read.
+ * section Shopify refuses stays empty with its reason. Throws when the saved numbers should stay: the
+ * rate limit is reached, the login no longer works, or Shopify could not be reached.
  */
 export async function fetchStoreInsights(shopDomain: string, token: string, today: string): Promise<StoreInsights> {
   const errors: StoreInsights['errors'] = {};
@@ -149,7 +150,8 @@ export async function fetchStoreInsights(shopDomain: string, token: string, toda
     try {
       return await load();
     } catch (error) {
-      if (error instanceof ShopifyApiError && (error.status === 429 || error.status === 401)) throw error;
+      // Only a refusal is final. After anything else the numbers read earlier are better than none.
+      if (!(error instanceof ShopifyApiError) || error.status === 401 || error.status === 429 || error.status >= 500) throw error;
       errors[section] = reasonOf(error);
       return empty;
     }
@@ -158,37 +160,33 @@ export async function fetchStoreInsights(shopDomain: string, token: string, toda
 
   const sales = await read('sales', async () => parseSales(await report('sales')), null);
   const funnel = await read('funnel', async () => parseFunnel(await report('funnel')), null);
-  const sold = await read(
-    'products',
-    async () => parseRows(await report('products'), 'product_title').filter((row) => row.name),
-    []
-  );
+  const sold = await read<ShopifyqlTable>('products', () => report('products'), { columns: [], rows: [] });
+  const products = parseRows(sold, 'product_title').filter((row) => row.name);
+  const soldIds = sold.rows.flatMap((row) => (/^\d+$/.test(String(row.product_id)) ? [String(row.product_id)] : []));
   const customers = await read('customers', async () => parseRows(await report('customers'), 'new_or_returning_customer'), []);
   const coupons = await read('coupons', async () => parseRows(await report('coupons'), 'discount_code'), []);
   const regions = await read('regions', async () => parseRows(await report('regions'), 'shipping_region'), []);
   const stock = await read(
     'stock',
     async () => {
-      const data = await shopifyGraphql<{ productVariants: { nodes: VariantNode[] } }>(shopDomain, token, STOCK_QUERY, {
-        query: `inventory_quantity:<=${LOW_STOCK_AT} AND product_status:active`,
-      });
-      return parseStock(
-        data.productVariants.nodes,
-        sold.flatMap((row) => (row.name ? [row.name] : []))
-      );
+      const low = async (extra: string) => {
+        const data = await shopifyGraphql<{ productVariants: { nodes: VariantNode[] } }>(shopDomain, token, STOCK_QUERY, {
+          query: `inventory_quantity:<=${LOW_STOCK_AT} AND product_status:active AND managed:true${extra}`,
+        });
+        return data.productVariants.nodes;
+      };
+      const ofSelling = soldIds.length ? await low(` AND product_ids:${soldIds.join(',')}`) : [];
+      return parseStock([...ofSelling, ...(await low(''))], soldIds);
     },
     []
   );
-
-  const sections = Object.keys(QUERIES).length + 1;
-  if (Object.keys(errors).length === sections) throw new ShopifyApiError(Object.values(errors)[0] ?? 'No insights', 502);
 
   return {
     from: shiftDay(today, -(PERIOD_DAYS - 1)),
     to: today,
     sales,
     funnel,
-    products: sold.slice(0, TOP),
+    products: products.slice(0, TOP),
     customers,
     coupons,
     regions,

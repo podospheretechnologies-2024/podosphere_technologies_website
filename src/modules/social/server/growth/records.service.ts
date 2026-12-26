@@ -314,8 +314,8 @@ export const blogsService = {
     if (scopes.length > 1 && !scopes.includes('write_content')) {
       throw new HttpError(400, 'The Shopify app needs the write_content permission to publish blogs.');
     }
-    const token = await resolveStoreToken(store);
     try {
+      const token = await resolveStoreToken(store);
       const blogs = await listBlogs(store.shopDomain, token);
       const target = blogs[0];
       if (!target) throw new HttpError(400, 'The store has no blog yet. Create one in Shopify → Online Store → Blog posts.');
