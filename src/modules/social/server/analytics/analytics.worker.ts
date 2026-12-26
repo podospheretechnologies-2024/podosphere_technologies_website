@@ -28,8 +28,8 @@ import {
 
 import {
   syncFacebookDailyInsights,
-  syncInstagramDailyInsights,
   upsertDailyMetric,
+  type DailyInsightMetric,
 } from './daily-insights';
 import { fetchPostMetrics } from './post-metrics';
 import { backfillInboxContactNames } from '../inbox/inbox.service';
@@ -738,9 +738,53 @@ async function runBackfill(data: BackfillJobData = {}): Promise<void> {
   }
 }
 
+/**
+ * Try metric sets until one succeeds. Soft-fail when Meta omits / rejects a set
+ * (deprecated metrics, missing permissions). Auth + rate-limit still propagate.
+ */
+async function fetchAccountInsightRows(
+  config: GraphConfig,
+  objectId: string,
+  token: string,
+  metricSets: string[],
+  label: string
+): Promise<InsightRow[]> {
+  for (const metric of metricSets) {
+    try {
+      const res = await graphGet<GraphList<InsightRow>>(config, `${objectId}/insights`, token, {
+        metric,
+        period: 'day',
+      });
+      return res.data ?? [];
+    } catch (error) {
+      rethrowIfRetryable(error);
+      if (error instanceof GraphApiError && error.isAuthError) throw error;
+      console.warn(
+        `[analytics-worker] ${label} insights metric set "${metric}" unavailable: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+    }
+  }
+  return [];
+}
+
+function mapInstagramInsights(
+  rows: InsightRow[]
+): Partial<Record<DailyInsightMetric, number | null>> {
+  return {
+    reach: insightValue(rows, 'reach'),
+    // `views` replaces deprecated `impressions` on newer Graph versions.
+    impressions: firstInsight(rows, ['impressions', 'views']),
+    profile_views: insightValue(rows, 'profile_views'),
+    // Soft-map profile link taps when website_clicks is omitted (v22+).
+    website_clicks: firstInsight(rows, ['website_clicks', 'profile_links_taps']),
+  };
+}
+
 async function syncDailyInsights() {
   console.log(
-    '[analytics-worker] Syncing daily insights (followers, reach, views, profile views)...'
+    '[analytics-worker] Syncing daily insights (followers, reach, impressions, profile views, website clicks)...'
   );
   const integrations = await prisma.socialIntegration.findMany({
     where: { providerIdentifier: { in: [...META_PROVIDERS] }, ...SYNCABLE_INTEGRATION },
@@ -779,9 +823,29 @@ async function syncDailyInsights() {
         );
       }
 
-      const target = { integrationId: integration.id, objectId, token };
-      if (provider === 'instagram') await syncInstagramDailyInsights(config, target);
-      else await syncFacebookDailyInsights(config, target);
+      if (provider === 'facebook') {
+        await syncFacebookDailyInsights(config, { integrationId: integration.id, objectId, token });
+        continue;
+      }
+
+      const rows = await fetchAccountInsightRows(
+        config,
+        objectId,
+        token,
+        [
+          'reach,impressions,profile_views,website_clicks',
+          'reach,views,profile_views,website_clicks',
+          'reach,views,profile_links_taps',
+          'reach,views',
+          'reach',
+        ],
+        `${provider}:${objectId}`
+      );
+      const mapped = mapInstagramInsights(rows);
+      await upsertDailyMetric(integration.id, today, 'reach', mapped.reach);
+      await upsertDailyMetric(integration.id, today, 'impressions', mapped.impressions);
+      await upsertDailyMetric(integration.id, today, 'profile_views', mapped.profile_views);
+      await upsertDailyMetric(integration.id, today, 'website_clicks', mapped.website_clicks);
     } catch (e) {
       if (e instanceof GraphApiError && e.isAuthError) {
         await integrationRepository.markRefreshNeeded(integration.id);

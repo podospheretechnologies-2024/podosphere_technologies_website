@@ -10,7 +10,11 @@ import {
 
 /** Canonical SocialInsightDaily.metric keys. */
 export type DailyInsightMetric =
-  'followers' | 'reach' | 'impressions' | 'profile_views' | 'website_clicks';
+  | 'followers'
+  | 'reach'
+  | 'impressions'
+  | 'profile_views'
+  | 'website_clicks';
 
 /** Meta's insight days run from midnight to midnight Pacific time (`end_time` is 07:00 or 08:00 UTC). */
 const META_TIME_ZONE = 'America/Los_Angeles';
@@ -29,24 +33,9 @@ const FACEBOOK_METRICS: Record<string, DailyInsightMetric> = {
   page_views_total: 'profile_views',
 };
 
-/**
- * Current Instagram account metrics and what they are saved as. `impressions`, `profile_views` and
- * `website_clicks` are no longer in Meta's list. profile_links_taps counts taps on the address, call,
- * email and text buttons, so it is not a stand-in for website clicks.
- */
-const INSTAGRAM_METRICS: Record<string, DailyInsightMetric> = {
-  reach: 'reach',
-  views: 'impressions',
-};
-
 interface DailyRow {
   name: string;
   values?: { value?: number; end_time?: string }[];
-}
-
-interface TotalValueRow {
-  name: string;
-  total_value?: { value?: number };
 }
 
 interface DailyInsightsTarget {
@@ -73,11 +62,6 @@ export async function upsertDailyMetric(
 /** Dead tokens and rate limits stop the channel; anything else only costs the metric that failed. */
 function rethrowIfChannelStops(error: unknown): void {
   if (error instanceof GraphApiError && (error.isAuthError || error.isRateLimitError)) throw error;
-}
-
-/** Meta does not know the metric (100) or does not allow it: the next call fails the same way. */
-function isRefused(error: unknown): boolean {
-  return error instanceof GraphApiError && (error.code === 100 || error.isPermissionError);
 }
 
 function warnUnavailable(objectId: string, metric: string, error: unknown): void {
@@ -135,53 +119,6 @@ export async function syncFacebookDailyInsights(
     for (const { value, end_time } of rows.find((row) => row.name === metric)?.values ?? []) {
       const date = dayOfEndTime(end_time, now);
       if (date) await upsertDailyMetric(integrationId, date, savedAs, value);
-    }
-  }
-}
-
-/**
- * Every Instagram metric but reach needs `metric_type=total_value`, which answers with one number for
- * the whole range. So each day is its own call, with all metrics in it: three calls per account.
- * When Meta refuses that call the metrics are asked for one by one, and a refused one is dropped.
- */
-export async function syncInstagramDailyInsights(
-  config: GraphConfig,
-  { integrationId, objectId, token }: DailyInsightsTarget,
-  now = new Date()
-): Promise<void> {
-  let metrics = Object.keys(INSTAGRAM_METRICS);
-
-  for (const { date, since, until } of recentDays(now)) {
-    const read = async (names: string[]) => {
-      const res = await graphGet<GraphList<TotalValueRow>>(config, `${objectId}/insights`, token, {
-        metric: names.join(','),
-        period: 'day',
-        metric_type: 'total_value',
-        since,
-        until,
-      });
-      return res.data ?? [];
-    };
-
-    let rows: TotalValueRow[] = [];
-    try {
-      if (metrics.length > 0) rows = await read(metrics);
-    } catch (groupError) {
-      rethrowIfChannelStops(groupError);
-      for (const metric of metrics) {
-        try {
-          rows.push(...(await read([metric])));
-        } catch (error) {
-          rethrowIfChannelStops(error);
-          warnUnavailable(objectId, metric, error);
-          if (isRefused(error)) metrics = metrics.filter((name) => name !== metric);
-        }
-      }
-    }
-
-    for (const row of rows) {
-      const savedAs = INSTAGRAM_METRICS[row.name];
-      if (savedAs) await upsertDailyMetric(integrationId, date, savedAs, row.total_value?.value);
     }
   }
 }

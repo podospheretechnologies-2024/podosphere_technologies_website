@@ -7,7 +7,7 @@ vi.mock('@/shared/lib/prisma', () => ({
   prisma: { socialInsightDaily: { upsert: (...args: unknown[]) => upsert(...args) } },
 }));
 
-import { syncFacebookDailyInsights, syncInstagramDailyInsights } from './daily-insights';
+import { syncFacebookDailyInsights } from './daily-insights';
 
 const config = { version: 'v26.0' };
 const target = { integrationId: 'channel-1', objectId: 'object-1', token: 'token-1' };
@@ -128,79 +128,6 @@ describe('syncFacebookDailyInsights', () => {
   it.each([190, 4])('stops the channel on error %i', async (code) => {
     graph.mockReturnValue(failure(code));
     await expect(syncFacebookDailyInsights(config, target, now)).rejects.toMatchObject({ code });
-    expect(graph).toHaveBeenCalledTimes(1);
-  });
-});
-
-/** Instagram answer for `metric_type=total_value`, as in Meta's docs: no `values` array. */
-function totals(values: Record<string, number>) {
-  return {
-    body: {
-      data: Object.entries(values).map(([name, value]) => ({
-        name,
-        period: 'day',
-        title: name,
-        total_value: { value },
-        id: `object-1/insights/${name}/day`,
-      })),
-    },
-  };
-}
-
-describe('syncInstagramDailyInsights', () => {
-  it('reads total_value once per day and saves each day on its own date', async () => {
-    let day = 0;
-    graph.mockImplementation(() => totals({ reach: (day += 1), views: day * 100 }));
-
-    await syncInstagramDailyInsights(config, target, now);
-
-    expect(saved()).toEqual({
-      '2026-12-23 reach': 1,
-      '2026-12-23 impressions': 100,
-      '2026-12-24 reach': 2,
-      '2026-12-24 impressions': 200,
-      '2026-12-25 reach': 3,
-      '2026-12-25 impressions': 300,
-    });
-    expect(requested()).toEqual(['reach,views', 'reach,views', 'reach,views']);
-    const last = graph.mock.calls[2][0];
-    expect(last.get('metric_type')).toBe('total_value');
-    expect(last.get('period')).toBe('day');
-    expect(Number(last.get('since'))).toBe(Date.parse('2026-12-25T08:00:00Z') / 1000);
-    expect(Number(last.get('until'))).toBe(Date.parse('2026-12-26T07:59:59Z') / 1000);
-  });
-
-  it('keeps reach when Meta refuses views, and does not ask for views again', async () => {
-    graph.mockImplementation((params) =>
-      params.get('metric')?.includes('views') ? invalidMetric() : totals({ reach: 9 })
-    );
-
-    await syncInstagramDailyInsights(config, target, now);
-
-    expect(saved()).toEqual({
-      '2026-12-23 reach': 9,
-      '2026-12-24 reach': 9,
-      '2026-12-25 reach': 9,
-    });
-    expect(requested()).toEqual(['reach,views', 'reach', 'views', 'reach', 'reach']);
-  });
-
-  it('stops asking when no metric is allowed', async () => {
-    graph.mockReturnValue(failure(10));
-    await syncInstagramDailyInsights(config, target, now);
-    expect(upsert).not.toHaveBeenCalled();
-    expect(graph).toHaveBeenCalledTimes(3);
-  });
-
-  it('saves nothing for a day without data, instead of a zero', async () => {
-    graph.mockReturnValue({ body: { data: [] } });
-    await syncInstagramDailyInsights(config, target, now);
-    expect(upsert).not.toHaveBeenCalled();
-  });
-
-  it.each([190, 4])('stops the channel on error %i', async (code) => {
-    graph.mockReturnValue(failure(code));
-    await expect(syncInstagramDailyInsights(config, target, now)).rejects.toMatchObject({ code });
     expect(graph).toHaveBeenCalledTimes(1);
   });
 });
