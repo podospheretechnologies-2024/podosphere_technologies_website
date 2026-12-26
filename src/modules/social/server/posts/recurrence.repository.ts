@@ -2,6 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { Prisma, SocialRecurrenceRule } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
+import { withoutClientNotes } from '../../lib/client-notes';
 
 export interface UpsertRecurrenceData {
   organizationId: string;
@@ -155,7 +156,7 @@ export const recurrenceRepository = {
               content: post.content,
               firstComment: post.firstComment,
               delay: post.delay,
-              settings: post.settings as Prisma.InputJsonValue,
+              settings: withoutClientNotes(post.settings) as Prisma.InputJsonValue,
               media: post.media as Prisma.InputJsonValue,
               title: post.title,
               description: post.description,
@@ -186,7 +187,7 @@ export const recurrenceRepository = {
             publishDate: input.publishDate,
             content: post.content,
             delay: post.delay,
-            settings: post.settings as Prisma.InputJsonValue,
+            settings: withoutClientNotes(post.settings) as Prisma.InputJsonValue,
             media: post.media as Prisma.InputJsonValue,
             title: post.title,
             description: post.description,

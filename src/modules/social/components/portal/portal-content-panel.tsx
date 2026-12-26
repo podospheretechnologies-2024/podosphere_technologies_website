@@ -2,22 +2,9 @@ import Link from 'next/link';
 import { PortalApprovalActions } from '@/modules/social/components/approver/portal-approval-actions';
 import { PortalRequestPostForm } from '@/modules/social/components/portal/portal-request-post-form';
 import type { PortalSession } from '@/modules/social/server/approvals/approval.service';
+import { readClientNotes } from '@/modules/social/lib/client-notes';
+import { PortalPostMedia } from '@/modules/social/components/portal/portal-post-media';
 import { portalContentService } from '@/modules/social/server/portal/portal-content.service';
-
-function clientNotesFromSettings(settings: unknown): { at: string; text: string }[] {
-  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return [];
-  const notes = (settings as { clientNotes?: unknown }).clientNotes;
-  if (!Array.isArray(notes)) return [];
-  return notes
-    .filter(
-      (item): item is { at: string; text: string } =>
-        !!item &&
-        typeof item === 'object' &&
-        typeof (item as { at?: unknown }).at === 'string' &&
-        typeof (item as { text?: unknown }).text === 'string'
-    )
-    .map((item) => ({ at: item.at, text: item.text }));
-}
 
 function shiftMonth(month: string, delta: number): string {
   const [y, m] = month.split('-').map(Number);
@@ -89,11 +76,12 @@ export async function PortalContentPanel({
                     </div>
                   </div>
                 </div>
+                <PortalPostMedia media={draft.media} />
                 <p className="mb-6 flex-grow text-sm whitespace-pre-wrap text-foreground">{draft.content}</p>
                 {canAct ? (
                   <PortalApprovalActions
                     group={draft.group}
-                    initialNotes={clientNotesFromSettings(draft.settings)}
+                    initialNotes={readClientNotes(draft.settings)}
                   />
                 ) : (
                   <p className="text-xs text-muted-foreground">Waiting for approval</p>
