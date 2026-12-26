@@ -35,6 +35,7 @@ Errors are `{ "message": string }`.
 | `PATCH /api/v1/ops/clients/:id` | Rename, set WhatsApp number |
 | `DELETE /api/v1/ops/clients/:id/link` | Unlink (the client is kept) |
 | `GET /api/v1/ops/clients/:id/metrics?from&to` | Results for up to 92 days |
+| `GET /api/v1/ops/clients/:id/posts?from&to` | Scheduled, waiting, published and failed posts, up to 92 days |
 | `GET /api/v1/ops/clients/:id/whatsapp/thread` | Agency chat with the client |
 | `POST /api/v1/ops/clients/:id/whatsapp/messages` | Send text (24h window) or template |
 | `GET /api/v1/ops/whatsapp/templates` | Approved templates |
@@ -69,6 +70,12 @@ exponential backoff over about a day (failed jobs are kept 30 days), no redirect
   client's last message to that number, and `whatsapp.message.received` fires only for it. With
   several agency-shared numbers, the one connected first is the agency number. After changing it,
   messages on the previous number leave the thread.
+- **Client posts.** Only for a client linked in the portal, otherwise 404. One entry per channel
+  post, oldest first, at most 100; `truncated` is true when later posts were left out. `status` is
+  `scheduled`, `internal_review` (waiting for the team), `client_review` (waiting for the client),
+  `published` or `failed`. Drafts, posts sent back for changes, thread replies and posts of removed
+  channels are not listed. `publishAt` is the planned time. `publishedAt` is null until the post is
+  found on the platform by the insights sync.
 - **Thread paging.** `before=<createdAt>` of the oldest message shown; add `beforeId=<id>` for an
   exact cursor. A page may exceed `limit` so that messages sharing a timestamp stay together.
 
