@@ -19,8 +19,6 @@ export interface MonthlyReportJobData {
   /** Inclusive UTC month start; defaults to previous calendar month in the worker. */
   periodStart?: string;
   periodEnd?: string;
-  /** When true, email the PDF link to ClientApprover addresses after generation. The cron never sets it. */
-  deliverEmail?: boolean;
 }
 
 let queue: Queue | undefined;
