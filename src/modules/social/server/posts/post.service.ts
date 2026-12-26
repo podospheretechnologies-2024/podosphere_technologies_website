@@ -511,9 +511,12 @@ export const postService = {
             data.threads
           )
         : null;
+    // The composer does not send the media brief, so it is carried over to the new rows.
+    const description = rows.find((row) => row.description)?.description ?? null;
     await postRepository.replaceGroup({
       ...data,
       approvalStep,
+      description,
       clientNotes: keepClientNotes(rows),
     });
     await recurrenceService.saveForGroup(scope.organizationId, group, body.recurrence);

@@ -4,7 +4,16 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { apiFetch } from '@/shared/lib/fetcher';
-import { errorText, GROWTH_API, growthCall, useGrowth, type ContentSheet, type ContentSheetOption } from './growth-api';
+import { sheetDraftsText } from '../../lib/sheet-drafts-text';
+import {
+  errorText,
+  GROWTH_API,
+  growthCall,
+  useGrowth,
+  type ContentSheet,
+  type ContentSheetOption,
+  type SheetDraftsResult,
+} from './growth-api';
 import { Empty, ErrorLine, Field, Panel, Pill, selectClass } from './growth-ui';
 
 /** "Google Sheets connected" note left by the Google redirect (?googleSheets=connected), read once after mount. */
@@ -78,6 +87,19 @@ export function ContentSheetPanel({ canReview }: { canReview: boolean }) {
     }
   }
 
+  async function saveOptions(options: { brand?: string | null; autoDrafts?: boolean }) {
+    setBusy('options');
+    setError(null);
+    try {
+      const next = await growthCall<ContentSheet>('/content-sheet', 'PUT', options);
+      await mutate(next, { revalidate: false });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function refreshList() {
     setBusy('list');
     setError(null);
@@ -92,6 +114,9 @@ export function ContentSheetPanel({ canReview }: { canReview: boolean }) {
   }
 
   const link = status?.link;
+  const brands = status?.brands ?? [];
+  // A brand that is no longer in the sheet stays visible, so it can be changed.
+  const brandOptions = status?.brand && !brands.includes(status.brand) ? [status.brand, ...brands] : brands;
   return (
     <Panel title="Content calendar (Google Sheets)">
       <p className="text-muted-foreground text-xs">
@@ -166,6 +191,43 @@ export function ContentSheetPanel({ canReview }: { canReview: boolean }) {
         </div>
       )}
       {status?.error && <p className="text-danger text-xs">{status.error}</p>}
+
+      {status && link && !editing && (
+        <div className="flex flex-col gap-3">
+          {brandOptions.length > 0 && (
+            <Field label="This client's brand in the sheet">
+              <select
+                className={selectClass}
+                value={status.brand ?? ''}
+                disabled={!canReview || Boolean(busy)}
+                onChange={(e) => void saveOptions({ brand: e.target.value || null })}
+              >
+                <option value="">{brands.length > 1 ? 'Choose a brand…' : 'All rows'}</option>
+                {brandOptions.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={status.autoDrafts}
+              disabled={!canReview || Boolean(busy)}
+              onChange={(e) => void saveOptions({ autoDrafts: e.target.checked })}
+            />
+            <span>
+              Make drafts from this sheet every day
+              <span className="text-muted-foreground block text-xs">
+                New dated rows become drafts in the Calendar for your review. Nothing is published until you approve it.
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
 
       {status && showPicker && (
         <div className="flex flex-col gap-2">
@@ -245,22 +307,38 @@ export function ContentSheetPanel({ canReview }: { canReview: boolean }) {
 }
 
 /** Content tab: what the client's sheet plans for the last 2 weeks and next 60 days, against the Calendar. */
-export function ContentSheetSection() {
+export function ContentSheetSection({ canReview, onDrafts }: { canReview: boolean; onDrafts: () => void }) {
   const { data, error, mutate } = useGrowth<ContentSheet>('/content-sheet');
-  const [busy, setBusy] = useState(false);
-  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'refresh' | 'drafts' | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [draftsNote, setDraftsNote] = useState<string | null>(null);
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
   async function refresh() {
-    setBusy(true);
-    setRefreshError(null);
+    setBusy('refresh');
+    setActionError(null);
     try {
       const next = await apiFetch<ContentSheet>(`${GROWTH_API}/content-sheet?refresh=1`);
       await mutate(next, { revalidate: false });
     } catch (e) {
-      setRefreshError(errorText(e));
+      setActionError(errorText(e));
     } finally {
-      setBusy(false);
+      setBusy(null);
+    }
+  }
+
+  async function addDrafts() {
+    setBusy('drafts');
+    setActionError(null);
+    setDraftsNote(null);
+    try {
+      setDraftsNote(sheetDraftsText(await growthCall<SheetDraftsResult>('/content-sheet/drafts', 'POST')));
+      onDrafts();
+      await mutate();
+    } catch (e) {
+      setActionError(errorText(e));
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -273,13 +351,23 @@ export function ContentSheetSection() {
       title="Content calendar sheet"
       action={
         data?.link && (
-          <div className="flex items-center gap-3 text-sm">
+          <div className="flex flex-wrap items-center gap-3 text-sm">
             <a href={data.sheet?.url ?? data.link.url} target="_blank" rel="noopener noreferrer" className="text-primary underline">
               Open sheet
             </a>
             {data.sheet && (
-              <Button size="sm" variant="secondary" disabled={busy} onClick={refresh}>
-                {busy ? 'Reading…' : 'Refresh'}
+              <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={refresh}>
+                {busy === 'refresh' ? 'Reading…' : 'Refresh'}
+              </Button>
+            )}
+            {data.sheet && canReview && (
+              <Button
+                size="sm"
+                disabled={Boolean(busy)}
+                onClick={addDrafts}
+                title="Dated rows from tomorrow up to 30 days ahead. Nothing is published."
+              >
+                {busy === 'drafts' ? 'Adding drafts…' : 'Add missing to Calendar as drafts'}
               </Button>
             )}
           </div>
@@ -287,7 +375,12 @@ export function ContentSheetSection() {
       }
     >
       {!data && !error && <p className="text-muted-foreground text-sm">Loading…</p>}
-      <ErrorLine error={error?.message ?? refreshError ?? data?.error ?? null} />
+      <ErrorLine error={error?.message ?? actionError ?? data?.error ?? null} />
+      {draftsNote && draftsNote !== data?.error && (
+        <p className="text-sm" role="status">
+          {draftsNote}
+        </p>
+      )}
       {data && !data.link && <Empty>No content calendar sheet linked for this client. Link it in Setup → Content calendar.</Empty>}
       {data?.link && !data.connected && <Empty>Google Sheets is not connected yet. An owner or admin connects it in Setup.</Empty>}
 

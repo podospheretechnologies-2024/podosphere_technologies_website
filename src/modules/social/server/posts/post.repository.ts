@@ -46,6 +46,8 @@ export interface CreateGroupData {
   approvalStep?: SocialApprovalStep | null;
   /** Client notes to keep when a post is edited, by the client who wrote them. */
   clientNotes?: Map<string, Prisma.InputJsonValue[]>;
+  /** Notes for the picture or video, on the first post of every channel. Never published. */
+  description?: string | null;
   threads: CreateThreadData[];
 }
 
@@ -97,6 +99,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
           publishDate: data.publishDate,
           content: value.content,
           firstComment: isRoot ? thread.firstComment : null,
+          description: isRoot ? (data.description ?? null) : null,
           media: value.media as unknown as Prisma.InputJsonValue,
           delay: value.delay,
           creationMethod: data.creationMethod,

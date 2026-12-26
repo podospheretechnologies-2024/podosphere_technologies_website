@@ -47,7 +47,7 @@ function engagement(m: TrackerPost['metrics']): number | null {
   return m.reach ? total / m.reach : null;
 }
 
-export function ContentTab() {
+export function ContentTab({ canReview }: { canReview: boolean }) {
   const { data, error, mutate } = useGrowth<{ posts: TrackerPost[]; contentSheetUrl: string | null }>('/content');
   const [busy, setBusy] = useState(false);
   const [ideaError, setIdeaError] = useState<string | null>(null);
@@ -119,7 +119,7 @@ export function ContentTab() {
         </div>
       </Panel>
 
-      <ContentSheetSection />
+      <ContentSheetSection canReview={canReview} onDrafts={() => void mutate()} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Results of posted content">

@@ -444,7 +444,7 @@ function ClientDesk({
       {tab === 'review' && <ReviewTab onChange={() => void mutate()} />}
       {tab === 'performance' && <PerformanceTab data={data} />}
       {tab === 'campaigns' && <CampaignPlanTab onChange={() => void mutate()} />}
-      {tab === 'content' && <ContentTab />}
+      {tab === 'content' && <ContentTab canReview={data.canReview} />}
       {tab === 'blogs' && <BlogsTab onChange={() => void mutate()} storeConnected={data.store.connected} />}
       {tab === 'images' && <ImagesTab brand={data.client.name} />}
       {tab === 'website' && <WebsiteTab />}
