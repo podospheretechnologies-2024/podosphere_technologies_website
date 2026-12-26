@@ -6,7 +6,7 @@ export const REPORT_QUEUE_NAME = 'social-reports-queue';
 export const REPORT_JOB = {
   /** Build a monthly PDF for one client from MySQL aggregates. */
   generateMonthly: 'reports.monthly.generate',
-  /** Cron: enqueue generateMonthly (with email) for every active client. */
+  /** Cron: enqueue generateMonthly for every active client. Sends nothing to clients. */
   scheduleMonthly: 'reports.monthly.schedule',
 } as const;
 
@@ -19,7 +19,7 @@ export interface MonthlyReportJobData {
   /** Inclusive UTC month start; defaults to previous calendar month in the worker. */
   periodStart?: string;
   periodEnd?: string;
-  /** When true, email the PDF link to ClientApprover addresses after generation. */
+  /** When true, email the PDF link to ClientApprover addresses after generation. The cron never sets it. */
   deliverEmail?: boolean;
 }
 
