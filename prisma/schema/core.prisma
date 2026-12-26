@@ -82,6 +82,8 @@ model Organization {
   whatsappAgencyNotify  SocialWhatsAppAgencyNotify?
   whatsappOrderFlows    SocialWhatsAppOrderFlow[]
   portalRequests        SocialPortalRequest[]
+  clientMessages        SocialClientMessage[]
+  clientMessageReads    SocialClientMessageRead[]
   opsClients            OpsClient[]
   opsClientServices     OpsClientService[]
   opsPayments           OpsPayment[]

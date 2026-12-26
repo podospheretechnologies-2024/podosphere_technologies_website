@@ -3,11 +3,14 @@ import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
 import { sendNotificationEmail } from '@/shared/server/mailer';
+import { CHAT_ALERT_MINUTES } from '../../config/client-chat';
 import {
   NOTIFICATION_TYPE_LABELS,
+  clientChatLink,
   clientRequestsLink,
   type SocialNotificationType,
 } from '../../config/notifications';
+import type { BellClients } from './bell-clients';
 
 const LIST_LIMIT = 30;
 const DEDUPE_HOURS = 24;
@@ -92,15 +95,18 @@ function toDto(row: {
 }
 
 /**
- * Notifications belong to the whole organization, except client requests: those are only for staff
- * who may open that client's requests (`requestClientIds`).
+ * Notifications belong to the whole organization, except client requests and chat messages:
+ * those are only for staff who may open that client's requests or chat.
  */
-function visibleWhere(requestClientIds: 'all' | string[]): Prisma.SocialNotificationWhereInput {
-  if (requestClientIds === 'all') return {};
+function visibleWhere({ requests, chats }: BellClients): Prisma.SocialNotificationWhereInput {
+  if (requests === 'all' && chats === 'all') return {};
+  const linkOf = (clientIds: 'all' | string[], link: (customerId: string) => string) =>
+    clientIds === 'all' ? {} : { link: { in: clientIds.map(link) } };
   return {
     OR: [
-      { type: { not: 'client_request' } },
-      { link: { in: requestClientIds.map(clientRequestsLink) } },
+      { type: { notIn: ['client_request', 'client_message'] } },
+      { type: 'client_request', ...linkOf(requests, clientRequestsLink) },
+      { type: 'client_message', ...linkOf(chats, clientChatLink) },
     ],
   };
 }
@@ -159,14 +165,14 @@ export const notificationService = {
 
   async list(
     organizationId: string,
-    requestClientIds: 'all' | string[],
+    clients: BellClients,
     options?: { unreadOnly?: boolean; limit?: number }
   ): Promise<{ items: NotificationDto[]; unreadCount: number }> {
     const limit = Math.min(options?.limit ?? LIST_LIMIT, 50);
     const where = {
       organizationId,
       deletedAt: null,
-      ...visibleWhere(requestClientIds),
+      ...visibleWhere(clients),
       ...(options?.unreadOnly ? { readAt: null } : {}),
     };
 
@@ -181,7 +187,7 @@ export const notificationService = {
           organizationId,
           deletedAt: null,
           readAt: null,
-          ...visibleWhere(requestClientIds),
+          ...visibleWhere(clients),
         },
       }),
     ]);
@@ -191,11 +197,11 @@ export const notificationService = {
 
   async markRead(
     organizationId: string,
-    requestClientIds: 'all' | string[],
+    clients: BellClients,
     id: string
   ): Promise<NotificationDto | null> {
     const existing = await prisma.socialNotification.findFirst({
-      where: { id, organizationId, deletedAt: null, ...visibleWhere(requestClientIds) },
+      where: { id, organizationId, deletedAt: null, ...visibleWhere(clients) },
     });
     if (!existing) return null;
     if (existing.readAt) return toDto(existing);
@@ -209,10 +215,10 @@ export const notificationService = {
 
   async markAllRead(
     organizationId: string,
-    requestClientIds: 'all' | string[]
+    clients: BellClients
   ): Promise<{ updated: number }> {
     const result = await prisma.socialNotification.updateMany({
-      where: { organizationId, deletedAt: null, readAt: null, ...visibleWhere(requestClientIds) },
+      where: { organizationId, deletedAt: null, readAt: null, ...visibleWhere(clients) },
       data: { readAt: new Date() },
     });
     return { updated: result.count };
@@ -341,6 +347,60 @@ export const notificationService = {
         `${decision.customerName} ${decision.decision} a post (group ${decision.group.slice(0, 8)}…).` +
         (reason ? ` Reason: ${reason.slice(0, 280)}` : ''),
       link: '/dashboard/social/calendar',
+    });
+  },
+
+  /**
+   * A client wrote in the chat. One bell and one email per client in 15 minutes: a new bell in
+   * that time only when the last one was already read, and then without an email.
+   */
+  async clientMessage(
+    organizationId: string,
+    client: { customerId: string; customerName: string }
+  ): Promise<NotificationDto | null> {
+    const link = clientChatLink(client.customerId);
+    const last = await prisma.socialNotification.findFirst({
+      where: {
+        organizationId,
+        type: 'client_message',
+        link,
+        deletedAt: null,
+        createdAt: { gte: new Date(Date.now() - CHAT_ALERT_MINUTES * 60_000) },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { readAt: true },
+    });
+    if (last && !last.readAt) return null;
+    return this.create({
+      organizationId,
+      type: 'client_message',
+      content: `${client.customerName} wrote in Client chat.`,
+      link,
+      email: !last,
+    });
+  },
+
+  /**
+   * A client left a note on a post that waits for their approval. In the app only, and one unread
+   * bell per post: a client may leave many notes in a row.
+   */
+  async clientNote(
+    organizationId: string,
+    note: { customerName: string; group: string }
+  ): Promise<NotificationDto | null> {
+    const type = 'client_note';
+    const content = `${note.customerName} left a note on a post (group ${note.group.slice(0, 8)}…). Open it in the Calendar.`;
+    const unread = await prisma.socialNotification.findFirst({
+      where: { organizationId, type, content, readAt: null, deletedAt: null },
+      select: { id: true },
+    });
+    if (unread) return null;
+    return this.create({
+      organizationId,
+      type,
+      content,
+      link: '/dashboard/social/calendar',
+      email: false,
     });
   },
 
