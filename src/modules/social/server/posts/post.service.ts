@@ -24,13 +24,20 @@ import type {
   PostThreadItem,
 } from '../../types/post';
 import type { TagItem } from '../../types/settings';
+import {
+  alertClient,
+  approvingClientOf,
+  assertActiveLogin,
+  findApprovingClients,
+  hasActiveLogin,
+} from '../approvals/client-approval';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { integrationRepository } from '../integrations/integration.repository';
 import { mediaRepository } from '../media/media.repository';
 import { publishQueue } from '../publishing/publish.queue';
 import { tagRepository } from '../tags/tag.repository';
 import { toTagItem } from '../tags/tag.service';
-import { stepAfterDraftEdit } from './draft-approval';
+import { contentKey, stepAfterDraftEdit, type DraftThread } from './draft-approval';
 import { postRepository, type CreateGroupData } from './post.repository';
 import type {
   CalendarQuery,
@@ -118,6 +125,7 @@ function toPostGroup(
   return {
     group,
     state: toPostState(roots[0].state),
+    approvalStep: roots[0].approvalStep,
     publishDate: roots[0].publishDate.toISOString(),
     tags: toTags(roots[0]),
     recurrence,
@@ -136,6 +144,14 @@ function toPostGroup(
   };
 }
 
+interface BuiltGroup {
+  data: CreateGroupData;
+  /** Owners of the channels, null for a channel without a client. */
+  customerIds: (string | null)[];
+  /** Why a channel would refuse this post; only set when the rules were not enforced. */
+  problem: string | null;
+}
+
 async function buildGroupData(
   scope: ClientScope,
   group: string,
@@ -144,7 +160,7 @@ async function buildGroupData(
   // Off for RSS posts: nobody is there to read the message, and one channel that needs a
   // picture must not stop the others. That channel fails with the same reason later.
   { checkRules = true }: { checkRules?: boolean } = {}
-): Promise<CreateGroupData> {
+): Promise<BuiltGroup> {
   const organizationId = scope.organizationId;
   const isDraft = body.type === 'draft';
   const publishDate = body.type === 'now' ? new Date() : new Date(body.date);
@@ -193,6 +209,7 @@ async function buildGroupData(
     throw new HttpError(400, 'Some selected tags no longer exist');
   }
 
+  let refused: string | null = null;
   const threads = body.posts.map((post) => {
     const integration = integrationById.get(post.integrationId);
     if (!integration) {
@@ -238,35 +255,79 @@ async function buildGroupData(
       };
     });
 
-    const problem =
-      !isDraft && checkRules
-        ? threadPublishProblem(
-            integration.providerIdentifier,
-            values.map((value) => ({
-              content: value.content,
-              media: value.media.map((item) => ({
-                type: item.type,
-                format: item.format,
-                mimeType: mimeTypeById.get(item.id),
-              })),
-            }))
-          )
-        : null;
+    const problem = isDraft
+      ? null
+      : threadPublishProblem(
+          integration.providerIdentifier,
+          values.map((value) => ({
+            content: value.content,
+            media: value.media.map((item) => ({
+              type: item.type,
+              format: item.format,
+              mimeType: mimeTypeById.get(item.id),
+            })),
+          }))
+        );
     if (problem) {
-      throw new HttpError(400, `${integration.name}: ${problem}`);
+      refused ??= `${integration.name}: ${problem}`;
+      if (checkRules) throw new HttpError(400, refused);
     }
 
     return { integrationId: integration.id, firstComment, values };
   });
 
   return {
-    organizationId,
-    group,
-    state: isDraft ? 'DRAFT' : 'QUEUE',
-    publishDate,
-    tagIds,
-    creationMethod,
-    threads,
+    data: {
+      organizationId,
+      group,
+      state: isDraft ? 'DRAFT' : 'QUEUE',
+      publishDate,
+      tagIds,
+      creationMethod,
+      threads,
+    },
+    customerIds: integrations.map((integration) => integration.customerId),
+    problem: refused,
+  };
+}
+
+/** Made without a person watching: no error to read, and no alert to the client. */
+const AUTOMATIC_METHODS = new Set<SocialCreationMethod>(['AUTOPOST', 'API']);
+
+/**
+ * A post about to be scheduled for a client who approves posts becomes a draft at their step.
+ * `before` is the post as it was when it is edited: what the client already approved stays approved
+ * as long as they would see the same post. `alert` is the client to tell that something waits.
+ */
+async function withClientApproval(
+  { data, customerIds, problem }: BuiltGroup,
+  before?: { approvalStep: SocialApprovalStep | null; threads: DraftThread[] }
+): Promise<{ data: CreateGroupData; alert: string | null }> {
+  if (data.state !== 'QUEUE') return { data, alert: null };
+  const { organizationId } = data;
+  const client = approvingClientOf(
+    customerIds,
+    await findApprovingClients(organizationId, customerIds)
+  );
+  if (!client) return { data, alert: null };
+
+  const sameContent = before ? contentKey(before.threads) === contentKey(data.threads) : false;
+  if (before?.approvalStep === 'APPROVED' && sameContent) {
+    return { data: { ...data, approvalStep: 'APPROVED' }, alert: null };
+  }
+
+  const automatic = !before && AUTOMATIC_METHODS.has(data.creationMethod);
+  if (automatic) {
+    const canGo = !problem && (await hasActiveLogin(organizationId, client.id));
+    const approvalStep = canGo ? 'CLIENT' : 'INTERNAL';
+    return { data: { ...data, state: 'DRAFT', approvalStep }, alert: null };
+  }
+
+  await assertActiveLogin(organizationId, client);
+  const alreadyAsked = before?.approvalStep === 'CLIENT' && sameContent;
+  return {
+    data: { ...data, state: 'DRAFT', approvalStep: 'CLIENT' },
+    alert: alreadyAsked ? null : client.id,
   };
 }
 
@@ -318,6 +379,7 @@ async function toListItems(organizationId: string, posts: PostRow[]): Promise<Po
     group: post.group,
     state: toPostState(post.state),
     approvalStep: post.approvalStep,
+    clientApproval: Boolean(post.customer?.clientApprovalSince),
     customerId: post.customerId,
     publishDate: post.publishDate.toISOString(),
     content: post.content,
@@ -469,48 +531,57 @@ export const postService = {
     scope: ClientScope,
     body: SavePostBody,
     creationMethod: SocialCreationMethod = 'WEB'
-  ): Promise<{ group: string }> {
+  ): Promise<{ group: string; approvalStep: SocialApprovalStep | null }> {
     const group = randomUUID();
-    await postRepository.createGroup(
+    const { data, alert } = await withClientApproval(
       await buildGroupData(scope, group, body, creationMethod, {
         checkRules: creationMethod !== 'AUTOPOST',
       })
     );
+    const approvalStep = data.approvalStep ?? null;
+    await postRepository.createGroup(data);
     await recurrenceService.saveForGroup(scope.organizationId, group, body.recurrence);
     await queueForPublishing(scope.organizationId, group);
+    if (alert) alertClient(scope.organizationId, alert);
 
     await logAudit({
       action: 'post.create',
       targetType: 'post_group',
       targetId: group,
-      metadata: { state: body.type, creationMethod, recurrence: body.recurrence?.rule ?? null },
+      metadata: {
+        state: body.type,
+        approvalStep,
+        creationMethod,
+        recurrence: body.recurrence?.rule ?? null,
+      },
     });
 
-    return { group };
+    return { group, approvalStep };
   },
 
   async update(
     scope: ClientScope,
     group: string,
     body: SavePostBody
-  ): Promise<{ group: string }> {
+  ): Promise<{ group: string; approvalStep: SocialApprovalStep | null }> {
     const rows = await findGroupOrThrow(scope, group);
     if (rows.some((row) => row.state === 'PUBLISHED')) {
       throw new HttpError(409, 'Published posts cannot be edited');
     }
-    const data = await buildGroupData(scope, group, body, rows[0].creationMethod);
+    const before = {
+      approvalStep: rows[0].approvalStep,
+      threads: toPostGroup(group, rows, null).posts.map((post) => ({
+        integrationId: post.channel.id,
+        firstComment: post.firstComment,
+        values: post.values,
+      })),
+    };
+    const built = await buildGroupData(scope, group, body, rows[0].creationMethod);
+    const { data, alert } = await withClientApproval(built, before);
     const approvalStep: SocialApprovalStep | null =
-      data.state === 'DRAFT'
-        ? stepAfterDraftEdit(
-            rows[0].approvalStep,
-            toPostGroup(group, rows, null).posts.map((post) => ({
-              integrationId: post.channel.id,
-              firstComment: post.firstComment,
-              values: post.values,
-            })),
-            data.threads
-          )
-        : null;
+      built.data.state === 'DRAFT'
+        ? stepAfterDraftEdit(before.approvalStep, before.threads, data.threads)
+        : (data.approvalStep ?? null);
     // The composer does not send the media brief, so it is carried over to the new rows.
     const description = rows.find((row) => row.description)?.description ?? null;
     await postRepository.replaceGroup({
@@ -521,15 +592,16 @@ export const postService = {
     });
     await recurrenceService.saveForGroup(scope.organizationId, group, body.recurrence);
     await queueForPublishing(scope.organizationId, group);
+    if (alert) alertClient(scope.organizationId, alert);
 
     await logAudit({
       action: 'post.update',
       targetType: 'post_group',
       targetId: group,
-      metadata: { state: body.type, recurrence: body.recurrence?.rule ?? null },
+      metadata: { state: body.type, approvalStep, recurrence: body.recurrence?.rule ?? null },
     });
 
-    return { group };
+    return { group, approvalStep };
   },
 
   async remove(scope: ClientScope, group: string): Promise<void> {

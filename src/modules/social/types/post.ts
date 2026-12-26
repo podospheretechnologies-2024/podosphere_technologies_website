@@ -37,6 +37,8 @@ export interface PostListItem {
   group: string;
   state: PostState;
   approvalStep: ApprovalStep | null;
+  /** The client approves posts before they go out; off, the agency's own yes schedules them. */
+  clientApproval: boolean;
   customerId: string | null;
   publishDate: string;
   content: string;
@@ -68,6 +70,7 @@ export interface PostThreadItem {
 export interface PostGroup {
   group: string;
   state: PostState;
+  approvalStep: ApprovalStep | null;
   publishDate: string;
   tags: TagItem[];
   recurrence: PostRecurrence | null;

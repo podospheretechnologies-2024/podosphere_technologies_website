@@ -10,7 +10,9 @@ export function ClientNotesList({ notes }: { notes: ClientNote[] }) {
     >
       {notes.map((note, index) => (
         <li key={`${note.at}-${index}`} className="text-xs">
-          <span className="font-medium">Client note</span>
+          <span className="font-medium">
+            {note.kind === 'change' ? 'Client asked for a change' : 'Client note'}
+          </span>
           <span className="text-muted-foreground"> · {new Date(note.at).toLocaleString()}</span>
           <p className="mt-0.5 text-sm break-words whitespace-pre-wrap">{note.text}</p>
         </li>

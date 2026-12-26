@@ -27,6 +27,14 @@ import type {
   CsvImportRowPreview,
 } from '../../types/csv-import';
 import type { PostMedia } from '../../types/post';
+import {
+  alertClient,
+  approvingClientOf,
+  assertActiveLogin,
+  findApprovingClients,
+  type ApprovingClient,
+} from '../approvals/client-approval';
+import { integrationRegistry } from '../integrations/core/integration.registry';
 import { integrationRepository } from '../integrations/integration.repository';
 import { mediaService } from '../media/media.service';
 import { publishQueue } from '../publishing/publish.queue';
@@ -461,6 +469,38 @@ function buildPreviewRows(
   };
 }
 
+/** The client who approves this row before it goes out, or null. */
+function approverOfRow(
+  row: CsvImportCreateBody['rows'][number],
+  integrationById: ReadonlyMap<string, SocialIntegration>,
+  approving: ReadonlyMap<string, ApprovingClient>
+): ApprovingClient | null {
+  const channels = row.channelIds.map((id) => integrationById.get(id)!);
+  let client: ApprovingClient | null;
+  try {
+    client = approvingClientOf(
+      channels.map((channel) => channel.customerId),
+      approving
+    );
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    throw new HttpError(error.status, `Row ${row.rowIndex}: ${error.message}`);
+  }
+  if (!client) return null;
+  // The client must not be asked about a text the channel refuses later.
+  for (const channel of channels) {
+    const limit = integrationRegistry.get(channel.providerIdentifier)?.maxLength();
+    const length = row.text.trim().length;
+    if (limit && length > limit) {
+      throw new HttpError(
+        400,
+        `Row ${row.rowIndex}: ${channel.name}: posts can be at most ${limit} characters (${length} used)`
+      );
+    }
+  }
+  return client;
+}
+
 export const csvImportService = {
   async preview(scope: ClientScope, body: CsvImportPreviewBody): Promise<CsvImportPreviewResponse> {
     const integrations = await integrationRepository.list(scope);
@@ -480,6 +520,14 @@ export const csvImportService = {
     }
 
     const integrationById = new Map(integrations.map((i) => [i.id, i]));
+    // Only scheduling is affected: a draft always waits for the agency's own review first.
+    const approving = isDraft
+      ? new Map<string, ApprovingClient>()
+      : await findApprovingClients(
+          organizationId,
+          integrations.map((i) => i.customerId)
+        );
+    const approverByRow = new Map<CsvImportCreateBody['rows'][number], ApprovingClient>();
 
     for (const row of body.rows) {
       const publishDate = new Date(row.publishAt);
@@ -519,7 +567,12 @@ export const csvImportService = {
           throw new HttpError(400, `Row ${row.rowIndex}: ${integration.name}: ${problem}`);
         }
       }
+
+      const approver = approverOfRow(row, integrationById, approving);
+      if (approver) approverByRow.set(row, approver);
     }
+    const askedClients = new Map([...approverByRow.values()].map((client) => [client.id, client]));
+    for (const client of askedClients.values()) await assertActiveLogin(organizationId, client);
 
     const mediaByUrl = new Map<string, PostMedia>();
     const uniqueUrls = [...new Set(body.rows.flatMap((row) => row.mediaUrls))];
@@ -562,11 +615,12 @@ export const csvImportService = {
       const description = [row.brief, ...missing.map((url) => `Media link: ${url}`)]
         .filter(Boolean)
         .join('\n');
+      const forClient = approverByRow.has(row);
       return {
         organizationId,
         group: randomUUID(),
-        state: isDraft ? 'DRAFT' : 'QUEUE',
-        approvalStep: isDraft ? 'INTERNAL' : null,
+        state: isDraft || forClient ? 'DRAFT' : 'QUEUE',
+        approvalStep: isDraft ? 'INTERNAL' : forClient ? 'CLIENT' : null,
         description: description || null,
         publishDate: new Date(row.publishAt),
         tagIds: [],
@@ -586,6 +640,7 @@ export const csvImportService = {
         await queueForPublishing(organizationId, data.group);
       }
     }
+    for (const id of askedClients.keys()) alertClient(organizationId, id);
 
     await logAudit({
       action: 'post.csv_import',
@@ -594,6 +649,7 @@ export const csvImportService = {
       metadata: {
         mode: body.mode,
         created: groupsData.length,
+        sentToClient: approverByRow.size,
         mediaFailed,
         groups: groupsData.map((g) => g.group),
       },
@@ -602,6 +658,7 @@ export const csvImportService = {
     return {
       mode: body.mode,
       created: groupsData.length,
+      sentToClient: approverByRow.size,
       mediaFailed,
       groups: groupsData.map((g) => g.group),
     };

@@ -1,6 +1,8 @@
 export interface ClientNote {
   at: string;
   text: string;
+  /** 'change': the client sent the post back with this text. Without it, just a note. */
+  kind?: 'change';
 }
 
 /** Notes a client left on a post in the portal, oldest first. Stored in `SocialPost.settings`. */
@@ -16,11 +18,32 @@ export function readClientNotes(settings: unknown): ClientNote[] {
         typeof (item as { at?: unknown }).at === 'string' &&
         typeof (item as { text?: unknown }).text === 'string'
     )
-    .map((item) => ({ at: item.at, text: item.text }));
+    .map((item) => ({
+      at: item.at,
+      text: item.text,
+      ...(item.kind === 'change' ? { kind: 'change' as const } : {}),
+    }));
 }
 
-/** Post settings for a new run of a repeating post: notes belong to the run they were written on. */
-export function withoutClientNotes(settings: unknown): Record<string, unknown> {
+/**
+ * The last change the client asked for, or null. It stays on the post through every edit, so a post
+ * that has one and waits for the client (again) is a new version of what they sent back.
+ */
+export function lastChangeRequest(notes: readonly ClientNote[]): ClientNote | null {
+  return notes.filter((note) => note.kind === 'change').at(-1) ?? null;
+}
+
+/** The planned date of a repeating post that was approved late, so the series keeps its rhythm. */
+export function readSeriesDate(settings: unknown): Date | null {
+  const value = (settings as { seriesDate?: unknown } | null)?.seriesDate;
+  const date = typeof value === 'string' ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? date : null;
+}
+
+/** Post settings for a new run of a repeating post: notes and dates belong to the run they were on. */
+export function settingsForNextRun(settings: unknown): Record<string, unknown> {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return {};
-  return Object.fromEntries(Object.entries(settings).filter(([key]) => key !== 'clientNotes'));
+  return Object.fromEntries(
+    Object.entries(settings).filter(([key]) => key !== 'clientNotes' && key !== 'seriesDate')
+  );
 }

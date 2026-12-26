@@ -27,6 +27,7 @@ import {
   toDateTimeLocal,
 } from '../../../lib/posts.client';
 import type { CaptionTonePresetId } from '../../../server/ai/presets';
+import { contentKey } from '../../../server/posts/draft-approval';
 import type { AvailableProvider, ChannelItem } from '../../../types/integration';
 import type { PostGroup, PostMedia } from '../../../types/post';
 import type { SignatureItem, TemplateItem } from '../../../types/settings';
@@ -230,6 +231,32 @@ function ComposerForm({
     (channel) => channel.providerIdentifier === 'instagram'
   );
 
+  function commentFor(channelId: string): string {
+    const channel = channels.find((entry) => entry.id === channelId);
+    return channel && FIRST_COMMENT_PROVIDERS.has(channel.providerIdentifier) ? firstComment : '';
+  }
+
+  // The server decides the same way: an approved post keeps its yes until the client would see
+  // something else, e.g. when only the date changes.
+  const approvingChannel = selectedChannels.find((channel) => channel.clientApproval);
+  const keepsApproval =
+    initial?.approvalStep === 'APPROVED' &&
+    contentKey(
+      initial.posts.map((post) => ({
+        integrationId: post.channel.id,
+        firstComment: post.firstComment,
+        values: post.values,
+      }))
+    ) ===
+      contentKey(
+        selectedIds.map((integrationId) => ({
+          integrationId,
+          firstComment: commentFor(integrationId),
+          values: items,
+        }))
+      );
+  const asksClient = approvingChannel !== undefined && !keepsApproval;
+
   function toggleChannel(id: string) {
     setSelectedIds((current) => {
       const channel = channels.find((entry) => entry.id === id);
@@ -408,20 +435,15 @@ function ComposerForm({
           date: new Date(date || Date.now()).toISOString(),
           tagIds,
           recurrence: recurrenceDraftToPayload(recurrence),
-          posts: selectedIds.map((integrationId) => {
-            const channel = channels.find((entry) => entry.id === integrationId);
-            const canComment =
-              channel && FIRST_COMMENT_PROVIDERS.has(channel.providerIdentifier);
-            return {
-              integrationId,
-              firstComment: canComment ? firstComment : '',
-              values: items.map((item) => ({
-                content: item.content,
-                mediaIds: item.media.map((media) => media.id),
-                delay: item.delay,
-              })),
-            };
-          }),
+          posts: selectedIds.map((integrationId) => ({
+            integrationId,
+            firstComment: commentFor(integrationId),
+            values: items.map((item) => ({
+              content: item.content,
+              mediaIds: item.media.map((media) => media.id),
+              delay: item.delay,
+            })),
+          })),
         },
         group ?? undefined
       );
@@ -678,6 +700,13 @@ function ComposerForm({
         </div>
       )}
 
+      {asksClient && (
+        <p className="text-muted-foreground text-sm">
+          {approvingChannel.customer?.name ?? 'This client'} approves posts first. This one goes out
+          at the time you pick, once they say yes.
+        </p>
+      )}
+
       <div className="border-border flex flex-wrap items-center gap-2 border-t pt-4">
         <div className="relative">
           <Button
@@ -760,12 +789,20 @@ function ComposerForm({
           <Button variant="secondary" onClick={() => submit('draft')} disabled={busy}>
             {saving === 'draft' ? 'Saving…' : 'Save as draft'}
           </Button>
-          <Button variant="ai" onClick={() => submit('now')} disabled={busy}>
-            {saving === 'now' ? 'Queuing…' : 'Post now'}
-          </Button>
-          <Button onClick={() => submit('schedule')} disabled={busy}>
-            {saving === 'schedule' ? 'Scheduling…' : group ? 'Update' : 'Add to Calendar'}
-          </Button>
+          {asksClient ? (
+            <Button onClick={() => submit('schedule')} disabled={busy}>
+              {saving === 'schedule' ? 'Sending…' : 'Send to client for approval'}
+            </Button>
+          ) : (
+            <>
+              <Button variant="ai" onClick={() => submit('now')} disabled={busy}>
+                {saving === 'now' ? 'Queuing…' : 'Post now'}
+              </Button>
+              <Button onClick={() => submit('schedule')} disabled={busy}>
+                {saving === 'schedule' ? 'Scheduling…' : group ? 'Update' : 'Add to Calendar'}
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -12,6 +12,7 @@ import { POSTS_PAGE_SIZE, type PostListFilter } from '../../config/posts';
 import type { PostMedia } from '../../types/post';
 
 const postInclude = {
+  customer: { select: { clientApprovalSince: true } },
   integration: {
     select: {
       id: true,
@@ -222,7 +223,11 @@ export const postRepository = {
         integrationId: { in: integrationIds },
         deletedAt: null,
         parentPostId: null,
-        state: { in: ['QUEUE', 'PUBLISHED'] },
+        // A post waiting for the client goes out at its time once they say yes.
+        OR: [
+          { state: { in: ['QUEUE', 'PUBLISHED'] } },
+          { state: 'DRAFT', approvalStep: 'CLIENT' },
+        ],
         publishDate: { gte: start, lt: end },
       },
       select: { publishDate: true },
