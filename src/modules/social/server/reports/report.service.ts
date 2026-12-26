@@ -1,11 +1,17 @@
 import 'server-only';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
+import { Prisma } from '@/generated/prisma/client';
 import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
-import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import {
+  organizationScope,
+  scopeWhere,
+  type ClientScope,
+  type ScopeWhere,
+} from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
-import { sendEmail } from '@/shared/server/mailer';
+import { sendEmail, type SendEmailResult } from '@/shared/server/mailer';
 import { legal } from '@/modules/marketing/config/legal';
 import { planOrDefault } from '../../config/plans';
 import { aiSettingsService } from '../ai/ai-settings.service';
@@ -110,30 +116,24 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** Addresses of the client's enabled approvers. */
+async function approverEmails(organizationId: string, customerId: string): Promise<string[]> {
+  const approvers = await prisma.clientApprover.findMany({
+    where: { organizationId, customerId, disabledAt: null },
+    select: { email: true },
+  });
+  return [...new Set(approvers.map((row) => row.email.trim()).filter(Boolean))];
+}
+
 async function emailReportToApprovers(opts: {
-  organizationId: string;
   customerId: string;
+  recipients: string[];
   clientName: string;
   title: string;
   periodLabel: string;
-  pdfUrl: string | null;
+  pdfUrl: string;
   narrative: string | null;
-}) {
-  if (!opts.pdfUrl) {
-    console.log(`[reports] no pdfUrl for customer ${opts.customerId} — skipping email`);
-    return { skipped: true as const, reason: 'no pdfUrl' };
-  }
-
-  const approvers = await prisma.clientApprover.findMany({
-    where: { organizationId: opts.organizationId, customerId: opts.customerId, disabledAt: null },
-    select: { email: true, name: true },
-  });
-  const recipients = [...new Set(approvers.map((row) => row.email.trim()).filter(Boolean))];
-  if (recipients.length === 0) {
-    console.log(`[reports] no ClientApprover emails for customer ${opts.customerId} — skipping email`);
-    return { skipped: true as const, reason: 'no approvers' };
-  }
-
+}): Promise<SendEmailResult> {
   const safeTitle = escapeHtml(opts.title);
   const safeClient = escapeHtml(opts.clientName);
   const safePeriod = escapeHtml(opts.periodLabel);
@@ -152,14 +152,14 @@ async function emailReportToApprovers(opts: {
   `.trim();
 
   const result = await sendEmail({
-    to: recipients,
+    to: opts.recipients,
     subject: `${opts.title} — ${opts.periodLabel}`,
     html,
   });
 
   if (result.ok) {
     console.log(
-      `[reports] emailed report ${opts.customerId} to ${recipients.length} approver(s) (id=${result.id})`
+      `[reports] emailed report ${opts.customerId} to ${opts.recipients.length} approver(s) (id=${result.id})`
     );
   } else if ('skipped' in result) {
     console.log(`[reports] email skipped for customer ${opts.customerId}: ${result.reason}`);
@@ -168,6 +168,98 @@ async function emailReportToApprovers(opts: {
   }
 
   return result;
+}
+
+type ReportPeriod = { periodStart: Date; periodEnd: Date };
+
+function countLeads(where: ScopeWhere, { periodStart, periodEnd }: ReportPeriod): Promise<number> {
+  return prisma.socialLead.count({
+    where: { ...where, createdAt: { gte: periodStart, lte: periodEnd } },
+  });
+}
+
+/** Campaign-level ad totals for the period; zeros when the client has no ad account. */
+async function adTotals(adAccountIds: string[], { periodStart, periodEnd }: ReportPeriod) {
+  const totals =
+    adAccountIds.length === 0
+      ? null
+      : await prisma.adInsightDaily.aggregate({
+          where: {
+            adAccountId: { in: adAccountIds },
+            level: 'campaign',
+            date: { gte: periodStart, lte: periodEnd },
+          },
+          _sum: { spend: true, impressions: true, clicks: true, leads: true },
+        });
+  return {
+    spend: toNumber(totals?._sum.spend),
+    impressions: toNumber(totals?._sum.impressions),
+    clicks: toNumber(totals?._sum.clicks),
+    leads: toNumber(totals?._sum.leads),
+  };
+}
+
+/**
+ * WhatsApp copy of a sent report (per-client switch + phone + agency report template).
+ * The template states leads and spend, so they are counted again for the report's own month; if
+ * that fails nothing goes out, because the template would otherwise say zero. Never throws.
+ * Returns the number it went to, or null.
+ */
+async function whatsAppReport(
+  report: ReportPeriod & {
+    organizationId: string;
+    customerId: string;
+    clientName: string;
+    title: string;
+    pdfUrl: string;
+  }
+): Promise<string | null> {
+  const { organizationId, customerId, periodStart, periodEnd } = report;
+  try {
+    const { agencyWhatsAppService } = await import('../whatsapp/agency-whatsapp.service');
+    if (!(await agencyWhatsAppService.monthlyReportTarget(organizationId, customerId))) return null;
+
+    const where = scopeWhere({ organizationId, customerIds: [customerId] });
+    const [formLeads, adAccounts] = await Promise.all([
+      countLeads(where, report),
+      prisma.adAccount.findMany({ where, select: { id: true } }),
+    ]);
+    const ads = await adTotals(
+      adAccounts.map((row) => row.id),
+      report
+    );
+    const leads = formLeads || ads.leads;
+    return await agencyWhatsAppService.sendMonthlyReport({
+      organizationId,
+      customerId,
+      clientName: report.clientName,
+      title: report.title,
+      periodLabel: periodLabel(periodStart, periodEnd),
+      pdfUrl: report.pdfUrl,
+      leads,
+      spend: ads.spend,
+      costPerLead: leads > 0 ? ads.spend / leads : null,
+    });
+  } catch (error) {
+    console.error(`[reports] WhatsApp copy failed for customer ${customerId}`, error);
+    return null;
+  }
+}
+
+/** One finished client report inside the scope; 404 when it belongs to anyone else. */
+async function findSendable(scope: ClientScope, reportId: string) {
+  const row = await prisma.socialClientReport.findFirst({
+    where: { ...scopeWhere(scope), id: reportId },
+    include: { customer: { select: { name: true, deletedAt: true } } },
+  });
+  if (!row) throw new HttpError(404, 'Report not found');
+  if (row.sentAt) throw new HttpError(409, 'This report was already sent');
+  const { customerId, customer, pdfUrl } = row;
+  if (!pdfUrl) throw new HttpError(400, 'This report has no PDF yet');
+  if (!customerId || !customer || customer.deletedAt) {
+    throw new HttpError(400, 'This report does not belong to an active client');
+  }
+  return { ...row, customerId, pdfUrl, clientName: customer.name };
 }
 
 async function resolveCustomerIds(scope: ClientScope): Promise<string[]> {
@@ -204,12 +296,94 @@ export const reportService = {
       pdfUrl: row.pdfUrl,
       customerId: row.customerId,
       createdAt: row.createdAt.toISOString(),
+      sentAt: row.sentAt?.toISOString() ?? null,
+      /** False on older reports that the client can see but that nobody sent by hand. */
+      emailed: row.sentTo != null,
     }));
+  },
+
+  /** Who a waiting report would go to, for the confirm step. Sends nothing. */
+  async recipients(scope: ClientScope, reportId: string) {
+    const report = await findSendable(scope, reportId);
+    const { agencyWhatsAppService } = await import('../whatsapp/agency-whatsapp.service');
+    const [emails, whatsapp] = await Promise.all([
+      approverEmails(report.organizationId, report.customerId),
+      agencyWhatsAppService.monthlyReportTarget(report.organizationId, report.customerId),
+    ]);
+    return {
+      clientName: report.clientName,
+      periodLabel: periodLabel(report.periodStart, report.periodEnd),
+      emails,
+      whatsapp: whatsapp?.to ?? null,
+    };
+  },
+
+  /**
+   * The only way a report reaches a client: someone at the agency pressed send. The row is claimed
+   * before the email goes out, so a second press gets 409, and released again if the email fails.
+   */
+  async send(scope: ClientScope, reportId: string, userId: string) {
+    await planService.assertFeature(scope.organizationId, 'reports');
+    const report = await findSendable(scope, reportId);
+    const { organizationId, customerId } = report;
+    const recipients = await approverEmails(organizationId, customerId);
+    if (recipients.length === 0) {
+      throw new HttpError(
+        400,
+        `${report.clientName} has no approver email. Add an approver for this client first; nothing was sent.`
+      );
+    }
+
+    const sentAt = new Date();
+    const claim = await prisma.socialClientReport.updateMany({
+      where: { id: report.id, organizationId, sentAt: null },
+      data: { sentAt, sentById: userId, sentTo: recipients },
+    });
+    if (claim.count !== 1) throw new HttpError(409, 'This report was already sent');
+
+    let email: SendEmailResult;
+    try {
+      email = await emailReportToApprovers({
+        customerId,
+        recipients,
+        clientName: report.clientName,
+        title: report.title,
+        periodLabel: periodLabel(report.periodStart, report.periodEnd),
+        pdfUrl: report.pdfUrl,
+        narrative: report.narrative,
+      });
+    } catch (error) {
+      email = { ok: false, error: error instanceof Error ? error.message : String(error) };
+      console.error(`[reports] email failed for customer ${customerId}: ${email.error}`);
+    }
+    if (!email.ok) {
+      await prisma.socialClientReport.updateMany({
+        where: { id: report.id, organizationId, sentAt, sentById: userId },
+        data: { sentAt: null, sentById: null, sentTo: Prisma.DbNull },
+      });
+      throw new HttpError(
+        502,
+        'skipped' in email
+          ? 'Email is not set up on this server, so nothing was sent. The report is still ready to send.'
+          : 'The email could not be sent. The report is still ready to send.'
+      );
+    }
+
+    const whatsapp = await whatsAppReport({
+      organizationId,
+      customerId,
+      clientName: report.clientName,
+      title: report.title,
+      periodStart: report.periodStart,
+      periodEnd: report.periodEnd,
+      pdfUrl: report.pdfUrl,
+    });
+    return { id: report.id, sentAt: sentAt.toISOString(), emails: recipients, whatsapp };
   },
 
   /**
    * Enqueues one monthly PDF job per client in the current scope (manual UI).
-   * Sends nothing to the client — use the monthly schedule job for delivery.
+   * Sends nothing to the client — see `send`.
    */
   async enqueueMonthlyPdfs(scope: ClientScope, options: { customerId?: string; month?: string } = {}) {
     await planService.assertFeature(scope.organizationId, 'reports');
@@ -356,7 +530,10 @@ export const reportService = {
     };
   },
 
-  /** Worker entry: aggregates MySQL only, renders PDF, stores via media storage, saves SocialClientReport. */
+  /**
+   * Worker entry: aggregates MySQL only, renders PDF, stores via media storage, saves SocialClientReport.
+   * Sends nothing: the report waits until someone presses send.
+   */
   async generateMonthlyPdf(data: MonthlyReportJobData) {
     const { organizationId, customerId } = data;
     await planService.assertFeature(organizationId, 'reports');
@@ -395,7 +572,7 @@ export const reportService = {
     const integrationIds = integrations.map((row) => row.id);
     const adAccountIds = adAccounts.map((row) => row.id);
 
-    const [publishedPosts, leads, inboxThreads, insightRows, adAgg] = await Promise.all([
+    const [publishedPosts, leads, inboxThreads, insightRows, ads] = await Promise.all([
       prisma.socialPost.count({
         where: {
           ...where,
@@ -405,9 +582,7 @@ export const reportService = {
           publishDate: { gte: periodStart, lte: periodEnd },
         },
       }),
-      prisma.socialLead.count({
-        where: { ...where, createdAt: { gte: periodStart, lte: periodEnd } },
-      }),
+      countLeads(where, period),
       prisma.socialInboxThread.count({
         where: { ...where, lastMessageAt: { gte: periodStart, lte: periodEnd } },
       }),
@@ -421,21 +596,7 @@ export const reportService = {
             },
             _sum: { value: true },
           }),
-      adAccountIds.length === 0
-        ? Promise.resolve(null)
-        : prisma.adInsightDaily.aggregate({
-            where: {
-              adAccountId: { in: adAccountIds },
-              level: 'campaign',
-              date: { gte: periodStart, lte: periodEnd },
-            },
-            _sum: {
-              spend: true,
-              impressions: true,
-              clicks: true,
-              leads: true,
-            },
-          }),
+      adTotals(adAccountIds, period),
     ]);
 
     const insightMap = new Map(
@@ -451,10 +612,10 @@ export const reportService = {
       inboxThreads,
       socialReach,
       socialImpressions,
-      adSpend: toNumber(adAgg?._sum.spend),
-      adImpressions: toNumber(adAgg?._sum.impressions),
-      adClicks: toNumber(adAgg?._sum.clicks),
-      adLeads: toNumber(adAgg?._sum.leads),
+      adSpend: ads.spend,
+      adImpressions: ads.impressions,
+      adClicks: ads.clicks,
+      adLeads: ads.leads,
     };
 
     const facts = [
@@ -521,34 +682,6 @@ export const reportService = {
       },
     });
 
-    let emailDelivery: Awaited<ReturnType<typeof emailReportToApprovers>> | null = null;
-    if (data.deliverEmail) {
-      emailDelivery = await emailReportToApprovers({
-        organizationId,
-        customerId,
-        clientName: customer.name,
-        title: row.title,
-        periodLabel: periodLabel(periodStart, periodEnd),
-        pdfUrl: row.pdfUrl,
-        narrative,
-      });
-
-      // WhatsApp delivery is gated per client (switch + phone + agency report template).
-      const { agencyWhatsAppService } = await import('../whatsapp/agency-whatsapp.service');
-      const leadCount = metrics.leads || metrics.adLeads;
-      await agencyWhatsAppService.sendMonthlyReport({
-        organizationId,
-        customerId,
-        clientName: customer.name,
-        title: row.title,
-        periodLabel: periodLabel(periodStart, periodEnd),
-        pdfUrl: row.pdfUrl,
-        leads: leadCount,
-        spend: metrics.adSpend,
-        costPerLead: leadCount > 0 ? metrics.adSpend / leadCount : null,
-      });
-    }
-
     return {
       id: row.id,
       title: row.title,
@@ -556,7 +689,6 @@ export const reportService = {
       pdfUrl: row.pdfUrl,
       periodStart: row.periodStart.toISOString(),
       periodEnd: row.periodEnd.toISOString(),
-      emailDelivery,
     };
   },
 };

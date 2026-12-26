@@ -341,7 +341,27 @@ export const agencyWhatsAppService = {
     };
   },
 
-  /** After a monthly PDF is ready: send it on WhatsApp when the client switch is on. Never throws. */
+  /** Where the monthly report template would go for this client; null when it is not switched on. */
+  async monthlyReportTarget(
+    organizationId: string,
+    customerId: string
+  ): Promise<{ to: string; template: string; language: string } | null> {
+    const customer = await prisma.socialCustomer.findFirst({
+      where: { id: customerId, organizationId, deletedAt: null },
+      select: { whatsappPhone: true, whatsappReportEnabled: true },
+    });
+    const to = toWaId(customer?.whatsappPhone);
+    if (!customer?.whatsappReportEnabled || !to) return null;
+
+    const agency = await this.getAgencyNotify(organizationId);
+    if (!agency.reportTemplate || !agency.reportLanguage) return null;
+    return { to, template: agency.reportTemplate, language: agency.reportLanguage };
+  },
+
+  /**
+   * A monthly PDF the agency chose to send: on WhatsApp too when the client switch is on.
+   * Returns the number it went to, or null when nothing went out. Never throws.
+   */
   async sendMonthlyReport(opts: {
     organizationId: string;
     customerId: string;
@@ -352,17 +372,10 @@ export const agencyWhatsAppService = {
     leads?: number;
     spend?: number;
     costPerLead?: number | null;
-  }): Promise<void> {
+  }): Promise<string | null> {
     try {
-      const customer = await prisma.socialCustomer.findFirst({
-        where: { id: opts.customerId, organizationId: opts.organizationId, deletedAt: null },
-        select: { whatsappPhone: true, whatsappReportEnabled: true },
-      });
-      const to = toWaId(customer?.whatsappPhone);
-      if (!customer?.whatsappReportEnabled || !to || !opts.pdfUrl) return;
-
-      const agency = await this.getAgencyNotify(opts.organizationId);
-      if (!agency.reportTemplate || !agency.reportLanguage) return;
+      const target = await this.monthlyReportTarget(opts.organizationId, opts.customerId);
+      if (!target || !opts.pdfUrl) return null;
 
       const leads = opts.leads ?? 0;
       const spend = opts.spend ?? 0;
@@ -377,18 +390,20 @@ export const agencyWhatsAppService = {
       const { template, send } = await templateSender(
         opts.organizationId,
         opts.customerId,
-        agency.reportTemplate,
-        agency.reportLanguage
+        target.template,
+        target.language
       );
-      await send(to, {
+      await send(target.to, {
         variables: pool.slice(0, template?.variables.length ?? pool.length),
         headerDocumentUrl: absoluteUrl(opts.pdfUrl),
         headerDocumentFilename: `${opts.title.replace(/[^\w.-]+/g, '_')}.pdf`,
       });
+      return target.to;
     } catch (error) {
       console.error(
         `[agency-wa] monthly report failed customer=${opts.customerId}: ${errorText(error)}`
       );
+      return null;
     }
   },
 
