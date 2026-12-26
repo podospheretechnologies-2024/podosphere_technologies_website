@@ -14,6 +14,8 @@ export interface FoundLogo {
   from: string;
   /** Only a logo when it is no wider than this: the page gives a weak hint. */
   maxWidth?: number;
+  /** Counts only when no logo of the site's data or header could be loaded. */
+  fallback?: true;
 }
 
 /** What the site calls itself in its own code. A hint for the AI, never a value by itself. */
@@ -23,8 +25,9 @@ export interface FoundName {
 }
 
 const MAX_COLOURS = 12;
-const MAX_LOGOS = 5;
-const MAX_PAGE_LOGOS = 2;
+// Every candidate is a request, and one long list must not push out the other sources.
+const MAX_LOGOS = 6;
+const MAX_LOGOS_PER_SOURCE = 2;
 const LOGO_MAX_WIDTH = 500;
 const NAME_MAX_LENGTH = 100;
 const MAX_BLOCKS = 3000;
@@ -254,11 +257,16 @@ export function manifestUrl(html: string, pageUrl: string): string | null {
   return tag ? webUrl(attribute(tag, 'href'), pageUrl) : null;
 }
 
-/** Every `logo` in a JSON-LD tree, as a text or as an ImageObject. */
+/** Below these the data describes another company. */
+const OTHER_COMPANY =
+  /^(?:sponsor|funder|memberOf|affiliation|review|itemReviewed|worksFor|hiringOrganization|provider|subjectOf|acceptedPaymentMethod)$/;
+
+/** Every `logo` of the site in a JSON-LD tree, as a text or as an ImageObject. */
 function jsonLdLogos(node: unknown, depth = 0): string[] {
   if (typeof node !== 'object' || node === null || depth > 8) return [];
   if (Array.isArray(node)) return node.flatMap((item) => jsonLdLogos(item, depth + 1));
   return Object.entries(node).flatMap(([key, value]) => {
+    if (OTHER_COMPANY.test(key)) return [];
     if (key !== 'logo') return jsonLdLogos(value, depth + 1);
     const logos = (Array.isArray(value) ? value : [value]) as unknown[];
     return logos.flatMap((logo) => {
@@ -276,6 +284,13 @@ interface PageImage {
   saysLogo: boolean;
   namesSite: boolean;
 }
+
+// Not "logout", "logon" or "catalogo".
+const SAYS_LOGO = /(?<!cata)logo(?!ut|n(?![a-z]))/i;
+// Logos of others that sites show: who they work with, how to pay, where to follow them.
+const OTHERS_LOGO =
+  /(?<![a-z])(?:partners?|clients?|sponsors?|customers?|payments?|awards?|certified|iso|visa|master-?card|rupay|amex|american-express|paypal|paytm|phonepe|razorpay|stripe|upi|bhim|g-?pay|google-?pay|apple-?pay|google-?play|app-?store|trustpilot|facebook|instagram|whatsapp|youtube|linkedin|twitter|pinterest)(?![a-z])/i;
+const OTHERS_FOLDER = /\/(?:partners|clients|sponsors|customers|payments?|brands)\//i;
 
 function lettersOnly(text: string): string {
   return text.toLowerCase().replace(/[^a-z\d]+/g, '');
@@ -299,7 +314,13 @@ function pageImages(html: string, pageUrl: string): PageImage[] {
   const [footers, headers] = [places('footer'), [...places('header'), ...places('nav')]];
   const isIn = (areas: Block[], at: number) =>
     areas.some(({ start, body }) => at >= start && at < start + body.length);
+  // A <header> of an article is not the header of the page.
+  const articles = places('article');
   const siteName = lettersOnly(registrableHost(new URL(pageUrl).hostname).split('.')[0]);
+  // "one" is also in "phone", so a short name counts only as a word.
+  const shortName = new RegExp(`(?<![a-z\\d])${siteName}(?:logo)?(?![a-z\\d])`, 'i');
+  const isSiteIn = (text: string) =>
+    siteName.length > 4 ? lettersOnly(text).includes(siteName) : siteName.length > 2 && shortName.test(text);
 
   const images: PageImage[] = [];
   const tags = /<img(?=[\s/])([^<>]{0,2000})>/gi;
@@ -310,19 +331,22 @@ function pageImages(html: string, pageUrl: string): PageImage[] {
     // Only the path: the host name is in the address of every picture of the site.
     const { pathname } = new URL(url);
     const fileName = pathname.slice(pathname.lastIndexOf('/'));
-    images.push({
-      url,
-      alt,
-      place: isIn(footers, tag.index) ? 'footer' : isIn(headers, tag.index) ? 'header' : 'body',
-      saysLogo: /logo/i.test(`${pathname} ${alt} ${attribute(tag[1], 'class')} ${attribute(tag[1], 'id')}`),
-      namesSite: siteName.length > 2 && lettersOnly(`${fileName} ${alt}`).includes(siteName),
-    });
+    const labels = `${alt} ${attribute(tag[1], 'class')} ${attribute(tag[1], 'id')}`;
+    const isInHeader = isIn(headers, tag.index) && !isIn(articles, tag.index);
+    const place = isIn(footers, tag.index) ? 'footer' : isInHeader ? 'header' : 'body';
+    const namesSite = isSiteIn(`${fileName} ${alt}`);
+    const other = OTHERS_LOGO.exec(`${fileName} ${labels}`.replaceAll('_', '-'))?.[0];
+    const isOthers = OTHERS_FOLDER.test(pathname) || (other && !siteName.includes(lettersOnly(other)));
+    // "Acme, ISO certified" in the header is still the site's own.
+    if (isOthers && !(place === 'header' && namesSite)) continue;
+    images.push({ url, alt, place, saysLogo: SAYS_LOGO.test(`${pathname} ${labels}`), namesSite });
   }
   return images;
 }
 
-/** <img> logos: from the header or menu, else one elsewhere that names both "logo" and the site. */
-function pageLogos(images: PageImage[], hasBetter: boolean): FoundLogo[] {
+/** <img> logos: from the header or menu, and those elsewhere that name both "logo" and the site. */
+// Adapted from OpenBrand (MIT), extractImages; see THIRD_PARTY_NOTICES.md.
+function pageLogos(images: PageImage[]): { header: FoundLogo[]; elsewhere: FoundLogo[] } {
   const sureness = (image: PageImage) => Number(image.saysLogo) * 2 + Number(image.namesSite);
   const header = images
     .filter((image) => image.place === 'header' && sureness(image) > 0)
@@ -333,14 +357,15 @@ function pageLogos(images: PageImage[], hasBetter: boolean): FoundLogo[] {
       // A file called logo may be large; one that only names the site is often a banner.
       ...(saysLogo ? {} : { maxWidth: LOGO_MAX_WIDTH }),
     }));
-  if (header.length > 0 || hasBetter) return header;
-  return images
-    .filter((image) => image.saysLogo && image.namesSite)
+  const elsewhere = images
+    .filter((image) => image.place !== 'header' && image.saysLogo && image.namesSite)
     .map(({ url, place }) => ({
       url,
       from: place === 'footer' ? 'logo in the page footer' : 'logo on the page',
       maxWidth: LOGO_MAX_WIDTH,
+      fallback: true as const,
     }));
+  return { header, elsewhere };
 }
 
 function metaContent(html: string, name: RegExp): string {
@@ -363,38 +388,43 @@ export function findName(html: string, pageUrl: string): FoundName | null {
   return alt ? { name: alt, from: 'text of the header logo' } : null;
 }
 
-/** Logo candidates, the surest first: structured data, header, share image, site icon. */
+/** Logo candidates, the surest first: structured data, header, footer or body, share image, site icon. */
 export function findLogos(html: string, pageUrl: string): FoundLogo[] {
-  const candidates: { value: string; from: string; maxWidth?: number }[] = [];
-  for (const block of blocks(html, 'script')) {
-    if (!/ld\+json/i.test(attribute(block.attributes, 'type'))) continue;
+  const logos = new Map<string, FoundLogo>();
+  const take = (found: FoundLogo[], limit: number) => {
+    const most = Math.min(MAX_LOGOS, logos.size + limit);
+    for (const { url: value, ...logo } of found) {
+      if (logos.size >= most) return;
+      const url = webUrl(value, pageUrl);
+      if (url && url.length <= 2048 && !logos.has(url)) logos.set(url, { url, ...logo });
+    }
+  };
+
+  const data = blocks(html, 'script').flatMap((block) => {
+    if (!/ld\+json/i.test(attribute(block.attributes, 'type'))) return [];
     try {
-      const logos = jsonLdLogos(JSON.parse(block.body));
-      candidates.push(...logos.map((value) => ({ value, from: "logo in the site's data" })));
+      return jsonLdLogos(JSON.parse(block.body)).map((url) => ({ url, from: "logo in the site's data" }));
     } catch {
-      // Broken structured data is common; the other sources still count.
+      return []; // Broken structured data is common; the other sources still count.
     }
-  }
-  const inPage = new Map(
-    pageLogos(pageImages(html, pageUrl), candidates.length > 0).map((logo) => [logo.url, logo] as const)
-  );
-  candidates.push(
-    ...[...inPage.values()].slice(0, MAX_PAGE_LOGOS).map(({ url, ...logo }) => ({ value: url, ...logo }))
-  );
-  for (const tag of openTags(html, 'meta')) {
-    if (/^og:image(:url)?$/i.test(attribute(tag, 'property') || attribute(tag, 'name'))) {
-      candidates.push({ value: attribute(tag, 'content'), from: 'share image' });
-    }
-  }
+  });
+  take(data, MAX_LOGOS_PER_SOURCE);
+  const { header, elsewhere } = pageLogos(pageImages(html, pageUrl));
+  take(header, MAX_LOGOS_PER_SOURCE);
+  // An address in the page can be dead, so these are tried too while there are few others.
+  if (logos.size <= 2) take(elsewhere, 1);
+
+  const shareImages = openTags(html, 'meta')
+    .filter((tag) => /^og:image(:url)?$/i.test(attribute(tag, 'property') || attribute(tag, 'name')))
+    .map((tag) => ({ url: attribute(tag, 'content'), from: 'share image' }));
+  // More share images are photos of the page.
+  take(shareImages, 1);
   const icons = openTags(html, 'link').filter((tag) => /icon/i.test(attribute(tag, 'rel')));
   // Apple icons are large and square; a favicon is often 16 pixels.
   icons.sort((a, b) => Number(/apple/i.test(attribute(b, 'rel'))) - Number(/apple/i.test(attribute(a, 'rel'))));
-  candidates.push(...icons.map((tag) => ({ value: attribute(tag, 'href'), from: 'site icon' })));
-
-  const logos = new Map<string, FoundLogo>();
-  for (const { value, ...logo } of candidates) {
-    const url = webUrl(value, pageUrl);
-    if (url && url.length <= 2048 && !logos.has(url)) logos.set(url, { url, ...logo });
-  }
-  return [...logos.values()].slice(0, MAX_LOGOS);
+  take(
+    icons.map((tag) => ({ url: attribute(tag, 'href'), from: 'site icon' })),
+    MAX_LOGOS_PER_SOURCE
+  );
+  return [...logos.values()];
 }

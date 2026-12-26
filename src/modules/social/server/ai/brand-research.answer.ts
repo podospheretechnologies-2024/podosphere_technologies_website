@@ -45,10 +45,11 @@ const FACT_FIELDS: readonly BrandKitKey[] = ['what_we_sell', 'faq_answers'];
  * answer too: it may quote a page, and the brand kit becomes part of every later prompt.
  */
 export function withoutPromptTags(text: string): string {
-  return text.replace(
-    /<[\s/]*(input|web_page|recent_posts|saved|found_on_site|note|brand_kit)\b[^<>]{0,200}>?/gi,
-    ' '
-  );
+  const tag = /<[\s/]*(input|web_page|recent_posts|saved|found_on_site|note|brand_kit)\b[^<>]{0,200}>?/gi;
+  let [before, after] = ['', text];
+  // Taking a tag out of the middle of another one leaves a whole one: "<</saved>/saved>".
+  while (after !== before) [before, after] = [after, after.replace(tag, ' ')];
+  return after;
 }
 
 function oneLine(text: string): string {

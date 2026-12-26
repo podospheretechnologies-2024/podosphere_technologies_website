@@ -43,7 +43,7 @@ import { BRAND_KIT_FIELDS } from '../../config/brand-kit';
 import { advanceOnboardingStep } from '../customers/onboarding-progress';
 import { planService } from '../billing/plan.service';
 import { aiSettingsService } from './ai-settings.service';
-import { toResearch, unknownNumbers, type ResearchFacts } from './brand-research.answer';
+import { toResearch, unknownNumbers, withoutPromptTags, type ResearchFacts } from './brand-research.answer';
 import {
   BrandResearchFormat,
   brandResearchSchema,
@@ -308,6 +308,33 @@ describe('brand research', () => {
       value: 'Acme',
       warning: 'Check first: the website calls itself "Kaveri Tea" (site name tag).',
     });
+  });
+
+  it('takes the footer logo when the one in the data is dead', async () => {
+    const html = `<script type="application/ld+json">{"logo":"/gone.png"}</script>
+      <footer><img src="/acme-logo.png"></footer>`;
+    vi.mocked(loadWebPage).mockResolvedValue(page('https://acme.in/', 'Welcome to Acme tea.', html));
+    const picture = async () =>
+      new Response(new Uint8Array(await GREEN_LOGO), { headers: { 'content-type': 'image/png' } });
+    let isDead = true;
+    vi.mocked(fetchPublicUrl).mockImplementation(async (url) => ({
+      url: new URL(url),
+      response: isDead && url.endsWith('gone.png') ? new Response('', { status: 404 }) : await picture(),
+    }));
+    await brandResearchService.research(SCOPE, BODY);
+    expect(asked().input).toContain('Logo https://acme.in/acme-logo.png (logo in the page footer)');
+    expect(asked().input).not.toContain('gone.png');
+
+    isDead = false;
+    vi.mocked(askClaude).mockClear();
+    await brandResearchService.research(SCOPE, BODY);
+    expect(asked().input).toContain("Logo https://acme.in/gone.png (logo in the site's data)");
+    expect(asked().input).not.toContain('acme-logo.png');
+  });
+
+  it('does not let a site close its own section, also not with one tag inside another', () => {
+    expect(withoutPromptTags('A <</saved>/found_on_site> B </note>')).not.toMatch(/found_on_site|note/);
+    expect(withoutPromptTags('1 < 2 <b>x</b>')).toBe('1 < 2 <b>x</b>');
   });
 
   it('starts with the shop address when there is one', async () => {

@@ -75,7 +75,7 @@ describe('pickPages', () => {
 
   it('stays fast on a hostile page', () => {
     const started = Date.now();
-    const pieces = ['<a ', '<a>', '<style>', '<meta "', '<a href="/about">', '<!--', '<header>', '<img '];
+    const pieces = ['<a ', '<a>', '<style>', '<meta "', '<a href="/about">', '<!--', '<header>', '<img ', '<link rel=icon>'];
     for (const piece of [...pieces, '<nav></nav><img src=/logo.png>', `<img alt="${' '.repeat(1900)}">`]) {
       const html = piece.repeat(Math.min(200_000, Math.floor(2_000_000 / piece.length)));
       pickPages(html, HOME, 6);
@@ -173,18 +173,65 @@ describe('logos', () => {
     expect(findLogos(html, HOME)).toEqual([
       { url: 'https://www.acme.co.in/files/logo.png', from: 'logo in the page header' },
       { url: 'https://www.acme.co.in/acme-tea.png', from: 'logo in the page header', maxWidth: 500 },
+      {
+        url: 'https://www.acme.co.in/acme-logo-small.png',
+        from: 'logo in the page footer',
+        maxWidth: 500,
+        fallback: true,
+      },
       { url: 'https://www.acme.co.in/share.png', from: 'share image' },
     ]);
   });
 
-  it('takes a logo elsewhere only when it names the site and there is nothing better', () => {
+  it('takes one logo elsewhere, as a fallback, when it names the site', () => {
     const footer = '<footer><img src="/acme-logo.png"><img src="/visa-logo.png"></footer>';
     expect(findLogos(footer + SHARE, HOME)[0]).toEqual({
       url: 'https://www.acme.co.in/acme-logo.png',
       from: 'logo in the page footer',
       maxWidth: 500,
+      fallback: true,
     });
-    expect(findLogos(`<header><img src="/logo.png"></header>${footer}`, HOME)).toHaveLength(1);
+    const data = '<script type="application/ld+json">{"logo":"/gone.png"}</script>';
+    expect(findLogos(data + footer.repeat(3), HOME).map(({ url }) => url)).toEqual([
+      `${HOME}gone.png`,
+      `${HOME}acme-logo.png`,
+    ]);
+  });
+
+  it('does not take the logos of partners, payment services or menu icons', () => {
+    const header = (images: string) => findLogos(`<header>${images}</header>`, HOME).map(({ url }) => url);
+    expect(
+      header(`<img src="/visa_logo.svg"><img src="/a.png" alt="Bolt, our partner" class="logo">
+        <img src="/clients/bolt-logo.png"><img src="/logout.svg"><img src="/x.png" alt="Catalogo">
+        <img src="/client/logo.png" alt="Acme, ISO certified">`)
+    ).toEqual([`${HOME}client/logo.png`]);
+    expect(findLogos('<article><header><img src="/bolt-logo.png"></header></article>', HOME)).toEqual([]);
+    expect(findLogos('<footer><img src="/logo.png" alt="Payment partner of Acme"></footer>', HOME)).toEqual([]);
+    expect(findName('<header><img src="/logout.png" alt="Logout"></header>', HOME)).toBeNull();
+    // A payment service has a website too, and "one" in "phone" is not the site.
+    expect(findLogos('<header><img src="/visa-logo.png"></header>', 'https://visa.com/')).toHaveLength(1);
+    expect(findLogos('<header><img src="/phone.png"></header>', 'https://one.in/')).toEqual([]);
+  });
+
+  it('keeps room for every source and few requests', () => {
+    const many = (piece: (index: number) => string) => Array.from({ length: 9 }, (_, index) => piece(index)).join('');
+    const data = { logo: ['/d1.png', '/d2.png', '/d3.png'], sponsor: { logo: '/bolt.png' } };
+    const logos = findLogos(
+      `<script type="application/ld+json">${JSON.stringify(data)}</script>
+      <header>${many((index) => `<img src="/logo-${index}.png">`)}</header><footer><img src="/acme-logo.png"></footer>
+      ${many((index) => `<meta property="og:image" content="/s${index}.png"><link rel="icon" href="/i${index}.png">`)}`,
+      HOME
+    );
+    expect(logos.map(({ url }) => url.slice(HOME.length))).toEqual([
+      'd1.png',
+      'd2.png',
+      'logo-0.png',
+      'logo-1.png',
+      's0.png',
+      'i0.png',
+    ]);
+    const sponsor = `<script type="application/ld+json">${JSON.stringify({ sponsor: data })}</script>`;
+    expect(findLogos(sponsor, HOME)).toEqual([]);
   });
 
   it('does not count the host name as a hint', () => {

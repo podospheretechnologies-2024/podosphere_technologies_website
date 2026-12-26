@@ -9,7 +9,7 @@ vi.mock('node:dns/promises', () => ({
   ]),
 }));
 
-import { loadLogo, loadManifestColours, logoColours } from './brand-research.assets';
+import { loadLogo, loadManifestColours, logoColours, rankLogos } from './brand-research.assets';
 
 const LOGO = { url: 'https://acme.in/logo.png', from: 'logo in the page header' };
 const fetchMock = vi.fn<typeof fetch>();
@@ -85,6 +85,54 @@ describe('brand research pictures', () => {
     expect(logoColours([{ ...LOGO, colours: [] }, share, icon])).toEqual([
       { hex: '#612BD3', from: 'from the site icon' },
     ]);
+  });
+
+  it('marks a white logo and offers it after the others', async () => {
+    answer(await logo([{ colour: '#FFFFFF', width: 200 }]));
+    const white = await loadLogo(LOGO);
+    expect(white).toEqual({ ...LOGO, colours: [], white: true });
+    const dark = { ...LOGO, url: 'https://acme.in/dark.png', colours: ['#612BD3'] };
+    const icon = { url: 'https://acme.in/i.png', from: 'site icon', colours: ['#E65100'] };
+    const ranked = rankLogos([white, icon, dark]);
+    expect(ranked.map(({ url, from }) => [url, from])).toEqual([
+      [dark.url, LOGO.from],
+      [LOGO.url, `${LOGO.from}, white, for dark backgrounds`],
+      [icon.url, 'site icon'],
+    ]);
+    expect(logoColours(ranked)).toEqual([{ hex: '#612BD3', from: 'from the logo' }]);
+    expect(logoColours(rankLogos([white, icon]))).toEqual([{ hex: '#E65100', from: 'from the site icon' }]);
+    answer(await logo([]));
+    expect(await loadLogo(LOGO)).toBeNull();
+  });
+
+  it('uses the footer logo only when no surer one is alive', () => {
+    const share = { url: 'https://acme.in/s.png', from: 'share image', colours: [] };
+    const footer = { ...LOGO, from: 'logo in the page footer', fallback: true as const, colours: ['#612BD3'] };
+    expect(rankLogos([null, footer, share])).toEqual([footer, share]);
+    expect(rankLogos([{ ...LOGO, colours: [] }, footer, share])).toEqual([{ ...LOGO, colours: [] }, share]);
+  });
+
+  it('takes no colour from a second logo when the first is black', () => {
+    const other = { ...LOGO, url: 'https://acme.in/award.png', colours: ['#E65100'] };
+    expect(logoColours([{ ...LOGO, colours: [] }, other])).toEqual([]);
+  });
+
+  it('reads one picture at a time and refuses 25 million pixels', async () => {
+    const create = { width: 5000, height: 5000, channels: 3 as const, background: '#612BD3' };
+    answer(await sharp({ create }).png().toBuffer());
+    await expect(loadLogo(LOGO)).rejects.toThrow(/pixel limit/);
+    const small = await logo([{ colour: '#612BD3', width: 200 }]);
+    fetchMock.mockImplementation(async (url) => {
+      const isBroken = String(url).endsWith('broken.png');
+      const body = new Uint8Array(isBroken ? small.subarray(0, small.length / 2) : small);
+      return new Response(body, { headers: { 'content-type': 'image/png' } });
+    });
+    const results = await Promise.allSettled([
+      loadLogo({ ...LOGO, url: 'https://acme.in/broken.png' }),
+      loadLogo(LOGO),
+    ]);
+    // A broken one does not hold up the next.
+    expect(results.map(({ status }) => status)).toEqual(['rejected', 'fulfilled']);
   });
 
   it('leaves out placeholders, and wide pictures with a weak hint', async () => {
