@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { CalendarClock, Contact, FileCheck2, Inbox, IndianRupee, UserRound } from 'lucide-react';
 import { dayRangeLabel } from '@/shared/lib/day-label';
 import {
-  portalOverviewService,
+  portalOverviewService, tilesOfOpenTabs,
   type PortalOverviewTileId,
 } from '@/modules/social/server/portal/portal-overview.service';
 
@@ -30,9 +30,12 @@ const TILE_ICONS: Record<PortalOverviewTileId, typeof CalendarClock> = {
 export async function PortalOverviewPanel({
   organizationId,
   customerId,
+  nav,
 }: {
   organizationId: string;
   customerId: string;
+  /** The tabs this client can open. */
+  nav: readonly { href: string }[];
 }) {
   const data = await portalOverviewService.get({ organizationId, customerId });
   const nf = new Intl.NumberFormat();
@@ -48,7 +51,7 @@ export async function PortalOverviewPanel({
       </div>
 
       <div className="mb-10 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {data.stats.map((stat) => {
+        {tilesOfOpenTabs(data.stats, nav).map((stat) => {
           const Icon = TILE_ICONS[stat.id];
           return (
             <Link

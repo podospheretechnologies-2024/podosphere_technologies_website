@@ -63,8 +63,8 @@ export async function requirePortalPage(tabId?: PortalTabId): Promise<PortalPage
       brandingFromOrg({ name: 'Client Portal', slug: 'portal' }));
 
   if (tabs.length === 0) {
-    // Should not happen — channels/content always default on — but stay safe.
-    redirect('/login');
+    // The agency has hidden every tab: say so instead of showing a bare login form.
+    redirect('/login?error=portal-off');
   }
 
   if (tabId && !tabs.some((tab) => tab.id === tabId)) {
