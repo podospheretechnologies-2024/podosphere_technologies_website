@@ -177,14 +177,15 @@ export function toTimeline<T extends { createdAt: string }>(
 
 export type ChatFilter = 'all' | 'client' | 'team';
 
-const lastAt = (row: ChatListRow) => row.item.last?.createdAt ?? '';
+const lastAt = (row: ChatListRow) =>
+  row.item.last?.createdAt ?? (row.type === 'team' ? row.item.createdAt : '');
 export const rowTitle = (row: ChatListRow) =>
   row.type === 'client' ? row.item.clientName : row.item.title;
 export const rowId = (row: ChatListRow) =>
   row.type === 'client' ? `client-${row.item.clientId}` : `team-${row.item.id}`;
 const rowMentions = (row: ChatListRow) => row.type === 'client' && row.noteMentions > 0;
 
-/** Clients, teammates and groups in one list: the last message first, then by name. */
+/** Clients, teammates and groups in one list: the last message or new group first, then by name. */
 export function chatRows(
   clients: AgencyChatListItem[],
   overview: Pick<TeamChatOverview, 'chats' | 'noteMentions'> | undefined

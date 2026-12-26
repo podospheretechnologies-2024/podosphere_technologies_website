@@ -252,6 +252,13 @@ describe('groups', () => {
     expect(people.map((entry) => entry.id)).toEqual(['asha', 'bela', 'divya']);
   });
 
+  it('tells when a group without a message was made, for its place in the list', async () => {
+    signIn('chirag');
+    await open({ kind: 'GROUP', name: 'Launch', userIds: ['divya'] });
+    const createdAt = (store.socialTeamChat![0]!.createdAt as Date).toISOString();
+    expect((await overview()).chats).toMatchObject([{ title: 'Launch', last: null, createdAt }]);
+  });
+
   it('takes only people of the workspace', async () => {
     signIn('chirag');
     for (const id of ['xavier', 'platform', 'gone']) {

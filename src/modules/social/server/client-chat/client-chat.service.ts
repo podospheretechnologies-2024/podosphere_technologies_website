@@ -303,7 +303,7 @@ const portalTenant = (session: PortalSession): ChatTenant => ({
 /** "Login as client" is for looking. Writing there would put words in the client's mouth. */
 function assertRealClient(session: PortalSession): void {
   if (session.agencyPreview) {
-    throw new HttpError(403, 'You are viewing the portal as the client. Write from Client chat.');
+    throw new HttpError(403, 'You are viewing the portal as the client. Write from Chat.');
   }
 }
 

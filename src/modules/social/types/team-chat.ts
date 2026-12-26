@@ -33,6 +33,8 @@ export interface TeamChatListItem {
   unread: number;
   /** An unread message mentions the reader. */
   mentioned: boolean;
+  /** Place in the list of a group without a message. */
+  createdAt: string;
   last: { senderName: string; text: string; createdAt: string } | null;
 }
 

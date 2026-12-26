@@ -139,7 +139,7 @@ async function memberChats(user: TeamUser) {
   const chats = await prisma.socialTeamChat.findMany({
     where: { ...chatWhere(user), id: { in: [...since.keys()] } },
     orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
-    select: { id: true, kind: true, name: true },
+    select: { id: true, kind: true, name: true, createdAt: true },
   });
   return chats.map((chat) => ({ ...chat, chatId: chat.id, since: since.get(chat.id)! }));
 }
@@ -178,6 +178,7 @@ async function listChats(user: TeamUser): Promise<TeamChatListItem[]> {
         memberCount: inChat.length,
         unread: unread.get(chat.id) ?? 0,
         mentioned: mentions.has(chat.id),
+        createdAt: chat.createdAt.toISOString(),
         last: latest,
       },
     ];

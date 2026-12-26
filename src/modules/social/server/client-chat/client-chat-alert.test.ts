@@ -129,7 +129,7 @@ describe('bell for the agency', () => {
       },
     });
     expect(bells.create!.mock.calls[0]![0]).toMatchObject({
-      data: { organizationId: 'org-a', content: 'Aroma wrote in Client chat.' },
+      data: { organizationId: 'org-a', content: 'Aroma wrote in Chat.' },
     });
     expect(send).toHaveBeenCalledTimes(1);
   });

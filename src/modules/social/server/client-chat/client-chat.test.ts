@@ -252,7 +252,10 @@ describe('portal chat', () => {
     const preview = { ...portal('a'), agencyPreview: true };
     await expect(
       clientChatService.sendFromPortal(preview, body({ text: 'Hi' }))
-    ).rejects.toMatchObject({ status: 403 });
+    ).rejects.toMatchObject({
+      status: 403,
+      message: 'You are viewing the portal as the client. Write from Chat.',
+    });
     await clientChatService.markReadForPortal(preview, 'a1');
     expect(store.socialClientMessageRead).toBeUndefined();
   });

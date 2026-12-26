@@ -145,6 +145,7 @@ const team = (title: string, minute: number, kind: 'DIRECT' | 'GROUP' = 'DIRECT'
     memberCount: 2,
     unread: 0,
     mentioned: false,
+    createdAt: at(0),
     last: { senderName: 'B', text: 'Lunch?', createdAt: at(minute) },
   }) satisfies TeamChatListItem;
 const person = (id: string, name: string): TeamPerson => ({ id, name, role: 'MEMBER' });
@@ -158,6 +159,15 @@ describe('list of chats', () => {
 
   it('sorts by last message, then a mention, then the name', () => {
     expect(titles(rows)).toEqual(['Design', 'Aster', 'Ravi Rao', 'Clover', 'Birch', 'Zinnia']);
+  });
+
+  it('puts a new group without a message where it was made', () => {
+    const fresh = { ...team('Launch', 0, 'GROUP'), createdAt: at(5), last: null };
+    const list = chatRows([client('Aster', 3), client('Birch'), client('Clover', 8)], {
+      chats: [fresh],
+      noteMentions: [],
+    });
+    expect(titles(list)).toEqual(['Clover', 'Launch', 'Aster', 'Birch']);
   });
 
   it('shows the clients while the team part is not there yet', () => {

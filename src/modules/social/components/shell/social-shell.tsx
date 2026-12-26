@@ -2,7 +2,7 @@
 
 import { LogOut, Menu, Moon, Sun } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { apiFetch } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
@@ -43,7 +43,6 @@ function SocialShellBody({
 }: SocialShellProps) {
   const { canManageCampaigns } = useWorkspaceRole();
   const pathname = usePathname();
-  const router = useRouter();
   const navItem = findActiveNavItem(pathname, useSearchParams());
   const chatUnread = useChatUnread();
   const [composerOpen, setComposerOpen] = useState(false);
@@ -80,8 +79,8 @@ function SocialShellBody({
   async function logout() {
     setLoggingOut(true);
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
-    router.replace('/login');
-    router.refresh();
+    // A full page load: the next person in this tab must not find these chats in memory.
+    window.location.replace('/login');
   }
 
   return (
