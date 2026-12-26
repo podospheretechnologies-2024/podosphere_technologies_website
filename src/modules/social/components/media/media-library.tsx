@@ -40,7 +40,7 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [uploadFormat, setUploadFormat] = useState<MediaFormat>(DEFAULT_MEDIA_FORMAT);
-  const { selectedClientId, clients } = useClientScope();
+  const { selectedClientId, clients, scopeKey } = useClientScope();
   const [uploadClientId, setUploadClientId] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -59,6 +59,9 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timeout);
   }, [searchInput]);
+
+  // Page 4 of one client means nothing for the next one.
+  useEffect(() => setPage(1), [scopeKey]);
 
   function handleFilterChange(value: MediaFilter) {
     setFilter(value);

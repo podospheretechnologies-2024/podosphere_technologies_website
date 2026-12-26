@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
+import { apiFetch } from '@/shared/lib/fetcher';
+import { DEFAULT_ORG_TIMEZONE, todayIn } from '@/shared/lib/metric-window';
 import { useClientScope, useClientScopeKey } from '../../hooks/use-client-scope';
 import { SendReportDialog, type SentReport } from './send-report-dialog';
 
@@ -54,6 +56,7 @@ export function ReportsPanel({ canSend }: { canSend: boolean }) {
   const [loaded, setLoaded] = useState(false);
   const [reports, setReports] = useState<Report[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [queuedHint, setQueuedHint] = useState<string | null>(null);
   const [sending, setSending] = useState<Report | null>(null);
@@ -64,11 +67,19 @@ export function ReportsPanel({ canSend }: { canSend: boolean }) {
     if (customerId) query.set('customerId', customerId);
     if (month) query.set('month', month);
     const qs = query.toString();
-    void fetch(`/api/social/reports${qs ? `?${qs}` : ''}`)
-      .then((response) => response.json())
-      .then((data: Report[]) => setReports(Array.isArray(data) ? data : []))
+    void apiFetch<Report[]>(`/api/social/reports${qs ? `?${qs}` : ''}`)
+      .then((data) => {
+        setReports(data);
+        setLoadError(null);
+      })
+      .catch((err) =>
+        setLoadError(err instanceof Error ? err.message : 'Could not load the reports')
+      )
       .finally(() => setLoaded(true));
   }
+
+  // The client filter belongs to the client that was on screen.
+  useEffect(() => setCustomerId(''), [scopeKey]);
 
   useEffect(() => {
     load();
@@ -153,7 +164,7 @@ export function ReportsPanel({ canSend }: { canSend: boolean }) {
           <input
             type="month"
             value={month}
-            max={new Date().toISOString().slice(0, 7)}
+            max={todayIn(DEFAULT_ORG_TIMEZONE).slice(0, 7)}
             onChange={(event) => setMonth(event.target.value)}
             className="border-border bg-surface h-9 rounded-lg border px-2 text-sm"
           />
@@ -162,7 +173,8 @@ export function ReportsPanel({ canSend }: { canSend: boolean }) {
           {busy ? 'Queueing…' : 'Generate PDF report'}
         </Button>
       </div>
-      {loaded && reports.length === 0 && !queuedHint && (
+      {loadError && <p className="text-danger text-sm">Could not load the reports: {loadError}</p>}
+      {loaded && !loadError && reports.length === 0 && !queuedHint && (
         <p className="text-muted-foreground text-sm">
           No reports yet{customerId || month ? ' for this client and month' : ''}. Pick a client and
           month, then generate one.

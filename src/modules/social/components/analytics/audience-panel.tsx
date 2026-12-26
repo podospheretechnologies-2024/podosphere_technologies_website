@@ -8,11 +8,9 @@ import { Input } from '@/shared/components/ui/input';
 import { Button } from '@/shared/components/ui/button';
 import { Sparkles, Trash } from 'lucide-react';
 import dayjs from 'dayjs';
-import { apiFetch } from '@/shared/lib/fetcher';
+import { apiFetch, fetcher } from '@/shared/lib/fetcher';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useClientScope } from '../../hooks/use-client-scope';
-
-const fetcher = (url: string) => fetch(url).then((r) => r.json());
 
 interface CompetitorTopPost {
   id: string;
@@ -52,7 +50,7 @@ export function AudiencePanel() {
   const { scopeKey, clients } = useClientScope();
   const clientChosen = scopeKey !== 'all' && scopeKey !== 'unassigned';
   const { data, error, mutate } = useSWR(['/api/social/analytics/audience', scopeKey], ([url]) =>
-    fetcher(url)
+    fetcher<unknown>(url)
   );
   const [newCompetitor, setNewCompetitor] = useState({
     name: '',
@@ -65,7 +63,12 @@ export function AudiencePanel() {
   const [summaryLoadingId, setSummaryLoadingId] = useState<string | null>(null);
   const [summaryErrorById, setSummaryErrorById] = useState<Record<string, string>>({});
 
-  if (error) return <div className="text-danger">Failed to load audience data</div>;
+  if (error)
+    return (
+      <div className="text-danger">
+        Failed to load audience data{error instanceof Error ? `: ${error.message}` : ''}
+      </div>
+    );
   if (!data)
     return <div className="text-muted-foreground animate-pulse">Loading audience data...</div>;
 
@@ -124,9 +127,17 @@ export function AudiencePanel() {
   const handleDeleteCompetitor = async (id: string) => {
     if (!confirm('Are you sure you want to delete this competitor?')) return;
     setLoading(true);
-    await fetch(`/api/social/analytics/competitors?id=${id}`, { method: 'DELETE' });
-    mutate();
-    setLoading(false);
+    setFormError(null);
+    try {
+      await apiFetch(`/api/social/analytics/competitors?id=${id}`, { method: 'DELETE' });
+      await mutate();
+    } catch (deleteError) {
+      setFormError(
+        deleteError instanceof Error ? deleteError.message : 'Could not delete the competitor'
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSummarise = async (id: string) => {
