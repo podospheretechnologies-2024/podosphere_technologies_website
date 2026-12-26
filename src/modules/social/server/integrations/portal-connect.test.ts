@@ -10,8 +10,9 @@ vi.mock('@/shared/lib/crypto', () => ({
 }));
 vi.mock('@/shared/server/audit.service', () => ({ logAudit: vi.fn() }));
 vi.mock('./integration.queue', () => ({ getIntegrationQueue: vi.fn(), INTEGRATION_JOB: {} }));
+const addAnalyticsJob = vi.fn();
 vi.mock('../analytics/analytics.queue', () => ({
-  getAnalyticsQueue: () => ({ add: async () => undefined }),
+  getAnalyticsQueue: () => ({ add: async (...args: unknown[]) => addAnalyticsJob(...args) }),
   ANALYTICS_JOB: {},
 }));
 const assertChannelCapacity = vi.fn();
@@ -184,6 +185,15 @@ describe('finishing a connection', () => {
     await expect(finish()).resolves.toMatchObject({ fromPortal: true });
     await expect(finish()).rejects.toMatchObject({ code: 'expired' });
     expect(savedIds()).toEqual(['p1']);
+  });
+});
+
+describe('after a channel is connected', () => {
+  it('its older numbers are fetched, under a job id the queue accepts', async () => {
+    await finish();
+    expect(addAnalyticsJob).toHaveBeenCalledTimes(1);
+    // BullMQ refuses a custom id with a colon.
+    expect(addAnalyticsJob.mock.calls[0][2].jobId).toBe('meta.backfill-p1');
   });
 });
 

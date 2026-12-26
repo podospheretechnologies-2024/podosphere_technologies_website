@@ -175,7 +175,7 @@ async function persistConnectedAccounts(
           ANALYTICS_JOB.backfill,
           { integrationId: saved.id },
           {
-            jobId: `meta.backfill:${saved.id}`,
+            jobId: `meta.backfill-${saved.id}`,
             removeOnComplete: true,
             removeOnFail: true,
           }
