@@ -27,6 +27,7 @@ type Props = {
 
 export function PortalRequestsAgency({ clientId, active }: Props) {
   const [requests, setRequests] = useState<RequestRow[]>([]);
+  const [unlinkedInOpsPortal, setUnlinkedInOpsPortal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -34,11 +35,13 @@ export function PortalRequestsAgency({ clientId, active }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setUnlinkedInOpsPortal(false);
     try {
-      const res = await apiFetch<{ requests: RequestRow[] }>(
+      const res = await apiFetch<{ requests: RequestRow[]; unlinkedInOpsPortal: boolean }>(
         `/api/social/clients/${clientId}/portal-requests`
       );
       setRequests(res.requests);
+      setUnlinkedInOpsPortal(res.unlinkedInOpsPortal);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not load requests.');
     } finally {
@@ -82,6 +85,12 @@ export function PortalRequestsAgency({ clientId, active }: Props) {
         </p>
       </div>
       {error ? <p className="text-danger text-sm">{error}</p> : null}
+      {unlinkedInOpsPortal && !loading ? (
+        <p className="text-warning text-xs">
+          This client isn&apos;t linked in the Operations portal yet, so new requests don&apos;t
+          show there. Link it in the portal: Setup &gt; Podo Social &gt; Client mapping.
+        </p>
+      ) : null}
       {loading ? (
         <p className="text-muted-foreground text-sm">Loading requests…</p>
       ) : requests.length === 0 ? (
