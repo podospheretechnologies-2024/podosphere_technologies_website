@@ -215,6 +215,10 @@ model SocialGrowthSettings {
   contentSheetUrl String?  @db.VarChar(2048)
   /// Only read this tab of the sheet (null = every tab). For one master sheet with a tab per client.
   contentSheetTab String?  @db.VarChar(191)
+  /// Only rows of this brand are the client's, for a sheet that holds several brands.
+  contentSheetBrand String? @db.VarChar(191)
+  /// Make drafts from new dated rows of the sheet once a day.
+  sheetAutoDrafts Boolean  @default(false)
   /// Plain facts about the brand the AI may use (promise, founder, stores, season). No offers.
   brandContext    String?  @db.Text
   /// Turn off the daily AI insights job for this client.
@@ -225,6 +229,24 @@ model SocialGrowthSettings {
 
   @@index([organizationId])
   @@map("social_growth_settings")
+}
+
+// One row of a content calendar sheet that became a draft. Kept when the draft is deleted, so the
+// row is never drafted twice.
+model SocialSheetDraft {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  spreadsheetId  String
+  /// Hash of tab, date and topic; does not change when the row moves.
+  rowKey         String   @db.VarChar(64)
+  /// Post group; null while the draft is being made.
+  group          String?
+  createdAt      DateTime @default(now())
+
+  @@unique([customerId, spreadsheetId, rowKey])
+  @@index([organizationId, customerId])
+  @@map("social_sheet_drafts")
 }
 
 // Work items for the team: todo -> review -> done (or sent back to todo with a note).

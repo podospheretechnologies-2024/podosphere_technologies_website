@@ -7,6 +7,7 @@ export const SOCIAL_NOTIFICATION_TYPES = [
   'budget_80',
   'new_lead',
   'plan_ready',
+  'sheet_drafts',
   'client_decided',
   /** Legacy / uncategorised alerts from the hourly rules runner. */
   'alert',
@@ -22,6 +23,7 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
   budget_80: 'Budget at 80%',
   new_lead: 'New lead',
   plan_ready: 'Weekly plan ready',
+  sheet_drafts: 'Drafts from content sheet',
   client_decided: 'Client decision',
   alert: 'Alert',
 };

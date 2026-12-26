@@ -134,7 +134,15 @@ export const ga4AssignSchema = z.object({
   propertyId: z.string().regex(/^\d{1,20}$/, 'Invalid GA4 property id').nullable(),
 });
 
-export const contentSheetLinkSchema = z.object({
-  link: z.string().trim().max(2048).nullable(),
-  tab: z.string().trim().max(191).nullish(),
-});
+/** `link` left out: keep the sheet and only change the brand or the daily drafts switch. */
+export const contentSheetLinkSchema = z
+  .object({
+    link: z.string().trim().max(2048).nullable().optional(),
+    tab: z.string().trim().max(191).nullish(),
+    brand: z.string().trim().max(191).nullable().optional(),
+    autoDrafts: z.boolean().optional(),
+  })
+  .refine(
+    ({ link, brand, autoDrafts }) => [link, brand, autoDrafts].some((v) => v !== undefined),
+    'Nothing to save'
+  );

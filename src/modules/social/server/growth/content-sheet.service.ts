@@ -11,15 +11,19 @@ import {
 import type { GoogleSheetRow } from '../../types/google-sheets';
 import type { GrowthClient } from './growth-scope';
 import { localDay, shiftDay } from './growth-metrics';
+import {
+  clientRows,
+  FORMAT_HINTS,
+  pickValue,
+  PLATFORM_HINTS,
+  STATUS_HINTS,
+  type SheetClaim,
+} from './content-sheet-rows';
 
 const TIME_ZONE = 'Asia/Kolkata';
 const PAST_DAYS = 14;
 const AHEAD_DAYS = 60;
 const MAX_ROWS = 150;
-
-const PLATFORM_HINTS = ['platform', 'channel', 'network', 'social'];
-const FORMAT_HINTS = ['format', 'post type', 'content type', 'type'];
-const STATUS_HINTS = ['status', 'stage', 'approval'];
 
 export interface ContentSheetRowDto {
   date: string;
@@ -47,19 +51,11 @@ export interface ContentSheetDto {
   undated: number;
   from: string;
   to: string;
-}
-
-function pickValue(values: Record<string, string>, hints: string[]): string | null {
-  const entries = Object.entries(values).map(([k, v]) => [k.trim().toLowerCase(), v.trim()] as const);
-  for (const hint of hints) {
-    const exact = entries.find(([k, v]) => k === hint && v);
-    if (exact) return exact[1];
-  }
-  for (const hint of hints) {
-    const partial = entries.find(([k, v]) => k.includes(hint) && v);
-    if (partial) return partial[1];
-  }
-  return null;
+  /** Brands named in the sheet, and the one that is this client's. */
+  brands: string[];
+  brand: string | null;
+  /** New dated rows become drafts once a day. */
+  autoDrafts: boolean;
 }
 
 /** Pure: sheet rows in the date window, sorted, with the Calendar check. */
@@ -89,7 +85,7 @@ export function calendarRows(
   return { rows: out, undated };
 }
 
-function linkFromRow(row: { contentSheetUrl: string | null; contentSheetTab: string | null } | null): SheetLink | null {
+export function linkFromRow(row: { contentSheetUrl: string | null; contentSheetTab: string | null } | null): SheetLink | null {
   const spreadsheetId = spreadsheetIdFromLink(row?.contentSheetUrl);
   return spreadsheetId ? { spreadsheetId, tab: row?.contentSheetTab || null } : null;
 }
@@ -146,6 +142,62 @@ async function postDaysFor(organizationId: string, customerId: string, from: str
   return new Set(posts.map((p) => localDay(p.publishDate, TIME_ZONE)));
 }
 
+interface SheetSettings {
+  contentSheetUrl: string | null;
+  contentSheetTab: string | null;
+  contentSheetBrand: string | null;
+}
+
+/** What the organization's other clients are linked to in the same spreadsheet. */
+async function otherClaims(gc: GrowthClient, spreadsheetId: string): Promise<SheetClaim[]> {
+  const rows = await prisma.socialGrowthSettings.findMany({
+    where: {
+      organizationId: gc.organizationId,
+      customerId: { not: gc.customerId },
+      contentSheetUrl: { not: null },
+    },
+    select: {
+      customerId: true,
+      contentSheetUrl: true,
+      contentSheetTab: true,
+      contentSheetBrand: true,
+    },
+  });
+  const linked = rows.filter((row) => linkFromRow(row)?.spreadsheetId === spreadsheetId);
+  if (linked.length === 0) return [];
+  const active = await prisma.socialCustomer.findMany({
+    where: {
+      organizationId: gc.organizationId,
+      deletedAt: null,
+      id: { in: linked.map((row) => row.customerId) },
+    },
+    select: { id: true },
+  });
+  const activeIds = new Set(active.map((row) => row.id));
+  return linked
+    .filter((row) => activeIds.has(row.customerId))
+    .map((row) => ({ tab: row.contentSheetTab || null, brand: row.contentSheetBrand || null }));
+}
+
+/** The linked sheet with only this client's rows. `problem` says why nothing can be made from it. */
+export async function readClientSheet(
+  gc: GrowthClient,
+  settings: SheetSettings,
+  link: SheetLink,
+  options: { refresh?: boolean } = {}
+) {
+  const sheet = await googleSheetsService.clientSpreadsheet(gc.organizationId, link.spreadsheetId, {
+    force: options.refresh,
+  });
+  const own = { tab: link.tab, brand: settings.contentSheetBrand || null };
+  const found = clientRows(sheet.rows, own, await otherClaims(gc, link.spreadsheetId));
+  const tabMissing = link.tab && !sheet.sheetNames.includes(link.tab);
+  const problem = tabMissing
+    ? `The tab "${link.tab}" is no longer in this sheet. Pick the tab again in Setup.`
+    : found.problem;
+  return { ...found, sheet, problem };
+}
+
 export const contentSheetService = {
   async status(gc: GrowthClient, options: { canConnect: boolean; refresh?: boolean }): Promise<ContentSheetDto> {
     const today = localDay(new Date(), TIME_ZONE);
@@ -154,7 +206,12 @@ export const contentSheetService = {
     const [settings, connection] = await Promise.all([
       prisma.socialGrowthSettings.findFirst({
         where: { organizationId: gc.organizationId, customerId: gc.customerId },
-        select: { contentSheetUrl: true, contentSheetTab: true },
+        select: {
+          contentSheetUrl: true,
+          contentSheetTab: true,
+          contentSheetBrand: true,
+          sheetAutoDrafts: true,
+        },
       }),
       prisma.socialGoogleSheetsConnection.findUnique({
         where: { organizationId: gc.organizationId },
@@ -174,22 +231,25 @@ export const contentSheetService = {
       undated: 0,
       from,
       to,
+      brands: [],
+      brand: settings?.contentSheetBrand ?? null,
+      autoDrafts: settings?.sheetAutoDrafts ?? false,
     };
-    if (!link || !connection) {
+    if (!settings || !link || !connection) {
       if (settings?.contentSheetUrl && !link) base.error = 'The saved link is not a Google Sheets link.';
       return base;
     }
     try {
-      const sheet = await googleSheetsService.clientSpreadsheet(gc.organizationId, link.spreadsheetId, { force: options.refresh });
+      const { sheet, shown, brands, problem } = await readClientSheet(gc, settings, link, options);
       const postDays = await postDaysFor(gc.organizationId, gc.customerId, from, to);
-      const { rows, undated } = calendarRows(sheet.rows, link.tab, { from, to }, postDays);
-      const tabMissing = link.tab && !sheet.sheetNames.includes(link.tab);
+      const { rows, undated } = calendarRows(shown, link.tab, { from, to }, postDays);
       return {
         ...base,
         sheet: { name: sheet.name, url: sheet.url, tabs: sheet.sheetNames, syncedAt: sheet.syncedAt },
-        error: tabMissing ? `The tab "${link.tab}" is no longer in this sheet. Pick the tab again in Setup.` : null,
+        error: problem,
         rows,
         undated,
+        brands,
       };
     } catch (error) {
       return { ...base, error: error instanceof HttpError ? error.message : 'Could not read the sheet from Google.' };
@@ -204,10 +264,9 @@ export const contentSheetService = {
   /** Links (or clears with null) this client's content calendar sheet. Checks access when Google is connected. */
   async setLink(gc: GrowthClient, input: { link: string | null; tab: string | null }) {
     if (!input.link) {
-      await prisma.socialGrowthSettings.upsert({
-        where: { customerId: gc.customerId },
-        update: { contentSheetUrl: null, contentSheetTab: null },
-        create: { organizationId: gc.organizationId, customerId: gc.customerId, contentSheetUrl: null, contentSheetTab: null },
+      await prisma.socialGrowthSettings.updateMany({
+        where: { organizationId: gc.organizationId, customerId: gc.customerId },
+        data: { contentSheetUrl: null, contentSheetTab: null, contentSheetBrand: null, sheetAutoDrafts: false },
       });
       return;
     }
@@ -222,11 +281,37 @@ export const contentSheetService = {
       const sheet = await googleSheetsService.clientSpreadsheet(gc.organizationId, spreadsheetId, { force: true });
       if (tab && !sheet.sheetNames.includes(tab)) throw new HttpError(400, `This sheet has no tab named "${tab}".`);
     }
-    const data = { contentSheetUrl: spreadsheetUrl(spreadsheetId), contentSheetTab: tab };
+    const current = await prisma.socialGrowthSettings.findFirst({
+      where: { organizationId: gc.organizationId, customerId: gc.customerId },
+      select: { contentSheetUrl: true },
+    });
+    const sameSheet = spreadsheetIdFromLink(current?.contentSheetUrl) === spreadsheetId;
+    const data = {
+      contentSheetUrl: spreadsheetUrl(spreadsheetId),
+      contentSheetTab: tab,
+      // The brand and the daily drafts were chosen for the old sheet.
+      ...(sameSheet ? {} : { contentSheetBrand: null, sheetAutoDrafts: false }),
+    };
     await prisma.socialGrowthSettings.upsert({
       where: { customerId: gc.customerId },
       update: data,
       create: { organizationId: gc.organizationId, customerId: gc.customerId, ...data },
     });
+  },
+
+  /** This client's brand in a sheet with several, and the daily drafts switch. */
+  async setOptions(gc: GrowthClient, input: { brand?: string | null; autoDrafts?: boolean }) {
+    const { count } = await prisma.socialGrowthSettings.updateMany({
+      where: {
+        organizationId: gc.organizationId,
+        customerId: gc.customerId,
+        contentSheetUrl: { not: null },
+      },
+      data: {
+        contentSheetBrand: input.brand === undefined ? undefined : input.brand?.trim() || null,
+        sheetAutoDrafts: input.autoDrafts,
+      },
+    });
+    if (count === 0) throw new HttpError(400, 'Link a content calendar sheet first.');
   },
 };
