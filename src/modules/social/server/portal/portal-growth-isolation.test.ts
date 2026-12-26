@@ -70,6 +70,8 @@ vi.mock('@/shared/lib/prisma', () => {
       organization: { findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }) },
       adAccount: model(),
       adInsightDaily: model(),
+      shopifyDailyMetric: model(),
+      ga4DailyMetric: model(),
       adEntity: model(),
       socialPost: model(),
       socialAdPlanItem: model(),
@@ -123,6 +125,7 @@ describe('portal growth overview isolation', () => {
     expect(whereOf(db.adAccount.findMany)).toEqual({
       organizationId: ORG,
       customerId: CLIENT_A,
+      isAgencyAccount: false,
     });
     expect(whereOf(db.socialPost.count)).toMatchObject({
       organizationId: ORG,

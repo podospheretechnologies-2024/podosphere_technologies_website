@@ -40,11 +40,18 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [uploadFormat, setUploadFormat] = useState<MediaFormat>(DEFAULT_MEDIA_FORMAT);
-  const { selectedClientId, clients } = useClientScope();
+  const { selectedClientId, clients, scopeKey } = useClientScope();
   const [uploadClientId, setUploadClientId] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState<MediaItem | null>(null);
+
+  // Page 4 of one client means nothing for the next one.
+  const [pageScope, setPageScope] = useState(scopeKey);
+  if (pageScope !== scopeKey) {
+    setPageScope(scopeKey);
+    setPage(1);
+  }
 
   const { data, error, isLoading, mutate } = useMediaLibrary(
     page,

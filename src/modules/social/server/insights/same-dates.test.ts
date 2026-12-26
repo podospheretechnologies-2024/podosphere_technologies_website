@@ -85,7 +85,10 @@ describe('the last 30 days are the same days on every page', () => {
   });
 
   it('Home', async () => {
-    const home = await overviewService.summarize({ organizationId: 'org', customerIds: 'all' });
+    const home = await overviewService.summarize(
+      { organizationId: 'org', customerIds: 'all' },
+      { includeAds: true }
+    );
     expect(home.range).toEqual({ from: '2026-12-03', to: '2027-01-01' });
     expect(adDates()).toEqual([THIRTY]);
     expect(db.socialLead.count.mock.calls[0][0].where.createdAt).toEqual({

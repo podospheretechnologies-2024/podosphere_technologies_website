@@ -612,6 +612,7 @@ export const googleAdsService = {
           cpm: null,
           ctr: stats.ctr,
           cpc: stats.cpc,
+          linkClicks: stats.clicks || null,
           leads: stats.leads,
           costPerLead: stats.costPerLead,
           startsAt: null,

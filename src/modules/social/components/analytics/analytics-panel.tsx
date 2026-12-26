@@ -8,6 +8,7 @@ import { EmptyState } from '@/shared/components/ui/empty-state';
 import { Input } from '@/shared/components/ui/input';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { cn } from '@/shared/lib/cn';
+import { apiFetch } from '@/shared/lib/fetcher';
 import {
   ANALYTICS_DEFAULT_RANGE,
   ANALYTICS_MAX_RANGE_DAYS,
@@ -147,6 +148,23 @@ export function AnalyticsPanel() {
   );
   const [customEnd, setCustomEnd] = useState(() => dayjs().format('YYYY-MM-DD'));
   const [channelFilter, setChannelFilter] = useChannelFilter();
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
+
+  async function startSync() {
+    setSyncing(true);
+    setSyncNote(null);
+    try {
+      await apiFetch('/api/social/analytics/sync', { method: 'POST' });
+      setSyncNote('Sync started. It runs in the background and can take a few minutes.');
+    } catch (syncError) {
+      setSyncNote(
+        `The sync did not start: ${syncError instanceof Error ? syncError.message : 'unknown error'}`
+      );
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   const range = useMemo(() => {
     const endExclusive = dayjs().add(1, 'day').startOf('day');
@@ -257,21 +275,11 @@ export function AnalyticsPanel() {
           <Button
             variant="secondary"
             hidden={!isAdmin}
-            onClick={async () => {
-              try {
-                const res = await fetch('/api/social/analytics/sync', { method: 'POST' });
-                if (res.ok) {
-                  alert('Live sync started! Data will update in the background shortly.');
-                } else {
-                  alert('Failed to start live sync.');
-                }
-              } catch (e) {
-                alert('Failed to start live sync.');
-              }
-            }}
+            disabled={syncing}
+            onClick={() => void startSync()}
           >
-            <RefreshCw className="mr-2 size-4" />
-            Sync Live
+            <RefreshCw className={`mr-2 size-4 ${syncing ? 'animate-spin' : ''}`} />
+            {syncing ? 'Starting…' : 'Sync now'}
           </Button>
           <Button
             variant="secondary"
@@ -283,6 +291,15 @@ export function AnalyticsPanel() {
           </Button>
         </div>
       </div>
+
+      {syncNote && (
+        <p role="status" className="text-muted-foreground text-sm">
+          {syncNote}{' '}
+          <button type="button" className="underline" onClick={() => void mutate()}>
+            Reload the numbers
+          </button>
+        </p>
+      )}
 
       {error && !data ? (
         <EmptyState

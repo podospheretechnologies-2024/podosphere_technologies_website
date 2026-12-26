@@ -6,6 +6,7 @@ import { isPortalAdSpendVisible } from '../../config/portal-tabs';
 import { roas } from '../growth/growth-metrics';
 import { ga4Service } from '../growth/ga4.service';
 import { shopifyService } from '../growth/shopify.service';
+import { oneCurrency } from '../../lib/money-parts';
 import type { PortalSession } from '../approvals/approval.service';
 import { portalTabsService } from './portal-tabs.service';
 
@@ -80,19 +81,24 @@ export const portalSalesService = {
         where: {
           organizationId: session.organizationId,
           customerId: session.customerId,
+          isAgencyAccount: false,
         },
-        select: { id: true },
+        select: { id: true, currency: true },
       }),
       ga4Service.website(session.organizationId, session.customerId),
     ]);
 
     const showSpend = isPortalAdSpendVisible(flags);
     const accountIds = metaAccounts.map((row) => row.id);
+    // Spend stands next to the sales here, so it is only added up in the store's own currency.
+    const sameMoney =
+      metaAccounts.length === 0 || oneCurrency(metaAccounts) === (store.currency || 'INR');
 
     let spendByDay = new Map<string, number>();
-    let totalSpend: number | null = showSpend ? 0 : null;
+    const addSpend = showSpend && sameMoney;
+    let totalSpend: number | null = addSpend ? 0 : null;
 
-    if (showSpend && accountIds.length > 0) {
+    if (addSpend && accountIds.length > 0) {
       const adRows = await prisma.adInsightDaily.groupBy({
         by: ['date'],
         where: {
@@ -115,7 +121,7 @@ export const portalSalesService = {
         date,
         orders: row.orders,
         sales: Number(row.sales),
-        spend: showSpend ? (spendByDay.get(date) ?? 0) : null,
+        spend: addSpend ? (spendByDay.get(date) ?? 0) : null,
       };
     });
 

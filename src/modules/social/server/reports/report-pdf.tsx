@@ -1,4 +1,5 @@
 import type { Styles } from '@react-pdf/renderer';
+import type { MoneyPart } from '../../lib/money-parts';
 
 type PdfRenderer = typeof import('@react-pdf/renderer');
 
@@ -16,7 +17,8 @@ export interface MonthlyReportPdfData {
     inboxThreads: number;
     socialReach: number;
     socialImpressions: number;
-    adSpend: number;
+    /** One amount per currency. */
+    adSpend: MoneyPart[];
     adImpressions: number;
     adClicks: number;
     adLeads: number;
@@ -93,8 +95,11 @@ function formatNumber(value: number): string {
 }
 
 /** "Rs", because the PDF's built-in font has no rupee sign. */
-export function formatMoney(value: number): string {
-  return `Rs ${formatNumber(value)}`;
+export function formatMoney(parts: MoneyPart[]): string {
+  if (!parts.length) return 'Rs 0';
+  return parts
+    .map(({ currency, amount }) => `${currency === 'INR' ? 'Rs' : currency} ${formatNumber(amount)}`)
+    .join(' + ');
 }
 
 function MonthlyClientReportDocument({

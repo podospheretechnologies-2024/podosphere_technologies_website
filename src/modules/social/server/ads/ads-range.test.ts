@@ -82,6 +82,53 @@ describe('the days of the Ads page', () => {
     expect(vi.mocked(redis.set).mock.calls[0][0]).toContain('2027-01-01');
   });
 
+  it('keeps the stored copy, and reads Meta again on Refresh once it is a minute old', async () => {
+    const day = { mode: 'preset', datePreset: 'last_30d' } as const;
+    const stored = (seconds: number) =>
+      vi.mocked(redis.get).mockImplementation(async (key) =>
+        String(key).includes(':ver:')
+          ? null
+          : JSON.stringify({ fetchedAt: new Date(Date.now() - seconds * 1000).toISOString() })
+      );
+    stored(300);
+    await adsService.overview(SCOPE, 'act_1', day);
+    expect(graphGet).not.toHaveBeenCalled();
+    stored(30);
+    await adsService.overview(SCOPE, 'act_1', day, { fresh: true });
+    expect(graphGet).not.toHaveBeenCalled();
+    stored(300);
+    const page = await adsService.overview(SCOPE, 'act_1', day, { fresh: true });
+    expect(page.fetchedAt).toBe(new Date().toISOString());
+    vi.mocked(redis.get).mockResolvedValue(null);
+  });
+
+  it('lists only the leads of those days', async () => {
+    vi.mocked(graphGet).mockImplementation(async (_config, path, _token, params) => {
+      if (String(path).endsWith('/ads')) {
+        return { data: [{ id: 'ad1', name: 'Ad', effective_status: 'ACTIVE' }] };
+      }
+      if (String(path).endsWith('/insights') && params?.level === 'ad') {
+        return { data: [{ ad_id: 'ad1', actions: [{ action_type: 'lead', value: '3' }] }] };
+      }
+      if (path === 'ad1/leads') {
+        return {
+          data: [
+            { id: 'today', created_time: '2027-01-01T00:10:00+0530' },
+            { id: 'first', created_time: '2026-12-03T00:00:00+0530' },
+            { id: 'before', created_time: '2026-12-02T23:59:00+0530' },
+          ],
+        };
+      }
+      return { data: [] };
+    });
+    const page = await adsService.overview(SCOPE, 'act_1', {
+      mode: 'preset',
+      datePreset: 'last_30d',
+    });
+    expect(page.leads.map((lead) => lead.id)).toEqual(['today', 'first']);
+    vi.mocked(graphGet).mockReset().mockResolvedValue({ data: [] });
+  });
+
   it('compares the report with the 30 days before them', async () => {
     const report = await adsService.report(
       SCOPE,

@@ -18,7 +18,7 @@ const report = {
     inboxThreads: 3,
     socialReach: 4,
     socialImpressions: 5,
-    adSpend: 6,
+    adSpend: [{ currency: 'INR', amount: 6 }],
     adImpressions: 7,
     adClicks: 8,
     adLeads: 9,
@@ -27,7 +27,16 @@ const report = {
 
 describe('monthly report PDF', () => {
   it('writes amounts with letters the font has', () => {
-    expect(formatMoney(125000)).toBe('Rs 1,25,000');
+    expect(formatMoney([{ currency: 'INR', amount: 125000 }])).toBe('Rs 1,25,000');
+  });
+
+  it('writes one amount per currency', () => {
+    const both = [
+      { currency: 'INR', amount: 1000 },
+      { currency: 'USD', amount: 30 },
+    ];
+    expect(formatMoney(both)).toBe('Rs 1,000 + USD 30');
+    expect(formatMoney([])).toBe('Rs 0');
   });
 
   it('can be made with the options the worker runs with', () => {

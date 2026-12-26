@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import useSWR from 'swr';
 import { fetcher } from '@/shared/lib/fetcher';
 import type { AdsDatePreset } from '../config/ads';
@@ -16,8 +17,7 @@ import { useClientScopeKey } from './use-client-scope';
 export const ADS_ACCOUNTS_API_ROUTE = '/api/social/ads/accounts';
 
 export type AdsOverviewDateInput =
-  | { mode: 'preset'; datePreset: AdsDatePreset }
-  | { mode: 'range'; since: string; until: string };
+  { mode: 'preset'; datePreset: AdsDatePreset } | { mode: 'range'; since: string; until: string };
 
 export function useAdAccounts() {
   const scopeKey = useClientScopeKey();
@@ -107,9 +107,25 @@ function dateQueryString(date: AdsOverviewDateInput) {
 export function useAdsOverview(accountId: string | null, date: AdsOverviewDateInput) {
   const scopeKey = useClientScopeKey();
   const url = overviewKey(accountId, date);
-  return useSWR<AdsOverview>(url ? [url, scopeKey] : null, ([path]) => fetcher(path), {
+  const swr = useSWR<AdsOverview>(url ? [url, scopeKey] : null, ([path]) => fetcher(path), {
     revalidateOnFocus: false,
+    keepPreviousData: true,
   });
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  /** Reads from Meta again instead of the copy the server keeps for 15 minutes. */
+  const refresh = async () => {
+    if (!url) return;
+    setIsRefreshing(true);
+    try {
+      await swr.mutate(fetcher<AdsOverview>(`${url}&fresh=1`), { revalidate: false });
+    } catch {
+      // Shown by a normal reload of the same numbers.
+      await swr.mutate();
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+  return { ...swr, isRefreshing, refresh };
 }
 
 export function useAdAudiences(accountId: string | null) {

@@ -1,6 +1,9 @@
 import { SOCIAL_BASE_PATH } from '../config/navigation';
 import type { ClientInsights, InsightSourceKey, InsightsResponse } from '../types/insights';
 
+/** Shown in place of ad numbers to a member without the right on the client. */
+export const ADS_HIDDEN = 'Ad numbers need the “View ads” right on this client. Ask an admin.';
+
 /** The six sources, in page order. */
 export const INSIGHT_SOURCES: { key: InsightSourceKey; label: string }[] = [
   { key: 'metaAds', label: 'Meta Ads' },
@@ -26,8 +29,8 @@ const GROWTH = `${SOCIAL_BASE_PATH}/growth`;
 
 /** Page with the full detail of a source. */
 export const SOURCE_DETAILS: Record<InsightSourceKey, SourceLink> = {
-  metaAds: { label: 'Open Meta Ads', href: `${SOCIAL_BASE_PATH}/ads?platform=meta`, adminOnly: true },
-  googleAds: { label: 'Open Google Ads', href: `${SOCIAL_BASE_PATH}/ads?platform=google`, adminOnly: true },
+  metaAds: { label: 'Open Meta Ads', href: `${SOCIAL_BASE_PATH}/ads?platform=meta` },
+  googleAds: { label: 'Open Google Ads', href: `${SOCIAL_BASE_PATH}/ads?platform=google` },
   social: { label: 'Open Instagram & Facebook', href: `${SOCIAL_BASE_PATH}/analytics` },
   shopify: { label: 'Open Shopify sales', href: `${GROWTH}?tab=performance` },
   website: { label: 'Open website traffic', href: `${GROWTH}?tab=website` },

@@ -19,12 +19,12 @@ import type {
   WebsiteInsight,
 } from '../../types/insights';
 import { contactEvents } from '../../lib/ga4-contacts';
+import { ADS_HIDDEN } from '../../lib/insights';
 import type { Ga4EventRow, Ga4PageRow } from '../growth/ga4.client';
 import { dayToDate, roas, shiftDay } from '../growth/growth-metrics';
 import { sourceState } from './source-state';
 
 const NO_ROWS = 'No numbers saved for these dates yet.';
-const ADS_HIDDEN = 'Ads are visible to admins only.';
 /** Channels the daily insights sync covers (see analytics.worker.ts). */
 const SOCIAL_PROVIDERS = ['facebook', 'instagram'];
 /** How far back to look for the newest saved rows, so old history is not read each time. */

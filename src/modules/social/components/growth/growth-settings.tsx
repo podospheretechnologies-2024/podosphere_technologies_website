@@ -421,7 +421,7 @@ function WebhookHealthLine({ store }: { store: ShopifyStore }) {
   if (!store.webhooksEnabled) {
     return <p className="text-muted-foreground text-xs">Live events are off.</p>;
   }
-  if (store.webhookHealth === 'never') {
+  if (store.webhookHealth === 'never' || !store.lastWebhookAt) {
     return (
       <p className="text-xs text-amber-700 dark:text-amber-400">
         Waiting for the first event — place a test order on the store.
@@ -432,13 +432,13 @@ function WebhookHealthLine({ store }: { store: ShopifyStore }) {
     return (
       <p className="text-danger text-xs">
         No event for 24 hours
-        {store.lastWebhookAt ? ` (last ${formatAgo(store.lastWebhookAt)})` : ''}. Check the app is still installed and the secret has not changed.
+        {` (last ${formatAgo(store.lastWebhookAt)})`}. Check the app is still installed and the secret has not changed.
       </p>
     );
   }
   return (
     <p className="text-xs">
-      Last event received: {store.lastWebhookAt ? formatAgo(store.lastWebhookAt) : 'just now'}{' '}
+      Last event received: {formatAgo(store.lastWebhookAt)}{' '}
       <span className="text-success" aria-hidden>
         ●
       </span>

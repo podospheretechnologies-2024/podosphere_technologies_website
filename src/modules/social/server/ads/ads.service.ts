@@ -5,7 +5,7 @@ import { HttpError } from '@/shared/server/http-error';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { prisma } from '@/shared/lib/prisma';
 import { redis } from '@/shared/lib/redis';
-import { lastDays } from '@/shared/lib/metric-window';
+import { lastDays, zonedDayRange } from '@/shared/lib/metric-window';
 import { ADS_LEAD_ACTION_TYPES, fromMetaMinorUnits, previousAdsRange } from '../../config/ads';
 import {
   ADS_REPORT_BREAKDOWNS,
@@ -694,7 +694,8 @@ async function fetchLeadsForAds(
   token: string,
   accountExternalId: string,
   ads: { id: string; name: string; adsetId: string | null; adsetName: string | null }[],
-  insightLeadsByAd: Map<string, number>
+  insightLeadsByAd: Map<string, number>,
+  period: { gte: Date; lt: Date }
 ): Promise<AdsLeadItem[]> {
   const candidates = ads
     .filter((ad) => (insightLeadsByAd.get(ad.id) ?? 0) > 0)
@@ -732,7 +733,11 @@ async function fetchLeadsForAds(
     }
   });
 
-  const leads = batches.flat();
+  // Meta sends the newest leads of the ad, whatever dates are on screen.
+  const leads = batches.flat().filter((lead) => {
+    const created = Date.parse(lead.createdTime);
+    return Number.isNaN(created) || (created >= +period.gte && created < +period.lt);
+  });
   leads.sort((a, b) => b.createdTime.localeCompare(a.createdTime));
   return leads;
 }
@@ -740,6 +745,8 @@ async function fetchLeadsForAds(
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 
 const OVERVIEW_CACHE_SECONDS = 900;
+/** The Refresh button skips the cache, but asks Meta at most once a minute per account and range. */
+const REFRESH_EVERY_MS = 60_000;
 
 /** Daily account spend/clicks for a custom range from `AdInsightDaily` (campaign rows summed per day). */
 async function storedDailyInsights(
@@ -1195,7 +1202,8 @@ export const adsService = {
   async overview(
     scope: ClientScope,
     accountId: string,
-    date: AdsOverviewDateQuery
+    date: AdsOverviewDateQuery,
+    options: { fresh?: boolean } = {}
   ): Promise<AdsOverview> {
     await this.requireAccount(scope, accountId);
     const version = (await redis.get(`ads:overview:ver:${accountId}`).catch(() => null)) ?? '0';
@@ -1203,7 +1211,11 @@ export const adsService = {
     const key = `ads:overview:${accountId}:v${version}:${JSON.stringify({ ...date, ...range })}`;
     try {
       const cached = await redis.get(key);
-      if (cached) return JSON.parse(cached) as AdsOverview;
+      if (cached) {
+        const stored = JSON.parse(cached) as AdsOverview;
+        const age = Date.now() - Date.parse(stored.fetchedAt ?? '');
+        if (!options.fresh || age < REFRESH_EVERY_MS) return stored;
+      }
     } catch {
       // Redis down: fall through to the live build.
     }
@@ -1407,6 +1419,7 @@ export const adsService = {
         cpm: extras.cpm,
         ctr: insight ? stats.ctr : null,
         cpc: insight ? stats.cpc : null,
+        linkClicks: extras.linkClicks,
         leads: stats.leads,
         costPerLead: stats.costPerLead,
         startsAt: formatEnds(adset.start_time),
@@ -1466,6 +1479,7 @@ export const adsService = {
     const insightLeadsByAd = new Map(
       [...insightByAd.entries()].map(([id, row]) => [id, leadsOf(row.actions)])
     );
+    const period = zonedDayRange(range.since, range.until, await orgTimeZone(scope.organizationId));
     const leads = await fetchLeadsForAds(
       token,
       accountId,
@@ -1475,7 +1489,8 @@ export const adsService = {
         adsetId: ad.adsetId,
         adsetName: ad.adsetName,
       })),
-      insightLeadsByAd
+      insightLeadsByAd,
+      period
     );
 
     const dailyPoints: AdsDailyPoint[] = daily.data.map((row) => ({
@@ -1487,6 +1502,7 @@ export const adsService = {
     return {
       account,
       datePreset: date.mode === 'preset' ? date.datePreset : null,
+      fetchedAt: new Date().toISOString(),
       since: range.since,
       until: range.until,
       totals: toTotals(totals.data[0]),

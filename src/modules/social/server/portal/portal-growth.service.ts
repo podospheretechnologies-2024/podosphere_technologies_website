@@ -4,7 +4,14 @@ import { prisma } from '@/shared/lib/prisma';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { isPortalAdSpendVisible } from '../../config/portal-tabs';
 import { getSettings, resolveRange } from '../growth/growth.service';
-import { DEFAULT_TARGET_CPL, localDay, reportDue, roas } from '../growth/growth-metrics';
+import {
+  DEFAULT_TARGET_CPL,
+  localDay,
+  reportDue,
+  roas,
+  sessionsInRange,
+} from '../growth/growth-metrics';
+import { moneyParts, oneCurrency, type MoneyPart } from '../../lib/money-parts';
 import type { PortalSession } from '../approvals/approval.service';
 import { portalTabsService } from './portal-tabs.service';
 import {
@@ -18,6 +25,8 @@ export type PortalGrowthHero = {
   since: string;
   until: string;
   currency: string;
+  /** Currency of the ad spend; null when the ad accounts differ. */
+  adCurrency: string | null;
   storeConnected: boolean;
   /** B3: clear note when Shopify is missing but ads/GA4 still show. */
   storeNote: string | null;
@@ -36,7 +45,9 @@ export type PortalGrowthHero = {
     orders: number | null;
     sales: number | null;
     aov: number | null;
+    /** Null when hidden or in several currencies; `spendParts` has one amount per currency. */
     spend: number | null;
+    spendParts: MoneyPart[];
     metaSpend: number | null;
     sessions: number | null;
     leads: number;
@@ -61,6 +72,7 @@ export type PortalAdsDay = {
 export type PortalAdsCampaign = {
   name: string;
   status: string;
+  currency: string;
   spend: number | null;
   purchases: number;
   revenue: number | null;
@@ -72,6 +84,7 @@ export type PortalGrowthPerformance = {
   since: string;
   until: string;
   currency: string;
+  adCurrency: string | null;
   storeConnected: boolean;
   storeNote: string | null;
   showSpend: boolean;
@@ -80,6 +93,7 @@ export type PortalGrowthPerformance = {
     connected: boolean;
     totals: {
       spend: number | null;
+      spendParts: MoneyPart[];
       purchases: number;
       revenue: number | null;
       leads: number;
@@ -126,13 +140,15 @@ export const portalGrowthService = {
       approvedAds,
       draftBlogs,
       lastReport,
+      storeDays,
+      websiteDays,
     ] = await Promise.all([
       portalSalesService.summary(session, range),
       getSettings(org, customerId),
       portalTabsService.getClientFlags(org, customerId),
       prisma.adAccount.findMany({
-        where: { organizationId: org, customerId },
-        select: { id: true },
+        where: { organizationId: org, customerId, isAgencyAccount: false },
+        select: { id: true, currency: true },
       }),
       prisma.socialPost.count({
         where: {
@@ -158,6 +174,14 @@ export const portalGrowthService = {
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
       }),
+      prisma.shopifyDailyMetric.findMany({
+        where: { organizationId: org, customerId, date },
+        select: { date: true, sessions: true },
+      }),
+      prisma.ga4DailyMetric.findMany({
+        where: { organizationId: org, customerId, date },
+        select: { date: true, sessions: true },
+      }),
     ]);
 
     const showSpend = isPortalAdSpendVisible(flags);
@@ -167,6 +191,9 @@ export const portalGrowthService = {
       : 'Store not connected — showing ads and website analytics only.';
 
     const accountIds = metaAccounts.map((row) => row.id);
+    const adCurrency = oneCurrency(metaAccounts);
+    const currencyOf = (id: string) => metaAccounts.find((row) => row.id === id)?.currency ?? 'INR';
+    let spendParts: MoneyPart[] = [];
     let adsDays: PortalAdsDay[] = [];
     let campaigns: PortalAdsCampaign[] = [];
     let adsSpend: number | null = showSpend ? 0 : null;
@@ -186,7 +213,7 @@ export const portalGrowthService = {
           _sum: { spend: true, purchases: true, purchaseValue: true, leads: true },
         }),
         prisma.adInsightDaily.groupBy({
-          by: ['entityId'],
+          by: ['adAccountId', 'entityId'],
           where: {
             adAccountId: { in: accountIds },
             level: 'campaign',
@@ -204,17 +231,28 @@ export const portalGrowthService = {
           const leads = row._sum.leads ?? 0;
           return {
             date: row.date.toISOString().slice(0, 10),
-            spend: showSpend ? Math.round(spend * 100) / 100 : null,
+            spend: showSpend && adCurrency ? Math.round(spend * 100) / 100 : null,
             purchases,
-            revenue: showSpend ? Math.round(revenue * 100) / 100 : null,
+            revenue: showSpend && adCurrency ? Math.round(revenue * 100) / 100 : null,
             leads,
           };
         })
         .sort((a, b) => a.date.localeCompare(b.date));
 
       if (showSpend) {
-        adsSpend = Math.round(adsDays.reduce((sum, d) => sum + (d.spend ?? 0), 0) * 100) / 100;
-        adsRevenue = Math.round(adsDays.reduce((sum, d) => sum + (d.revenue ?? 0), 0) * 100) / 100;
+        spendParts = moneyParts(
+          byCampaign.map((row) => ({
+            currency: currencyOf(row.adAccountId),
+            amount: Number(row._sum.spend ?? 0),
+          }))
+        );
+        // Rupees are never added to dollars.
+        const total = (key: 'spend' | 'revenue') =>
+          adCurrency
+            ? Math.round(adsDays.reduce((sum, d) => sum + (d[key] ?? 0), 0) * 100) / 100
+            : null;
+        adsSpend = total('spend');
+        adsRevenue = total('revenue');
       }
       adsPurchases = adsDays.reduce((sum, d) => sum + d.purchases, 0);
       adsLeads = adsDays.reduce((sum, d) => sum + d.leads, 0);
@@ -241,6 +279,7 @@ export const portalGrowthService = {
           return {
             name: meta?.name ?? 'Campaign',
             status: meta?.status ?? 'UNKNOWN',
+            currency: currencyOf(row.adAccountId),
             spend: showSpend ? Math.round(spend * 100) / 100 : null,
             purchases,
             revenue: showSpend ? Math.round(revenue * 100) / 100 : null,
@@ -278,6 +317,7 @@ export const portalGrowthService = {
       since: sales.shopify.since,
       until: sales.shopify.until,
       currency: sales.shopify.currency,
+      adCurrency,
       storeConnected,
       storeNote,
       showSpend,
@@ -300,9 +340,10 @@ export const portalGrowthService = {
         orders: storeConnected ? sales.shopify.totals.orders : null,
         sales: storeConnected ? sales.shopify.totals.sales : null,
         aov: storeConnected ? sales.shopify.totals.aov : null,
-        spend: showSpend ? (storeConnected ? sales.shopify.totals.spend : adsSpend) : null,
+        spend: showSpend ? adsSpend : null,
+        spendParts,
         metaSpend,
-        sessions: sales.website?.sessions ?? null,
+        sessions: sessionsInRange(storeDays, websiteDays),
         leads: adsLeads,
         purchases: adsPurchases,
         pendingCampaigns: pendingAds,
@@ -318,6 +359,7 @@ export const portalGrowthService = {
       since: sales.shopify.since,
       until: sales.shopify.until,
       currency: sales.shopify.currency,
+      adCurrency,
       storeConnected,
       storeNote,
       showSpend,
@@ -326,6 +368,7 @@ export const portalGrowthService = {
         connected: accountIds.length > 0,
         totals: {
           spend: adsSpend,
+          spendParts,
           purchases: adsPurchases,
           revenue: adsRevenue,
           leads: adsLeads,

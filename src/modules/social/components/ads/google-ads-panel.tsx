@@ -4,7 +4,12 @@ import { RefreshCw } from 'lucide-react';
 import { useContext, useEffect, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Card } from '@/shared/components/ui/card';
-import { ADS_DATE_PRESETS, ADS_DEFAULT_DATE_PRESET, type AdsDatePreset } from '../../config/ads';
+import {
+  ADS_DATE_PRESETS,
+  ADS_DEFAULT_DATE_PRESET,
+  adsPresetDays,
+  type AdsDatePreset,
+} from '../../config/ads';
 import { downloadAdsCsv } from '../../lib/ads-csv';
 import { ClientScopeContext } from '../../hooks/use-client-scope';
 import type { AdsAdItem, AdsAdSetItem, AdsCampaignItem } from '../../types/ads';
@@ -566,6 +571,13 @@ export function GoogleAdsPanel() {
               </span>
             )}
           </div>
+
+          {since && until && since > until && (
+            <p role="alert" className="text-danger text-sm">
+              The first day is after the last day, so these are still the{' '}
+              {adsPresetDays(datePreset)}-day numbers.
+            </p>
+          )}
 
           {overview.error && (
             <p
