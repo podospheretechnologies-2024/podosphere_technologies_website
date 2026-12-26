@@ -5,7 +5,7 @@ import { SignJWT, jwtVerify } from 'jose';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
 import { HttpError } from '@/shared/server/http-error';
-import { assertRateLimit, emailRateKey } from '@/shared/server/rate-limit';
+import { countLoginAttempt } from '@/shared/server/rate-limit';
 import { sendEmail } from '@/shared/server/mailer';
 import {
   customDomainFromHost,
@@ -98,13 +98,6 @@ async function resolveOrganizationIdFromHost(host: string | null): Promise<strin
     return org?.id ?? null;
   }
   return null;
-}
-
-function assertLoginRateLimit(key: string): Promise<void> {
-  return assertRateLimit(
-    `portal-login:${key}`,
-    'Too many login attempts. Try again in a few minutes.'
-  );
 }
 
 async function loadApproverInOrg(organizationId: string, customerId: string, approverId: string) {
@@ -302,10 +295,7 @@ export const portalAuthService = {
     body: PortalLoginBody,
     opts: { host: string | null; ip: string | null }
   ): Promise<{ session: PortalSession; ttl: PortalSessionTtl }> {
-    await assertLoginRateLimit(emailRateKey(body.email));
-    if (opts.ip) {
-      await assertLoginRateLimit(`ip:${opts.ip}`);
-    }
+    const attempt = await countLoginAttempt('portal-login', body.email, opts.ip);
 
     const organizationId = await resolveOrganizationIdFromHost(opts.host);
     const candidates = await prisma.clientApprover.findMany({
@@ -328,6 +318,7 @@ export const portalAuthService = {
     if (!approver || !valid) {
       throw new HttpError(401, GENERIC_LOGIN_ERROR);
     }
+    await attempt.release();
 
     const updated = await prisma.clientApprover.update({
       where: { id: approver.id },
