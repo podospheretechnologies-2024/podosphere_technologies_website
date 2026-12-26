@@ -6,6 +6,7 @@ import { Modal } from '@/shared/components/ui/modal';
 import { apiFetch } from '@/shared/lib/fetcher';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
+import type { LeadAnswer } from '../../types/lead';
 import type { LeadWhatsAppChat, LeadWhatsAppSendResult } from '../../types/whatsapp-lead-flow';
 import { sendableTemplates, templateKey } from '../whatsapp/lead-flow-card';
 
@@ -37,6 +38,8 @@ interface Lead {
   waNextAt: string | null;
   waRepliedAt: string | null;
   waError: string | null;
+  /** Only in the list; other answers of the API leave it out. */
+  answers?: LeadAnswer[];
   createdAt: string;
 }
 
@@ -276,6 +279,21 @@ export function LeadsPanel() {
                     <p className="text-muted-foreground truncate text-xs">{lead.phone || lead.email || '—'}</p>
                     {lead.phone && lead.email && (
                       <p className="text-muted-foreground truncate text-xs">{lead.email}</p>
+                    )}
+                    {lead.answers && lead.answers.length > 0 && (
+                      <details className="mt-1 text-xs">
+                        <summary className="text-muted-foreground cursor-pointer">
+                          Form answers ({lead.answers.length})
+                        </summary>
+                        <dl className="mt-1 space-y-1">
+                          {lead.answers.map((item, index) => (
+                            <div key={index}>
+                              <dt className="text-muted-foreground">{item.question}</dt>
+                              <dd className="break-words whitespace-pre-wrap">{item.answer}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      </details>
                     )}
                     {waStatus && (
                       <p

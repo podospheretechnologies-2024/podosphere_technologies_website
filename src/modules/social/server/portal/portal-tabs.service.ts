@@ -31,6 +31,9 @@ export type PortalTabsSettingsDto = {
   /** The client may add new Facebook and Instagram accounts themselves. */
   connectNewChannels: boolean;
   adSpendVisible: boolean;
+  /** Linked to a client in the agency's Operations portal. */
+  opsPortalLinked: boolean;
+  shareLeadsWithOpsPortal: boolean;
 };
 
 export type OrgPortalTabDefaultsDto = {
@@ -40,14 +43,22 @@ export type OrgPortalTabDefaultsDto = {
 
 const LEVEL_RANK: Record<PortalAccessLevel, number> = { off: 0, view: 1, act: 2 };
 
-function toStoredJson(config: PortalTabsConfig): Prisma.InputJsonValue | typeof Prisma.DbNull {
+/** Clients whose new leads go to the Operations portal. */
+export const sharingLeadsWhere = {
+  portalTabs: { path: '$.shareLeadsWithOpsPortal', equals: true },
+} satisfies Prisma.SocialCustomerWhereInput;
+
+export function portalTabsToJson(
+  config: PortalTabsConfig
+): Prisma.InputJsonValue | typeof Prisma.DbNull {
   const hasTabs = config.tabs && Object.keys(config.tabs).length > 0;
   const hasOrder = config.order && config.order.length > 0;
   const hasCaps =
     config.adSpendVisible !== undefined ||
     config.connectNewChannels === true ||
     config.whatsappDailyCap !== undefined ||
-    config.whatsappBroadcastNeedsApproval !== undefined;
+    config.whatsappBroadcastNeedsApproval !== undefined ||
+    config.shareLeadsWithOpsPortal === true;
   if (!hasTabs && !hasOrder && !hasCaps) return Prisma.DbNull;
   return {
     ...(hasTabs ? { tabs: config.tabs } : {}),
@@ -58,6 +69,7 @@ function toStoredJson(config: PortalTabsConfig): Prisma.InputJsonValue | typeof 
     ...(config.whatsappBroadcastNeedsApproval !== undefined
       ? { whatsappBroadcastNeedsApproval: config.whatsappBroadcastNeedsApproval }
       : {}),
+    ...(config.shareLeadsWithOpsPortal ? { shareLeadsWithOpsPortal: true } : {}),
   } as Prisma.InputJsonValue;
 }
 
@@ -95,7 +107,7 @@ async function loadFlags(
   };
 }
 
-function toSettingsDto(flags: PortalClientFlags): PortalTabsSettingsDto {
+function toSettingsDto(flags: PortalClientFlags, opsPortalLinked: boolean): PortalTabsSettingsDto {
   const effective: Record<string, boolean> = {};
   const levels: Record<string, PortalAccessLevel> = {};
   for (const tab of portalTabs) {
@@ -116,6 +128,8 @@ function toSettingsDto(flags: PortalClientFlags): PortalTabsSettingsDto {
     order: orderedPortalTabs(flags.portalTabs?.order).map((tab) => tab.id),
     connectNewChannels: flags.portalTabs?.connectNewChannels === true,
     adSpendVisible: isPortalAdSpendVisible(flags),
+    opsPortalLinked,
+    shareLeadsWithOpsPortal: flags.portalTabs?.shareLeadsWithOpsPortal === true,
   };
 }
 
@@ -135,8 +149,13 @@ export const portalTabsService = {
   },
 
   async getSettings(organizationId: string, customerId: string): Promise<PortalTabsSettingsDto> {
-    const flags = await this.getClientFlags(organizationId, customerId);
-    return toSettingsDto(flags);
+    const customer = await prisma.socialCustomer.findFirst({
+      where: { id: customerId, organizationId, deletedAt: null },
+      select: { portalTabs: true, opsPortalClientId: true },
+    });
+    if (!customer) throw new HttpError(404, 'Client not found');
+    const flags = await loadFlags(organizationId, customerId, customer.portalTabs);
+    return toSettingsDto(flags, Boolean(customer.opsPortalClientId));
   },
 
   async updateSettings(
@@ -146,9 +165,12 @@ export const portalTabsService = {
   ): Promise<PortalTabsSettingsDto> {
     const customer = await prisma.socialCustomer.findFirst({
       where: { id: customerId, organizationId, deletedAt: null },
-      select: { id: true, portalTabs: true },
+      select: { id: true, portalTabs: true, opsPortalClientId: true },
     });
     if (!customer) throw new HttpError(404, 'Client not found');
+    if (body.shareLeadsWithOpsPortal && !customer.opsPortalClientId) {
+      throw new HttpError(400, 'Link this client in the Operations portal first.');
+    }
 
     const current = parsePortalTabsConfig(customer.portalTabs) ?? {};
     const nextTabs = { ...(current.tabs ?? {}) };
@@ -174,11 +196,12 @@ export const portalTabsService = {
           : body.whatsappBroadcastNeedsApproval !== undefined
             ? body.whatsappBroadcastNeedsApproval
             : current.whatsappBroadcastNeedsApproval,
+      shareLeadsWithOpsPortal: body.shareLeadsWithOpsPortal ?? current.shareLeadsWithOpsPortal,
     };
 
     await prisma.socialCustomer.update({
       where: { id: customerId },
-      data: { portalTabs: toStoredJson(next) },
+      data: { portalTabs: portalTabsToJson(next) },
     });
 
     return this.getSettings(organizationId, customerId);
@@ -211,7 +234,10 @@ export const portalTabsService = {
     throw new PortalConnectError(403, 'not_allowed');
   },
 
-  /** Copy one client's tab settings (levels, order, ad spend) onto other clients of the same org. */
+  /**
+   * Copy one client's tab settings (levels, order, ad spend) onto other clients of the same org.
+   * Lead sharing is not copied: every client keeps their own choice.
+   */
   async copySettings(
     organizationId: string,
     sourceCustomerId: string,
@@ -225,11 +251,24 @@ export const portalTabsService = {
     const targets = targetClientIds.filter((id) => id !== sourceCustomerId);
     if (targets.length === 0) return { updated: 0 };
 
-    const result = await prisma.socialCustomer.updateMany({
-      where: { id: { in: targets }, organizationId, deletedAt: null },
-      data: { portalTabs: toStoredJson(parsePortalTabsConfig(source.portalTabs) ?? {}) },
-    });
-    return { updated: result.count };
+    const config = parsePortalTabsConfig(source.portalTabs) ?? {};
+    const sharing = (
+      await prisma.socialCustomer.findMany({
+        where: { id: { in: targets }, organizationId, deletedAt: null, ...sharingLeadsWhere },
+        select: { id: true },
+      })
+    ).map((row) => row.id);
+    let updated = 0;
+    for (const shareLeadsWithOpsPortal of [false, true]) {
+      const ids = targets.filter((id) => sharing.includes(id) === shareLeadsWithOpsPortal);
+      if (ids.length === 0) continue;
+      const result = await prisma.socialCustomer.updateMany({
+        where: { id: { in: ids }, organizationId, deletedAt: null },
+        data: { portalTabs: portalTabsToJson({ ...config, shareLeadsWithOpsPortal }) },
+      });
+      updated += result.count;
+    }
+    return { updated };
   },
 
   /** Org-wide default applied when creating new clients. Scoped to this organization only. */
@@ -257,7 +296,10 @@ export const portalTabsService = {
     });
     if (!org) throw new HttpError(404, 'Organization not found');
 
-    const stored = toStoredJson(parsePortalTabsConfig(config) ?? config);
+    const stored = portalTabsToJson({
+      ...(parsePortalTabsConfig(config) ?? config),
+      shareLeadsWithOpsPortal: undefined,
+    });
     await prisma.organization.update({
       where: { id: organizationId },
       data: { portalTabDefaults: stored },
