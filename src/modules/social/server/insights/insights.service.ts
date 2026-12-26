@@ -18,6 +18,8 @@ import type {
   SocialInsight,
   WebsiteInsight,
 } from '../../types/insights';
+import { contactEvents } from '../../lib/ga4-contacts';
+import type { Ga4EventRow, Ga4PageRow } from '../growth/ga4.client';
 import { dayToDate, roas, shiftDay } from '../growth/growth-metrics';
 import { sourceState } from './source-state';
 
@@ -116,6 +118,7 @@ export async function insightsSummary(
     blogCounts,
     blogsInRange,
     latestBlogs,
+    snapshots,
   ] = await Promise.all([
     opts.includeAds
       ? prisma.adAccount.findMany({
@@ -170,6 +173,7 @@ export async function insightsSummary(
       where: owned,
       select: {
         customerId: true,
+        propertyId: true,
         displayName: true,
         currency: true,
         status: true,
@@ -202,6 +206,19 @@ export async function insightsSummary(
       distinct: ['customerId'],
       select: { customerId: true, title: true, publishedUrl: true, publishedAt: true },
     }),
+    mode === 'client'
+      ? prisma.ga4TrafficSnapshot.findMany({
+          where: owned,
+          select: {
+            customerId: true,
+            propertyId: true,
+            periodStart: true,
+            periodEnd: true,
+            pages: true,
+            events: true,
+          },
+        })
+      : Promise.resolve([]),
   ]);
 
   const adAccountIds = adAccounts.map((a) => a.id);
@@ -427,6 +444,19 @@ export async function insightsSummary(
     };
   }
 
+  function lastSnapshot(customerId: string, propertyId?: string): WebsiteInsight['last30Days'] {
+    const row = snapshots.find((s) => s.customerId === customerId && s.propertyId === propertyId);
+    if (!row?.pages || !row.events) return null;
+    return {
+      from: row.periodStart.toISOString().slice(0, 10),
+      to: row.periodEnd.toISOString().slice(0, 10),
+      formLeads: contactEvents(row.events as unknown as Ga4EventRow[]).formLeads,
+      topPages: (row.pages as unknown as Ga4PageRow[])
+        .slice(0, 3)
+        .map(({ path, views }) => ({ path, views })),
+    };
+  }
+
   function website(customerId: string): WebsiteInsight {
     const property = properties.find((p) => p.customerId === customerId);
     const row = property ? websiteSums.find((s) => s.customerId === customerId) : undefined;
@@ -458,6 +488,7 @@ export async function insightsSummary(
       engagedSessions: toNum(sum?.engagedSessions),
       purchases: toNum(sum?.purchases),
       revenue: toNum(sum?.revenue),
+      last30Days: lastSnapshot(customerId, property?.propertyId),
     };
   }
 

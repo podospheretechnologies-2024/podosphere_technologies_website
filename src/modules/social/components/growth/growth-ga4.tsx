@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { dayLabel, dayRangeLabel } from '@/shared/lib/day-label';
 import { apiFetch } from '@/shared/lib/fetcher';
-import { count, errorText, GROWTH_API, growthCall, money, pct, useGrowth, type Ga4Row, type Ga4Status, type Ga4Website } from './growth-api';
-import { Empty, ErrorLine, Field, Panel, Pill, selectClass } from './growth-ui';
+import { contactEvents } from '../../lib/ga4-contacts';
+import { count, errorText, GROWTH_API, growthCall, money, pct, useGrowth, type Ga4Days, type Ga4Row, type Ga4Status, type Ga4Website } from './growth-api';
+import { DualChart, Empty, ErrorLine, Field, Panel, Pill, selectClass } from './growth-ui';
 
 /** Message Google's redirect left in the URL (?ga4=connected or ?ga4Error=…), read once after mount. */
 function useGa4RedirectNote(): string | null {
@@ -194,14 +196,16 @@ export function Ga4Panel({ canReview, onChange }: { canReview: boolean; onChange
   );
 }
 
-function Ga4Table({ title, rows, currency }: { title: string; rows: Ga4Row[]; currency: string }) {
+type Column<T> = [heading: string, value: (row: T) => string];
+
+function SiteTable<T>({ rows, name, columns, title }: { title: string; rows: T[]; name: (row: T) => string; columns: Column<T>[] }) {
   if (!rows.length) return <Empty>No {title.toLowerCase()} data.</Empty>;
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm tabular-nums">
         <thead className="text-muted-foreground text-xs">
           <tr className="border-border border-b">
-            {[title, 'Sessions', 'Users', 'Add to cart', 'Purchases', 'Conv. rate', 'Revenue'].map((h, i) => (
+            {[title, ...columns.map(([heading]) => heading)].map((h, i) => (
               <th key={h} className={`px-2 py-1.5 font-medium ${i ? 'text-right' : 'text-left'}`}>
                 {h}
               </th>
@@ -209,15 +213,14 @@ function Ga4Table({ title, rows, currency }: { title: string; rows: Ga4Row[]; cu
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
-            <tr key={r.name} className="border-border border-b">
-              <td className="max-w-72 px-2 py-1.5 break-words">{r.name}</td>
-              <td className="px-2 py-1.5 text-right">{count(r.sessions)}</td>
-              <td className="px-2 py-1.5 text-right">{count(r.users)}</td>
-              <td className="px-2 py-1.5 text-right">{count(r.atc)}</td>
-              <td className="px-2 py-1.5 text-right">{count(r.purchases)}</td>
-              <td className="px-2 py-1.5 text-right">{pct(r.purchases, r.sessions)}</td>
-              <td className="px-2 py-1.5 text-right">{money(r.revenue, currency)}</td>
+          {rows.map((row) => (
+            <tr key={name(row)} className="border-border border-b">
+              <td className="max-w-72 px-2 py-1.5 break-words">{name(row)}</td>
+              {columns.map(([heading, value]) => (
+                <td key={heading} className="px-2 py-1.5 text-right">
+                  {value(row)}
+                </td>
+              ))}
             </tr>
           ))}
         </tbody>
@@ -226,13 +229,116 @@ function Ga4Table({ title, rows, currency }: { title: string; rows: Ga4Row[]; cu
   );
 }
 
-/** Website tab: GA4 funnel + breakdowns for the last 30 days. */
-export function Ga4WebsiteSection({ ga4 }: { ga4: Ga4Website | undefined }) {
+/** Traffic table. The cart and sales columns are left out for a website that sells nothing. */
+function Ga4Table({ title, rows, currency, websiteMode }: { title: string; rows: Ga4Row[]; currency: string; websiteMode: boolean }) {
+  const columns: Column<Ga4Row>[] = [
+    ['Sessions', (r) => count(r.sessions)],
+    ['Users', (r) => count(r.users)],
+  ];
+  if (!websiteMode) {
+    columns.push(
+      ['Add to cart', (r) => count(r.atc)],
+      ['Purchases', (r) => count(r.purchases)],
+      ['Conv. rate', (r) => pct(r.purchases, r.sessions)],
+      ['Revenue', (r) => money(r.revenue, currency)]
+    );
+  }
+  return <SiteTable title={title} rows={rows} name={(r) => r.name} columns={columns} />;
+}
+
+function NumberGrid({ items }: { items: (readonly [label: string, value: string, note?: string])[] }) {
+  return (
+    <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+      {items.map(([label, value, note]) => (
+        <div key={label} className="border-border rounded-lg border px-3 py-2">
+          <div className="text-muted-foreground text-xs">{label}</div>
+          <strong className="tabular-nums">{value}</strong>
+          {note && <div className="text-muted-foreground text-xs">{note}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Which website the property measures, so that a wrong property is easy to see. */
+function SiteAddress({ ga4, otherSite }: { ga4: Ga4Website; otherSite: string | null }) {
+  const streams = ga4.snapshot?.streams;
+  return (
+    <div className="text-sm">
+      {!streams && <p className="text-muted-foreground text-xs">The website address comes with the next sync.</p>}
+      {streams?.length === 0 && <p className="text-muted-foreground text-xs">This property has no website in Google Analytics.</p>}
+      {streams?.map((stream) => (
+        <p key={`${stream.measurementId}${stream.url}`} className="text-muted-foreground text-xs break-words">
+          Website: <strong className="text-foreground">{stream.url ?? 'no address set'}</strong>
+          {stream.measurementId ? ` · measurement id ${stream.measurementId}` : ''}
+        </p>
+      ))}
+      {otherSite && (
+        <p role="alert" className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+          This client&apos;s own address is {otherSite}. Check in Setup that the right Google Analytics property is picked.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Website tab: visits for the dates chosen at the top of the desk, day by day. */
+export function Ga4DaysSection({
+  data,
+  websiteMode,
+}: {
+  data: { ga4: Ga4Website; ga4Days: Ga4Days | null; otherSite: string | null } | undefined;
+  websiteMode: boolean;
+}) {
+  if (!data?.ga4.property || !data.ga4Days) return null;
+  const { range, totals: t, days, savedFrom } = data.ga4Days;
+  const currency = data.ga4.property.currency ?? 'INR';
+  return (
+    <Panel title="Website visits">
+      <p className="text-muted-foreground text-xs">
+        {dayRangeLabel(range.from, range.to)} · Google Analytics · {data.ga4.property.displayName}
+        {savedFrom ? ` · numbers start on ${dayLabel(savedFrom)}` : ''}
+      </p>
+      <SiteAddress ga4={data.ga4} otherSite={data.otherSite} />
+      {!t ? (
+        <Empty>No visits saved for these dates yet.</Empty>
+      ) : (
+        <>
+          <NumberGrid
+            items={[
+              ['Sessions', count(t.sessions)],
+              ['Users', count(t.totalUsers), 'Daily users added up'],
+              ['New users', count(t.newUsers)],
+              ['Engaged sessions', `${count(t.engagedSessions)} · ${pct(t.engagedSessions, t.sessions)}`],
+              ...(websiteMode
+                ? ([['Key events', count(t.keyEvents), 'As marked in Google Analytics']] as const)
+                : ([
+                    ['Purchases', count(t.purchases)],
+                    ['Revenue', money(t.revenue, currency)],
+                  ] as const)),
+            ]}
+          />
+          <DualChart
+            lineOnly
+            labels={days.map((d) => d.date)}
+            bars={days.map((d) => d.sessions)}
+            line={days.map((d) => d.users)}
+            barLabel="Sessions"
+            lineLabel="Users"
+          />
+        </>
+      )}
+    </Panel>
+  );
+}
+
+/** Website tab: breakdowns that Google gives us for the last 30 days only. */
+export function Ga4WebsiteSection({ ga4, websiteMode }: { ga4: Ga4Website | undefined; websiteMode: boolean }) {
   if (!ga4) return null;
   if (!ga4.property) {
     return (
       <Panel title="Google Analytics">
-        <Empty>Pick this client&apos;s GA4 property in Setup to see visits, sources and the purchase funnel from Google Analytics.</Empty>
+        <Empty>Pick this client&apos;s GA4 property in Setup to see its visits, sources and pages from Google Analytics.</Empty>
       </Panel>
     );
   }
@@ -257,62 +363,110 @@ export function Ga4WebsiteSection({ ga4 }: { ga4: Ga4Website | undefined }) {
     ['Purchases', t.purchases],
   ] as const;
   const noEcommerce = t.sessions > 0 && t.addToCarts === 0 && t.purchases === 0;
+  const contacts = s.events && contactEvents(s.events);
+  const dates = dayRangeLabel(s.periodStart, s.periodEnd);
+  const table = { currency, websiteMode };
+  const later = <Empty>Comes with the next Google Analytics sync.</Empty>;
 
   return (
     <div className="flex flex-col gap-4">
-      <Panel title="Google Analytics funnel">
-        <p className="text-muted-foreground text-xs">
-          {s.periodStart} to {s.periodEnd} · GA4 · {ga4.property.displayName}
-        </p>
-        <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-          {(
-            [
+      <div>
+        <h2 className="text-base font-semibold">Last 30 days: {dates}</h2>
+        <p className="text-muted-foreground text-xs">Everything below is for these dates, also when you choose other dates at the top.</p>
+      </div>
+      <Panel title="Leads and contact clicks">
+        {contacts ? (
+          <>
+            <NumberGrid
+              items={[
+                ['Form leads', count(contacts.formLeads), 'generate_lead events'],
+                ['WhatsApp clicks', count(contacts.whatsappClicks)],
+                ['Phone clicks', count(contacts.phoneClicks)],
+              ]}
+            />
+            <p className="text-muted-foreground text-xs">
+              Google Analytics counts these only when the website sends an event for them. 0 can also mean that no event is set up.
+            </p>
+          </>
+        ) : (
+          later
+        )}
+      </Panel>
+      {!websiteMode && (
+        <Panel title="Google Analytics funnel">
+          <NumberGrid
+            items={[
               ['Users', count(t.totalUsers)],
               ['New users', count(t.newUsers)],
               ['Engaged sessions', `${count(t.engagedSessions)} · ${pct(t.engagedSessions, t.sessions)}`],
               ['Revenue', money(t.revenue, currency)],
-            ] as const
-          ).map(([label, value]) => (
-            <div key={label} className="border-border rounded-lg border px-3 py-2">
-              <div className="text-muted-foreground text-xs">{label}</div>
-              <strong className="tabular-nums">{value}</strong>
+            ]}
+          />
+          {steps.map(([label, value], i) => (
+            <div key={label} className="grid grid-cols-[110px_minmax(0,1fr)_auto] items-center gap-3 text-sm">
+              <span>{label}</span>
+              <div className="bg-surface-muted h-5 overflow-hidden rounded-md">
+                <i
+                  className="from-primary to-danger block h-full rounded-md bg-gradient-to-r"
+                  style={{ width: `${Math.max(0.5, t.sessions ? (value / t.sessions) * 100 : 0)}%` }}
+                />
+              </div>
+              <strong className="tabular-nums">
+                {count(value)}
+                {i ? ` · ${pct(value, t.sessions)}` : ''}
+              </strong>
             </div>
           ))}
-        </div>
-        {steps.map(([label, value], i) => (
-          <div key={label} className="grid grid-cols-[110px_minmax(0,1fr)_auto] items-center gap-3 text-sm">
-            <span>{label}</span>
-            <div className="bg-surface-muted h-5 overflow-hidden rounded-md">
-              <i
-                className="from-primary to-danger block h-full rounded-md bg-gradient-to-r"
-                style={{ width: `${Math.max(0.5, t.sessions ? (value / t.sessions) * 100 : 0)}%` }}
-              />
-            </div>
-            <strong className="tabular-nums">
-              {count(value)}
-              {i ? ` · ${pct(value, t.sessions)}` : ''}
-            </strong>
-          </div>
-        ))}
-        {noEcommerce && (
-          <p className="text-xs text-amber-700 dark:text-amber-400">
-            GA4 sees visits but no add_to_cart or purchase events. E-commerce tracking is probably not installed on this site, so the funnel
-            stops at sessions.
-          </p>
-        )}
-      </Panel>
+          {noEcommerce && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              GA4 sees visits but no add_to_cart or purchase events. E-commerce tracking is probably not installed on this site, so the funnel
+              stops at sessions.
+            </p>
+          )}
+        </Panel>
+      )}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="Channels (GA4)">
-          <Ga4Table title="Channel" rows={s.channels} currency={currency} />
+        <Panel title="All pages by views">
+          {s.pages ? (
+            <SiteTable
+              title="Page"
+              rows={s.pages}
+              name={(r) => r.path}
+              columns={[
+                ['Views', (r) => count(r.views)],
+                ['Users', (r) => count(r.users)],
+              ]}
+            />
+          ) : (
+            later
+          )}
         </Panel>
-        <Panel title="Source / medium (GA4)">
-          <Ga4Table title="Source / medium" rows={s.sources} currency={currency} />
+        <Panel title="Landing pages">
+          <Ga4Table title="Landing page" rows={s.landing} {...table} />
         </Panel>
-        <Panel title="Landing pages (GA4)">
-          <Ga4Table title="Landing page" rows={s.landing} currency={currency} />
+        <Panel title="Channels">
+          <Ga4Table title="Channel" rows={s.channels} {...table} />
         </Panel>
-        <Panel title="Devices (GA4)">
-          <Ga4Table title="Device" rows={s.devices} currency={currency} />
+        <Panel title="Source / medium">
+          <Ga4Table title="Source / medium" rows={s.sources} {...table} />
+        </Panel>
+        <Panel title="Cities">
+          {s.cities ? (
+            <SiteTable
+              title="City"
+              rows={s.cities}
+              name={(r) => r.name}
+              columns={[
+                ['Sessions', (r) => count(r.sessions)],
+                ['Users', (r) => count(r.users)],
+              ]}
+            />
+          ) : (
+            later
+          )}
+        </Panel>
+        <Panel title="Devices">
+          <Ga4Table title="Device" rows={s.devices} {...table} />
         </Panel>
       </div>
     </div>

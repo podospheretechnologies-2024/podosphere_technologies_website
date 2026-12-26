@@ -1,5 +1,6 @@
 'use client';
 
+import { dayRangeLabel } from '@/shared/lib/day-label';
 import type { ClientInsights, InsightsResponse } from '../../types/insights';
 import { count, money, pct, times, useGrowth, type Overview } from '../growth/growth-api';
 import { Empty, ErrorLine } from '../growth/growth-ui';
@@ -132,6 +133,19 @@ export function ClientInsightsView({ client, range }: { client: ClientInsights; 
             { label: 'Revenue', value: money(website.revenue, website.currency ?? 'INR') },
           ]}
         />
+        {website.last30Days && (
+          <p className="text-muted-foreground text-sm break-words">
+            {dayRangeLabel(website.last30Days.from, website.last30Days.to)}:{' '}
+            <span className="text-foreground font-medium">{count(website.last30Days.formLeads)} form leads</span>
+            {website.last30Days.topPages.length > 0 && (
+              <>
+                {' '}
+                · top pages{' '}
+                {website.last30Days.topPages.map((p) => `${p.path} (${count(p.views)} views)`).join(', ')}
+              </>
+            )}
+          </p>
+        )}
       </SourceSection>
 
       <SourceSection sourceKey="blogs" source={blogs} clientId={client.id}>

@@ -1,8 +1,8 @@
 'use client';
 
-import { count, pct, useGrowth, type Ga4Website, type ShopifyStore, type TasksPayload } from './growth-api';
+import { count, pct, useGrowth, type Ga4Days, type Ga4Website, type ShopifyStore, type TasksPayload } from './growth-api';
 import { Empty, ErrorLine, Panel } from './growth-ui';
-import { Ga4WebsiteSection } from './growth-ga4';
+import { Ga4DaysSection, Ga4WebsiteSection } from './growth-ga4';
 
 interface RateRow {
   name: string;
@@ -12,6 +12,9 @@ interface RateRow {
 interface WebsitePayload {
   store: ShopifyStore;
   ga4: Ga4Website;
+  ga4Days: Ga4Days | null;
+  /** The client's own address when the GA4 property belongs to another website. */
+  otherSite: string | null;
   snapshot: {
     periodStart: string;
     periodEnd: string;
@@ -54,56 +57,62 @@ function RateTable({ title, rows }: { title: string; rows: RateRow[] }) {
   );
 }
 
-export function WebsiteTab() {
-  const { data, error } = useGrowth<WebsitePayload>('/website');
+/** `query` carries the desk's dates; `websiteMode` is the desk of a client that sells no products. */
+export function WebsiteTab({ query, websiteMode }: { query: string; websiteMode: boolean }) {
+  const { data, error } = useGrowth<WebsitePayload>(`/website${query}`);
   const tasks = useGrowth<TasksPayload>('/tasks');
   const web = (tasks.data?.tasks ?? []).filter((t) => t.area === 'website' && t.status === 'todo');
-  const s = data?.snapshot;
+  const s = websiteMode ? null : data?.snapshot;
 
   return (
     <div className="flex flex-col gap-4">
       <ErrorLine error={error?.message ?? null} />
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="Store funnel">
-          {!data?.store.connected && <Empty>Connect the Shopify store in Setup to see the funnel.</Empty>}
-          {data?.store.connected && !s && (
-            <Empty>
-              {data.store.trafficAvailable === false
-                ? `Shopify did not return session data: ${data.store.trafficError ?? 'unknown reason'}. Orders and sales still work.`
-                : 'The first sync has not finished yet. Press "Sync now" in Setup.'}
-            </Empty>
-          )}
-          {s && (
-            <>
-              <p className="text-muted-foreground text-xs">
-                {s.periodStart} to {s.periodEnd} · Shopify
-              </p>
-              {(
-                [
-                  ['Sessions', s.sessions],
-                  ['Added to cart', s.addToCart],
-                  ['Orders', s.orders],
-                ] as const
-              ).map(([label, value], i) => (
-                <div key={label} className="grid grid-cols-[110px_minmax(0,1fr)_auto] items-center gap-3 text-sm">
-                  <span>{label}</span>
-                  <div className="bg-surface-muted h-5 overflow-hidden rounded-md">
-                    <i
-                      className="from-primary to-danger block h-full rounded-md bg-gradient-to-r"
-                      style={{ width: `${Math.max(0.5, s.sessions ? (value / s.sessions) * 100 : 0)}%` }}
-                    />
+      <Ga4DaysSection data={data} websiteMode={websiteMode} />
+      <div className={websiteMode ? undefined : 'grid gap-4 lg:grid-cols-2'}>
+        {!websiteMode && (
+          <Panel title="Store funnel (last 30 days)">
+            {!data?.store.connected && <Empty>Connect the Shopify store in Setup to see the funnel.</Empty>}
+            {data?.store.connected && !s && (
+              <Empty>
+                {data.store.trafficAvailable === false
+                  ? `Shopify did not return session data: ${data.store.trafficError ?? 'unknown reason'}. Orders and sales still work.`
+                  : 'The first sync has not finished yet. Press "Sync now" in Setup.'}
+              </Empty>
+            )}
+            {s && (
+              <>
+                <p className="text-muted-foreground text-xs">
+                  {s.periodStart} to {s.periodEnd} · Shopify
+                </p>
+                {(
+                  [
+                    ['Sessions', s.sessions],
+                    ['Added to cart', s.addToCart],
+                    ['Orders', s.orders],
+                  ] as const
+                ).map(([label, value], i) => (
+                  <div key={label} className="grid grid-cols-[110px_minmax(0,1fr)_auto] items-center gap-3 text-sm">
+                    <span>{label}</span>
+                    <div className="bg-surface-muted h-5 overflow-hidden rounded-md">
+                      <i
+                        className="from-primary to-danger block h-full rounded-md bg-gradient-to-r"
+                        style={{ width: `${Math.max(0.5, s.sessions ? (value / s.sessions) * 100 : 0)}%` }}
+                      />
+                    </div>
+                    <strong className="tabular-nums">
+                      {count(value)}
+                      {i ? ` · ${pct(value, s.sessions)}` : ''}
+                    </strong>
                   </div>
-                  <strong className="tabular-nums">
-                    {count(value)}
-                    {i ? ` · ${pct(value, s.sessions)}` : ''}
-                  </strong>
-                </div>
-              ))}
-            </>
-          )}
-        </Panel>
+                ))}
+              </>
+            )}
+          </Panel>
+        )}
         <Panel title="Website tasks">
-          <p className="text-muted-foreground text-xs">Fixes on the store that should lift the order rate. Tick them off under Today.</p>
+          <p className="text-muted-foreground text-xs">
+            {websiteMode ? 'Fixes on the website.' : 'Fixes on the store that should lift the order rate.'} Tick them off under Today.
+          </p>
           {!web.length && <Empty>No open website tasks.</Empty>}
           {web.map((t) => (
             <div key={t.id} className="border-border border-t pt-2 text-sm first:border-0 first:pt-0">
@@ -115,16 +124,16 @@ export function WebsiteTab() {
       </div>
       {s && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <Panel title="Where visitors land">
+          <Panel title={`Where visitors land (${s.periodStart} to ${s.periodEnd})`}>
             <RateTable title="Landing page" rows={s.landing} />
           </Panel>
-          <Panel title="Traffic sources and devices">
+          <Panel title={`Traffic sources and devices (${s.periodStart} to ${s.periodEnd})`}>
             <RateTable title="Source" rows={s.sources} />
             <RateTable title="Device" rows={s.devices} />
           </Panel>
         </div>
       )}
-      <Ga4WebsiteSection ga4={data?.ga4} />
+      <Ga4WebsiteSection ga4={data?.ga4} websiteMode={websiteMode} />
     </div>
   );
 }

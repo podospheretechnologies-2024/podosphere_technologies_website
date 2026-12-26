@@ -107,6 +107,35 @@ export async function getPropertyDetails(accessToken: string, propertyId: string
   return { displayName: data.displayName ?? null, currency: data.currencyCode ?? null, timeZone: data.timeZone ?? null };
 }
 
+export interface Ga4Stream {
+  url: string | null;
+  /** The G-XXXX id in the website's code. */
+  measurementId: string | null;
+}
+
+interface DataStreamsPage {
+  dataStreams?: {
+    type?: string;
+    webStreamData?: { measurementId?: string; defaultUri?: string };
+  }[];
+}
+
+/** The websites that send data to the property. */
+export async function listWebStreams(accessToken: string, propertyId: string): Promise<Ga4Stream[]> {
+  return parseDataStreams(
+    await ga4Fetch<DataStreamsPage>(`${ADMIN_BASE}/properties/${propertyId}/dataStreams?pageSize=50`, accessToken)
+  );
+}
+
+export function parseDataStreams(data: DataStreamsPage): Ga4Stream[] {
+  return (data.dataStreams ?? [])
+    .filter((stream) => stream.type === 'WEB_DATA_STREAM')
+    .map(({ webStreamData }) => ({
+      url: webStreamData?.defaultUri || null,
+      measurementId: webStreamData?.measurementId || null,
+    }));
+}
+
 // ---------- reports (Data API) ----------
 
 export interface ReportRequest {
@@ -244,4 +273,89 @@ export function breakdownRequest(dimension: string, days: number, limit = 10): R
     orderBys: [{ metric: { metricName: 'sessions' }, desc: true }],
     limit,
   };
+}
+
+// ---------- all pages, cities and events ----------
+
+export interface Ga4PageRow {
+  path: string;
+  views: number;
+  users: number;
+}
+export interface Ga4CityRow {
+  name: string;
+  sessions: number;
+  users: number;
+}
+export interface Ga4EventRow {
+  name: string;
+  count: number;
+  users: number;
+}
+
+function topRequest(dimensions: string[], metric: string, days: number, limit: number): ReportRequest {
+  return {
+    dateRanges: [{ startDate: `${days - 1}daysAgo`, endDate: 'today' }],
+    dimensions: dimensions.map((name) => ({ name })),
+    metrics: [{ name: metric }, { name: 'totalUsers' }],
+    orderBys: [{ metric: { metricName: metric }, desc: true }],
+    limit,
+  };
+}
+
+/** Pages, cities and events for the last `days` days, in the order `parseSiteReports` reads them. */
+export function siteRequests(days: number): ReportRequest[] {
+  return [
+    topRequest(['pagePath'], 'screenPageViews', days, 20),
+    topRequest(['city', 'country'], 'sessions', days, 10),
+    topRequest(['eventName'], 'eventCount', days, 100),
+  ];
+}
+
+export function parseSiteReports([pages, cities, events]: ReportResponse[]): {
+  pages: Ga4PageRow[];
+  cities: Ga4CityRow[];
+  events: Ga4EventRow[];
+} {
+  const whole = (value: number | undefined) => Math.round(value ?? 0);
+  return {
+    pages: rowsAsRecords(pages ?? {}).map(({ dims, metrics }) => ({
+      path: dims[0] || '(not set)',
+      views: whole(metrics.screenPageViews),
+      users: whole(metrics.totalUsers),
+    })),
+    cities: rowsAsRecords(cities ?? {}).map(({ dims, metrics }) => ({
+      name: dims.filter((part) => part && part !== '(not set)').join(', ') || 'Unknown',
+      sessions: whole(metrics.sessions),
+      users: whole(metrics.totalUsers),
+    })),
+    events: rowsAsRecords(events ?? {}).map(({ dims, metrics }) => ({
+      name: dims[0] || '(not set)',
+      count: whole(metrics.eventCount),
+      users: whole(metrics.totalUsers),
+    })),
+  };
+}
+
+function hostOf(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    return new URL(/^https?:\/\//.test(url) ? url : `https://${url}`).hostname.replace(/^www\./, '').toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The client's own address when none of the property's websites is on it, else null. A subdomain
+ * counts as the same site. Null too when either side is not known, so there is no false alarm.
+ */
+export function otherSiteThan(streams: Ga4Stream[], clientUrl: string | null): string | null {
+  const own = hostOf(clientUrl);
+  const hosts = streams.map((stream) => hostOf(stream.url)).filter((host) => host !== null);
+  if (!own || !hosts.length) return null;
+  const same = hosts.some(
+    (host) => host === own || host.endsWith(`.${own}`) || own.endsWith(`.${host}`)
+  );
+  return same ? null : own;
 }

@@ -4,7 +4,7 @@ import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import { redis } from '@/shared/lib/redis';
 import { HttpError } from '@/shared/server/http-error';
-import type { Prisma, SocialGa4Connection, SocialGa4Property } from '@/generated/prisma/client';
+import { Prisma, type SocialGa4Connection, type SocialGa4Property } from '@/generated/prisma/client';
 import {
   DAILY_METRICS,
   GA4_SCOPE,
@@ -13,14 +13,22 @@ import {
   breakdownRequest,
   getPropertyDetails,
   listProperties,
+  listWebStreams,
+  otherSiteThan,
   parseBreakdownReport,
   parseDailyReport,
+  parseSiteReports,
   parseTotalsReport,
   runReport,
+  siteRequests,
   type Ga4BreakdownRow,
+  type Ga4CityRow,
+  type Ga4EventRow,
+  type Ga4PageRow,
+  type Ga4Stream,
   type Ga4Totals,
 } from './ga4.client';
-import { dayToDate, localDay, shiftDay } from './growth-metrics';
+import { dayToDate, daysBetween, localDay, shiftDay } from './growth-metrics';
 
 // Google Analytics 4, connected like Meta / Google Ads: one Google login per organization
 // (analytics.readonly), every property it can read is listed, each property is assigned to one
@@ -79,8 +87,23 @@ export interface Ga4WebsiteDto {
     sources: Ga4BreakdownRow[];
     landing: Ga4BreakdownRow[];
     devices: Ga4BreakdownRow[];
+    /** Null until the first sync that asks for them. */
+    pages: Ga4PageRow[] | null;
+    cities: Ga4CityRow[] | null;
+    events: Ga4EventRow[] | null;
+    streams: Ga4Stream[] | null;
     updatedAt: string;
   } | null;
+}
+
+/** Saved daily numbers for the chosen dates. */
+export interface Ga4DaysDto {
+  range: { from: string; to: string };
+  /** First day with numbers, when the chosen dates start before it. */
+  savedFrom: string | null;
+  /** Null when nothing is saved for these dates. */
+  totals: Ga4Totals | null;
+  days: { date: string; sessions: number | null; users: number | null }[];
 }
 
 function toPropertyDto(row: SocialGa4Property): Ga4PropertyDto {
@@ -360,6 +383,14 @@ export const ga4Service = {
         breakdownRequest('deviceCategory', BREAKDOWN_DAYS, 5),
       ]);
 
+      // Extras for the Website tab. A problem here never fails the numbers above.
+      const site = await batchRunReports(token, property.propertyId, siteRequests(BREAKDOWN_DAYS))
+        .then(parseSiteReports)
+        .catch((error) => softFail(property.propertyId, 'pages, cities and events', error));
+      const streams = await listWebStreams(token, property.propertyId).catch((error) =>
+        softFail(property.propertyId, 'the website address', error)
+      );
+
       // The property may have been reassigned while the reports ran: never write under a stale client.
       const still = await prisma.socialGa4Property.findUnique({ where: { id: property.id }, select: { customerId: true } });
       if (still?.customerId !== customerId) return;
@@ -404,6 +435,11 @@ export const ga4Service = {
         sources: rowsOf(sources),
         landing: rowsOf(landing),
         devices: rowsOf(devices),
+        // They belong to the period above, so old ones are not kept next to new dates.
+        pages: site ? json(site.pages) : Prisma.DbNull,
+        cities: site ? json(site.cities) : Prisma.DbNull,
+        events: site ? json(site.events) : Prisma.DbNull,
+        ...(streams ? { streams: json(streams) } : {}),
       };
       await prisma.ga4TrafficSnapshot.upsert({
         where: { organizationId_propertyId: { organizationId: property.organizationId, propertyId: property.propertyId } },
@@ -453,12 +489,92 @@ export const ga4Service = {
             sources: snap.sources as unknown as Ga4BreakdownRow[],
             landing: snap.landing as unknown as Ga4BreakdownRow[],
             devices: snap.devices as unknown as Ga4BreakdownRow[],
+            pages: snap.pages as unknown as Ga4PageRow[] | null,
+            cities: snap.cities as unknown as Ga4CityRow[] | null,
+            events: snap.events as unknown as Ga4EventRow[] | null,
+            streams: snap.streams as unknown as Ga4Stream[] | null,
             updatedAt: snap.updatedAt.toISOString(),
           }
         : null,
     };
   },
+
+  /** Daily numbers of the client's property for the chosen dates. */
+  async websiteDays(
+    organizationId: string,
+    customerId: string,
+    range: { from: string; to: string }
+  ): Promise<Ga4DaysDto | null> {
+    const property = await prisma.socialGa4Property.findFirst({ where: { organizationId, customerId } });
+    if (!property) return null;
+    const where = { organizationId, customerId, propertyId: property.propertyId };
+    const [rows, first] = await Promise.all([
+      prisma.ga4DailyMetric.findMany({
+        where: { ...where, date: { gte: dayToDate(range.from), lte: dayToDate(range.to) } },
+        orderBy: { date: 'asc' },
+      }),
+      prisma.ga4DailyMetric.findFirst({ where, orderBy: { date: 'asc' }, select: { date: true } }),
+    ]);
+    const dayOf = (date: Date) => date.toISOString().slice(0, 10);
+    const firstDay = first ? dayOf(first.date) : null;
+    const lastDay = property.lastSyncedAt
+      ? localDay(property.lastSyncedAt, property.timeZone ?? 'Asia/Kolkata')
+      : null;
+    const byDay = new Map(rows.map((row) => [dayOf(row.date), row]));
+    const sum = (pick: (row: (typeof rows)[number]) => number) =>
+      Math.round(rows.reduce((total, row) => total + pick(row), 0) * 100) / 100;
+    return {
+      range,
+      savedFrom: firstDay && firstDay > range.from ? firstDay : null,
+      totals: rows.length
+        ? {
+            sessions: sum((r) => r.sessions),
+            totalUsers: sum((r) => r.totalUsers),
+            newUsers: sum((r) => r.newUsers),
+            engagedSessions: sum((r) => r.engagedSessions),
+            addToCarts: sum((r) => r.addToCarts),
+            checkouts: sum((r) => r.checkouts),
+            purchases: sum((r) => r.purchases),
+            revenue: sum((r) => Number(r.revenue)),
+            keyEvents: sum((r) => Number(r.keyEvents)),
+          }
+        : null,
+      days: daysBetween(range.from, range.to).map((date) => {
+        const row = byDay.get(date);
+        // Google sends no row for a day without visits: 0 inside the synced days, unknown outside.
+        const synced = firstDay && lastDay && date >= firstDay && date <= lastDay;
+        const none = synced ? 0 : null;
+        return { date, sessions: row?.sessions ?? none, users: row?.totalUsers ?? none };
+      }),
+    };
+  },
+
+  /**
+   * The client's address when the property looks like another website, else null. The address comes
+   * from the connected store, or from the newest blog published for the client.
+   */
+  async otherSite(
+    organizationId: string,
+    customerId: string,
+    streams: Ga4Stream[] | null | undefined,
+    storeUrl: string | null
+  ): Promise<string | null> {
+    if (!streams?.length) return null;
+    if (storeUrl) return otherSiteThan(streams, storeUrl);
+    const blog = await prisma.socialBlog.findFirst({
+      where: { organizationId, customerId, status: 'published', publishedUrl: { not: null } },
+      orderBy: { publishedAt: 'desc' },
+      select: { publishedUrl: true },
+    });
+    return otherSiteThan(streams, blog?.publishedUrl ?? null);
+  },
 };
+
+function softFail(propertyId: string, what: string, error: unknown): null {
+  const message = error instanceof Error ? error.message : String(error);
+  console.warn(`[growth] GA4 property ${propertyId}: could not read ${what}: ${message}`);
+  return null;
+}
 
 /** Synced rows of a property, removed whenever its client changes so numbers never cross clients. */
 function dropSyncedData(organizationId: string, propertyId: string) {

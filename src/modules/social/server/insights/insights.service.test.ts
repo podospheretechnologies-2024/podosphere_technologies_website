@@ -28,6 +28,7 @@ vi.mock('@/shared/lib/prisma', () => {
       shopifyDailyMetric: model(),
       socialGa4Property: model(),
       ga4DailyMetric: model(),
+      ga4TrafficSnapshot: model(),
       socialBlog: model(),
     },
   };
@@ -246,5 +247,36 @@ describe('insightsSummary', () => {
     ]);
     const { blogs } = (await run()).clients[0];
     expect(blogs).toMatchObject({ state: 'ok', drafts: 3, published: 4, approved: 0, publishedInRange: 0 });
+  });
+
+  it('adds the top pages and form leads of the 30-day snapshot for one client only', async () => {
+    withClients('a');
+    db.socialGa4Property.findMany.mockResolvedValueOnce([{ customerId: 'a', propertyId: 'p1', status: 'active' }]);
+    const snapshot = {
+      customerId: 'a',
+      propertyId: 'p1',
+      periodStart: new Date('2026-11-27T00:00:00Z'),
+      periodEnd: new Date('2026-12-26T00:00:00Z'),
+      pages: ['/', '/a', '/b', '/c'].map((path, i) => ({ path, views: 40 - i, users: 1 })),
+      events: [{ name: 'generate_lead', count: 6, users: 5 }, { name: 'page_view', count: 400, users: 90 }],
+    };
+    db.ga4TrafficSnapshot.findMany.mockResolvedValueOnce([snapshot]);
+    const { clients } = await run(['a']);
+    expect(db.ga4TrafficSnapshot.findMany.mock.calls[0][0].where).toEqual({
+      organizationId: ORG,
+      customerId: { in: ['a'] },
+    });
+    expect(clients[0].website.last30Days).toEqual({
+      from: '2026-11-27',
+      to: '2026-12-26',
+      formLeads: 6,
+      topPages: [{ path: '/', views: 40 }, { path: '/a', views: 39 }, { path: '/b', views: 38 }],
+    });
+
+    // Before the first sync with the new columns.
+    withClients('a');
+    db.socialGa4Property.findMany.mockResolvedValueOnce([{ customerId: 'a', propertyId: 'p1', status: 'active' }]);
+    db.ga4TrafficSnapshot.findMany.mockResolvedValueOnce([{ ...snapshot, pages: null, events: null }]);
+    expect((await run(['a'])).clients[0].website.last30Days).toBeNull();
   });
 });

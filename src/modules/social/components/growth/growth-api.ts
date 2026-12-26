@@ -260,8 +260,21 @@ export interface Ga4Website {
     sources: Ga4Row[];
     landing: Ga4Row[];
     devices: Ga4Row[];
+    /** Null until the first sync that asks for them. */
+    pages: { path: string; views: number; users: number }[] | null;
+    cities: { name: string; sessions: number; users: number }[] | null;
+    events: { name: string; count: number; users: number }[] | null;
+    streams: { url: string | null; measurementId: string | null }[] | null;
     updatedAt: string;
   } | null;
+}
+
+/** Saved daily numbers for the dates chosen on the desk. */
+export interface Ga4Days {
+  range: { from: string; to: string };
+  savedFrom: string | null;
+  totals: Ga4Totals | null;
+  days: { date: string; sessions: number | null; users: number | null }[];
 }
 
 export interface ContentSheetRow {

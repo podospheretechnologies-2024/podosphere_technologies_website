@@ -1,5 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { breakdownRequest, parseAccountSummaries, parseBreakdownReport, parseDailyReport, parseTotalsReport } from './ga4.client';
+import { contactEvents } from '../../lib/ga4-contacts';
+import {
+  breakdownRequest,
+  otherSiteThan,
+  parseAccountSummaries,
+  parseBreakdownReport,
+  parseDailyReport,
+  parseDataStreams,
+  parseSiteReports,
+  parseTotalsReport,
+  siteRequests,
+} from './ga4.client';
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({ APP_URL: 'https://app.test', ENCRYPTION_KEY: 'x'.repeat(32) }) }));
@@ -19,6 +30,7 @@ vi.mock('@/shared/lib/prisma', () => {
       socialGa4Property: model(),
       ga4DailyMetric: model(),
       ga4TrafficSnapshot: model(),
+      socialBlog: model(),
       $transaction: vi.fn().mockResolvedValue([]),
     },
   };
@@ -100,5 +112,151 @@ describe('GA4 property assignment isolation', () => {
     await expect(ga4Service.assign('org', 'client-A', '123')).resolves.toBe('row-1');
     expect(prisma.ga4DailyMetric.deleteMany).toHaveBeenCalledWith({ where: { organizationId: 'org', propertyId: '123' } });
     expect(prisma.ga4TrafficSnapshot.deleteMany).toHaveBeenCalledWith({ where: { organizationId: 'org', propertyId: '123' } });
+  });
+});
+
+describe('GA4 website details', () => {
+  /** One row per dimension text ("Jaipur|India" is two dimensions): [metric, users]. */
+  const report = (metric: string, rows: Record<string, [number, number]>) => ({
+    metricHeaders: [{ name: metric }, { name: 'totalUsers' }],
+    rows: Object.entries(rows).map(([dims, values]) => ({
+      dimensionValues: dims.split('|').map((value) => ({ value })),
+      metricValues: values.map((value) => ({ value: String(value) })),
+    })),
+  });
+
+  it('asks for pages, cities and events in one batch and reads them in that order', () => {
+    const requests = siteRequests(30);
+    expect(requests.map((r) => r.dimensions?.map((d) => d.name))).toEqual([['pagePath'], ['city', 'country'], ['eventName']]);
+    expect(requests.length).toBeLessThanOrEqual(5);
+    expect(requests[0].dateRanges).toEqual([{ startDate: '29daysAgo', endDate: 'today' }]);
+    expect(
+      parseSiteReports([
+        report('screenPageViews', { '/contact': [90, 40] }),
+        report('sessions', { 'Jaipur|India': [30, 20], '(not set)|(not set)': [2, 2] }),
+        report('eventCount', { generate_lead: [6, 5] }),
+      ])
+    ).toEqual({
+      pages: [{ path: '/contact', views: 90, users: 40 }],
+      cities: [
+        { name: 'Jaipur, India', sessions: 30, users: 20 },
+        { name: 'Unknown', sessions: 2, users: 2 },
+      ],
+      events: [{ name: 'generate_lead', count: 6, users: 5 }],
+    });
+  });
+
+  it('finds form leads, WhatsApp clicks and phone clicks by event name', () => {
+    const events = [
+      ['generate_lead', 6],
+      ['whatsapp_click', 4],
+      ['WhatsAppClick', 1],
+      ['phone_click', 3],
+      ['PhoneClick', 2],
+      ['click_to_call', 1],
+      ['whatsapp_widget_view', 50],
+      ['page_view', 900],
+    ].map(([name, count]) => ({ name: String(name), count: Number(count) }));
+    expect(contactEvents(events)).toEqual({ formLeads: 6, whatsappClicks: 5, phoneClicks: 6 });
+    expect(contactEvents([])).toEqual({ formLeads: 0, whatsappClicks: 0, phoneClicks: 0 });
+  });
+
+  it('reads the web streams and compares only their address', () => {
+    const streams = parseDataStreams({
+      dataStreams: [
+        { type: 'WEB_DATA_STREAM', webStreamData: { measurementId: 'G-ABC', defaultUri: 'https://www.shop.example' } },
+        { type: 'ANDROID_APP_DATA_STREAM' },
+      ],
+    });
+    expect(streams).toEqual([{ url: 'https://www.shop.example', measurementId: 'G-ABC' }]);
+    expect(otherSiteThan(streams, 'https://shop.example/collections')).toBeNull();
+    expect(otherSiteThan(streams, 'blog.shop.example')).toBeNull();
+    expect(otherSiteThan(streams, 'https://other.example')).toBe('other.example');
+    expect(otherSiteThan(streams, null)).toBeNull();
+    expect(otherSiteThan([{ url: null, measurementId: 'G-ABC' }], 'https://other.example')).toBeNull();
+  });
+});
+
+describe('GA4 website by dates', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('adds up the saved days, fills quiet days with 0 and leaves unknown days empty', async () => {
+    const { prisma } = await import('@/shared/lib/prisma');
+    const { ga4Service } = await import('./ga4.service');
+    const mocked = (fn: unknown) => fn as ReturnType<typeof vi.fn>;
+    const row = (date: string, sessions: number) => ({
+      date: new Date(`${date}T00:00:00Z`),
+      sessions,
+      totalUsers: sessions - 1,
+      newUsers: 1,
+      engagedSessions: 2,
+      addToCarts: 0,
+      checkouts: 0,
+      purchases: 0,
+      revenue: '0',
+      keyEvents: '1.5',
+    });
+    mocked(prisma.socialGa4Property.findFirst).mockResolvedValueOnce({
+      propertyId: '123',
+      timeZone: 'Asia/Kolkata',
+      lastSyncedAt: new Date('2026-12-25T06:00:00Z'),
+    });
+    mocked(prisma.ga4DailyMetric.findMany).mockResolvedValueOnce([row('2026-12-23', 10), row('2026-12-25', 5)]);
+    mocked(prisma.ga4DailyMetric.findFirst).mockResolvedValueOnce({ date: new Date('2026-12-23T00:00:00Z') });
+
+    const result = await ga4Service.websiteDays('org', 'client', { from: '2026-12-22', to: '2026-12-26' });
+    expect(mocked(prisma.ga4DailyMetric.findMany).mock.calls[0][0].where).toEqual({
+      organizationId: 'org',
+      customerId: 'client',
+      propertyId: '123',
+      date: { gte: new Date('2026-12-22T00:00:00Z'), lte: new Date('2026-12-26T00:00:00Z') },
+    });
+    expect(result?.savedFrom).toBe('2026-12-23');
+    expect(result?.totals).toMatchObject({ sessions: 15, totalUsers: 13, keyEvents: 3 });
+    expect(result?.days.map((d) => d.sessions)).toEqual([null, 10, 0, 5, null]);
+  });
+});
+
+describe('GA4 sync', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('saves the numbers also when Google refuses the extra reports', async () => {
+    const { prisma } = await import('@/shared/lib/prisma');
+    const { ga4Service } = await import('./ga4.service');
+    const { encrypt } = await import('@/shared/lib/crypto');
+    const { Prisma } = await import('@/generated/prisma/client');
+    const mocked = (fn: unknown) => fn as ReturnType<typeof vi.fn>;
+    const property = { id: 'row', organizationId: 'org', customerId: 'client', propertyId: '123', displayName: 'Site' };
+    mocked(prisma.socialGa4Property.findUnique).mockResolvedValue(property);
+    mocked(prisma.socialGa4Connection.findUnique).mockResolvedValue({ id: 'c', accessToken: encrypt('token'), tokenExpiration: null });
+    const totals = { metricHeaders: [{ name: 'sessions' }], rows: [{ metricValues: [{ value: '7' }] }] };
+    let refuse = true;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const body = String(init?.body ?? '');
+      const extra = url.includes('dataStreams') || body.includes('eventName');
+      if (extra && refuse) return Response.json({ error: { message: 'No access' } }, { status: 403 });
+      if (url.includes('dataStreams')) {
+        return Response.json({ dataStreams: [{ type: 'WEB_DATA_STREAM', webStreamData: { measurementId: 'G-1', defaultUri: 'https://site.example' } }] });
+      }
+      return Response.json(url.includes('batchRunReports') ? { reports: [totals, {}, {}, {}, {}] } : {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await ga4Service.syncProperty('row');
+    const first = mocked(prisma.ga4TrafficSnapshot.upsert).mock.calls[0][0].update;
+    expect(first.totals.sessions).toBe(7);
+    expect(first).toMatchObject({ pages: Prisma.DbNull, cities: Prisma.DbNull, events: Prisma.DbNull });
+    expect(first).not.toHaveProperty('streams');
+    expect(mocked(prisma.socialGa4Property.update).mock.calls[0][0].data.status).toBe('active');
+
+    refuse = false;
+    await ga4Service.syncProperty('row');
+    const second = mocked(prisma.ga4TrafficSnapshot.upsert).mock.calls[1][0].update;
+    expect(second.streams).toEqual([{ url: 'https://site.example', measurementId: 'G-1' }]);
+    expect(Array.isArray(second.pages)).toBe(true);
+
+    warn.mockRestore();
+    vi.unstubAllGlobals();
   });
 });

@@ -447,7 +447,7 @@ function ClientDesk({
       {tab === 'content' && <ContentTab canReview={data.canReview} />}
       {tab === 'blogs' && <BlogsTab onChange={() => void mutate()} storeConnected={data.store.connected} />}
       {tab === 'images' && <ImagesTab brand={data.client.name} />}
-      {tab === 'website' && <WebsiteTab />}
+      {tab === 'website' && <WebsiteTab query={query} websiteMode={websiteMode} />}
       {tab === 'ideas' && <IdeasTab />}
       {tab === 'ask' && <IdeaBoxTab onChange={() => void mutate()} />}
       {tab === 'log' && <ChangeLogTab />}

@@ -70,7 +70,8 @@ model Ga4DailyMetric {
   @@map("ga4_daily_metrics")
 }
 
-// Latest 30-day breakdown per property: channels, source / medium, landing pages, devices.
+// Latest 30-day breakdown per property: channels, source / medium, landing pages, devices, all pages,
+// cities and events. The columns added later are null until the next sync.
 model Ga4TrafficSnapshot {
   id             String   @id @default(uuid())
   organizationId String
@@ -85,6 +86,14 @@ model Ga4TrafficSnapshot {
   sources        Json
   landing        Json
   devices        Json
+  /// All pages by views: [{ path, views, users }]
+  pages          Json?
+  /// [{ name, sessions, users }]
+  cities         Json?
+  /// [{ name, count, users }], by event name
+  events         Json?
+  /// Web data streams of the property: [{ url, measurementId }]
+  streams        Json?
   updatedAt      DateTime @updatedAt
 
   @@unique([organizationId, propertyId])
