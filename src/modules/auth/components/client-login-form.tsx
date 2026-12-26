@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
@@ -12,7 +11,6 @@ type LoginResponse = {
 };
 
 export function ClientLoginForm() {
-  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -32,8 +30,8 @@ export function ClientLoginForm() {
           rememberMe: form.get('rememberMe') === 'on',
         }),
       });
-      router.replace(result.redirectTo);
-      router.refresh();
+      // A full page load, so nothing of a client who used this tab before is still in memory.
+      window.location.replace(result.redirectTo);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not reach the server. Check your connection.');
       setPending(false);

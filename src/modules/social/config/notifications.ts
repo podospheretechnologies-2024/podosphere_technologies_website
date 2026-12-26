@@ -9,6 +9,9 @@ export const SOCIAL_NOTIFICATION_TYPES = [
   'plan_ready',
   'sheet_drafts',
   'client_decided',
+  /** Only shown to staff who may open that client's chat. */
+  'client_message',
+  'client_note',
   /** Only shown to staff who may handle that client's requests. */
   'client_request',
   /** Legacy / uncategorised alerts from the hourly rules runner. */
@@ -27,9 +30,16 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
   plan_ready: 'Weekly plan ready',
   sheet_drafts: 'Drafts from content sheet',
   client_decided: 'Client decision',
+  client_message: 'Client message',
+  client_note: 'Client note',
   client_request: 'Client request',
   alert: 'Alert',
 };
+
+/** Opens the client's chat. Also says which client a `client_message` notification is about. */
+export function clientChatLink(customerId: string): string {
+  return `/dashboard/social/client-chat?chat=${customerId}`;
+}
 
 /** Opens the client's requests. Also says which client a `client_request` notification is about. */
 export function clientRequestsLink(customerId: string): string {

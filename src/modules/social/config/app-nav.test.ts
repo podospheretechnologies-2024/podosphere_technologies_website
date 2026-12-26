@@ -39,13 +39,15 @@ function activeKey(address: string): string | undefined {
 }
 
 describe('social menu', () => {
-  it('keeps every page of the old menu, once per page, and adds the bio and insights pages', () => {
+  it('keeps every page of the old menu, once per page, and adds the new pages', () => {
     const pages = Object.fromEntries(socialAppNav.map((item) => [item.key, item.href]));
     const expected = Object.fromEntries(
-      Object.entries({ ...OLD_PAGES, bio: 'bio', insights: 'insights' }).map(([key, slug]) => [
-        key,
-        `${SOCIAL_BASE_PATH}/${slug}`,
-      ])
+      Object.entries({
+        ...OLD_PAGES,
+        bio: 'bio',
+        insights: 'insights',
+        'client-chat': 'client-chat',
+      }).map(([key, slug]) => [key, `${SOCIAL_BASE_PATH}/${slug}`])
     );
     expect(pages).toEqual(expected);
     expect(socialAppNav).toHaveLength(Object.keys(expected).length);
@@ -86,6 +88,7 @@ describe('social menu', () => {
     ['/ads?platform=meta', 'meta-ads'],
     ['/ads?platform=google', 'google-ads'],
     ['/clients/abc/portal', 'clients'],
+    ['/client-chat?chat=abc', 'client-chat'],
     ['/analytics?tab=audience', 'analytics'],
     ['/ai', 'ai'],
     ['/api', 'api'],

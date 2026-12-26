@@ -206,6 +206,20 @@ describe('portal tab access levels', () => {
     expect(settings.levels.sales).toBe('off');
   });
 
+  it('keeps the chat tab off until the agency turns it on', async () => {
+    storedTabs({ tabs: { requests: 'act' } });
+    await expect(portalTabsService.requireLevel(ORG, CLIENT_A, 'chat', 'view')).rejects.toThrow(
+      /not switched on/
+    );
+    storedTabs({ tabs: { chat: 'view' } });
+    await expect(
+      portalTabsService.requireLevel(ORG, CLIENT_A, 'chat', 'view')
+    ).resolves.toBeUndefined();
+    await expect(portalTabsService.requireLevel(ORG, CLIENT_A, 'chat', 'act')).rejects.toThrow(
+      /only view/
+    );
+  });
+
   it('puts the agency order first and drops hidden tabs from the menu', async () => {
     storedTabs({ tabs: { analytics: 'off' }, order: ['reports', 'overview'] });
     const tabs = await portalTabsService.listEnabledTabs(ORG, CLIENT_A);

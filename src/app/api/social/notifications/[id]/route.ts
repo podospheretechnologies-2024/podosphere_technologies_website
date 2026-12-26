@@ -1,6 +1,6 @@
+import { bellClients } from '@/modules/social/server/notifications/bell-clients';
 import { notificationService } from '@/modules/social/server/notifications/notification.service';
 import { getAccess } from '@/shared/server/access';
-import { listableClientIds } from '@/shared/server/client-scope';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -12,7 +12,7 @@ export async function PATCH(_request: Request, context: RouteContext) {
     const { id } = await context.params;
     const updated = await notificationService.markRead(
       access.organization.id,
-      listableClientIds(access, 'approve'),
+      bellClients(access),
       id
     );
     if (!updated) {

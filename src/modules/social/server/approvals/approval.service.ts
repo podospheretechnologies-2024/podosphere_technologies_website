@@ -8,6 +8,7 @@ import { requireClient } from '@/shared/server/access';
 import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
+import { readClientNotes } from '../../lib/client-notes';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
@@ -214,20 +215,31 @@ async function rescheduleIfLate(
   return { publishDate: slot, label };
 }
 
+async function clientName(session: PortalSession): Promise<string> {
+  const customer = await prisma.socialCustomer.findFirst({
+    where: { id: session.customerId, organizationId: session.organizationId },
+    select: { name: true },
+  });
+  return customer?.name ?? 'Client';
+}
+
 async function notifyClientDecided(
   session: PortalSession,
   group: string,
   decision: 'approved' | 'rejected',
   reason: string | null
 ) {
-  const customer = await prisma.socialCustomer.findFirst({
-    where: { id: session.customerId, organizationId: session.organizationId },
-    select: { name: true },
-  });
   await notificationService.clientDecided(session.organizationId, {
-    customerName: customer?.name ?? 'Client',
+    customerName: await clientName(session),
     decision,
     reason,
+    group,
+  });
+}
+
+async function notifyClientNote(session: PortalSession, group: string) {
+  await notificationService.clientNote(session.organizationId, {
+    customerName: await clientName(session),
     group,
   });
 }
@@ -559,6 +571,9 @@ export const approvalService = {
       targetId: group,
       metadata: { customerId: session.customerId, approverId: session.approverId },
     });
+    void notifyClientNote(session, group).catch((err) =>
+      console.error('[approvals] client_note notify failed', err)
+    );
     return { notes };
   },
 
@@ -605,14 +620,5 @@ async function appendClientNoteOnRoot(
     data: { settings: base as Prisma.InputJsonValue },
   });
 
-  return existing
-    .filter((item): item is { at: string; text: string; approverId?: string } => {
-      return (
-        !!item &&
-        typeof item === 'object' &&
-        typeof (item as { at?: unknown }).at === 'string' &&
-        typeof (item as { text?: unknown }).text === 'string'
-      );
-    })
-    .map((item) => ({ at: item.at, text: item.text }));
+  return readClientNotes(base);
 }

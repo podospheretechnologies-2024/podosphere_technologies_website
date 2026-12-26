@@ -163,6 +163,8 @@ model SocialCustomer {
   hashtagGroups         SocialHashtagGroup[]
   bioPages              SocialBioPage[]
   portalRequests        SocialPortalRequest[]
+  clientMessages        SocialClientMessage[]
+  clientMessageReads    SocialClientMessageRead[]
   opsClients            OpsClient[]
 
   @@unique([organizationId, opsPortalClientId])
@@ -963,6 +965,61 @@ model SocialPortalRequest {
   @@map("social_portal_requests")
 }
 
+enum SocialClientChatSide {
+  AGENCY
+  CLIENT
+}
+
+/// One message in the chat between the agency team and a client (portal tab "Chat").
+model SocialClientMessage {
+  id             String               @id @default(uuid())
+  organizationId String
+  customerId     String
+  senderType     SocialClientChatSide
+  /// Set for AGENCY messages. No relation, so removing a user keeps the chat.
+  senderUserId   String?
+  /// Set for CLIENT messages. No relation, so removing a portal login keeps the chat.
+  approverId     String?
+  /// Name at the time of writing.
+  senderName     String               @db.VarChar(191)
+  /// Plain text, at most 4000 characters. Empty when only files were sent.
+  body           String               @db.Text
+  /// Files: { url, name, mimeType, size }[]
+  media          Json                 @default("[]")
+  /// The post (SocialPost.group) or portal request the message is about.
+  postGroup      String?
+  requestId      String?
+  createdAt      DateTime             @default(now())
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, createdAt])
+  @@index([organizationId])
+  @@map("social_client_messages")
+}
+
+/// How far one person has read a client's chat.
+model SocialClientMessageRead {
+  id             String               @id @default(uuid())
+  organizationId String
+  customerId     String
+  readerType     SocialClientChatSide
+  /// User id (AGENCY) or approver id (CLIENT).
+  readerId       String
+  /// createdAt of the newest message this person has seen.
+  lastReadAt     DateTime
+  /// Last "new message" email to this person. Only used for CLIENT readers.
+  lastEmailedAt  DateTime?
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@unique([customerId, readerType, readerId])
+  @@index([organizationId])
+  @@map("social_client_message_reads")
+}
+
 model SocialInsightDaily {
   id            String   @id @default(uuid())
   integrationId String
@@ -1262,6 +1319,12 @@ model SocialClientReport {
   // Served via local storage route (/api/social/media/files/…) or cloud URL.
   pdfUrl         String?  @db.VarChar(2048)
   createdAt      DateTime @default(now())
+  /// When someone at the agency sent it to the client. Null = waiting, and hidden from the client portal.
+  sentAt         DateTime?
+  /// User who pressed send.
+  sentById       String?
+  /// Email addresses it was sent to (string[]). Null on reports from before sending was a manual step.
+  sentTo         Json?
 
   organization Organization    @relation(fields: [organizationId], references: [id])
   customer     SocialCustomer? @relation(fields: [customerId], references: [id])

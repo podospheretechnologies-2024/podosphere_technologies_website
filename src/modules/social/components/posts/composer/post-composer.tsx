@@ -32,6 +32,7 @@ import type { PostGroup, PostMedia } from '../../../types/post';
 import type { SignatureItem, TemplateItem } from '../../../types/settings';
 import { CaptionTonePicker } from '../../ai/caption-tone-picker';
 import { ProviderMark } from '../../channels/provider-mark';
+import { ClientNotesList } from '../client-notes-list';
 import { ChannelSelector, relatedChannels } from './channel-selector';
 import { HashtagSelect } from './hashtag-select';
 import { PostPreview } from './post-preview';
@@ -453,6 +454,8 @@ function ComposerForm({
         }}
         onApply={applyTemplate}
       />
+
+      <ClientNotesList notes={initial?.clientNotes ?? []} />
 
       <div className="grid min-h-0 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
         <div className="space-y-4">
