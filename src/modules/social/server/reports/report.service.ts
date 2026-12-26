@@ -248,8 +248,9 @@ export const reportService = {
   },
 
   /**
-   * Cron entry: enqueue generateMonthly with deliverEmail for every active client
-   * on an org that includes the reports plan feature.
+   * Cron entry: enqueue generateMonthly for every active client on an org that includes the
+   * reports plan feature. The reports are only made: nothing is emailed or sent on WhatsApp to a
+   * client until someone at the agency decides to send it.
    */
   async enqueueScheduledMonthlyDeliveries() {
     const { periodStart, periodEnd } = previousCalendarMonth();
@@ -280,7 +281,6 @@ export const reportService = {
         customerId: customer.id,
         periodStart: periodStart.toISOString(),
         periodEnd: periodEnd.toISOString(),
-        deliverEmail: true,
       };
       const job = await queue.add(REPORT_JOB.generateMonthly, payload, {
         jobId: `reports.monthly.${customer.id}.${periodStart.toISOString().slice(0, 7)}`,
