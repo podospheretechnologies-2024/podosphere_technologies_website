@@ -6,16 +6,14 @@ import { sendNotificationEmail } from '@/shared/server/mailer';
 import { CHAT_ALERT_MINUTES } from '../../config/client-chat';
 import {
   NOTIFICATION_TYPE_LABELS,
+  clientChatLink,
   clientRequestsLink,
   type SocialNotificationType,
 } from '../../config/notifications';
+import type { BellClients } from './bell-clients';
 
 const LIST_LIMIT = 30;
 const DEDUPE_HOURS = 24;
-
-/** Client alerts name the client but not the text: the bell is shared by the whole workspace. */
-export const clientChatLink = (customerId: string) =>
-  `/dashboard/social/client-chat?chat=${customerId}`;
 
 export type CreateNotificationInput = {
   organizationId: string;
@@ -97,15 +95,18 @@ function toDto(row: {
 }
 
 /**
- * Notifications belong to the whole organization, except client requests: those are only for staff
- * who may open that client's requests (`requestClientIds`).
+ * Notifications belong to the whole organization, except client requests and chat messages:
+ * those are only for staff who may open that client's requests or chat.
  */
-function visibleWhere(requestClientIds: 'all' | string[]): Prisma.SocialNotificationWhereInput {
-  if (requestClientIds === 'all') return {};
+function visibleWhere({ requests, chats }: BellClients): Prisma.SocialNotificationWhereInput {
+  if (requests === 'all' && chats === 'all') return {};
+  const linkOf = (clientIds: 'all' | string[], link: (customerId: string) => string) =>
+    clientIds === 'all' ? {} : { link: { in: clientIds.map(link) } };
   return {
     OR: [
-      { type: { not: 'client_request' } },
-      { link: { in: requestClientIds.map(clientRequestsLink) } },
+      { type: { notIn: ['client_request', 'client_message'] } },
+      { type: 'client_request', ...linkOf(requests, clientRequestsLink) },
+      { type: 'client_message', ...linkOf(chats, clientChatLink) },
     ],
   };
 }
@@ -164,14 +165,14 @@ export const notificationService = {
 
   async list(
     organizationId: string,
-    requestClientIds: 'all' | string[],
+    clients: BellClients,
     options?: { unreadOnly?: boolean; limit?: number }
   ): Promise<{ items: NotificationDto[]; unreadCount: number }> {
     const limit = Math.min(options?.limit ?? LIST_LIMIT, 50);
     const where = {
       organizationId,
       deletedAt: null,
-      ...visibleWhere(requestClientIds),
+      ...visibleWhere(clients),
       ...(options?.unreadOnly ? { readAt: null } : {}),
     };
 
@@ -186,7 +187,7 @@ export const notificationService = {
           organizationId,
           deletedAt: null,
           readAt: null,
-          ...visibleWhere(requestClientIds),
+          ...visibleWhere(clients),
         },
       }),
     ]);
@@ -196,11 +197,11 @@ export const notificationService = {
 
   async markRead(
     organizationId: string,
-    requestClientIds: 'all' | string[],
+    clients: BellClients,
     id: string
   ): Promise<NotificationDto | null> {
     const existing = await prisma.socialNotification.findFirst({
-      where: { id, organizationId, deletedAt: null, ...visibleWhere(requestClientIds) },
+      where: { id, organizationId, deletedAt: null, ...visibleWhere(clients) },
     });
     if (!existing) return null;
     if (existing.readAt) return toDto(existing);
@@ -214,10 +215,10 @@ export const notificationService = {
 
   async markAllRead(
     organizationId: string,
-    requestClientIds: 'all' | string[]
+    clients: BellClients
   ): Promise<{ updated: number }> {
     const result = await prisma.socialNotification.updateMany({
-      where: { organizationId, deletedAt: null, readAt: null, ...visibleWhere(requestClientIds) },
+      where: { organizationId, deletedAt: null, readAt: null, ...visibleWhere(clients) },
       data: { readAt: new Date() },
     });
     return { updated: result.count };
