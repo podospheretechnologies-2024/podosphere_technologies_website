@@ -9,6 +9,15 @@ const include = {
   approver: { select: { name: true, email: true } },
 } satisfies Prisma.SocialPortalRequestInclude;
 
+/**
+ * A decision already made here stands: a late portal update never reopens a finished or declined
+ * request, and a portal task finishing later does not turn "declined" into "done".
+ */
+const KEEPS_STATUS: Partial<Record<UpdateRequestBody['status'], string[]>> = {
+  in_progress: ['done', 'declined'],
+  done: ['declined'],
+};
+
 type Row = Prisma.SocialPortalRequestGetPayload<{ include: typeof include }>;
 
 function toRequest(row: Row) {
@@ -38,12 +47,13 @@ export const portalRequestsSyncService = {
   },
 
   async update(organizationId: string, requestId: string, body: UpdateRequestBody) {
-    // The agency's "declined" stands: a portal task finishing later does not turn it into "done".
-    const updated = await prisma.socialPortalRequest.updateMany({
+    const keeps = KEEPS_STATUS[body.status];
+    // Guarded in the update itself, so two updates at the same moment cannot slip past it.
+    await prisma.socialPortalRequest.updateMany({
       where: {
         id: requestId,
         organizationId,
-        ...(body.status === 'done' ? { status: { not: 'declined' } } : {}),
+        ...(keeps ? { status: { notIn: keeps } } : {}),
       },
       data: {
         status: body.status,
@@ -54,9 +64,7 @@ export const portalRequestsSyncService = {
       where: { id: requestId, organizationId },
       include,
     });
-    if (!row || (updated.count === 0 && row.status !== 'declined')) {
-      throw new HttpError(404, 'Request not found');
-    }
+    if (!row) throw new HttpError(404, 'Request not found');
     return toRequest(row);
   },
 };
