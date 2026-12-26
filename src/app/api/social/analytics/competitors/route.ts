@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/shared/lib/prisma';
 import { getClientScope } from '@/shared/server/client-scope';
+import { errorResponse } from '@/shared/server/http-error';
 
+/** Needs the draft right on the client, like the other things a member may add. */
 export async function POST(request: NextRequest) {
   try {
-    const scope = await getClientScope('view');
+    const scope = await getClientScope('draft');
     const body = await request.json();
     const { name, externalId, platform } = body;
 
@@ -22,14 +24,14 @@ export async function POST(request: NextRequest) {
     });
 
     return NextResponse.json(competitor);
-  } catch (err) {
-    return new NextResponse('Unauthorized', { status: 401 });
+  } catch (error) {
+    return errorResponse(error);
   }
 }
 
 export async function DELETE(request: NextRequest) {
   try {
-    const scope = await getClientScope('view');
+    const scope = await getClientScope('draft');
     const url = new URL(request.url);
     const id = url.searchParams.get('id');
 
@@ -43,7 +45,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     return NextResponse.json({ success: true });
-  } catch (err) {
-    return new NextResponse('Unauthorized', { status: 401 });
+  } catch (error) {
+    return errorResponse(error);
   }
 }
