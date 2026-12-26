@@ -16,6 +16,7 @@ import type {
   GoogleAdsOverview,
   GoogleAdsStatusResponse,
 } from '../../types/google-ads';
+import { adsRange } from '../ads/ads-range';
 import type { AdsOverviewDateQuery } from '../ads/ads.schema';
 import { googleAdsOAuthState } from './google-ads-oauth-state';
 
@@ -32,8 +33,6 @@ const DEFAULT_API_VERSION = 'v24';
 const ROW_LIMIT = 500;
 
 const SCOPES = ['openid', 'email', 'profile', 'https://www.googleapis.com/auth/adwords'] as const;
-
-const DATE_PRESET_DAYS: Record<string, number> = { last_7d: 7, last_30d: 30, last_90d: 90 };
 
 interface Metrics {
   costMicros?: string | number;
@@ -192,12 +191,12 @@ async function adsRequest<T>(
   });
   if (!response.ok) {
     const parsed = (await response.json().catch(() => null)) as
-      | GoogleErrorBody
-      | GoogleErrorBody[]
-      | null;
+      GoogleErrorBody | GoogleErrorBody[] | null;
     const body = Array.isArray(parsed) ? parsed[0] : parsed;
     const detail =
-      body?.error?.details?.[0]?.errors?.[0]?.message ?? body?.error?.message ?? response.statusText;
+      body?.error?.details?.[0]?.errors?.[0]?.message ??
+      body?.error?.message ??
+      response.statusText;
     if (response.status === 401) {
       throw new HttpError(401, 'Google session expired. Please connect Google Ads again.');
     }
@@ -242,29 +241,6 @@ function toTotals(metrics: Metrics | undefined): AdsTotals {
 function normalizeStatus(status: string | undefined): string {
   if (status === 'ENABLED') return 'ACTIVE';
   return status ?? 'UNKNOWN';
-}
-
-function dateInZone(date: Date, timeZone: string): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(date);
-  } catch {
-    return date.toISOString().slice(0, 10);
-  }
-}
-
-function resolveRange(date: AdsOverviewDateQuery, timeZone: string): { since: string; until: string } {
-  if (date.mode === 'range') return { since: date.since, until: date.until };
-  const days = DATE_PRESET_DAYS[date.datePreset] ?? 30;
-  const now = Date.now();
-  return {
-    since: dateInZone(new Date(now - (days - 1) * 86_400_000), timeZone),
-    until: dateInZone(new Date(now), timeZone),
-  };
 }
 
 function formatBudget(amount: number, currency: string): string {
@@ -406,7 +382,8 @@ async function syncAccounts(connection: ConnectionRow, accessToken: string) {
       data: { lastSyncedAt: new Date(), lastError: null },
     });
   } catch (error) {
-    const message = error instanceof HttpError ? error.message : 'Could not list Google Ads accounts';
+    const message =
+      error instanceof HttpError ? error.message : 'Could not list Google Ads accounts';
     await prisma.socialGoogleAdsConnection.update({
       where: { id: connection.id },
       data: { lastError: message.slice(0, 500) },
@@ -551,7 +528,7 @@ export const googleAdsService = {
 
     const accessToken = await getValidAccessToken(row.connection);
     const login = row.loginCustomerId ?? undefined;
-    const { since, until } = resolveRange(date, row.timeZone);
+    const { since, until } = await adsRange(row.organizationId, date);
     const during = `segments.date BETWEEN '${since}' AND '${until}'`;
     const metricFields =
       'metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.ctr, metrics.average_cpc, metrics.conversions';

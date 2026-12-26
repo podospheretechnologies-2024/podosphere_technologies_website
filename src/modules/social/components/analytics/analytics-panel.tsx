@@ -15,8 +15,10 @@ import {
   type AnalyticsRange,
 } from '../../config/analytics';
 import { useAnalytics } from '../../hooks/use-analytics';
+import { useChannelFilter } from '../../hooks/use-channel-filter';
 import { downloadAnalyticsReport } from '../../lib/analytics-download';
-import type { AnalyticsActivity, AnalyticsSummary } from '../../types/analytics';
+import { filterSummary } from '../../lib/analytics-filter';
+import type { AnalyticsActivity } from '../../types/analytics';
 import { ActivityChart } from './activity-chart';
 import { AnalyticsChannelPicker } from './analytics-channel-picker';
 import { BestTimesHeatmap } from './best-times-heatmap';
@@ -136,39 +138,13 @@ function dailySeries(
   return buckets;
 }
 
-function filterSummary(data: AnalyticsSummary, channelId: string): AnalyticsSummary {
-  if (channelId === 'all') return data;
-
-  const channels = data.channels.filter((channel) => channel.id === channelId);
-  const channel = channels[0];
-  const posts = data.posts.filter((post) => post.channel.id === channelId);
-  const activity = data.activity.filter((item) => item.channelId === channelId);
-  const published = channel?.published ?? 0;
-  const failed = channel?.failed ?? 0;
-  const attempted = published + failed;
-
-  return {
-    ...data,
-    totals: {
-      published,
-      failed,
-      scheduled: data.totals.scheduled,
-      drafts: data.totals.drafts,
-    },
-    successRate: attempted > 0 ? Math.round((published / attempted) * 100) : null,
-    channels,
-    activity,
-    posts,
-  };
-}
-
 export function AnalyticsPanel() {
   const [rangeValue, setRangeValue] = useState<AnalyticsRange>(ANALYTICS_DEFAULT_RANGE);
   const [customStart, setCustomStart] = useState(() =>
     dayjs().subtract(29, 'day').format('YYYY-MM-DD')
   );
   const [customEnd, setCustomEnd] = useState(() => dayjs().format('YYYY-MM-DD'));
-  const [channelFilter, setChannelFilter] = useState<string>('all');
+  const [channelFilter, setChannelFilter] = useChannelFilter();
 
   const range = useMemo(() => {
     const endExclusive = dayjs().add(1, 'day').startOf('day');
@@ -227,7 +203,9 @@ export function AnalyticsPanel() {
     rangeValue === 'custom' &&
     (!dayjs(customStart).isValid() ||
       !dayjs(customEnd).isValid() ||
-      !dayjs(customEnd).startOf('day').isAfter(dayjs(customStart).startOf('day').subtract(1, 'day')) ||
+      !dayjs(customEnd)
+        .startOf('day')
+        .isAfter(dayjs(customStart).startOf('day').subtract(1, 'day')) ||
       dayjs(customEnd).startOf('day').diff(dayjs(customStart).startOf('day'), 'day') + 1 >
         ANALYTICS_MAX_RANGE_DAYS);
 
@@ -289,15 +267,15 @@ export function AnalyticsPanel() {
               }
             }}
           >
-            <RefreshCw className="size-4 mr-2" />
+            <RefreshCw className="mr-2 size-4" />
             Sync Live
           </Button>
           <Button
             variant="secondary"
-            disabled={!data || isLoading}
-            onClick={() => data && downloadAnalyticsReport(data, range)}
+            disabled={!view || isLoading}
+            onClick={() => view && downloadAnalyticsReport(view, range)}
           >
-            <Download className="size-4 mr-2" />
+            <Download className="mr-2 size-4" />
             Download report
           </Button>
         </div>
@@ -332,16 +310,8 @@ export function AnalyticsPanel() {
               series={failedSeries}
               accent="danger"
             />
-            <SparklineCard
-              label="Scheduled"
-              value={view.totals.scheduled}
-              accent="primary"
-            />
-            <SparklineCard
-              label="Drafts"
-              value={view.totals.drafts}
-              accent="muted"
-            />
+            <SparklineCard label="Scheduled" value={view.totals.scheduled} accent="primary" />
+            <SparklineCard label="Drafts" value={view.totals.drafts} accent="muted" />
             <SparklineCard
               label="Total Activity"
               value={view.totals.published + view.totals.failed}

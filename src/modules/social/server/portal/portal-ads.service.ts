@@ -1,6 +1,8 @@
 import 'server-only';
+import { lastDays } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { organizationScope } from '@/shared/server/client-scope';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { isPortalAdSpendVisible, parsePortalTabsConfig } from '../../config/portal-tabs';
 import type { PortalSession } from '../approvals/approval.service';
 import { googleAdsService } from '../google-ads/google-ads.service';
@@ -43,11 +45,8 @@ export const portalAdsService = {
     session: Pick<PortalSession, 'organizationId' | 'customerId'>,
     opts?: { showSpend?: boolean; days?: number }
   ): Promise<PortalAdsSummary> {
-    const days = opts?.days ?? 30;
-    const until = new Date();
-    const since = new Date();
-    since.setDate(since.getDate() - days);
-    since.setHours(0, 0, 0, 0);
+    const window = lastDays(opts?.days ?? 30, await orgTimeZone(session.organizationId));
+    const date = { gte: window.from, lte: window.to };
 
     const customer = await prisma.socialCustomer.findFirst({
       where: {
@@ -103,7 +102,7 @@ export const portalAdsService = {
           where: {
             adAccountId: { in: accountIds },
             level: 'campaign',
-            date: { gte: since, lte: until },
+            date,
           },
           _sum: {
             spend: true,
@@ -118,7 +117,7 @@ export const portalAdsService = {
           where: {
             adAccountId: { in: accountIds },
             level: 'campaign',
-            date: { gte: since, lte: until },
+            date,
           },
           _sum: {
             spend: true,
@@ -177,10 +176,15 @@ export const portalAdsService = {
       const scope = organizationScope(session.organizationId, session.customerId);
       try {
         // Soft-live pull for the first linked account; never expose googleCustomerId.
-        const overview = await googleAdsService.overview(scope, googleAccounts[0]!.googleCustomerId, {
-          mode: 'preset',
-          datePreset: 'last_30d',
-        });
+        const overview = await googleAdsService.overview(
+          scope,
+          googleAccounts[0]!.googleCustomerId,
+          {
+            mode: 'range',
+            since: window.fromDay,
+            until: window.toDay,
+          }
+        );
         if (showSpend) googleSpend = overview.totals.spend;
         googleImpressions = overview.totals.impressions;
         googleClicks = overview.totals.clicks;
@@ -195,14 +199,15 @@ export const portalAdsService = {
           });
         }
       } catch (error) {
-        googleError = error instanceof Error ? error.message : 'Could not load Google Ads right now';
+        googleError =
+          error instanceof Error ? error.message : 'Could not load Google Ads right now';
         googleSpend = showSpend ? null : null;
       }
     }
 
     return {
-      since: since.toISOString().slice(0, 10),
-      until: until.toISOString().slice(0, 10),
+      since: window.fromDay,
+      until: window.toDay,
       showSpend,
       meta: {
         accounts: metaAccounts.map((row) => ({ name: row.name, currency: row.currency })),

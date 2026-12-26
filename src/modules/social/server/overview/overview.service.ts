@@ -1,8 +1,9 @@
 import 'server-only';
-import { last30Days, resolveTimeZone } from '@/shared/lib/metric-window';
+import { lastDays } from '@/shared/lib/metric-window';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, socialCustomerIdWhere, type ClientScope } from '@/shared/server/client-scope';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import type { AgencyOverview } from '../../types/overview';
 
 export type { AgencyOverview };
@@ -19,11 +20,7 @@ export const overviewService = {
       : scopeWhere(scope);
     const now = new Date();
     const weekAhead = new Date(now.getTime() + 7 * DAY_MS);
-    const org = await prisma.organization.findUnique({
-      where: { id: scope.organizationId },
-      select: { timeZone: true },
-    });
-    const window = last30Days(resolveTimeZone(org?.timeZone), now);
+    const window = lastDays(30, await orgTimeZone(scope.organizationId), now);
 
     const [postsDue, drafts, leads, clients, integrations, adAccounts] = await Promise.all([
       prisma.socialPost.count({
@@ -88,6 +85,7 @@ export const overviewService = {
     const unassigned = allClients ? await summarizeUnassigned(scope.organizationId) : null;
 
     return {
+      range: { from: window.fromDay, to: window.toDay },
       postsDue,
       drafts,
       leads,
@@ -114,9 +112,7 @@ async function countInboxWaiting(where: Prisma.SocialInboxThreadWhereInput): Pro
 }
 
 /** Admin-only "N Pages not mapped" line (R3). */
-async function summarizeUnassigned(
-  organizationId: string
-): Promise<AgencyOverview['unassigned']> {
+async function summarizeUnassigned(organizationId: string): Promise<AgencyOverview['unassigned']> {
   const channels = await prisma.socialIntegration.findMany({
     where: { organizationId, customerId: null, deletedAt: null },
     select: { id: true },

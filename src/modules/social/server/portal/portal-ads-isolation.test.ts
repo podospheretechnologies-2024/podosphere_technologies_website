@@ -13,6 +13,7 @@ vi.mock('@/shared/lib/prisma', () => {
   });
   return {
     prisma: {
+      organization: { findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }) },
       socialCustomer: model(),
       adAccount: model(),
       socialGoogleAdsAccount: model(),
@@ -58,7 +59,7 @@ describe('portal ads tenant isolation', () => {
     expect(db.adInsightDaily.groupBy).not.toHaveBeenCalled();
   });
 
-  it('aggregates insights only for this client\'s ad account ids', async () => {
+  it("aggregates insights only for this client's ad account ids", async () => {
     db.adAccount.findMany.mockResolvedValueOnce([
       { id: 'acc-a', name: 'Brand Meta', currency: 'INR' },
     ]);

@@ -1,7 +1,13 @@
 import 'server-only';
+import { todayIn } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
-import { organizationScope, socialCustomerIdWhere, type ClientScope } from '@/shared/server/client-scope';
+import {
+  organizationScope,
+  socialCustomerIdWhere,
+  type ClientScope,
+} from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import type { GrowthClient } from './growth-scope';
 import { dayToDate, daysBetween, localDay, reportDue, roas, shiftDay } from './growth-metrics';
 import { googleAdsService } from '../google-ads/google-ads.service';
@@ -25,10 +31,16 @@ export interface GrowthSettingsDto {
   lastInsightsAt: string | null;
 }
 
-const num = (v: { toNumber(): number } | null | undefined): number | null => (v == null ? null : v.toNumber());
+const num = (v: { toNumber(): number } | null | undefined): number | null =>
+  v == null ? null : v.toNumber();
 
-export async function getSettings(organizationId: string, customerId: string): Promise<GrowthSettingsDto> {
-  const row = await prisma.socialGrowthSettings.findFirst({ where: { organizationId, customerId } });
+export async function getSettings(
+  organizationId: string,
+  customerId: string
+): Promise<GrowthSettingsDto> {
+  const row = await prisma.socialGrowthSettings.findFirst({
+    where: { organizationId, customerId },
+  });
   return {
     targetRoas: num(row?.targetRoas) ?? 10,
     targetCpl: num(row?.targetCpl),
@@ -128,7 +140,14 @@ async function googleAdsForDesk(
     orderBy: { name: 'asc' },
   });
   if (!accounts.length) {
-    return { hasGoogleAds: false, spend: 0, conversions: 0, campaigns: [], dailySpend: new Map(), error: null };
+    return {
+      hasGoogleAds: false,
+      spend: 0,
+      conversions: 0,
+      campaigns: [],
+      dailySpend: new Map(),
+      error: null,
+    };
   }
 
   try {
@@ -186,20 +205,25 @@ export async function resolveRange(
   toRaw: string | null,
   timeZone: string
 ): Promise<{ from: string; to: string; label: string }> {
-  const today = localDay(new Date(), timeZone);
+  const today = todayIn(timeZone);
   const isDay = (v: string | null): v is string => Boolean(v && /^\d{4}-\d{2}-\d{2}$/.test(v));
   if (preset === 'custom' && isDay(fromRaw) && isDay(toRaw)) {
     const from = fromRaw <= toRaw ? fromRaw : toRaw;
     const to = fromRaw <= toRaw ? toRaw : fromRaw;
-    if (daysBetween(from, to).length > MAX_RANGE_DAYS) throw new HttpError(400, `Pick at most ${MAX_RANGE_DAYS} days.`);
+    if (daysBetween(from, to).length > MAX_RANGE_DAYS)
+      throw new HttpError(400, `Pick at most ${MAX_RANGE_DAYS} days.`);
     return { from, to, label: 'Custom' };
   }
   if (preset === '30d') return { from: shiftDay(today, -29), to: today, label: 'Last 30 days' };
   if (preset === 'month') return { from: `${today.slice(0, 8)}01`, to: today, label: 'This month' };
   if (preset === 'life') {
     const accountIds = await customerAdAccountIds(organizationId, customerId);
-    const [firstStore, firstAd] = await Promise.all([
-      prisma.shopifyDailyMetric.findFirst({ where: { organizationId, customerId }, orderBy: { date: 'asc' }, select: { date: true } }),
+    const [firstStore, firstAd, firstVisit] = await Promise.all([
+      prisma.shopifyDailyMetric.findFirst({
+        where: { organizationId, customerId },
+        orderBy: { date: 'asc' },
+        select: { date: true },
+      }),
       accountIds.length
         ? prisma.adInsightDaily.findFirst({
             where: { adAccountId: { in: accountIds }, level: 'campaign' },
@@ -207,12 +231,25 @@ export async function resolveRange(
             select: { date: true },
           })
         : null,
+      prisma.ga4DailyMetric.findFirst({
+        where: { organizationId, customerId },
+        orderBy: { date: 'asc' },
+        select: { date: true },
+      }),
     ]);
-    const candidates = [firstStore?.date, firstAd?.date].filter(Boolean) as Date[];
+    const candidates = [firstStore?.date, firstAd?.date, firstVisit?.date].filter(
+      Boolean
+    ) as Date[];
     const earliest = candidates.length
-      ? candidates.reduce((a, b) => (a < b ? a : b)).toISOString().slice(0, 10)
+      ? candidates
+          .reduce((a, b) => (a < b ? a : b))
+          .toISOString()
+          .slice(0, 10)
       : shiftDay(today, -89);
-    const from = daysBetween(earliest, today).length > MAX_RANGE_DAYS ? shiftDay(today, -(MAX_RANGE_DAYS - 1)) : earliest;
+    const from =
+      daysBetween(earliest, today).length > MAX_RANGE_DAYS
+        ? shiftDay(today, -(MAX_RANGE_DAYS - 1))
+        : earliest;
     return { from, to: today, label: 'Lifetime' };
   }
   return { from: shiftDay(today, -6), to: today, label: 'Last 7 days' };
@@ -229,7 +266,15 @@ export async function overview(
     prisma.socialCustomer.findUnique({ where: { id: customerId }, select: { clientType: true } }),
   ]);
   const timeZone = store.timeZone ?? 'Asia/Kolkata';
-  const range = await resolveRange(organizationId, customerId, params.preset, params.from, params.to, timeZone);
+  // The dates come from the workspace's own day, like Home and All insights, not from the store's.
+  const range = await resolveRange(
+    organizationId,
+    customerId,
+    params.preset,
+    params.from,
+    params.to,
+    await orgTimeZone(organizationId)
+  );
   const fromDate = dayToDate(range.from);
   const toDate = dayToDate(range.to);
   const accountIds = await customerAdAccountIds(organizationId, customerId);
@@ -245,15 +290,31 @@ export async function overview(
     accountIds.length
       ? prisma.adInsightDaily.groupBy({
           by: ['date'],
-          where: { adAccountId: { in: accountIds }, level: 'campaign', date: { gte: fromDate, lte: toDate } },
+          where: {
+            adAccountId: { in: accountIds },
+            level: 'campaign',
+            date: { gte: fromDate, lte: toDate },
+          },
           _sum: { spend: true, purchases: true, purchaseValue: true, leads: true },
         })
       : Promise.resolve([]),
     accountIds.length
       ? prisma.adInsightDaily.groupBy({
           by: ['entityId'],
-          where: { adAccountId: { in: accountIds }, level: 'campaign', date: { gte: fromDate, lte: toDate } },
-          _sum: { spend: true, purchases: true, purchaseValue: true, clicks: true, impressions: true, addToCart: true, leads: true },
+          where: {
+            adAccountId: { in: accountIds },
+            level: 'campaign',
+            date: { gte: fromDate, lte: toDate },
+          },
+          _sum: {
+            spend: true,
+            purchases: true,
+            purchaseValue: true,
+            clicks: true,
+            impressions: true,
+            addToCart: true,
+            leads: true,
+          },
         })
       : Promise.resolve([]),
     googleAdsForDesk(organizationId, customerId, range.from, range.to),
@@ -340,7 +401,7 @@ export async function overview(
     .sort((a, b) => b.spend - a.spend);
 
   const metaSpendTotal = hasMetaAds
-    ? days.reduce((n, d) => n + ((adDay.get(d.date)?.spend?.toNumber() ?? 0)), 0)
+    ? days.reduce((n, d) => n + (adDay.get(d.date)?.spend?.toNumber() ?? 0), 0)
     : null;
   const googleSpendTotal = hasGoogleAds ? (google.error ? null : google.spend) : null;
   const totals = {
@@ -383,11 +444,28 @@ export async function overview(
   };
 }
 
-export async function deskCounts(organizationId: string, customerId: string, reportEveryDays: number, timeZone: string) {
+export async function deskCounts(
+  organizationId: string,
+  customerId: string,
+  reportEveryDays: number,
+  timeZone: string
+) {
   const [tasks, ads, blogs, lastReport] = await Promise.all([
-    prisma.socialTask.groupBy({ by: ['status'], where: { organizationId, customerId }, _count: { _all: true } }),
-    prisma.socialAdPlanItem.groupBy({ by: ['status'], where: { organizationId, customerId }, _count: { _all: true } }),
-    prisma.socialBlog.groupBy({ by: ['status'], where: { organizationId, customerId }, _count: { _all: true } }),
+    prisma.socialTask.groupBy({
+      by: ['status'],
+      where: { organizationId, customerId },
+      _count: { _all: true },
+    }),
+    prisma.socialAdPlanItem.groupBy({
+      by: ['status'],
+      where: { organizationId, customerId },
+      _count: { _all: true },
+    }),
+    prisma.socialBlog.groupBy({
+      by: ['status'],
+      where: { organizationId, customerId },
+      _count: { _all: true },
+    }),
     prisma.socialGrowthReport.findFirst({
       where: { organizationId, customerId },
       orderBy: { createdAt: 'desc' },
@@ -397,7 +475,11 @@ export async function deskCounts(organizationId: string, customerId: string, rep
   const count = (rows: { status: string; _count: { _all: number } }[], status: string) =>
     rows.find((r) => r.status === status)?._count._all ?? 0;
   const today = localDay(new Date(), timeZone);
-  const due = reportDue(lastReport ? localDay(lastReport.createdAt, timeZone) : null, today, reportEveryDays);
+  const due = reportDue(
+    lastReport ? localDay(lastReport.createdAt, timeZone) : null,
+    today,
+    reportEveryDays
+  );
   return {
     openTasks: count(tasks, 'todo'),
     reviewTasks: count(tasks, 'review'),
@@ -423,7 +505,7 @@ export async function clientsSummary(scope: ClientScope) {
   });
   if (!customers.length) return [];
   const ids = customers.map((c) => c.id);
-  const today = localDay(new Date(), 'Asia/Kolkata');
+  const today = todayIn(await orgTimeZone(scope.organizationId));
   const from = dayToDate(shiftDay(today, -6));
   const to = dayToDate(today);
 
@@ -434,7 +516,11 @@ export async function clientsSummary(scope: ClientScope) {
     }),
     prisma.shopifyDailyMetric.groupBy({
       by: ['customerId'],
-      where: { organizationId: scope.organizationId, customerId: { in: ids }, date: { gte: from, lte: to } },
+      where: {
+        organizationId: scope.organizationId,
+        customerId: { in: ids },
+        date: { gte: from, lte: to },
+      },
       _sum: { sales: true, orders: true },
     }),
     prisma.adAccount.findMany({
@@ -447,7 +533,11 @@ export async function clientsSummary(scope: ClientScope) {
     }),
     prisma.socialTask.groupBy({
       by: ['customerId', 'status'],
-      where: { organizationId: scope.organizationId, customerId: { in: ids }, status: { in: ['todo', 'review'] } },
+      where: {
+        organizationId: scope.organizationId,
+        customerId: { in: ids },
+        status: { in: ['todo', 'review'] },
+      },
       _count: { _all: true },
     }),
     prisma.socialGrowthSettings.findMany({
@@ -458,7 +548,11 @@ export async function clientsSummary(scope: ClientScope) {
   const spendRows = accounts.length
     ? await prisma.adInsightDaily.groupBy({
         by: ['adAccountId'],
-        where: { adAccountId: { in: accounts.map((a) => a.id) }, level: 'campaign', date: { gte: from, lte: to } },
+        where: {
+          adAccountId: { in: accounts.map((a) => a.id) },
+          level: 'campaign',
+          date: { gte: from, lte: to },
+        },
         _sum: { spend: true, purchaseValue: true },
       })
     : [];
@@ -486,16 +580,20 @@ export async function clientsSummary(scope: ClientScope) {
       clientType: c.clientType ?? null,
       lastError: store?.lastError ?? null,
       lastSyncedAt: store?.lastSyncedAt?.toISOString() ?? null,
-      hasAds: accounts.some((a) => a.customerId === c.id) || googleAccounts.some((a) => a.customerId === c.id),
+      hasAds:
+        accounts.some((a) => a.customerId === c.id) ||
+        googleAccounts.some((a) => a.customerId === c.id),
       sales7d: store ? (salesTotal ?? 0) : null,
       orders7d: store ? (s?._sum.orders ?? 0) : null,
       spend7d: sp ? Math.round(sp.spend) : null,
       // Prefer Shopify ROAS; fall back to Meta-reported so non-store websites still show a number.
-      roas7d: store && sp ? roas(salesTotal ?? 0, sp.spend) : sp ? roas(sp.metaRevenue, sp.spend) : null,
+      roas7d:
+        store && sp ? roas(salesTotal ?? 0, sp.spend) : sp ? roas(sp.metaRevenue, sp.spend) : null,
       metaRoas7d: sp ? roas(sp.metaRevenue, sp.spend) : null,
       targetRoas: settings.find((x) => x.customerId === c.id)?.targetRoas.toNumber() ?? 10,
       openTasks: tasks.find((t) => t.customerId === c.id && t.status === 'todo')?._count._all ?? 0,
-      reviewTasks: tasks.find((t) => t.customerId === c.id && t.status === 'review')?._count._all ?? 0,
+      reviewTasks:
+        tasks.find((t) => t.customerId === c.id && t.status === 'review')?._count._all ?? 0,
     };
   });
 }

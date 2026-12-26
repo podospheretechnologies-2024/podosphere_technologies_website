@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 vi.mock('@/shared/server/client-scope', () => ({
   singleAssignedCustomerId: (scope: { customerIds: 'all' | 'unassigned' | string[] }) =>
-    Array.isArray(scope.customerIds) && scope.customerIds.length === 1 ? scope.customerIds[0] : null,
+    Array.isArray(scope.customerIds) && scope.customerIds.length === 1
+      ? scope.customerIds[0]
+      : null,
   socialCustomerIdWhere: (scope: { customerIds: 'all' | 'unassigned' | string[] }) =>
     scope.customerIds === 'all'
       ? {}
@@ -28,6 +30,7 @@ vi.mock('@/shared/lib/prisma', () => {
       shopifyDailyMetric: model(),
       socialGa4Property: model(),
       ga4DailyMetric: model(),
+      ga4TrafficSnapshot: model(),
       socialBlog: model(),
     },
   };
@@ -44,14 +47,21 @@ type Mocked = Record<string, Record<string, ReturnType<typeof vi.fn>>>;
 const db = prisma as unknown as Mocked;
 
 const withClients = (...ids: string[]) =>
-  db.socialCustomer.findMany.mockResolvedValueOnce(ids.map((id) => ({ id, name: `Client ${id}`, clientType: null })));
+  db.socialCustomer.findMany.mockResolvedValueOnce(
+    ids.map((id) => ({ id, name: `Client ${id}`, clientType: null }))
+  );
 
 const run = (customerIds: 'all' | 'unassigned' | string[] = ['a'], includeAds = true) =>
-  insightsSummary({ organizationId: ORG, customerIds }, RANGE, { includeAds, timeZone: 'Asia/Kolkata' });
+  insightsSummary({ organizationId: ORG, customerIds }, RANGE, {
+    includeAds,
+    timeZone: 'Asia/Kolkata',
+  });
 
 describe('sourceState', () => {
   it('ranks hidden, not connected and broken above missing numbers', () => {
-    expect(sourceState({ hidden: true, connected: true, error: true, hasRows: true })).toBe('hidden');
+    expect(sourceState({ hidden: true, connected: true, error: true, hasRows: true })).toBe(
+      'hidden'
+    );
     expect(sourceState({ connected: false, error: true, hasRows: true })).toBe('not_connected');
     expect(sourceState({ connected: true, error: true, hasRows: false })).toBe('error');
     expect(sourceState({ connected: true, error: false, hasRows: false })).toBe('no_data');
@@ -62,7 +72,9 @@ describe('sourceState', () => {
 describe('insights query', () => {
   it('refuses lifetime and a custom range without dates', () => {
     expect(insightsQuerySchema.safeParse({ preset: 'life' }).success).toBe(false);
-    expect(insightsQuerySchema.safeParse({ preset: 'custom', from: '2026-12-01' }).success).toBe(false);
+    expect(insightsQuerySchema.safeParse({ preset: 'custom', from: '2026-12-01' }).success).toBe(
+      false
+    );
     expect(insightsQuerySchema.parse({ client: 'ignored' })).toEqual({ preset: '7d' });
   });
 });
@@ -73,7 +85,10 @@ describe('insightsSummary', () => {
   it('limits every owned query to the organization and the clients in scope', async () => {
     withClients('a', 'b');
     await run('all');
-    expect(db.socialCustomer.findMany.mock.calls[0][0].where).toEqual({ organizationId: ORG, deletedAt: null });
+    expect(db.socialCustomer.findMany.mock.calls[0][0].where).toEqual({
+      organizationId: ORG,
+      deletedAt: null,
+    });
     const owned = [
       db.adAccount.findMany,
       db.socialGoogleAdsAccount.findMany,
@@ -140,21 +155,46 @@ describe('insightsSummary', () => {
       { id: 'acc', customerId: 'a', name: 'Main', currency: 'INR', refreshNeeded: false },
     ]);
     db.socialShopifyStore.findMany.mockResolvedValueOnce([
-      { customerId: 'a', shopDomain: 's.myshopify.com', currency: 'INR', status: 'active', lastError: null, lastSyncedAt: null, trafficAvailable: null },
+      {
+        customerId: 'a',
+        shopDomain: 's.myshopify.com',
+        currency: 'INR',
+        status: 'active',
+        lastError: null,
+        lastSyncedAt: null,
+        trafficAvailable: null,
+      },
     ]);
     const [client] = (await run()).clients;
     expect(client.metaAds).toMatchObject({ state: 'no_data', spend: null, roas: null });
-    expect(client.shopify).toMatchObject({ state: 'no_data', sales: null, orders: null, aov: null });
+    expect(client.shopify).toMatchObject({
+      state: 'no_data',
+      sales: null,
+      orders: null,
+      aov: null,
+    });
     expect(client.shopify.reason).toMatch(/No numbers saved/);
   });
 
   it('reports a rejected store with its reason', async () => {
     withClients('a');
     db.socialShopifyStore.findMany.mockResolvedValueOnce([
-      { customerId: 'a', shopDomain: 's.myshopify.com', currency: 'INR', status: 'error', lastError: 'Token rejected', lastSyncedAt: new Date('2026-11-19T00:00:00Z'), trafficAvailable: null },
+      {
+        customerId: 'a',
+        shopDomain: 's.myshopify.com',
+        currency: 'INR',
+        status: 'error',
+        lastError: 'Token rejected',
+        lastSyncedAt: new Date('2026-11-19T00:00:00Z'),
+        trafficAvailable: null,
+      },
     ]);
     const [client] = (await run()).clients;
-    expect(client.shopify).toMatchObject({ state: 'error', sales: null, lastSyncedAt: '2026-11-19T00:00:00.000Z' });
+    expect(client.shopify).toMatchObject({
+      state: 'error',
+      sales: null,
+      lastSyncedAt: '2026-11-19T00:00:00.000Z',
+    });
     expect(client.shopify.reason).toContain('Token rejected');
   });
 
@@ -165,7 +205,14 @@ describe('insightsSummary', () => {
     ];
     const sums = ['x', 'y'].map((adAccountId) => ({
       adAccountId,
-      _sum: { spend: '100.50', impressions: BigInt(1000), clicks: 10, leads: 2, purchases: 1, purchaseValue: '201' },
+      _sum: {
+        spend: '100.50',
+        impressions: BigInt(1000),
+        clicks: 10,
+        leads: 2,
+        purchases: 1,
+        purchaseValue: '201',
+      },
       _min: { date: new Date('2026-12-01T00:00:00Z') },
     }));
 
@@ -173,7 +220,14 @@ describe('insightsSummary', () => {
     db.adAccount.findMany.mockResolvedValueOnce(accounts('INR'));
     db.adInsightDaily.groupBy.mockResolvedValueOnce(sums);
     const same = (await run()).clients[0].metaAds;
-    expect(same).toMatchObject({ state: 'ok', currency: 'INR', spend: 201, impressions: 2000, leads: 4, roas: 2 });
+    expect(same).toMatchObject({
+      state: 'ok',
+      currency: 'INR',
+      spend: 201,
+      impressions: 2000,
+      leads: 4,
+      roas: 2,
+    });
 
     withClients('a');
     db.adAccount.findMany.mockResolvedValueOnce(accounts('USD'));
@@ -186,26 +240,55 @@ describe('insightsSummary', () => {
   it('keeps a metric that Meta did not send empty', async () => {
     withClients('a');
     db.socialIntegration.findMany.mockResolvedValueOnce([
-      { id: 'ig', customerId: 'a', name: 'page', providerIdentifier: 'instagram', refreshNeeded: false },
+      {
+        id: 'ig',
+        customerId: 'a',
+        name: 'page',
+        providerIdentifier: 'instagram',
+        refreshNeeded: false,
+      },
     ]);
     db.socialInsightDaily.findMany.mockResolvedValueOnce([
       { integrationId: 'ig', value: '666', fetchedAt: new Date('2026-12-07T00:00:00Z') },
     ]);
     db.socialInsightDaily.groupBy.mockResolvedValueOnce([
-      { integrationId: 'ig', metric: 'reach', _sum: { value: '50' }, _min: { date: new Date('2026-12-02T00:00:00Z') }, _max: { fetchedAt: null } },
+      {
+        integrationId: 'ig',
+        metric: 'reach',
+        _sum: { value: '50' },
+        _min: { date: new Date('2026-12-02T00:00:00Z') },
+        _max: { fetchedAt: null },
+      },
     ]);
     const { social } = (await run()).clients[0];
     expect(social.state).toBe('ok');
-    expect(social.channels[0]).toMatchObject({ followers: 666, reach: 50, impressions: null, websiteClicks: null });
+    expect(social.channels[0]).toMatchObject({
+      followers: 666,
+      reach: 50,
+      impressions: null,
+      websiteClicks: null,
+    });
   });
 
   it('says from which day numbers are saved when the range starts earlier', async () => {
-    const store = { customerId: 'a', shopDomain: 's.myshopify.com', currency: 'INR', status: 'active', lastError: null, lastSyncedAt: null, trafficAvailable: null };
+    const store = {
+      customerId: 'a',
+      shopDomain: 's.myshopify.com',
+      currency: 'INR',
+      status: 'active',
+      lastError: null,
+      lastSyncedAt: null,
+      trafficAvailable: null,
+    };
     const firstDay = async (day: string) => {
       withClients('a');
       db.socialShopifyStore.findMany.mockResolvedValueOnce([store]);
       db.shopifyDailyMetric.groupBy.mockResolvedValueOnce([
-        { customerId: 'a', _sum: { sales: '10', orders: 1, sessions: null }, _min: { date: new Date(`${day}T00:00:00Z`) } },
+        {
+          customerId: 'a',
+          _sum: { sales: '10', orders: 1, sessions: null },
+          _min: { date: new Date(`${day}T00:00:00Z`) },
+        },
       ]);
       return (await run()).clients[0].shopify.savedFrom;
     };
@@ -219,9 +302,11 @@ describe('insightsSummary', () => {
     db.adAccount.findMany.mockResolvedValueOnce([
       { id: 'acc', customerId: 'a', name: 'Main', currency: 'INR', refreshNeeded: false },
     ]);
-    db.adInsightDaily.groupBy.mockResolvedValueOnce([]).mockResolvedValueOnce([
-      { adAccountId: 'acc', _max: { fetchedAt: new Date('2026-12-26T03:00:00Z') } },
-    ]);
+    db.adInsightDaily.groupBy
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { adAccountId: 'acc', _max: { fetchedAt: new Date('2026-12-26T03:00:00Z') } },
+      ]);
     const { metaAds } = (await run()).clients[0];
     expect(metaAds).toMatchObject({ state: 'no_data', lastSyncedAt: '2026-12-26T03:00:00.000Z' });
     expect(db.adInsightDaily.groupBy.mock.calls[1][0].where.date.lte).toBeUndefined();
@@ -245,6 +330,56 @@ describe('insightsSummary', () => {
       { customerId: 'a', status: 'rejected', _count: { _all: 9 } },
     ]);
     const { blogs } = (await run()).clients[0];
-    expect(blogs).toMatchObject({ state: 'ok', drafts: 3, published: 4, approved: 0, publishedInRange: 0 });
+    expect(blogs).toMatchObject({
+      state: 'ok',
+      drafts: 3,
+      published: 4,
+      approved: 0,
+      publishedInRange: 0,
+    });
+  });
+
+  it('adds the top pages and form leads of the 30-day snapshot for one client only', async () => {
+    withClients('a');
+    db.socialGa4Property.findMany.mockResolvedValueOnce([
+      { customerId: 'a', propertyId: 'p1', status: 'active' },
+    ]);
+    const snapshot = {
+      customerId: 'a',
+      propertyId: 'p1',
+      periodStart: new Date('2026-11-27T00:00:00Z'),
+      periodEnd: new Date('2026-12-26T00:00:00Z'),
+      pages: ['/', '/a', '/b', '/c'].map((path, i) => ({ path, views: 40 - i, users: 1 })),
+      events: [
+        { name: 'generate_lead', count: 6, users: 5 },
+        { name: 'page_view', count: 400, users: 90 },
+      ],
+    };
+    db.ga4TrafficSnapshot.findMany.mockResolvedValueOnce([snapshot]);
+    const { clients } = await run(['a']);
+    expect(db.ga4TrafficSnapshot.findMany.mock.calls[0][0].where).toEqual({
+      organizationId: ORG,
+      customerId: { in: ['a'] },
+    });
+    expect(clients[0].website.last30Days).toEqual({
+      from: '2026-11-27',
+      to: '2026-12-26',
+      formLeads: 6,
+      topPages: [
+        { path: '/', views: 40 },
+        { path: '/a', views: 39 },
+        { path: '/b', views: 38 },
+      ],
+    });
+
+    // Before the first sync with the new columns.
+    withClients('a');
+    db.socialGa4Property.findMany.mockResolvedValueOnce([
+      { customerId: 'a', propertyId: 'p1', status: 'active' },
+    ]);
+    db.ga4TrafficSnapshot.findMany.mockResolvedValueOnce([
+      { ...snapshot, pages: null, events: null },
+    ]);
+    expect((await run(['a'])).clients[0].website.last30Days).toBeNull();
   });
 });

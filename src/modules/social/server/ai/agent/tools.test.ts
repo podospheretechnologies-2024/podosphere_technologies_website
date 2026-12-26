@@ -5,7 +5,10 @@ vi.mock('@/shared/server/client-scope', () => ({
   scopeWhere: () => ({ organizationId: 'org-a', customerId: { in: ['client-a'] } }),
 }));
 vi.mock('@/shared/lib/prisma', () => ({
-  prisma: { socialPost: { findMany: vi.fn().mockResolvedValue([]) } },
+  prisma: {
+    organization: { findUnique: async () => ({ timeZone: 'Asia/Kolkata' }) },
+    socialPost: { findMany: vi.fn().mockResolvedValue([]) },
+  },
 }));
 vi.mock('../../analytics/analytics.service', () => ({ analyticsService: { summary: vi.fn() } }));
 vi.mock('../../inbox/inbox.service', () => ({ inboxService: { listLeads: vi.fn() } }));

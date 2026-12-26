@@ -141,13 +141,20 @@ function MetaAdsDashboard() {
   const [since, setSince] = useState('');
   const [until, setUntil] = useState('');
   const [statusFilter, setStatusFilter] = useState<AdsStatusFilter>(ADS_DEFAULT_STATUS_FILTER);
-  const [detail, setDetail] = useState<AdsDetailSelection | null>(null);
+  const [openDetail, setOpenDetail] = useState<{
+    accountId: string | null;
+    selection: AdsDetailSelection;
+  } | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [connectBusy, setConnectBusy] = useState(false);
   const [pendingAccounts, setPendingAccounts] = useState<PendingAccount[] | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const accounts = accountsQuery.data?.accounts ?? [];
-  const accountId = selected ?? preferredAccount(accounts);
+  // After a client switch the old account is not in the list any more.
+  const accountId = accounts.some((account) => account.id === selected)
+    ? selected
+    : preferredAccount(accounts);
+  const detail = openDetail?.accountId === accountId ? openDetail.selection : null;
   const selectedAccount = accounts.find((account) => account.id === accountId) ?? null;
   const oauthConfigured = Boolean(accountsQuery.data?.oauthConfigured);
 
@@ -199,7 +206,11 @@ function MetaAdsDashboard() {
 
   async function disconnectSelected() {
     if (!accountId) return;
-    if (!window.confirm('Disconnect this ad account token? Campaign data will stop syncing until you reconnect.')) {
+    if (
+      !window.confirm(
+        'Disconnect this ad account token? Campaign data will stop syncing until you reconnect.'
+      )
+    ) {
       return;
     }
     try {
@@ -439,7 +450,7 @@ function MetaAdsDashboard() {
           onSelectPreset={selectPreset}
           onSince={setSince}
           onUntil={setUntil}
-          onSelectDetail={setDetail}
+          onSelectDetail={(selection) => setOpenDetail({ accountId, selection })}
           onRefresh={() => void overview.mutate()}
           isRefreshing={overview.isValidating}
         />
@@ -452,7 +463,7 @@ function MetaAdsDashboard() {
           accountId={accountId}
           date={dateQuery}
           relatedLeads={detailLeads}
-          onClose={() => setDetail(null)}
+          onClose={() => setOpenDetail(null)}
         />
       )}
     </div>

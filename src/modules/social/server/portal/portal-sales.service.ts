@@ -1,5 +1,7 @@
 import 'server-only';
+import { dayWindow, lastDays } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { isPortalAdSpendVisible } from '../../config/portal-tabs';
 import { roas } from '../growth/growth-metrics';
 import { ga4Service } from '../growth/ga4.service';
@@ -56,13 +58,11 @@ export type PortalSalesSummary = {
 export const portalSalesService = {
   async summary(
     session: Pick<PortalSession, 'organizationId' | 'customerId'>,
-    opts?: { days?: number }
+    range?: { from: string; to: string }
   ): Promise<PortalSalesSummary> {
-    const daysBack = opts?.days ?? 30;
-    const until = new Date();
-    until.setHours(0, 0, 0, 0);
-    const since = new Date(until);
-    since.setDate(since.getDate() - (daysBack - 1));
+    const timeZone = await orgTimeZone(session.organizationId);
+    const window = range ? dayWindow(range.from, range.to, timeZone) : lastDays(30, timeZone);
+    const date = { gte: window.from, lte: window.to };
 
     const [store, flags, storeRows, metaAccounts, ga4] = await Promise.all([
       shopifyService.get(session.organizationId, session.customerId),
@@ -71,7 +71,7 @@ export const portalSalesService = {
         where: {
           organizationId: session.organizationId,
           customerId: session.customerId,
-          date: { gte: since, lte: until },
+          date,
         },
         orderBy: { date: 'asc' },
         select: { date: true, orders: true, sales: true },
@@ -98,7 +98,7 @@ export const portalSalesService = {
         where: {
           adAccountId: { in: accountIds },
           level: 'campaign',
-          date: { gte: since, lte: until },
+          date,
         },
         _sum: { spend: true },
       });
@@ -126,8 +126,8 @@ export const portalSalesService = {
       connected: store.connected,
       shopName: store.shopName,
       currency: store.currency || 'INR',
-      since: since.toISOString().slice(0, 10),
-      until: until.toISOString().slice(0, 10),
+      since: window.fromDay,
+      until: window.toDay,
       showSpend,
       totals: {
         orders,
@@ -144,7 +144,7 @@ export const portalSalesService = {
       const totals = ga4.snapshot?.totals;
       const periodStart = ga4.snapshot?.periodStart ?? null;
       const periodEnd = ga4.snapshot?.periodEnd ?? null;
-      let periodDays = daysBack;
+      let periodDays = 30;
       if (periodStart && periodEnd) {
         const startMs = Date.parse(periodStart);
         const endMs = Date.parse(periodEnd);

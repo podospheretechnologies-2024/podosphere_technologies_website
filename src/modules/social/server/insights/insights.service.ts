@@ -18,6 +18,8 @@ import type {
   SocialInsight,
   WebsiteInsight,
 } from '../../types/insights';
+import { contactEvents } from '../../lib/ga4-contacts';
+import type { Ga4EventRow, Ga4PageRow } from '../growth/ga4.client';
 import { dayToDate, roas, shiftDay } from '../growth/growth-metrics';
 import { sourceState } from './source-state';
 
@@ -56,7 +58,9 @@ function localDate(day: string): LocalDate {
 
 /** The first saved day when it is more than a day after the range starts, so a partial total says so. */
 function savedFrom(firstDays: (Date | null | undefined)[], from: string): string | null {
-  const days = firstDays.filter((d): d is Date => d != null).map((d) => d.toISOString().slice(0, 10));
+  const days = firstDays
+    .filter((d): d is Date => d != null)
+    .map((d) => d.toISOString().slice(0, 10));
   const first = days.sort()[0];
   return first && first > shiftDay(from, 1) ? first : null;
 }
@@ -116,6 +120,7 @@ export async function insightsSummary(
     blogCounts,
     blogsInRange,
     latestBlogs,
+    snapshots,
   ] = await Promise.all([
     opts.includeAds
       ? prisma.adAccount.findMany({
@@ -145,7 +150,13 @@ export async function insightsSummary(
         disabled: false,
         inBetweenSteps: false,
       },
-      select: { id: true, customerId: true, name: true, providerIdentifier: true, refreshNeeded: true },
+      select: {
+        id: true,
+        customerId: true,
+        name: true,
+        providerIdentifier: true,
+        refreshNeeded: true,
+      },
       orderBy: { name: 'asc' },
     }),
     prisma.socialShopifyStore.findMany({
@@ -170,6 +181,7 @@ export async function insightsSummary(
       where: owned,
       select: {
         customerId: true,
+        propertyId: true,
         displayName: true,
         currency: true,
         status: true,
@@ -190,7 +202,11 @@ export async function insightsSummary(
       },
       _min: { date: true },
     }),
-    prisma.socialBlog.groupBy({ by: ['customerId', 'status'], where: owned, _count: { _all: true } }),
+    prisma.socialBlog.groupBy({
+      by: ['customerId', 'status'],
+      where: owned,
+      _count: { _all: true },
+    }),
     prisma.socialBlog.groupBy({
       by: ['customerId'],
       where: { ...owned, status: 'published', publishedAt },
@@ -202,6 +218,19 @@ export async function insightsSummary(
       distinct: ['customerId'],
       select: { customerId: true, title: true, publishedUrl: true, publishedAt: true },
     }),
+    mode === 'client'
+      ? prisma.ga4TrafficSnapshot.findMany({
+          where: owned,
+          select: {
+            customerId: true,
+            propertyId: true,
+            periodStart: true,
+            periodEnd: true,
+            pages: true,
+            events: true,
+          },
+        })
+      : Promise.resolve([]),
   ]);
 
   const adAccountIds = adAccounts.map((a) => a.id);
@@ -298,7 +327,10 @@ export async function insightsSummary(
       state,
       reason,
       lastSyncedAt: latestIso(accounts.map((a) => adSyncByAccount.get(a.id))),
-      savedFrom: savedFrom(accounts.map((a) => adSumByAccount.get(a.id)?._min.date), range.from),
+      savedFrom: savedFrom(
+        accounts.map((a) => adSumByAccount.get(a.id)?._min.date),
+        range.from
+      ),
       currency: oneCurrency ? (accounts[0]?.currency ?? null) : null,
       accounts,
       spend,
@@ -353,7 +385,10 @@ export async function insightsSummary(
         provider: c.providerIdentifier,
         needsReconnect: c.refreshNeeded,
         followers: toNum(followersByChannel.get(c.id)?.value),
-        savedFrom: savedFrom(sums.map((r) => r._min.date), range.from),
+        savedFrom: savedFrom(
+          sums.map((r) => r._min.date),
+          range.from
+        ),
         reach: metric('reach'),
         impressions: metric('impressions'),
         profileViews: metric('profile_views'),
@@ -427,6 +462,19 @@ export async function insightsSummary(
     };
   }
 
+  function lastSnapshot(customerId: string, propertyId?: string): WebsiteInsight['last30Days'] {
+    const row = snapshots.find((s) => s.customerId === customerId && s.propertyId === propertyId);
+    if (!row?.pages || !row.events) return null;
+    return {
+      from: row.periodStart.toISOString().slice(0, 10),
+      to: row.periodEnd.toISOString().slice(0, 10),
+      formLeads: contactEvents(row.events as unknown as Ga4EventRow[]).formLeads,
+      topPages: (row.pages as unknown as Ga4PageRow[])
+        .slice(0, 3)
+        .map(({ path, views }) => ({ path, views })),
+    };
+  }
+
   function website(customerId: string): WebsiteInsight {
     const property = properties.find((p) => p.customerId === customerId);
     const row = property ? websiteSums.find((s) => s.customerId === customerId) : undefined;
@@ -458,6 +506,7 @@ export async function insightsSummary(
       engagedSessions: toNum(sum?.engagedSessions),
       purchases: toNum(sum?.purchases),
       revenue: toNum(sum?.revenue),
+      last30Days: lastSnapshot(customerId, property?.propertyId),
     };
   }
 

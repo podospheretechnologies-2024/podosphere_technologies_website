@@ -23,6 +23,9 @@ import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { PostListItem } from './post-list-item';
 
 interface PostsListProps {
+  /** Show only this channel's posts. */
+  channel?: { id: string; name: string } | null;
+  onShowAllChannels?: () => void;
   onEdit?: (group: string) => void;
 }
 
@@ -34,7 +37,7 @@ const emptyMessages: Record<PostListFilter, string> = {
   error: 'No failed posts. Nice!',
 };
 
-export function PostsList({ onEdit }: PostsListProps) {
+export function PostsList({ onEdit, channel, onShowAllChannels }: PostsListProps) {
   const { canManageCampaigns } = useWorkspaceRole();
   const [filter, setFilter] = useState<PostListFilter>('all');
   const [page, setPage] = useState(1);
@@ -42,7 +45,7 @@ export function PostsList({ onEdit }: PostsListProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const { data, error, isLoading, mutate } = usePostsList(page, filter);
+  const { data, error, isLoading, mutate } = usePostsList(page, filter, channel?.id);
   const pages = data?.pages ?? 0;
 
   function changeFilter(next: PostListFilter) {
@@ -120,7 +123,9 @@ export function PostsList({ onEdit }: PostsListProps) {
       }
       await revalidatePosts();
     } catch (approvalError) {
-      setActionError(approvalError instanceof Error ? approvalError.message : 'Approval action failed');
+      setActionError(
+        approvalError instanceof Error ? approvalError.message : 'Approval action failed'
+      );
     } finally {
       setBusyGroup(null);
     }
@@ -148,6 +153,14 @@ export function PostsList({ onEdit }: PostsListProps) {
             </button>
           ))}
         </div>
+        {channel && (
+          <p className="text-muted-foreground flex items-center gap-2 text-sm">
+            Only {channel.name}
+            <Button size="sm" variant="secondary" onClick={onShowAllChannels}>
+              Show all channels
+            </Button>
+          </p>
+        )}
       </div>
 
       {actionError && (

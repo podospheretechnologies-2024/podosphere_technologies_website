@@ -404,19 +404,32 @@ async function loadContext(organizationId: string, customerId: string, timeZone:
 
   const integrationIds = integrations.map((row) => row.id);
 
-  const [results, insightRows] = await Promise.all([
+  const [results, insightRows, followerRows] = await Promise.all([
     loadResults(integrations),
     prisma.socialInsightDaily.groupBy({
       by: ['metric'],
       where: {
         integrationId: { in: integrationIds },
+        metric: { not: 'followers' },
         date: { gte: since },
       },
       _sum: { value: true },
     }),
+    // A follower count is a level, not a daily amount: the newest value of each channel counts.
+    prisma.socialInsightDaily.findMany({
+      where: { integrationId: { in: integrationIds }, metric: 'followers' },
+      orderBy: { date: 'desc' },
+      distinct: ['integrationId'],
+      select: { value: true },
+    }),
   ]);
 
-  const insights = insightRows.map((row) => `${row.metric}: ${row._sum.value ?? 0}`).join('\n');
+  const insights = [
+    ...(followerRows.length
+      ? [`followers now: ${followerRows.reduce((sum, row) => sum + Number(row.value), 0)}`]
+      : []),
+    ...insightRows.map((row) => `${row.metric}: ${row._sum.value ?? 0}`),
+  ].join('\n');
 
   return {
     customer,
@@ -432,7 +445,7 @@ async function loadContext(organizationId: string, customerId: string, timeZone:
         })
         .join(', ')}`,
       `Brand kit:\n${brandKitSummary(brandKit) || '(empty)'}`,
-      `Recent insight totals (${INSIGHT_LOOKBACK_DAYS}d):\n${insights || '(none)'}`,
+      `Recent insights (totals of ${INSIGHT_LOOKBACK_DAYS} days):\n${insights || '(none)'}`,
       `Top recent posts:\n${results ? resultsFact(results, timeZone) : '(none)'}`,
     ].join('\n\n'),
   };

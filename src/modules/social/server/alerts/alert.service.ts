@@ -1,9 +1,14 @@
 import 'server-only';
+import { dayLabel } from '@/shared/lib/day-label';
+import { todayIn } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
+import { fromMetaMinorUnits } from '../../config/ads';
 import { socialSections } from '../../config/navigation';
 import { notificationService } from '../notifications/notification.service';
 
 const SLA_SWEEP_BATCH = 100;
+/** Campaigns named in one budget alert; the rest are counted. */
+const BUDGET_ALERT_CAMPAIGNS = 5;
 
 export const alertService = {
   /** @deprecated Prefer notificationService.create with a typed SocialNotificationType. */
@@ -16,52 +21,72 @@ export const alertService = {
     });
   },
 
+  /**
+   * One bell per ad account and day, listing the campaigns that spent 80% or more of their daily
+   * budget. Later runs of the same day update that bell instead of adding one. Only owners and
+   * admins see it. No email, and nothing goes to a client.
+   */
   async evaluateOverspend() {
     const activeCampaigns = await prisma.adEntity.findMany({
       where: { level: 'campaign', status: 'ACTIVE', dailyBudget: { not: null } },
+      select: { name: true, adAccountId: true, dailyBudget: true, externalId: true },
+    });
+    if (activeCampaigns.length === 0) return;
+
+    const accounts = await prisma.adAccount.findMany({
+      where: { id: { in: [...new Set(activeCampaigns.map((c) => c.adAccountId))] } },
       select: {
         id: true,
-        name: true,
-        adAccountId: true,
-        dailyBudget: true,
+        organizationId: true,
         externalId: true,
+        name: true,
+        currency: true,
+        timezoneName: true,
       },
     });
 
-    if (activeCampaigns.length === 0) return;
-
-    const accountIds = [...new Set(activeCampaigns.map((c) => c.adAccountId))];
-    const accounts = await prisma.adAccount.findMany({
-      where: { id: { in: accountIds } },
-      select: { id: true, organizationId: true },
-    });
-    const orgByAccount = new Map(accounts.map((a) => [a.id, a.organizationId]));
-
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
-
-    for (const campaign of activeCampaigns) {
-      const organizationId = orgByAccount.get(campaign.adAccountId);
-      if (!organizationId || !campaign.dailyBudget) continue;
-
-      const insight = await prisma.adInsightDaily.findFirst({
-        where: { entityId: campaign.externalId, date: today },
+    for (const account of accounts) {
+      const campaigns = activeCampaigns.filter((c) => c.adAccountId === account.id);
+      // Meta's day is the ad account's day.
+      const today = todayIn(account.timezoneName);
+      const insights = await prisma.adInsightDaily.findMany({
+        where: {
+          adAccountId: account.id,
+          level: 'campaign',
+          entityId: { in: campaigns.map((c) => c.externalId) },
+          date: new Date(`${today}T00:00:00.000Z`),
+        },
+        select: { entityId: true, spend: true },
       });
-      if (!insight) continue;
+      const spendOf = new Map(insights.map((row) => [row.entityId, Number(row.spend)]));
 
-      const spend = Number(insight.spend);
-      const budget = Number(campaign.dailyBudget);
-      if (budget <= 0) continue;
+      const over = campaigns
+        .map((campaign) => {
+          const spend = spendOf.get(campaign.externalId) ?? 0;
+          // The sync saves the budget as Meta sends it, in paise; spend is in rupees.
+          const budget = fromMetaMinorUnits(Number(campaign.dailyBudget), account.currency);
+          return { name: campaign.name, spend, budget, share: budget > 0 ? spend / budget : 0 };
+        })
+        .filter((campaign) => campaign.share >= 0.8)
+        .sort((a, b) => b.share - a.share);
+      if (over.length === 0) continue;
 
-      // budget_80: today's spend has reached 80% of daily budget
-      if (spend >= budget * 0.8) {
-        const pct = Math.round((spend / budget) * 100);
-        await notificationService.budget80(
-          organizationId,
-          `Campaign "${campaign.name}" has spent ${spend} today (${pct}% of daily budget ${budget}).`,
-          socialSections.ads.href
+      const money = (value: number) => `${account.currency} ${value.toLocaleString('en-IN')}`;
+      const lines = over
+        .slice(0, BUDGET_ALERT_CAMPAIGNS)
+        .map(
+          (c) =>
+            `"${c.name}" ${money(c.spend)} of ${money(c.budget)} (${Math.round(c.share * 100)}%)`
         );
-      }
+      if (over.length > lines.length) lines.push(`and ${over.length - lines.length} more`);
+
+      // The number tells two accounts with the same name apart.
+      const subject = `Daily campaign budgets in ${account.name} (${account.externalId.replace(/^act_/, '')}), ${dayLabel(today)}:`;
+      await notificationService.campaignBudgets80(
+        account.organizationId,
+        subject,
+        `${subject} ${over.length} campaign${over.length === 1 ? ' has' : 's have'} spent 80% or more of the budget for the day. ${lines.join(', ')}.`
+      );
     }
   },
 

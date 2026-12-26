@@ -14,6 +14,7 @@ import type { BellClients } from './bell-clients';
 
 const LIST_LIMIT = 30;
 const DEDUPE_HOURS = 24;
+const ADS_LINK = '/dashboard/social/ads';
 
 export type CreateNotificationInput = {
   organizationId: string;
@@ -96,7 +97,8 @@ function toDto(row: {
 
 /**
  * Notifications belong to the whole organization, except client requests and chat messages:
- * those are only for staff who may open that client's requests or chat.
+ * those are only for staff who may open that client's requests or chat. Campaign budget alerts
+ * are for owners and admins, like the Ads page.
  */
 function visibleWhere({ requests, chats }: BellClients): Prisma.SocialNotificationWhereInput {
   if (requests === 'all' && chats === 'all') return {};
@@ -104,7 +106,10 @@ function visibleWhere({ requests, chats }: BellClients): Prisma.SocialNotificati
     clientIds === 'all' ? {} : { link: { in: clientIds.map(link) } };
   return {
     OR: [
-      { type: { notIn: ['client_request', 'client_message'] } },
+      {
+        type: { notIn: ['client_request', 'client_message'] },
+        NOT: { type: 'budget_80', link: ADS_LINK },
+      },
       { type: 'client_request', ...linkOf(requests, clientRequestsLink) },
       { type: 'client_message', ...linkOf(chats, clientChatLink) },
     ],
@@ -213,10 +218,7 @@ export const notificationService = {
     return toDto(updated);
   },
 
-  async markAllRead(
-    organizationId: string,
-    clients: BellClients
-  ): Promise<{ updated: number }> {
+  async markAllRead(organizationId: string, clients: BellClients): Promise<{ updated: number }> {
     const result = await prisma.socialNotification.updateMany({
       where: { organizationId, deletedAt: null, readAt: null, ...visibleWhere(clients) },
       data: { readAt: new Date() },
@@ -245,11 +247,7 @@ export const notificationService = {
     });
   },
 
-  tokenExpired(
-    organizationId: string,
-    channelName: string,
-    link = '/dashboard/social/channels'
-  ) {
+  tokenExpired(organizationId: string, channelName: string, link = '/dashboard/social/channels') {
     const content = `Reconnect required: "${channelName}" token expired or was revoked.`;
     return this.create({
       organizationId,
@@ -262,11 +260,7 @@ export const notificationService = {
     });
   },
 
-  slaBreached(
-    organizationId: string,
-    content: string,
-    link: string
-  ) {
+  slaBreached(organizationId: string, content: string, link: string) {
     return this.create({
       organizationId,
       type: 'sla_breached',
@@ -299,14 +293,46 @@ export const notificationService = {
     });
   },
 
+  /**
+   * Campaigns of one ad account that reached 80% of their daily budget. In the app only. `subject`
+   * starts the text and names the account and its day, so a day gets one bell: a later call for the
+   * same day updates the text, also when the bell was already read.
+   */
+  async campaignBudgets80(
+    organizationId: string,
+    subject: string,
+    content: string
+  ): Promise<NotificationDto | null> {
+    const today = await prisma.socialNotification.findFirst({
+      where: {
+        organizationId,
+        type: 'budget_80',
+        link: ADS_LINK,
+        content: { startsWith: subject },
+      },
+      select: { id: true, content: true },
+    });
+    if (today) {
+      if (today.content !== content) {
+        await prisma.socialNotification.update({ where: { id: today.id }, data: { content } });
+      }
+      return null;
+    }
+    return this.create({
+      organizationId,
+      type: 'budget_80',
+      content,
+      link: ADS_LINK,
+      email: false,
+    });
+  },
+
   newLead(organizationId: string, source: string, leadId?: string) {
     return this.create({
       organizationId,
       type: 'new_lead',
       content: `New lead from ${source}.`,
-      link: leadId
-        ? `/dashboard/social/leads?lead=${leadId}`
-        : '/dashboard/social/leads',
+      link: leadId ? `/dashboard/social/leads?lead=${leadId}` : '/dashboard/social/leads',
     });
   },
 
@@ -330,7 +356,9 @@ export const notificationService = {
     ];
     if (plan.sentToClient > 0) parts.push(`${plan.sentToClient} sent to the client for approval.`);
     if (plan.needMedia > 0) {
-      parts.push(`${plan.needMedia} need${plan.needMedia === 1 ? 's' : ''} an image or video first.`);
+      parts.push(
+        `${plan.needMedia} need${plan.needMedia === 1 ? 's' : ''} an image or video first.`
+      );
     }
     if (plan.learned) parts.push(`${plan.learned}.`);
     if (plan.newRules) {
@@ -388,10 +416,7 @@ export const notificationService = {
   },
 
   /** A client approved several posts at once: one message instead of one per post. */
-  clientApprovedMany(
-    organizationId: string,
-    decision: { customerName: string; approved: number }
-  ) {
+  clientApprovedMany(organizationId: string, decision: { customerName: string; approved: number }) {
     const count = `${decision.approved} post${decision.approved === 1 ? '' : 's'}`;
     return this.create({
       organizationId,

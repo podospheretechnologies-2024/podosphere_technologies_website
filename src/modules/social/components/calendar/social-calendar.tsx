@@ -8,6 +8,7 @@ import { UNASSIGNED_CLIENT_SCOPE } from '@/shared/config/client-scope';
 import { cn } from '@/shared/lib/cn';
 import { CALENDAR_VIEW_LABELS, CALENDAR_VIEWS, type CalendarView } from '../../config/calendar';
 import { useCampaignThemes } from '../../hooks/use-campaign-themes';
+import { useChannelFilter } from '../../hooks/use-channel-filter';
 import { useChannels } from '../../hooks/use-channels';
 import { useClientScope } from '../../hooks/use-client-scope';
 import { useCalendarPosts } from '../../hooks/use-posts';
@@ -19,7 +20,12 @@ import {
   type DraggedPost,
 } from '../../lib/calendar';
 import { csvImportSuccessText } from '../../lib/csv-import.client';
-import { reschedulePost, revalidatePosts, deletePostGroup, toDateTimeLocal } from '../../lib/posts.client';
+import {
+  reschedulePost,
+  revalidatePosts,
+  deletePostGroup,
+  toDateTimeLocal,
+} from '../../lib/posts.client';
 import type { CampaignThemeItem } from '../../types/campaign-theme';
 import type { PostListItem } from '../../types/post';
 import { UpcomingOccasions, type OccasionSeed } from '../ai/upcoming-occasions';
@@ -67,7 +73,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
     canManageCampaigns && selectedClientId !== UNASSIGNED_CLIENT_SCOPE ? selectedClientId : null;
   // Undefined without the permission to make drafts for this client; the button is hidden then.
   const { data: campaigns, mutate: mutateCampaigns } = useCampaignThemes(campaignClient);
-  const [channelFilter, setChannelFilter] = useState<string>('all');
+  const [channelFilter, setChannelFilter] = useChannelFilter();
   const [channelQuery, setChannelQuery] = useState('');
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
   const channelPickerRef = useRef<HTMLDivElement>(null);
@@ -85,10 +91,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
       return;
     }
     function onPointerDown(event: MouseEvent) {
-      if (
-        channelPickerRef.current &&
-        !channelPickerRef.current.contains(event.target as Node)
-      ) {
+      if (channelPickerRef.current && !channelPickerRef.current.contains(event.target as Node)) {
         setChannelMenuOpen(false);
       }
     }
@@ -167,9 +170,8 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
     setView('month');
   }
 
-  function pickChannel(id: string, label: string) {
+  function pickChannel(id: string) {
     setChannelFilter(id);
-    setChannelQuery(id === 'all' ? '' : label);
     setChannelMenuOpen(false);
   }
 
@@ -320,16 +322,15 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
         )}
 
         {view !== 'list' && (
-          <div className="relative w-full min-w-[260px] sm:w-[320px] sm:flex-none" ref={channelPickerRef}>
+          <div
+            className="relative w-full min-w-[260px] sm:w-[320px] sm:flex-none"
+            ref={channelPickerRef}
+          >
             <button
               type="button"
               onClick={() => {
                 setChannelMenuOpen((open) => !open);
-                if (channelFilter === 'all') {
-                  setChannelQuery('');
-                } else if (!channelQuery) {
-                  setChannelQuery(selectedChannel?.name ?? '');
-                }
+                setChannelQuery('');
               }}
               aria-expanded={channelMenuOpen}
               aria-haspopup="listbox"
@@ -393,7 +394,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
                       type="button"
                       role="option"
                       aria-selected={channelFilter === 'all'}
-                      onClick={() => pickChannel('all', '')}
+                      onClick={() => pickChannel('all')}
                       className={cn(
                         'hover:bg-surface-muted flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm',
                         channelFilter === 'all' && 'bg-primary/10 text-primary font-semibold'
@@ -416,7 +417,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
                           type="button"
                           role="option"
                           aria-selected={channelFilter === channel.id}
-                          onClick={() => pickChannel(channel.id, channel.name)}
+                          onClick={() => pickChannel(channel.id)}
                           className={cn(
                             'hover:bg-surface-muted flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm',
                             channelFilter === channel.id &&
@@ -539,10 +540,11 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
         <div className="min-w-0">
           {view === 'list' ? (
             <PostsList
+              key={channelFilter}
+              channel={selectedChannel ?? null}
+              onShowAllChannels={() => setChannelFilter('all')}
               onEdit={
-                canManageCampaigns
-                  ? (group) => setComposer({ open: true, group })
-                  : undefined
+                canManageCampaigns ? (group) => setComposer({ open: true, group }) : undefined
               }
             />
           ) : view === 'month' ? (

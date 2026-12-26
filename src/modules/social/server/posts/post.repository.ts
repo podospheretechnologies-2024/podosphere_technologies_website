@@ -80,7 +80,10 @@ function listFilter(filter: PostListFilter): {
 async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData) {
   // A post belongs to the same client as its channel (PODO_SOCIAL_CLIENT_PLAN.md 4.2).
   const channels = await tx.socialIntegration.findMany({
-    where: { organizationId: data.organizationId, id: { in: data.threads.map((t) => t.integrationId) } },
+    where: {
+      organizationId: data.organizationId,
+      id: { in: data.threads.map((t) => t.integrationId) },
+    },
     select: { id: true, customerId: true },
   });
   const customerByIntegration = new Map(channels.map((c) => [c.id, c.customerId]));
@@ -127,7 +130,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
 }
 
 export const postRepository = {
-  async list(scope: ClientScope, page: number, filter: PostListFilter) {
+  async list(scope: ClientScope, page: number, filter: PostListFilter, integrationId?: string) {
     const { organizationId, customerIds } = scope;
     const { where: filterWhere, orderBy } = listFilter(filter);
     const where: Prisma.SocialPostWhereInput = {
@@ -138,6 +141,7 @@ export const postRepository = {
         deletedAt: null,
         customerId: customerIdFilter(customerIds),
       },
+      ...(integrationId ? { integrationId } : {}),
       ...filterWhere,
     };
 
@@ -231,10 +235,7 @@ export const postRepository = {
         deletedAt: null,
         parentPostId: null,
         // A post waiting for the client goes out at its time once they say yes.
-        OR: [
-          { state: { in: ['QUEUE', 'PUBLISHED'] } },
-          { state: 'DRAFT', approvalStep: 'CLIENT' },
-        ],
+        OR: [{ state: { in: ['QUEUE', 'PUBLISHED'] } }, { state: 'DRAFT', approvalStep: 'CLIENT' }],
         publishDate: { gte: start, lt: end },
       },
       select: { publishDate: true },
