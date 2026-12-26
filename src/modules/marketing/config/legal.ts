@@ -6,10 +6,10 @@ export const legal = {
   company: 'PodoSphere Technologies Pvt Ltd',
   product: 'Podo Social',
   contactEmail: 'support@podospheretechnologies.com',
-  address: 'Level 1, Workafella, 150/1, Infantry Road, Bengaluru, Karnataka 560001, India',
+  address: '107, Amarpali Plaza, Amarpali Circle, Vaishali Nagar, Jaipur, Rajasthan 302021, India',
   whatsappNumber: '+91 91191 05802',
   whatsappLink: 'https://wa.me/919119105802',
   supportHours: 'Monday to Saturday, 10 am to 7 pm IST',
   jurisdiction: 'India',
-  lastUpdated: '17 October 2026',
+  lastUpdated: '24 December 2026',
 };
