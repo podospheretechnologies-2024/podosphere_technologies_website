@@ -1,5 +1,15 @@
 # Third-party notices
 
+Podo Social contains code adapted from the project below. Packages from npm carry their own licences in
+`node_modules`.
+
+## OpenBrand
+
+- Project: https://github.com/tight-studio/openbrand
+- Version: commit `a21d34fadc3dcf15271d71fdb3f7d95baf7578d8`, file `src/scraper.ts`
+- Adapted in:
+  - `src/modules/social/server/ai/brand-research.site.ts` (logo pictures on a page, brand name, similar colours)
+  - `src/modules/social/server/ai/brand-research.assets.ts` (main colours of a logo, manifest colour)
 ## Meta Ads Analyzer
 
 - Project: https://github.com/mathiaschu/meta-ads-analyzer
@@ -10,6 +20,7 @@
 ```text
 MIT License
 
+Copyright (c) 2025 OpenBrand Contributors
 Copyright (c) 2026 Mathias Chu
 Parts of this project are adapted from the open-source projects below.
 

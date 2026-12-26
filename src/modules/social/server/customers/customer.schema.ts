@@ -83,6 +83,8 @@ export const bulkAssignSchema = z.object({
     )
     .min(1)
     .max(200),
+  /** Confirmed move of a channel / ad account that is already somewhere else (R6, PS-04). */
+  force: z.boolean().optional(),
 });
 
 export type BulkAssignBody = z.infer<typeof bulkAssignSchema>;
