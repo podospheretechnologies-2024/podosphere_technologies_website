@@ -125,6 +125,32 @@ describe('moving a channel or ad account from another client', () => {
     });
   });
 
+  it('never takes anything of another workspace, not even when confirmed', async () => {
+    // What a lookup inside this workspace finds of another workspace's ids: nothing.
+    for (const model of ['socialIntegration', 'adAccount', 'socialGoogleAdsAccount']) {
+      db[model].findMany.mockResolvedValue([]);
+    }
+    const groups = [{ clientId: 'new', integrationIds: ['x'], adAccountIds: [], googleAdAccountIds: [] }];
+    db.socialCustomer.findMany.mockResolvedValue([{ id: 'new' }]);
+    const tries = [
+      ...Object.entries(LINKS).map(([key, ids]) =>
+        customerService.updateClientLinks(ORG, 'new', { [key]: ids, force: true })
+      ),
+      customerService.bulkAssign(ORG, { groups, force: true }),
+    ];
+    for (const run of tries) expect((await refusal(run)).status).toBe(400);
+    for (const model of ['socialIntegration', 'adAccount', 'socialGoogleAdsAccount']) {
+      for (const [args] of db[model].findMany.mock.calls) expect(args.where.organizationId).toBe(ORG);
+      for (const [args] of db[model].updateMany.mock.calls) {
+        expect(args.where).toMatchObject({ organizationId: ORG, customerId: 'new' });
+      }
+      expect(db[model].update).not.toHaveBeenCalled();
+    }
+    db.socialCustomer.findFirst.mockResolvedValue(null);
+    const foreign = customerService.updateClientLinks(ORG, 'theirs', { ...LINKS, force: true });
+    expect((await refusal(foreign)).status).toBe(404);
+  });
+
   it('does not ask about what is already on this client', async () => {
     db.adAccount.findMany.mockResolvedValue([{ ...META, isAgencyAccount: true }]);
     await customerService.updateClientLinks(ORG, 'old', LINKS);
