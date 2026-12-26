@@ -85,7 +85,12 @@ export const portalClientsService = {
       select: summarySelect,
       orderBy: { name: 'asc' },
     });
-    return rows.map(toSummary);
+    // The portal needs every client's name to choose from. The rest is for linked clients only.
+    return rows.map((row) =>
+      row.opsPortalClientId
+        ? toSummary(row)
+        : { ...toSummary(row), clientType: null, whatsappPhone: null, channels: [] }
+    );
   },
 
   async linkOrCreate(organizationId: string, body: LinkClientBody) {

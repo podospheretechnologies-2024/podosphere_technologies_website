@@ -80,7 +80,8 @@ export const deskSyncSchema = z.object({
 
 export const syncIdSchema = z.uuid().nullable();
 
-export const metricsQuerySchema = z
+/** `from` and `to` of the metrics and posts of a client. */
+export const rangeQuerySchema = z
   .object({ from: z.iso.date(), to: z.iso.date() })
   .refine((q) => q.from <= q.to, { message: '"from" must not be after "to"' })
   .refine((q) => (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 + 1 <= 92, {

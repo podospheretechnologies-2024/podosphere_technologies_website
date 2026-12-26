@@ -1319,6 +1319,12 @@ model SocialClientReport {
   // Served via local storage route (/api/social/media/files/…) or cloud URL.
   pdfUrl         String?  @db.VarChar(2048)
   createdAt      DateTime @default(now())
+  /// When someone at the agency sent it to the client. Null = waiting, and hidden from the client portal.
+  sentAt         DateTime?
+  /// User who pressed send.
+  sentById       String?
+  /// Email addresses it was sent to (string[]). Null on reports from before sending was a manual step.
+  sentTo         Json?
 
   organization Organization    @relation(fields: [organizationId], references: [id])
   customer     SocialCustomer? @relation(fields: [customerId], references: [id])

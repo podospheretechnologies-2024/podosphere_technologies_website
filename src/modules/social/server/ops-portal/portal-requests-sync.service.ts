@@ -38,7 +38,12 @@ function toRequest(row: Row) {
 export const portalRequestsSyncService = {
   async list(organizationId: string, status?: string) {
     const rows = await prisma.socialPortalRequest.findMany({
-      where: { organizationId, customer: { deletedAt: null }, ...(status ? { status } : {}) },
+      // Only clients linked in the portal are shared with it.
+      where: {
+        organizationId,
+        customer: { deletedAt: null, opsPortalClientId: { not: null } },
+        ...(status ? { status } : {}),
+      },
       include,
       orderBy: { createdAt: 'desc' },
       take: 500,

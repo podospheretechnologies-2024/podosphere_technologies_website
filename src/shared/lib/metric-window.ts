@@ -86,6 +86,15 @@ export function zonedMidnight(y: number, m: number, d: number, timeZone: string)
   }
 }
 
+/** The calendar days `from` to `to` (YYYY-MM-DD, both included) in `timeZone`, as instants. */
+export function zonedDayRange(from: string, to: string, timeZone: string): { gte: Date; lt: Date } {
+  const midnight = (date: string, plus = 0) => {
+    const [y, m, d] = date.split('-').map(Number);
+    return zonedMidnight(y, m, d + plus, timeZone);
+  };
+  return { gte: midnight(from), lt: midnight(to, 1) };
+}
+
 /** Last 30 complete days in `tz`: today-30 … today-1, same shape as Meta last_30d. */
 export function last30Days(tz: string, now = new Date()): MetricWindow {
   const zone = resolveTimeZone(tz);
