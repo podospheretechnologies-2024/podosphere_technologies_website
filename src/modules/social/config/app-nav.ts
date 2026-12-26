@@ -3,6 +3,7 @@ import {
   Briefcase,
   CalendarDays,
   ChartColumn,
+  ChartPie,
   ClipboardList,
   Contact,
   CreditCard,
@@ -84,6 +85,7 @@ export const socialNavGroups: SocialNavGroup[] = [
     key: 'insights',
     label: 'Insights',
     items: [
+      navItem('insights', { key: 'insights', label: 'All insights', icon: ChartPie }),
       navItem('reports', { key: 'reports', label: 'Client reports', icon: FileText }),
       navItem('growth', {
         key: 'growth-reports',

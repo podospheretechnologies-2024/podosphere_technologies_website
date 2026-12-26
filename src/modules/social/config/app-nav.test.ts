@@ -39,10 +39,10 @@ function activeKey(address: string): string | undefined {
 }
 
 describe('social menu', () => {
-  it('keeps every page of the old menu, once per page, and adds the bio page', () => {
+  it('keeps every page of the old menu, once per page, and adds the bio and insights pages', () => {
     const pages = Object.fromEntries(socialAppNav.map((item) => [item.key, item.href]));
     const expected = Object.fromEntries(
-      Object.entries({ ...OLD_PAGES, bio: 'bio' }).map(([key, slug]) => [
+      Object.entries({ ...OLD_PAGES, bio: 'bio', insights: 'insights' }).map(([key, slug]) => [
         key,
         `${SOCIAL_BASE_PATH}/${slug}`,
       ])
