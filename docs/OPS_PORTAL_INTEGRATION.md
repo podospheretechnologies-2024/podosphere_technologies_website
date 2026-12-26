@@ -53,6 +53,8 @@ exponential backoff over about a day (failed jobs are kept 30 days), no redirect
 
 ## Behaviour
 
+- **Chosen clients only.** Events, client requests and Client Desk rows are shared only for clients
+  linked in the portal's client mapping. A new connection shares none.
 - **Read-only rows.** Client Desk rows mirrored from the portal are read-only while the link is
   active. After a disconnect they are editable again; a reconnect takes them over and overwrites
   local changes.
