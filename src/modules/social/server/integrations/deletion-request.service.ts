@@ -136,10 +136,12 @@ export const deletionRequestService = {
       throw new HttpError(409, 'Your channels have changed. Check the list and confirm again.');
     }
 
-    await prisma.dataDeletionRequest.update({
-      where: { id: request.id },
+    // Someone else may have declined it in the meantime.
+    const { count } = await prisma.dataDeletionRequest.updateMany({
+      where: { id: request.id, status: { in: OPEN } },
       data: { status: 'confirmed' },
     });
+    if (count === 0) throw new HttpError(409, 'This request is already closed');
     try {
       await getIntegrationQueue().add(INTEGRATION_JOB.processDeletionRequest, {
         confirmationCode: request.confirmationCode,

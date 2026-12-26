@@ -106,11 +106,21 @@ describe('deciding a data deletion request', () => {
     expect(queueAdd).not.toHaveBeenCalled();
   });
 
+  it('does not queue a request that was closed in the meantime', async () => {
+    db.dataDeletionRequest.findFirst.mockResolvedValue(request);
+    db.dataDeletionRequest.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      deletionRequestService.confirm(ORG, 'r1', ['ig-1', 'fb-1'])
+    ).rejects.toMatchObject({ status: 409 });
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+
   it('queues exactly the confirmed channels', async () => {
     db.dataDeletionRequest.findFirst.mockResolvedValue(request);
+    db.dataDeletionRequest.updateMany.mockResolvedValue({ count: 1 });
     await deletionRequestService.confirm(ORG, 'r1', ['ig-1', 'fb-1']);
-    expect(db.dataDeletionRequest.update).toHaveBeenCalledWith({
-      where: { id: 'r1' },
+    expect(db.dataDeletionRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: 'r1', status: { in: ['received', 'processing', 'confirmed'] } },
       data: { status: 'confirmed' },
     });
     expect(queueAdd).toHaveBeenCalledWith('integration.deletion.request', {
