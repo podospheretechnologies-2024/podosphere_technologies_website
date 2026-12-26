@@ -7,6 +7,7 @@ import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { apiFetch } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
 import { findActiveNavItem, socialAppHome } from '../../config/app-nav';
+import { usePostRights } from '../../hooks/use-client-rights';
 import type { ClientScopeState } from '../../hooks/use-client-scope';
 import { revalidatePosts } from '../../lib/posts.client';
 import { PostComposer } from '../posts/composer/post-composer';
@@ -16,11 +17,7 @@ import { ClientScopeProvider } from './client-scope-provider';
 import { ClientSwitcher } from './client-switcher';
 import { NotificationsBell } from './notifications-bell';
 import { SuccessToast } from './success-toast';
-import {
-  WorkspaceRoleProvider,
-  useWorkspaceRole,
-  type WorkspaceRole,
-} from './workspace-role-context';
+import { WorkspaceRoleProvider, type WorkspaceRole } from './workspace-role-context';
 
 const THEME_STORAGE_KEY = 'podosphere-social-theme';
 
@@ -35,12 +32,8 @@ interface SocialShellProps {
   initialClientScope?: ClientScopeState | null;
 }
 
-function SocialShellBody({
-  children,
-  userName,
-  organizationName,
-}: SocialShellProps) {
-  const { canManageCampaigns } = useWorkspaceRole();
+function SocialShellBody({ children, userName, organizationName }: SocialShellProps) {
+  const { canDraft } = usePostRights();
   const pathname = usePathname();
   const router = useRouter();
   const navItem = findActiveNavItem(pathname, useSearchParams());
@@ -131,7 +124,7 @@ function SocialShellBody({
                   aria-pressed={theme === 'light'}
                   title="Light mode"
                   className={cn(
-                    'inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium leading-none transition',
+                    'inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] leading-none font-medium transition',
                     theme === 'light'
                       ? 'bg-surface text-foreground shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
@@ -146,7 +139,7 @@ function SocialShellBody({
                   aria-pressed={theme === 'dark'}
                   title="Dark mode"
                   className={cn(
-                    'inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium leading-none transition',
+                    'inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] leading-none font-medium transition',
                     theme === 'dark'
                       ? 'bg-surface text-foreground shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
@@ -173,11 +166,7 @@ function SocialShellBody({
           </header>
           <div className="flex min-h-0 flex-1 gap-px">
             {navItem?.showChannelsPanel && (
-              <ChannelsPanel
-                onCreatePost={
-                  canManageCampaigns ? () => setComposerOpen(true) : undefined
-                }
-              />
+              <ChannelsPanel onCreatePost={canDraft ? () => setComposerOpen(true) : undefined} />
             )}
             <main className="bg-surface min-w-0 flex-1 overflow-y-auto p-5">{children}</main>
           </div>
@@ -186,7 +175,7 @@ function SocialShellBody({
 
       {toast && <SuccessToast message={toast} />}
 
-      {canManageCampaigns ? (
+      {canDraft ? (
         <PostComposer
           open={composerOpen}
           group={null}

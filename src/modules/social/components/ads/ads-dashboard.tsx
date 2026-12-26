@@ -18,9 +18,12 @@ import {
   useAdsOverview,
   type AdsOverviewDateInput,
 } from '../../hooks/use-ads';
+import { useCanViewAds } from '../../hooks/use-client-rights';
 import { replaceQueryParam } from '../../lib/query-param.client';
 import type { AdAccountItem } from '../../types/ads';
 import { AdAdviceCard } from '../growth/ad-advice-card';
+import { AdminsOnlyNotice } from '../shell/admins-only-notice';
+import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { AdsDetailPanel, type AdsDetailSelection } from './ads-detail-panel';
 import { AdsManager } from './ads-manager';
 import { GoogleAdsPanel } from './google-ads-panel';
@@ -135,6 +138,8 @@ function MetaAdsAccountPicker({
 }
 
 function MetaAdsDashboard() {
+  // Members with "View ads" only look: connecting, syncing and disconnecting stay with admins.
+  const { canManageCampaigns: isAdmin } = useWorkspaceRole();
   const accountsQuery = useAdAccounts();
   const [selected, setSelected] = useState<string | null>(null);
   const [datePreset, setDatePreset] = useState<AdsDatePreset>(ADS_DEFAULT_DATE_PRESET);
@@ -156,7 +161,7 @@ function MetaAdsDashboard() {
     : preferredAccount(accounts);
   const detail = openDetail?.accountId === accountId ? openDetail.selection : null;
   const selectedAccount = accounts.find((account) => account.id === accountId) ?? null;
-  const oauthConfigured = Boolean(accountsQuery.data?.oauthConfigured);
+  const oauthConfigured = isAdmin && Boolean(accountsQuery.data?.oauthConfigured);
 
   const customRangeReady = Boolean(since && until && since <= until);
   const dateQuery: AdsOverviewDateInput = customRangeReady
@@ -170,7 +175,7 @@ function MetaAdsDashboard() {
     if (error) {
       setBanner(error);
     }
-    if (params.get('metaAds') !== 'pick') return;
+    if (!isAdmin || params.get('metaAds') !== 'pick') return;
 
     void fetchMetaAdsPending()
       .then((pending) => {
@@ -185,7 +190,7 @@ function MetaAdsDashboard() {
     params.delete('error');
     const next = `${window.location.pathname}${params.toString() ? `?${params}` : ''}`;
     window.history.replaceState({}, '', next);
-  }, []);
+  }, [isAdmin]);
 
   function selectPreset(value: AdsDatePreset) {
     setDatePreset(value);
@@ -297,9 +302,11 @@ function MetaAdsDashboard() {
         <EmptyState
           title="Ads are not connected yet"
           description={
-            oauthConfigured
-              ? 'Connect your Meta ad account with Facebook Login to view campaigns and insights for this workspace only.'
-              : 'Create a system user in Meta Business Manager with ads_read on your ad accounts, then set META_SYSTEM_USER_TOKEN on the server — or set META_APP_ID and META_APP_SECRET to enable Connect ad account.'
+            !isAdmin
+              ? 'Ask a workspace admin to connect the Meta ad account of this client.'
+              : oauthConfigured
+                ? 'Connect your Meta ad account with Facebook Login to view campaigns and insights for this workspace only.'
+                : 'Create a system user in Meta Business Manager with ads_read on your ad accounts, then set META_SYSTEM_USER_TOKEN on the server — or set META_APP_ID and META_APP_SECRET to enable Connect ad account.'
           }
         />
         {connectButton && <div className="mt-6 flex justify-center">{connectButton}</div>}
@@ -328,18 +335,24 @@ function MetaAdsDashboard() {
         )}
         <EmptyState
           title="No ad accounts assigned"
-          description="Connect an ad account with Facebook Login, or ask an admin to assign one. Only accounts for this organization and client appear here."
+          description={
+            isAdmin
+              ? 'Connect an ad account with Facebook Login, or ask an admin to assign one. Only accounts for this organization and client appear here.'
+              : 'Ask a workspace admin to assign an ad account to this client.'
+          }
         />
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           {connectButton}
-          <button
-            type="button"
-            disabled={isSyncing}
-            onClick={() => void syncAccounts()}
-            className="rounded-md border border-[#DADCE0] bg-white px-4 py-2 text-sm font-semibold text-[#1C1E21] shadow-sm hover:bg-[#F0F2F5] disabled:opacity-50"
-          >
-            {isSyncing ? 'Syncing...' : 'Sync Ad Accounts from Meta'}
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={() => void syncAccounts()}
+              className="rounded-md border border-[#DADCE0] bg-white px-4 py-2 text-sm font-semibold text-[#1C1E21] shadow-sm hover:bg-[#F0F2F5] disabled:opacity-50"
+            >
+              {isSyncing ? 'Syncing...' : 'Sync Ad Accounts from Meta'}
+            </button>
+          )}
         </div>
       </div>
     );
@@ -389,7 +402,7 @@ function MetaAdsDashboard() {
               {connectBusy ? 'Opening…' : 'Connect ad account'}
             </button>
           )}
-          {selectedAccount?.hasToken && (
+          {isAdmin && selectedAccount?.hasToken && (
             <button
               type="button"
               disabled={connectBusy}
@@ -409,7 +422,7 @@ function MetaAdsDashboard() {
       {overview.error && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#FECACA] bg-[#FEF2F2] px-4 py-2 text-sm text-[#DC2626]">
           <p className="min-w-0 flex-1">{overview.error.message}</p>
-          {needsReconnect && oauthConfigured ? (
+          {!isAdmin ? null : needsReconnect && oauthConfigured ? (
             <button
               type="button"
               disabled={connectBusy}
@@ -452,6 +465,7 @@ function MetaAdsDashboard() {
           onUntil={setUntil}
           onSelectDetail={(selection) => setOpenDetail({ accountId, selection })}
           onRefresh={() => void overview.mutate()}
+          canChangeStatus={isAdmin}
           isRefreshing={overview.isValidating}
         />
       )}
@@ -478,6 +492,7 @@ const BASE_PLATFORMS: { value: AdsPlatform; label: string }[] = [
 ];
 
 export function AdsDashboard() {
+  const canViewAds = useCanViewAds();
   // The menu and the OAuth callbacks use ?platform=meta|google.
   const param = useSearchParams().get('platform');
   const wanted: AdsPlatform | null = param === 'google' || param === 'meta' ? param : null;
@@ -487,6 +502,15 @@ export function AdsDashboard() {
   useEffect(() => {
     if (wanted) setPlatform(wanted);
   }, [wanted]);
+
+  if (!canViewAds) {
+    return (
+      <AdminsOnlyNotice
+        title="You cannot see ads for this client"
+        description="Ask a workspace admin for the “View ads” right on this client, or pick another client."
+      />
+    );
+  }
 
   return (
     <div className={`-m-5 ${platform === 'meta' ? 'bg-[#F0F2F5]' : 'bg-background'}`}>

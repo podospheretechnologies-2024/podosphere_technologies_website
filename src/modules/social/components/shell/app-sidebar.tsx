@@ -12,6 +12,7 @@ import {
   type SocialNavGroup,
   type SocialNavItem,
 } from '../../config/app-nav';
+import { useCanViewAds } from '../../hooks/use-client-rights';
 import { SectionBackendPanel } from './section-backend-panel';
 import { useWorkspaceRole } from './workspace-role-context';
 
@@ -61,7 +62,7 @@ export function AppSidebar({ mobileOpen, onCloseMobile }: AppSidebarProps) {
   const { role } = useWorkspaceRole();
   const active = findActiveNavItem(usePathname(), useSearchParams());
   const [state, setState] = useState<NavState>(DEFAULT_STATE);
-  const groups = visibleNavGroups(role);
+  const groups = visibleNavGroups(role, useCanViewAds());
   const activeKey = active?.key;
   const activeGroupKey = groups.find((group) =>
     group.items.some((item) => item.key === activeKey)

@@ -1149,6 +1149,7 @@ export function AdsManager({
   onUntil,
   onSelectDetail,
   onRefresh,
+  canChangeStatus,
   isRefreshing = false,
 }: {
   data: AdsOverview;
@@ -1165,6 +1166,8 @@ export function AdsManager({
   onUntil: (value: string) => void;
   onSelectDetail: (selection: AdsDetailSelection) => void;
   onRefresh?: () => void;
+  /** OWNER/ADMIN: pause and turn on. Without it the page is view only. */
+  canChangeStatus: boolean;
   isRefreshing?: boolean;
 }) {
   const currency = data.account.currency;
@@ -1453,7 +1456,7 @@ export function AdsManager({
         cell: ({ row }) => (
           <ToggleSwitch
             on={isActiveStatus(row.original.status)}
-            disabled={statusBusy}
+            disabled={!canChangeStatus || statusBusy}
             onToggle={() =>
               void applyStatus(
                 [row.original.id],
@@ -1738,7 +1741,7 @@ export function AdsManager({
     ]);
     // openDetail is stable enough via closure; recreate when level/currency change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [level, currency, statusBusy]);
+  }, [level, currency, statusBusy, canChangeStatus]);
 
   function openDetail(row: ManagerRow) {
     if (row.campaign) onSelectDetail({ kind: 'campaign', campaign: row.campaign });
@@ -2482,20 +2485,24 @@ export function AdsManager({
                   Edit
                   <ChevronDown className="size-3" />
                 </ToolbarBtn>
-                <ToolbarBtn
-                  title="Pause selected in Podo"
-                  disabled={!hasSelection || statusBusy}
-                  onClick={() => void applyStatus(selectedIds(), 'PAUSED')}
-                >
-                  Pause
-                </ToolbarBtn>
-                <ToolbarBtn
-                  title="Turn on selected in Podo"
-                  disabled={!hasSelection || statusBusy}
-                  onClick={() => void applyStatus(selectedIds(), 'ACTIVE')}
-                >
-                  Turn on
-                </ToolbarBtn>
+                {canChangeStatus && (
+                  <>
+                    <ToolbarBtn
+                      title="Pause selected in Podo"
+                      disabled={!hasSelection || statusBusy}
+                      onClick={() => void applyStatus(selectedIds(), 'PAUSED')}
+                    >
+                      Pause
+                    </ToolbarBtn>
+                    <ToolbarBtn
+                      title="Turn on selected in Podo"
+                      disabled={!hasSelection || statusBusy}
+                      onClick={() => void applyStatus(selectedIds(), 'ACTIVE')}
+                    >
+                      Turn on
+                    </ToolbarBtn>
+                  </>
+                )}
                 <ToolbarBtn
                   title="Delete / archive in Meta Ads Manager"
                   onClick={openSelectedInMeta}

@@ -10,6 +10,7 @@ import { CALENDAR_VIEW_LABELS, CALENDAR_VIEWS, type CalendarView } from '../../c
 import { useCampaignThemes } from '../../hooks/use-campaign-themes';
 import { useChannelFilter } from '../../hooks/use-channel-filter';
 import { useChannels } from '../../hooks/use-channels';
+import { usePostRights } from '../../hooks/use-client-rights';
 import { useClientScope } from '../../hooks/use-client-scope';
 import { useCalendarPosts } from '../../hooks/use-posts';
 import {
@@ -19,6 +20,7 @@ import {
   shiftCursor,
   type DraggedPost,
 } from '../../lib/calendar';
+import { canChangePost, postRightsHint } from '../../lib/post-rights';
 import { csvImportSuccessText } from '../../lib/csv-import.client';
 import {
   reschedulePost,
@@ -36,7 +38,6 @@ import { ProviderMark } from '../channels/provider-mark';
 import { CsvImportDialog } from '../posts/csv-import-dialog';
 import { PostComposer, type ComposerInitialItem } from '../posts/composer/post-composer';
 import { PostsList } from '../posts/posts-list';
-import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { SuccessToast } from '../shell/success-toast';
 import { MonthView } from './month-view';
 import { TimeGridView } from './time-grid-view';
@@ -58,7 +59,9 @@ type ComposerState =
     };
 
 export function SocialCalendar({ initialDay }: { initialDay?: string }) {
-  const { canManageCampaigns } = useWorkspaceRole();
+  const rights = usePostRights();
+  const { canDraft } = rights;
+  const rightsHint = postRightsHint(rights);
   const [view, setView] = useState<CalendarView>(initialDay ? 'day' : 'week');
   const [cursor, setCursor] = useState<Dayjs>(() => dayjs(initialDay));
   const [composer, setComposer] = useState<ComposerState>({ open: false });
@@ -70,7 +73,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   const [tagPick, setTagPick] = useState<{ client: string | null; id: string; name: string }>();
   const { selectedClientId, clients } = useClientScope();
   const campaignClient =
-    canManageCampaigns && selectedClientId !== UNASSIGNED_CLIENT_SCOPE ? selectedClientId : null;
+    canDraft && selectedClientId !== UNASSIGNED_CLIENT_SCOPE ? selectedClientId : null;
   // Undefined without the permission to make drafts for this client; the button is hidden then.
   const { data: campaigns, mutate: mutateCampaigns } = useCampaignThemes(campaignClient);
   const [channelFilter, setChannelFilter] = useChannelFilter();
@@ -182,21 +185,21 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
       }
       return;
     }
-    if (!canManageCampaigns) {
+    if (!canChangePost(rights, post.state)) {
       return;
     }
     setComposer({ open: true, group: post.group });
   }
 
   function createAt(date: Dayjs) {
-    if (!canManageCampaigns) {
+    if (!canDraft) {
       return;
     }
     setComposer({ open: true, group: null, defaultDate: toDateTimeLocal(date.toDate()) });
   }
 
   function seedFromOccasion(seed: OccasionSeed) {
-    if (!canManageCampaigns) {
+    if (!canDraft) {
       return;
     }
     // Schedule around mid-morning on the occasion day; topic becomes the draft body.
@@ -210,7 +213,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   }
 
   async function movePost(post: DraggedPost, date: Dayjs) {
-    if (!canManageCampaigns) {
+    if (!canDraft) {
       return;
     }
     if (date.isSame(dayjs(post.publishDate))) {
@@ -231,7 +234,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   }
 
   async function deletePost(post: PostListItem) {
-    if (!canManageCampaigns) {
+    if (!canChangePost(rights, post.state)) {
       return;
     }
     if (!window.confirm(`Delete this post for ${post.channel.name}?`)) {
@@ -256,10 +259,10 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   const gridProps = {
     posts: visiblePosts,
     onOpen: openPost,
-    onDelete: canManageCampaigns ? deletePost : undefined,
-    onMove: canManageCampaigns ? movePost : undefined,
-    onCreate: canManageCampaigns ? createAt : undefined,
-    canManage: canManageCampaigns,
+    onDelete: canDraft ? deletePost : undefined,
+    onMove: canDraft ? movePost : undefined,
+    onCreate: canDraft ? createAt : undefined,
+    canChange: (post: PostListItem) => canChangePost(rights, post.state),
   };
 
   return (
@@ -493,7 +496,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
               </span>
             ))}
           </div>
-          {canManageCampaigns ? (
+          {canDraft ? (
             <>
               {campaigns && (
                 <Button variant="secondary" onClick={() => setCampaign({})}>
@@ -510,11 +513,8 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
                 Create post
               </Button>
             </>
-          ) : (
-            <p className="text-muted-foreground text-xs">
-              View only — only workspace admins can create or change posts.
-            </p>
-          )}
+          ) : null}
+          {rightsHint && <p className="text-muted-foreground text-xs">{rightsHint}</p>}
         </div>
       </div>
 
@@ -543,9 +543,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
               key={channelFilter}
               channel={selectedChannel ?? null}
               onShowAllChannels={() => setChannelFilter('all')}
-              onEdit={
-                canManageCampaigns ? (group) => setComposer({ open: true, group }) : undefined
-              }
+              onEdit={canDraft ? (group) => setComposer({ open: true, group }) : undefined}
             />
           ) : view === 'month' ? (
             <MonthView
@@ -561,11 +559,11 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
         <UpcomingOccasions
           className="h-fit lg:sticky lg:top-4"
           compact
-          onSelect={canManageCampaigns ? seedFromOccasion : undefined}
+          onSelect={canDraft ? seedFromOccasion : undefined}
         />
       </div>
 
-      {canManageCampaigns ? (
+      {canDraft ? (
         <>
           <PostComposer
             open={composer.open}

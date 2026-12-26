@@ -18,6 +18,7 @@ import {
 } from '../../hooks/use-google-ads';
 import type { AdsTotals } from '../../types/ads';
 import type { GoogleAdsOverview } from '../../types/google-ads';
+import { useWorkspaceRole } from '../shell/workspace-role-context';
 
 const TABLE_PREVIEW = 10;
 
@@ -56,9 +57,9 @@ const count = (value: number) => new Intl.NumberFormat('en-IN').format(Math.roun
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-border bg-surface p-3.5 shadow-sm">
+    <div className="border-border bg-surface rounded-xl border p-3.5 shadow-sm">
       <p className="text-muted-foreground text-xs">{label}</p>
-      <p className="mt-1 text-lg font-semibold text-foreground">{value}</p>
+      <p className="text-foreground mt-1 text-lg font-semibold">{value}</p>
     </div>
   );
 }
@@ -81,7 +82,7 @@ function DailySpend({ daily, currency }: { daily: GoogleAdsOverview['daily']; cu
   const max = Math.max(...daily.map((point) => point.spend), 0);
   return (
     <Card className="space-y-2">
-      <h3 className="text-sm font-semibold text-foreground">Daily spend</h3>
+      <h3 className="text-foreground text-sm font-semibold">Daily spend</h3>
       <div className="flex h-28 items-end gap-0.5">
         {daily.map((point) => (
           <div
@@ -122,7 +123,7 @@ function EntityTable({
   const visible = expanded ? rows : rows.slice(0, TABLE_PREVIEW);
   return (
     <Card className="space-y-3 overflow-hidden">
-      <h3 className="text-sm font-semibold text-foreground">
+      <h3 className="text-foreground text-sm font-semibold">
         {title} <span className="text-muted-foreground font-normal">({rows.length})</span>
       </h3>
       {rows.length === 0 ? (
@@ -142,11 +143,15 @@ function EntityTable({
             </thead>
             <tbody>
               {visible.map((row) => (
-                <tr key={row.id} className="border-t border-border">
+                <tr key={row.id} className="border-border border-t">
                   <td className="max-w-[280px] py-2 pr-3">
-                    <p className="truncate font-medium text-foreground">
+                    <p className="text-foreground truncate font-medium">
                       {onSelect ? (
-                        <button type="button" className="text-left text-[#1877F2] hover:underline" onClick={() => onSelect(row.id)}>
+                        <button
+                          type="button"
+                          className="text-left text-[#1877F2] hover:underline"
+                          onClick={() => onSelect(row.id)}
+                        >
                           {row.name}
                         </button>
                       ) : (
@@ -281,6 +286,8 @@ export function GoogleAdsPanel() {
     | { kind: 'ad'; ad: AdsAdItem }
     | null
   >(null);
+  // Members with "View ads" only look: connecting, syncing and assigning stay with admins.
+  const { canManageCampaigns: isAdmin } = useWorkspaceRole();
   const [busy, setBusy] = useState<'connect' | 'sync' | 'disconnect' | null>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
 
@@ -329,7 +336,8 @@ export function GoogleAdsPanel() {
     });
 
   const disconnect = () => {
-    if (!window.confirm('Disconnect Google Ads? Synced accounts will be removed from Podo.')) return;
+    if (!window.confirm('Disconnect Google Ads? Synced accounts will be removed from Podo.'))
+      return;
     return run('disconnect', async () => {
       await disconnectGoogleAds();
       setSelected(null);
@@ -363,15 +371,17 @@ export function GoogleAdsPanel() {
               <GoogleMark className="size-5" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-base font-semibold tracking-tight text-foreground">Google Ads</h2>
+              <h2 className="text-foreground text-base font-semibold tracking-tight">Google Ads</h2>
               <p className="text-muted-foreground mt-0.5 text-sm">
-                {connection?.connected
-                  ? `Connected as ${connection.email} (read-only).`
-                  : 'Connect your Google Ads login to see spend, campaigns and conversions here (read-only).'}
+                {!isAdmin
+                  ? 'Spend, campaigns and conversions of this client (read-only).'
+                  : connection?.connected
+                    ? `Connected as ${connection.email} (read-only).`
+                    : 'Connect your Google Ads login to see spend, campaigns and conversions here (read-only).'}
               </p>
             </div>
           </div>
-          {connection?.connected ? (
+          {!isAdmin ? null : connection?.connected ? (
             <div className="flex shrink-0 gap-2">
               <Button size="sm" variant="secondary" onClick={sync} disabled={busy !== null}>
                 <RefreshCw className={`size-3.5 ${busy === 'sync' ? 'animate-spin' : ''}`} />
@@ -400,17 +410,17 @@ export function GoogleAdsPanel() {
           )}
         </div>
 
-        {connection?.configured === false && (
-          <p className="text-muted-foreground rounded-xl border border-dashed border-border bg-surface-muted px-3 py-2.5 text-sm">
+        {isAdmin && connection?.configured === false && (
+          <p className="text-muted-foreground border-border bg-surface-muted rounded-xl border border-dashed px-3 py-2.5 text-sm">
             Set{' '}
             {connection.missing.map((name, index) => (
               <span key={name}>
                 {index > 0 ? ', ' : ''}
-                <code className="rounded bg-surface px-1.5 py-0.5 text-xs">{name}</code>
+                <code className="bg-surface rounded px-1.5 py-0.5 text-xs">{name}</code>
               </span>
             ))}{' '}
-            in <code className="rounded bg-surface px-1.5 py-0.5 text-xs">.env</code>, then restart the
-            server.
+            in <code className="bg-surface rounded px-1.5 py-0.5 text-xs">.env</code>, then restart
+            the server.
           </p>
         )}
         {connection?.lastError && (
@@ -435,10 +445,11 @@ export function GoogleAdsPanel() {
         )}
       </Card>
 
-      {connection?.connected && accounts.length === 0 && !connection.lastError && (
-        <p className="text-muted-foreground rounded-xl border border-dashed border-border px-3 py-6 text-center text-sm">
-          No Google Ads accounts are visible for this client scope. Use “Sync accounts”, or assign an
-          account to this client.
+      {(connection?.connected || !isAdmin) && accounts.length === 0 && !connection?.lastError && (
+        <p className="text-muted-foreground border-border rounded-xl border border-dashed px-3 py-6 text-center text-sm">
+          {isAdmin
+            ? 'No Google Ads accounts are visible for this client scope. Use “Sync accounts”, or assign an account to this client.'
+            : 'No Google Ads account is assigned to this client yet. Ask a workspace admin.'}
         </p>
       )}
 
@@ -448,7 +459,7 @@ export function GoogleAdsPanel() {
             <select
               value={accountId ?? ''}
               onChange={(event) => setSelected(event.target.value)}
-              className="h-9 rounded-lg border border-border bg-surface px-3 text-sm"
+              className="border-border bg-surface h-9 rounded-lg border px-3 text-sm"
               aria-label="Google Ads account"
             >
               {accounts.map((account) => (
@@ -462,7 +473,9 @@ export function GoogleAdsPanel() {
                 <Button
                   key={preset.value}
                   size="sm"
-                  variant={!customRangeReady && datePreset === preset.value ? 'primary' : 'secondary'}
+                  variant={
+                    !customRangeReady && datePreset === preset.value ? 'primary' : 'secondary'
+                  }
                   onClick={() => {
                     setDatePreset(preset.value);
                     setSince('');
@@ -477,7 +490,7 @@ export function GoogleAdsPanel() {
                 value={since}
                 max={until || undefined}
                 onChange={(event) => setSince(event.target.value)}
-                className="bg-surface h-8 rounded-lg border border-border px-2 text-xs"
+                className="bg-surface border-border h-8 rounded-lg border px-2 text-xs"
                 aria-label="From"
               />
               <input
@@ -485,7 +498,7 @@ export function GoogleAdsPanel() {
                 value={until}
                 min={since || undefined}
                 onChange={(event) => setUntil(event.target.value)}
-                className="bg-surface h-8 rounded-lg border border-border px-2 text-xs"
+                className="bg-surface border-border h-8 rounded-lg border px-2 text-xs"
                 aria-label="To"
               />
               {overview.data && (
@@ -531,12 +544,12 @@ export function GoogleAdsPanel() {
                 </Button>
               )}
             </div>
-            {clientScope && clientScope.clients.length > 0 && current && (
+            {isAdmin && clientScope && clientScope.clients.length > 0 && current && (
               <select
                 value={current.clientId ?? ''}
                 onChange={(event) => void assign(event.target.value || null)}
                 disabled={busy !== null}
-                className="h-9 rounded-lg border border-border bg-surface px-3 text-sm"
+                className="border-border bg-surface h-9 rounded-lg border px-3 text-sm"
                 aria-label="Assigned client"
               >
                 <option value="">Agency (no client)</option>
@@ -577,12 +590,21 @@ export function GoogleAdsPanel() {
       )}
       {detail && overview.data && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/40 p-4">
-          <button type="button" className="absolute inset-0 cursor-default" aria-label="Close" onClick={() => setDetail(null)} />
-          <aside className="relative w-full max-w-md space-y-3 rounded-2xl border border-border bg-surface p-5 shadow-2xl">
+          <button
+            type="button"
+            className="absolute inset-0 cursor-default"
+            aria-label="Close"
+            onClick={() => setDetail(null)}
+          />
+          <aside className="border-border bg-surface relative w-full max-w-md space-y-3 rounded-2xl border p-5 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                  {detail.kind === 'campaign' ? 'Campaign' : detail.kind === 'adset' ? 'Ad group' : 'Ad'}
+                <p className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
+                  {detail.kind === 'campaign'
+                    ? 'Campaign'
+                    : detail.kind === 'adset'
+                      ? 'Ad group'
+                      : 'Ad'}
                 </p>
                 <h3 className="mt-1 text-lg font-semibold">
                   {detail.kind === 'campaign'
@@ -609,31 +631,31 @@ export function GoogleAdsPanel() {
                   detail.kind === 'campaign'
                     ? detail.campaign.impressions
                     : detail.kind === 'adset'
-                      ? detail.adset.impressions ?? 0
+                      ? (detail.adset.impressions ?? 0)
                       : detail.ad.impressions,
                 reach:
                   detail.kind === 'campaign'
-                    ? detail.campaign.reach ?? 0
+                    ? (detail.campaign.reach ?? 0)
                     : detail.kind === 'adset'
-                      ? detail.adset.reach ?? 0
-                      : detail.ad.reach ?? 0,
+                      ? (detail.adset.reach ?? 0)
+                      : (detail.ad.reach ?? 0),
                 clicks:
                   detail.kind === 'campaign'
                     ? detail.campaign.clicks
                     : detail.kind === 'adset'
-                      ? detail.adset.clicks ?? 0
+                      ? (detail.adset.clicks ?? 0)
                       : detail.ad.clicks,
                 ctr:
                   detail.kind === 'campaign'
                     ? detail.campaign.ctr
                     : detail.kind === 'adset'
-                      ? detail.adset.ctr ?? 0
+                      ? (detail.adset.ctr ?? 0)
                       : detail.ad.ctr,
                 cpc:
                   detail.kind === 'campaign'
                     ? detail.campaign.cpc
                     : detail.kind === 'adset'
-                      ? detail.adset.cpc ?? 0
+                      ? (detail.adset.cpc ?? 0)
                       : detail.ad.cpc,
                 leads:
                   detail.kind === 'campaign'

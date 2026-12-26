@@ -133,17 +133,19 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
             </button>
           </div>
 
-          {!isAgent && canManageCampaigns && (
+          {!isAgent && (canManageCampaigns || onCreatePost) && (
             <div className={cn('flex flex-col gap-2', collapsed && 'items-center')}>
-              <Button
-                variant="secondary"
-                className={cn('w-full justify-start', collapsed && 'size-11 justify-center px-0')}
-                onClick={() => setDialogOpen(true)}
-                title="Add Channel"
-              >
-                <Plus className="size-4" />
-                {!collapsed && 'Add Channel'}
-              </Button>
+              {canManageCampaigns && (
+                <Button
+                  variant="secondary"
+                  className={cn('w-full justify-start', collapsed && 'size-11 justify-center px-0')}
+                  onClick={() => setDialogOpen(true)}
+                  title="Add Channel"
+                >
+                  <Plus className="size-4" />
+                  {!collapsed && 'Add Channel'}
+                </Button>
+              )}
               <div className={cn('flex gap-2', collapsed && 'flex-col')}>
                 <Button
                   className={cn('flex-1 justify-start', collapsed && 'size-11 justify-center px-0')}
@@ -166,7 +168,8 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
           )}
           {!isAgent && !canManageCampaigns && !collapsed && (
             <p className="text-muted-foreground text-xs leading-relaxed">
-              Only workspace admins can connect channels and create posts.
+              Only workspace admins can connect channels.
+              {!onCreatePost && ' Creating posts needs the “Draft posts” right on this client.'}
             </p>
           )}
 

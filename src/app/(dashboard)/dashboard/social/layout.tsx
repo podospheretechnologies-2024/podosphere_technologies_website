@@ -7,6 +7,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { getAccess } from '@/shared/server/access';
 import {
   CLIENT_SCOPE_COOKIE,
+  clientRights,
   listableClientIds,
   pinSelectedClientId,
 } from '@/shared/server/client-scope';
@@ -19,7 +20,7 @@ export default async function SocialLayout({ children }: { children: ReactNode }
 
   const ctx = await getAccess();
   const listable = listableClientIds(ctx, 'view');
-  const clients = await prisma.socialCustomer.findMany({
+  const rows = await prisma.socialCustomer.findMany({
     where: {
       organizationId: ctx.organization.id,
       deletedAt: null,
@@ -28,6 +29,7 @@ export default async function SocialLayout({ children }: { children: ReactNode }
     select: { id: true, name: true },
     orderBy: { name: 'asc' },
   });
+  const clients = rows.map((client) => ({ ...client, rights: clientRights(ctx, client.id) }));
 
   const cookieStore = await cookies();
   const fromCookie = cookieStore.get(CLIENT_SCOPE_COOKIE)?.value?.trim() || null;

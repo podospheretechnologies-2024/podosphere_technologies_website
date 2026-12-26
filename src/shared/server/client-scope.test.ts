@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  clientRights,
   concreteCustomerIds,
   customerIdAllowed,
   customerIdFilter,
@@ -34,7 +35,8 @@ function ctx(clientIds: 'all' | string[], perms: Record<string, string[]> = {}):
     role: clientIds === 'all' ? 'OWNER' : 'MEMBER',
     clientIds,
     can: (p: string, id: string | null) =>
-      clientIds === 'all' || (!!id && (held(id).includes(p) || (p === 'view' && held(id).length > 0))),
+      clientIds === 'all' ||
+      (!!id && (held(id).includes(p) || (p === 'view' && held(id).length > 0))),
   } as unknown as AccessContext;
 }
 
@@ -55,16 +57,25 @@ describe('client scope', () => {
 
   it('OWNER/ADMIN who picks a client is narrowed to that client', () => {
     const scope = scopeFromAccess(ctx('all'), 'client-a');
-    expect(scopeWhere(scope)).toEqual({ organizationId: 'org-1', customerId: { in: ['client-a'] } });
+    expect(scopeWhere(scope)).toEqual({
+      organizationId: 'org-1',
+      customerId: { in: ['client-a'] },
+    });
   });
 
   it('MEMBER is limited to their own clients (never null/agency rows)', () => {
     const scope = scopeFromAccess(ctx(['client-a']));
-    expect(scopeWhere(scope)).toEqual({ organizationId: 'org-1', customerId: { in: ['client-a'] } });
+    expect(scopeWhere(scope)).toEqual({
+      organizationId: 'org-1',
+      customerId: { in: ['client-a'] },
+    });
   });
 
   it('MEMBER with no clients matches nothing', () => {
-    expect(scopeWhere(scopeFromAccess(ctx([])))).toEqual({ organizationId: 'org-1', customerId: { in: [] } });
+    expect(scopeWhere(scopeFromAccess(ctx([])))).toEqual({
+      organizationId: 'org-1',
+      customerId: { in: [] },
+    });
   });
 
   it('MEMBER of client A cannot pick client B (404)', () => {
@@ -171,6 +182,27 @@ describe('pinSelectedClientId', () => {
   });
 });
 
+describe('rights on a client', () => {
+  it('a list of permissions matches a client where the member holds any one of them', () => {
+    const access = ctx(['client-a', 'client-b'], { 'client-a': ['view'], 'client-b': ['publish'] });
+    expect(scopeFromAccess(access, 'client-b', ['draft', 'publish']).customerIds).toEqual([
+      'client-b',
+    ]);
+    expect(() => scopeFromAccess(access, 'client-a', ['draft', 'publish'])).toThrow('Not found');
+  });
+
+  it('clientRights tells the screens what the member holds, per client', () => {
+    const access = ctx(['client-a'], { 'client-a': ['draft', 'ads_view'] });
+    expect(clientRights(access, 'client-a')).toEqual({
+      draft: true,
+      publish: false,
+      approve: false,
+      adsView: true,
+    });
+    expect(Object.values(clientRights(ctx('all'), 'client-a'))).toEqual([true, true, true, true]);
+  });
+});
+
 describe('unassigned scope filters (R2, R7)', () => {
   const unassigned = { organizationId: 'org-1', customerIds: 'unassigned' as const };
   const memberA = { organizationId: 'org-1', customerIds: ['client-a'] };
@@ -183,12 +215,21 @@ describe('unassigned scope filters (R2, R7)', () => {
 
   it('required columns: unassigned matches no row', () => {
     expect(requiredCustomerIdFilter('unassigned')).toEqual({ in: [] });
-    expect(scopeWhereRequired(unassigned)).toEqual({ organizationId: 'org-1', customerId: { in: [] } });
-    expect(scopeWhereRequired(memberA)).toEqual({ organizationId: 'org-1', customerId: { in: ['client-a'] } });
+    expect(scopeWhereRequired(unassigned)).toEqual({
+      organizationId: 'org-1',
+      customerId: { in: [] },
+    });
+    expect(scopeWhereRequired(memberA)).toEqual({
+      organizationId: 'org-1',
+      customerId: { in: ['client-a'] },
+    });
   });
 
   it('a client scope never includes null (unassigned) rows', () => {
-    expect(scopeWhere(memberA)).toEqual({ organizationId: 'org-1', customerId: { in: ['client-a'] } });
+    expect(scopeWhere(memberA)).toEqual({
+      organizationId: 'org-1',
+      customerId: { in: ['client-a'] },
+    });
     expect(customerIdAllowed(memberA, null)).toBe(false);
   });
 

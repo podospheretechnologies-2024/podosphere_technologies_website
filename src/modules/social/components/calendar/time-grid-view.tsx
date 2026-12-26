@@ -21,7 +21,8 @@ interface TimeGridViewProps {
   onDelete?: (post: PostListItem) => void;
   onMove?: (post: DraggedPost, date: Dayjs) => void;
   onCreate?: (date: Dayjs) => void;
-  canManage?: boolean;
+  /** False for a post: its chip is view only (no drag, edit or delete). */
+  canChange: (post: PostListItem) => boolean;
 }
 
 // Day and week views: one column per day, one row per hour.
@@ -32,7 +33,7 @@ export function TimeGridView({
   onDelete,
   onMove,
   onCreate,
-  canManage = true,
+  canChange,
 }: TimeGridViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const postsBySlot = groupPosts(posts, slotKey);
@@ -125,15 +126,11 @@ export function TimeGridView({
                       : undefined
                   }
                   onCreate={
-                    onCreate
-                      ? () => onCreate(slotStart.isBefore(now) ? now : slotStart)
-                      : undefined
+                    onCreate ? () => onCreate(slotStart.isBefore(now) ? now : slotStart) : undefined
                   }
                   className={cn(
                     'border-border relative flex border-l',
-                    isDayView
-                      ? 'min-h-20 flex-col gap-2 p-2'
-                      : 'min-h-16 flex-col gap-1 p-1',
+                    isDayView ? 'min-h-20 flex-col gap-2 p-2' : 'min-h-16 flex-col gap-1 p-1',
                     isToday && !disabled && 'bg-primary/[0.03]'
                   )}
                 >
@@ -152,7 +149,7 @@ export function TimeGridView({
                       post={post}
                       onOpen={onOpen}
                       onDelete={onDelete}
-                      canManage={canManage}
+                      canManage={canChange(post)}
                       variant={isDayView ? 'day' : 'compact'}
                     />
                   ))}

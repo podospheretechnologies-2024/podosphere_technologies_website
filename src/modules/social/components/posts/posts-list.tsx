@@ -9,7 +9,9 @@ import {
   POST_LIST_FILTER_VALUES,
   type PostListFilter,
 } from '../../config/posts';
+import { usePostRights } from '../../hooks/use-client-rights';
 import { usePostsList } from '../../hooks/use-posts';
+import { approvalButtons, canChangePost } from '../../lib/post-rights';
 import {
   deletePostGroup,
   formatPostDate,
@@ -19,7 +21,6 @@ import {
   type ApprovalAction,
 } from '../../lib/posts.client';
 import type { PostListItem as PostListItemData } from '../../types/post';
-import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { PostListItem } from './post-list-item';
 
 interface PostsListProps {
@@ -38,7 +39,7 @@ const emptyMessages: Record<PostListFilter, string> = {
 };
 
 export function PostsList({ onEdit, channel, onShowAllChannels }: PostsListProps) {
-  const { canManageCampaigns } = useWorkspaceRole();
+  const rights = usePostRights();
   const [filter, setFilter] = useState<PostListFilter>('all');
   const [page, setPage] = useState(1);
   const [busyGroup, setBusyGroup] = useState<string | null>(null);
@@ -54,7 +55,7 @@ export function PostsList({ onEdit, channel, onShowAllChannels }: PostsListProps
   }
 
   async function handleDelete(post: PostListItemData) {
-    if (!canManageCampaigns) {
+    if (!canChangePost(rights, post.state)) {
       return;
     }
     if (
@@ -195,9 +196,10 @@ export function PostsList({ onEdit, channel, onShowAllChannels }: PostsListProps
               key={post.id}
               post={post}
               busy={busyGroup === post.group}
-              onEdit={canManageCampaigns ? onEdit : undefined}
-              onDelete={canManageCampaigns ? handleDelete : undefined}
-              onRetry={canManageCampaigns ? handleRetry : undefined}
+              onEdit={canChangePost(rights, post.state) ? onEdit : undefined}
+              onDelete={canChangePost(rights, post.state) ? handleDelete : undefined}
+              onRetry={rights.canPublish ? handleRetry : undefined}
+              approval={approvalButtons(rights, post)}
               onApprovalAction={handleApproval}
             />
           ))}

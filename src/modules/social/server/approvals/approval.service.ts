@@ -17,6 +17,7 @@ import {
 } from '../../lib/client-notes';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { notificationService } from '../notifications/notification.service';
+import { permissionForApproval } from '../posts/post-access';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { publishQueue } from '../publishing/publish.queue';
 import {
@@ -505,8 +506,8 @@ export const approvalService = {
   },
 
   /**
-   * Agency workflow actions. Requires `approve` on the post's client.
-   * - submit_internal: draft → INTERNAL (optional step)
+   * Agency workflow actions. Requires `approve` on the post's client, except the first step.
+   * - submit_internal: draft → INTERNAL (optional step; `draft` is enough)
    * - submit_client: draft / INTERNAL / REJECTED → CLIENT
    * - approve (at INTERNAL): → CLIENT when the client approves posts, else scheduled at its time
    * - reject (at INTERNAL or CLIENT): → REJECTED
@@ -518,7 +519,7 @@ export const approvalService = {
     reason?: string
   ): Promise<{ approvalStep: SocialApprovalStep; publishDate?: string; movedTo?: string }> {
     const { rows, customerId } = await loadDraftGroup(scope, group);
-    const access = await requireClient(customerId, 'approve');
+    const access = await requireClient(customerId, permissionForApproval(action));
 
     const customer = await prisma.socialCustomer.findFirst({
       where: { id: customerId, organizationId: scope.organizationId },
