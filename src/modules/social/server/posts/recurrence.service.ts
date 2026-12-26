@@ -5,6 +5,7 @@ import {
   EVERGREEN_MIN_GAP_DAYS,
   type RecurrenceRule,
 } from '../../config/posts';
+import { readSeriesDate } from '../../lib/client-notes';
 import type { PostRecurrence } from '../../types/post';
 import { publishQueue } from '../publishing/publish.queue';
 import { nextRunDate } from './recurrence-date';
@@ -129,7 +130,8 @@ export const recurrenceService = {
 
   /**
    * Called after a root post published or failed. When every channel in the group is
-   * done, clones the group for the next run and queues it.
+   * done, clones the group for the next run and queues it. The run of a client who approves
+   * posts is not queued: it waits for their yes, and the series waits with it.
    */
   async afterGroupFinished(organizationId: string, group: string): Promise<string | null> {
     const recurrence = await recurrenceRepository.findByGroup(group);
@@ -144,7 +146,8 @@ export const recurrenceService = {
       return null;
     }
 
-    const baseDate = rootRows[0].publishDate;
+    // A run approved late was moved on its own; the series is counted from its planned date.
+    const baseDate = readSeriesDate(rootRows[0].settings) ?? rootRows[0].publishDate;
     // Missed runs (e.g. the worker was down for days) are skipped, not posted all at once.
     let nextDate = nextRunDate(baseDate, recurrence.rule, { after: new Date() });
 

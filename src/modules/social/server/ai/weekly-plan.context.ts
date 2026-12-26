@@ -2,6 +2,7 @@ import 'server-only';
 import { addLocalDays, localDayKey, toLocal } from '@/shared/lib/zoned-time';
 import { prisma } from '@/shared/lib/prisma';
 import { getUpcomingOccasions } from '../../config/festival-calendar';
+import { quote } from './weekly-plan.learning';
 import type { PlanWeek } from './weekly-plan.schedule';
 
 const DAYS_IN_WEEK = 7;
@@ -19,11 +20,6 @@ export interface WeekPost {
   /** 0 = Monday … 6 = Sunday, in the workspace time zone. */
   dayOffset: number;
   text: string;
-}
-
-function shorten(text: string, maxLength: number): string {
-  const line = text.replace(/\s+/g, ' ').trim();
-  return line.length > maxLength ? `${line.slice(0, maxLength - 3).trimEnd()}...` : line;
 }
 
 function weekDayKeys(week: PlanWeek): string[] {
@@ -78,7 +74,7 @@ export async function loadWeekPosts(
     integrationId: row.integrationId,
     channelName: row.integration.name,
     dayOffset: dayKeys.indexOf(localDayKey(toLocal(row.publishDate, timeZone))),
-    text: shorten(row.content || row.description || '', WEEK_POST_TEXT_LENGTH) || '(media only)',
+    text: quote(row.content || row.description || '', WEEK_POST_TEXT_LENGTH) || '(media only)',
   }));
 }
 
@@ -172,7 +168,60 @@ export async function loadPublishedCaptions(
     ...synced.map((post) => ({ text: post.caption ?? '', at: post.publishedAt })),
   ]
     .sort((a, b) => b.at.getTime() - a.at.getTime())
-    .map(({ text }) => shorten(text, PUBLISHED_CAPTION_LENGTH))
+    .map(({ text }) => quote(text, PUBLISHED_CAPTION_LENGTH))
     .filter(Boolean);
   return [...new Set(captions)].slice(0, PUBLISHED_CAPTIONS);
+}
+
+const RECENT_TOPIC_DAYS = 30;
+const RECENT_TOPICS = 60;
+const RECENT_TOPIC_LENGTH = 120;
+const RECENT_TOPIC_ROWS = 200;
+
+/**
+ * What the client's posts of the last 30 days and of `month` are about, newest first: drafts and
+ * scheduled posts too, and those made outside this app. Not the week `except`, whose posts are
+ * given to the AI on their own.
+ */
+export async function loadUsedTopics(
+  organizationId: string,
+  customerId: string,
+  integrationIds: string[],
+  month: { start: Date; end: Date },
+  except?: PlanWeek
+): Promise<string[]> {
+  const recent = new Date(Date.now() - RECENT_TOPIC_DAYS * 24 * 60 * 60 * 1000);
+  const [own, synced] = await Promise.all([
+    prisma.socialPost.findMany({
+      where: {
+        organizationId,
+        customerId,
+        deletedAt: null,
+        parentPostId: null,
+        publishDate: { gte: recent < month.start ? recent : month.start, lt: month.end },
+        ...(except ? { NOT: { publishDate: { gte: except.start, lt: except.end } } } : {}),
+      },
+      select: { content: true, description: true, publishDate: true },
+      orderBy: { publishDate: 'desc' },
+      take: RECENT_TOPIC_ROWS,
+    }),
+    prisma.socialExternalPost.findMany({
+      where: {
+        integrationId: { in: integrationIds },
+        caption: { not: null },
+        publishedAt: { gte: recent },
+      },
+      select: { caption: true, publishedAt: true },
+      orderBy: { publishedAt: 'desc' },
+      take: RECENT_TOPIC_ROWS,
+    }),
+  ]);
+  const topics = [
+    ...own.map((post) => ({ text: post.content || post.description || '', at: post.publishDate })),
+    ...synced.map((post) => ({ text: post.caption ?? '', at: post.publishedAt })),
+  ]
+    .sort((a, b) => b.at.getTime() - a.at.getTime())
+    .map(({ text }) => quote(text, RECENT_TOPIC_LENGTH))
+    .filter(Boolean);
+  return [...new Set(topics)].slice(0, RECENT_TOPICS);
 }

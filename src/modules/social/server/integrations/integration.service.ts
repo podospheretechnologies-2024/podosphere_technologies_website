@@ -71,7 +71,8 @@ function toChannelItem(row: ChannelRow): ChannelItem {
     disabled: row.disabled,
     refreshNeeded: row.refreshNeeded,
     inBetweenSteps: row.inBetweenSteps,
-    customer: row.customer,
+    customer: row.customer && { id: row.customer.id, name: row.customer.name },
+    clientApproval: Boolean(row.customer?.clientApprovalSince),
     createdAt: row.createdAt.toISOString(),
   };
 }

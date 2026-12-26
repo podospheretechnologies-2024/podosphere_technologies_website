@@ -1,9 +1,11 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
-import { formatPostDate } from '../../lib/posts.client';
+import { lastChangeRequest } from '../../lib/client-notes';
+import { approveConfirmText, formatPostDate } from '../../lib/posts.client';
 import type {
   ApprovalStep,
   PostListItem as PostListItemData,
@@ -65,6 +67,14 @@ export function PostListItem({
       post.approvalStep === 'INTERNAL' ||
       post.approvalStep === 'REJECTED');
   const canInternalDecide = post.state === 'draft' && post.approvalStep === 'INTERNAL';
+  // A post that waited for the client when their approval was switched off.
+  const canTakeOver =
+    post.state === 'draft' && post.approvalStep === 'CLIENT' && !post.clientApproval;
+  const [approveText, setApproveText] = useState<string | null>(null);
+  const changeRequest =
+    post.state === 'draft' && post.approvalStep !== 'REJECTED'
+      ? lastChangeRequest(post.clientNotes)
+      : null;
 
   return (
     <li className="border-border bg-surface flex gap-4 rounded-xl border p-4">
@@ -103,6 +113,12 @@ export function PostListItem({
           </p>
         )}
         {post.error && <p className="text-danger text-xs">{post.error}</p>}
+        {changeRequest && (
+          <p className="text-xs break-words">
+            <span className="font-medium">New version.</span> The client had asked for:{' '}
+            {changeRequest.text}
+          </p>
+        )}
         <ClientNotesList notes={post.clientNotes} />
         {post.clientNotes.length > 0 && post.customerId && (
           <Link
@@ -122,7 +138,7 @@ export function PostListItem({
             View published post
           </a>
         )}
-        {onApprovalAction && (canSendInternal || canSendClient || canInternalDecide) && (
+        {onApprovalAction && (canSendInternal || canSendClient || canInternalDecide || canTakeOver) && (
           <div className="flex flex-wrap gap-1 pt-1">
             {canSendInternal && (
               <Button
@@ -144,25 +160,43 @@ export function PostListItem({
                 Send to client
               </Button>
             )}
-            {canInternalDecide && (
-              <>
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => onApprovalAction(post, 'approve')}
-                >
-                  Approve internally
-                </Button>
-                <Button
-                  variant="danger-ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => onApprovalAction(post, 'reject')}
-                >
-                  Reject
-                </Button>
-              </>
+            {(canInternalDecide || canTakeOver) && (
+              <Button
+                size="sm"
+                disabled={busy || approveText !== null}
+                onClick={() => setApproveText(approveConfirmText(post))}
+              >
+                {post.clientApproval ? 'Approve and send to client' : 'Approve and schedule'}
+              </Button>
             )}
+            {canInternalDecide && (
+              <Button
+                variant="danger-ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => onApprovalAction(post, 'reject')}
+              >
+                Reject
+              </Button>
+            )}
+          </div>
+        )}
+        {onApprovalAction && approveText && (canInternalDecide || canTakeOver) && (
+          <div role="status" className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+            <span>{approveText}</span>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setApproveText(null);
+                onApprovalAction(post, 'approve');
+              }}
+            >
+              Yes, approve
+            </Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setApproveText(null)}>
+              Cancel
+            </Button>
           </div>
         )}
       </div>

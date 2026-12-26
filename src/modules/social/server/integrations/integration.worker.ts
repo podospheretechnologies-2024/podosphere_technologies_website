@@ -25,48 +25,62 @@ async function processDataDeletion(integrationId: string) {
   console.log(`[integration-worker] Data deletion complete for ${integrationId}`);
 }
 
-async function findIntegrationsForDeletionRequest(request: {
-  metaUserId: string | null;
-  email: string | null;
-}): Promise<string[]> {
-  const ids = new Set<string>();
-
-  if (request.metaUserId) {
-    const byMeta = await prisma.socialIntegration.findMany({
-      where: {
-        providerIdentifier: { in: ['facebook', 'instagram'] },
-        additionalSettings: { path: '$.metaUserId', equals: request.metaUserId },
-      },
-      select: { id: true },
-    });
-    for (const row of byMeta) {
-      ids.add(row.id);
-    }
+async function deleteChannels(integrationIds: string[]): Promise<void> {
+  for (const integrationId of integrationIds) {
+    await processDataDeletion(integrationId);
   }
-
-  if (request.email) {
-    const user = await prisma.user.findFirst({
-      where: { email: request.email, deletedAt: null },
-      select: { organizationId: true },
-    });
-    if (user) {
-      const byEmail = await prisma.socialIntegration.findMany({
-        where: {
-          organizationId: user.organizationId,
-          providerIdentifier: { in: ['facebook', 'instagram'] },
-        },
-        select: { id: true },
-      });
-      for (const row of byEmail) {
-        ids.add(row.id);
-      }
-    }
-  }
-
-  return [...ids];
 }
 
-async function processDeletionRequest(confirmationCode: string) {
+interface DeletionRequestJob {
+  confirmationCode: string;
+  /** Set when an owner or admin confirmed a form request: the channels they agreed to delete. */
+  organizationId?: string;
+  integrationIds?: string[];
+}
+
+/** A request from the public form: only runs once an owner or admin confirmed it. */
+async function processFormRequest(
+  request: { id: string; email: string | null; status: string },
+  { organizationId, integrationIds }: DeletionRequestJob
+) {
+  if (request.status !== 'confirmed' || !organizationId || !integrationIds) {
+    // Requests queued before confirmation existed go back to the list in Settings.
+    if (request.status === 'processing') {
+      await prisma.dataDeletionRequest.update({
+        where: { id: request.id },
+        data: { status: 'received' },
+      });
+    }
+    console.warn(
+      `[integration-worker] DataDeletionRequest ${request.id} is not confirmed; skipped`
+    );
+    return { ok: false, reason: 'not_confirmed' };
+  }
+
+  const channels = await prisma.socialIntegration.findMany({
+    where: {
+      id: { in: integrationIds },
+      organizationId,
+      providerIdentifier: { in: ['facebook', 'instagram'] },
+    },
+    select: { id: true },
+  });
+  await deleteChannels(channels.map((channel) => channel.id));
+
+  // Other open requests with the same email asked for the same data.
+  await prisma.dataDeletionRequest.updateMany({
+    where: {
+      email: request.email,
+      source: 'web_form',
+      status: { in: ['received', 'processing', 'confirmed'] },
+    },
+    data: { status: 'completed', completedAt: new Date() },
+  });
+  return { ok: true, deleted: channels.length };
+}
+
+export async function processDeletionRequest(job: DeletionRequestJob) {
+  const { confirmationCode } = job;
   const request = await prisma.dataDeletionRequest.findUnique({
     where: { confirmationCode },
   });
@@ -74,16 +88,24 @@ async function processDeletionRequest(confirmationCode: string) {
     console.warn(`[integration-worker] No DataDeletionRequest for code ${confirmationCode}`);
     return { ok: false, reason: 'not_found' };
   }
+  if (request.source === 'web_form') return processFormRequest(request, job);
 
   await prisma.dataDeletionRequest.update({
     where: { id: request.id },
     data: { status: 'processing' },
   });
 
-  const integrationIds = await findIntegrationsForDeletionRequest(request);
-  for (const integrationId of integrationIds) {
-    await processDataDeletion(integrationId);
-  }
+  // Meta's signed callback: the channels this Facebook user connected.
+  const channels = request.metaUserId
+    ? await prisma.socialIntegration.findMany({
+        where: {
+          providerIdentifier: { in: ['facebook', 'instagram'] },
+          additionalSettings: { path: '$.metaUserId', equals: request.metaUserId },
+        },
+        select: { id: true },
+      })
+    : [];
+  await deleteChannels(channels.map((channel) => channel.id));
 
   await prisma.dataDeletionRequest.update({
     where: { id: request.id },
@@ -91,9 +113,9 @@ async function processDeletionRequest(confirmationCode: string) {
   });
 
   console.log(
-    `[integration-worker] DataDeletionRequest ${confirmationCode} completed (${integrationIds.length} integrations)`
+    `[integration-worker] DataDeletionRequest ${confirmationCode} completed (${channels.length} integrations)`
   );
-  return { ok: true, deleted: integrationIds.length };
+  return { ok: true, deleted: channels.length };
 }
 
 function processJob(job: Job) {
@@ -101,7 +123,7 @@ function processJob(job: Job) {
     case INTEGRATION_JOB.deleteData:
       return processDataDeletion(job.data.integrationId);
     case INTEGRATION_JOB.processDeletionRequest:
-      return processDeletionRequest(job.data.confirmationCode);
+      return processDeletionRequest(job.data as DeletionRequestJob);
     default:
       throw new Error(`Unknown job "${job.name}"`);
   }

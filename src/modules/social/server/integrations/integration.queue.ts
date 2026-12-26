@@ -6,7 +6,7 @@ export const INTEGRATION_QUEUE_NAME = 'social-integration-queue';
 export const INTEGRATION_JOB = {
   /** Hard-delete one SocialIntegration and related rows (channel remove). */
   deleteData: 'integration.data.delete',
-  /** Process a DataDeletionRequest (Meta callback or web form) and mark it completed. */
+  /** Process a DataDeletionRequest (Meta callback, or a web form one that was confirmed). */
   processDeletionRequest: 'integration.deletion.request',
 };
 

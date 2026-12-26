@@ -12,6 +12,7 @@ import {
 import { usePostsList } from '../../hooks/use-posts';
 import {
   deletePostGroup,
+  formatPostDate,
   postApprovalAction,
   retryFailedPosts,
   revalidatePosts,
@@ -39,6 +40,7 @@ export function PostsList({ onEdit }: PostsListProps) {
   const [page, setPage] = useState(1);
   const [busyGroup, setBusyGroup] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const { data, error, isLoading, mutate } = usePostsList(page, filter);
   const pages = data?.pages ?? 0;
@@ -104,9 +106,18 @@ export function PostsList({ onEdit }: PostsListProps) {
     }
 
     setActionError(null);
+    setNotice(null);
     setBusyGroup(post.group);
     try {
-      await postApprovalAction(post.group, action, reason);
+      const result = await postApprovalAction(post.group, action, reason);
+      if (result.publishDate) {
+        const when = formatPostDate(result.publishDate);
+        setNotice(
+          result.movedTo
+            ? `Approved. Its planned time had passed, so it goes out on ${when}.`
+            : `Approved. It goes out on ${when}.`
+        );
+      }
       await revalidatePosts();
     } catch (approvalError) {
       setActionError(approvalError instanceof Error ? approvalError.message : 'Approval action failed');
@@ -146,6 +157,12 @@ export function PostsList({ onEdit }: PostsListProps) {
         >
           {actionError}
         </div>
+      )}
+
+      {notice && (
+        <p role="status" className="text-success text-sm">
+          {notice}
+        </p>
       )}
 
       {error && !data ? (

@@ -6,6 +6,7 @@ import { Input } from '@/shared/components/ui/input';
 import { cn } from '@/shared/lib/cn';
 import { errorText, growthCall, TASK_AREAS, useGrowth, type Insight, type Task, type TasksPayload } from './growth-api';
 import { Empty, ErrorLine, Field, Panel, Pill, selectClass, textareaClass } from './growth-ui';
+import { AdAdviceCard } from './ad-advice-card';
 
 const PRIORITY_LABEL: Record<string, string> = { high: 'Do first', med: 'Today', low: 'When free' };
 const PRIORITY_ORDER: Record<string, number> = { high: 0, med: 1, low: 2 };
@@ -14,7 +15,7 @@ function useTasks() {
   return useGrowth<TasksPayload>('/tasks');
 }
 
-export function TodayTab({ onChange }: { onChange: () => void }) {
+export function TodayTab({ adAdvice, onChange }: { adAdvice: boolean; onChange: () => void }) {
   const tasks = useTasks();
   const insights = useGrowth<Insight[]>('/insights');
   const [area, setArea] = useState('all');
@@ -50,6 +51,7 @@ export function TodayTab({ onChange }: { onChange: () => void }) {
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
+      {adAdvice && <AdAdviceCard className="lg:col-span-2" />}
       <Panel
         title="Tasks for the team"
         action={<span className="text-muted-foreground text-xs">{finished.length} of {all.length} done or in review</span>}

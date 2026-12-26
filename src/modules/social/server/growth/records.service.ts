@@ -441,7 +441,25 @@ export const growthReportsService = {
       targets: r.targets,
       by: r.by,
       createdAt: r.createdAt.toISOString(),
+      sentAt: iso(r.sentAt),
     }));
+  },
+  /** Shows a waiting report in the client portal. Works once per report; emails nobody. */
+  async send(organizationId: string, customerId: string, id: string, userId: string) {
+    const sentAt = new Date();
+    const res = await prisma.socialGrowthReport.updateMany({
+      where: { id, organizationId, customerId, sentAt: null },
+      data: { sentAt, sentById: userId },
+    });
+    if (!res.count) {
+      const exists = await prisma.socialGrowthReport.findFirst({
+        where: { id, organizationId, customerId },
+        select: { id: true },
+      });
+      if (exists) throw new HttpError(409, 'This report was already sent');
+      throw new HttpError(404, 'Report not found');
+    }
+    return { id, sentAt: sentAt.toISOString() };
   },
   async remove(organizationId: string, customerId: string, id: string) {
     const res = await prisma.socialGrowthReport.deleteMany({ where: { id, organizationId, customerId } });
