@@ -16,6 +16,8 @@ export const GROWTH_JOB = {
   syncAllGa4: 'growth.ga4.syncAll',
   /** One GA4 property right after assigning it. data: { propertyRowId } */
   syncGa4Property: 'growth.ga4.syncProperty',
+  /** Calendar drafts from the content sheet of every client that has it switched on (scheduler). */
+  sheetDrafts: 'growth.contentSheet.drafts',
 } as const;
 
 let queue: Queue | undefined;

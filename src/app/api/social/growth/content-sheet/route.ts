@@ -15,12 +15,17 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/** Link (or clear) this client's content calendar sheet and optional tab. */
+/** Link (or clear) this client's content calendar sheet and tab, or set its brand and daily drafts. */
 export async function PUT(request: NextRequest) {
   try {
     const { gc, isAdmin } = await growthRequest('approve');
     const input = contentSheetLinkSchema.parse(await request.json());
-    await contentSheetService.setLink(gc, { link: input.link, tab: input.tab ?? null });
+    if (input.link !== undefined) {
+      await contentSheetService.setLink(gc, { link: input.link, tab: input.tab ?? null });
+    }
+    if (input.brand !== undefined || input.autoDrafts !== undefined) {
+      await contentSheetService.setOptions(gc, { brand: input.brand, autoDrafts: input.autoDrafts });
+    }
     return Response.json(await contentSheetService.status(gc, { canConnect: isAdmin }));
   } catch (error) {
     return errorResponse(error);

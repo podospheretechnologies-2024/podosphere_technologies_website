@@ -282,6 +282,17 @@ export const notificationService = {
     });
   },
 
+  /** The daily run made drafts from a client's content sheet. In the app only, no email. */
+  sheetDraftsReady(organizationId: string, customerName: string, created: number) {
+    return this.create({
+      organizationId,
+      type: 'sheet_drafts',
+      content: `${customerName}: ${created} new draft${created === 1 ? '' : 's'} from the content sheet to review.`,
+      link: '/dashboard/social/calendar',
+      email: false,
+    });
+  },
+
   /** A client approved or rejected a post in the portal. */
   clientDecided(
     organizationId: string,

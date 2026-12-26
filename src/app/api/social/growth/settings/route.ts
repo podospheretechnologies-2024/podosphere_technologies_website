@@ -20,7 +20,6 @@ export async function PUT(request: NextRequest) {
     return Response.json(
       await updateSettings(gc, {
         ...input,
-        contentSheetUrl: input.contentSheetUrl ?? undefined,
         brandContext: input.brandContext ?? undefined,
       })
     );
