@@ -85,7 +85,9 @@ describe('client scope', () => {
   it('MEMBER only gets clients where they hold the permission', () => {
     const c = ctx(['client-a', 'client-b'], { 'client-a': ['inbox'], 'client-b': ['draft'] });
     expect(scopeFromAccess(c, null, 'inbox').customerIds).toEqual(['client-a']);
-    expect(() => scopeFromAccess(c, 'client-b', 'inbox')).toThrow('Not found');
+    expect(() => scopeFromAccess(c, 'client-b', 'inbox')).toThrow('Ask a workspace admin');
+    // A client they do not see at all stays "Not found".
+    expect(() => scopeFromAccess(c, 'client-c', 'inbox')).toThrow('Not found');
   });
 
   it('MEMBER who holds the permission on no client is refused', () => {
@@ -188,7 +190,9 @@ describe('rights on a client', () => {
     expect(scopeFromAccess(access, 'client-b', ['draft', 'publish']).customerIds).toEqual([
       'client-b',
     ]);
-    expect(() => scopeFromAccess(access, 'client-a', ['draft', 'publish'])).toThrow('Not found');
+    expect(() => scopeFromAccess(access, 'client-a', ['draft', 'publish'])).toThrow(
+      'do not have permission'
+    );
   });
 
   it('clientRights tells the screens what the member holds, per client', () => {
