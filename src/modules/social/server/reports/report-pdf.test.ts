@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { formatMoney } from './report-pdf';
 
 const report = {
   clientName: 'Client A',
@@ -25,6 +26,10 @@ const report = {
 };
 
 describe('monthly report PDF', () => {
+  it('writes amounts with letters the font has', () => {
+    expect(formatMoney(125000)).toBe('Rs 1,25,000');
+  });
+
   it('can be made with the options the worker runs with', () => {
     const folder = mkdtempSync(path.join(tmpdir(), 'report-pdf-'));
     const script = path.join(folder, 'render.cjs');

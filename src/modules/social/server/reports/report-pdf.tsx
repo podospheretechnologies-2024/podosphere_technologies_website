@@ -92,12 +92,9 @@ function formatNumber(value: number): string {
   return new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(value);
 }
 
-function formatMoney(value: number): string {
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(value);
+/** "Rs", because the PDF's built-in font has no rupee sign. */
+export function formatMoney(value: number): string {
+  return `Rs ${formatNumber(value)}`;
 }
 
 function MonthlyClientReportDocument({
