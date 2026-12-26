@@ -85,6 +85,7 @@ describe('portal overview tenant isolation', () => {
       organizationId: ORG,
       customerId: CLIENT_A,
       lastDirection: 'inbound',
+      status: 'open',
       closedAt: null,
       hiddenAt: null,
     });
