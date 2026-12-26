@@ -18,6 +18,8 @@ export interface WebsiteChannel {
   id: string;
   organizationId: string;
   customerId: string;
+  /** The switch "Visitors can write". */
+  active: boolean;
 }
 
 /** What the website's server gets for one message. */
@@ -33,7 +35,9 @@ const HOUR = 60 * 60;
 const DAY = 24 * HOUR;
 const HISTORY_MAX = 50;
 const SEEN_EVERY_MS = 30_000;
-const TOO_MANY = 'Too many messages. Please try again in a few minutes.';
+/** A message gets its time just before it is stored, so a slower one can turn up behind a newer one. */
+const LATE_MS = 2000;
+const TOO_MANY = 'Too many messages. Please try again later.';
 
 /** One answer for a wrong key, conversation or token, so none of them can be guessed step by step. */
 const notFound = () => new HttpError(404, 'Not found');
@@ -128,18 +132,22 @@ function toPublicMessage(row: MessageRow): PublicMessage {
 }
 
 export const websitePublicService = {
-  /** Which website is calling. Anything but a valid key of a live channel gets the same 404. */
-  async channelFromRequest(request: Request): Promise<WebsiteChannel> {
+  /**
+   * Which website is calling. Anything but a valid key of a live channel gets the same 404.
+   * `evenOff` is for a visitor's own chat: reading and deleting it stays possible while the
+   * channel is switched off.
+   */
+  async channelFromRequest(request: Request, evenOff = false): Promise<WebsiteChannel> {
     if (request.headers.has('origin')) {
       throw new HttpError(403, 'Call this from your server, never from a browser');
     }
     const keyHash = websiteKeyHash(extractBearerToken(request.headers.get('authorization')));
     if (!keyHash) throw notFound();
     const channel = await prisma.socialWebsiteChannel.findFirst({
-      where: { keyHash, active: true, deletedAt: null, customer: { deletedAt: null } },
-      select: { id: true, organizationId: true, customerId: true },
+      where: { keyHash, deletedAt: null, customer: { deletedAt: null } },
+      select: { id: true, organizationId: true, customerId: true, active: true },
     });
-    if (!channel) throw notFound();
+    if (!channel || !(channel.active || evenOff)) throw notFound();
     return channel;
   },
 
@@ -170,11 +178,11 @@ export const websitePublicService = {
     const { token, tokenHash } = newVisitorToken();
     const now = new Date();
     const contactName = body.name ?? `Website visitor ${id.slice(0, 4).toUpperCase()}`;
-    const stored = await storeInbound(inboundOf(channel, id, body.message, contactName));
-    if (!stored) throw new Error('A new website chat was already stored');
-    const { threadId } = stored;
-
+    let threadId: string;
     try {
+      const stored = await storeInbound(inboundOf(channel, id, body.message, contactName));
+      if (!stored) throw new Error('A new website chat was already stored');
+      threadId = stored.threadId;
       await prisma.socialWebsiteVisitor.create({
         data: {
           id,
@@ -191,8 +199,14 @@ export const websitePublicService = {
         },
       });
     } catch (error) {
-      // Without this row the visitor could never read or delete the chat, so nothing may stay.
-      await prisma.socialInboxThread.deleteMany({ where: { id: threadId } });
+      // Without the visitor's row nobody could read or delete the chat, so nothing may stay.
+      await prisma.socialInboxThread.deleteMany({
+        where: {
+          organizationId: channel.organizationId,
+          platform: WEBSITE_PLATFORM,
+          externalId: id,
+        },
+      });
       throw error;
     }
 
@@ -222,6 +236,7 @@ export const websitePublicService = {
   /** `repeated`: this message was stored before, because its first answer got lost. */
   async send(channel: WebsiteChannel, visitor: SocialWebsiteVisitor, body: SendMessageBody) {
     if (visitor.endedAt) throw new HttpError(409, 'This chat has ended');
+    if (!channel.active) throw new HttpError(503, 'The team chat is not available right now');
     const limit = `website-chat:send:${visitor.id}`;
     await assertRateLimitOf(`${limit}:minutes`, 20, 5 * 60, TOO_MANY);
     await assertRateLimitOf(`${limit}:day`, 200, DAY, TOO_MANY);
@@ -261,7 +276,7 @@ export const websitePublicService = {
       prisma.socialInboxMessage.findMany({
         where: {
           threadId: visitor.threadId,
-          ...(after ? { createdAt: { gte: new Date(after) } } : {}),
+          ...(after ? { createdAt: { gte: new Date(Date.parse(after) - LATE_MS) } } : {}),
         },
         orderBy: { createdAt: after ? 'asc' : 'desc' },
         take: HISTORY_MAX,

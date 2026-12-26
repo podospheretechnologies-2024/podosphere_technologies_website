@@ -133,6 +133,8 @@ describe('website channels', () => {
       'https://user:pass@example.com',
       'https://localhost',
       'example.com',
+      // Fits as typed, but not as it is stored: %E0%A4%95 for each letter.
+      `https://example.com/${'क'.repeat(100)}`,
     ]) {
       expect((await POST(withBody({ ...SITE, siteUrl }))).status).toBe(400);
     }

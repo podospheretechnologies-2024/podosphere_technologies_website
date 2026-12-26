@@ -33,6 +33,7 @@ vi.mock('@/shared/lib/prisma', () => {
     prisma: {
       socialIntegration: model(),
       socialInboxThread: model(),
+      clientApprover: model(),
     },
   };
 });
@@ -157,7 +158,7 @@ describe('portal inbox tenant isolation', () => {
       { organizationId: ORG, customerIds: [CLIENT_A] },
       'thread-a',
       'Thanks',
-      { sentBy: 'client' }
+      { sentBy: 'client', senderName: null }
     );
     expect(logAudit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -170,6 +171,31 @@ describe('portal inbox tenant isolation', () => {
         }),
       })
     );
+  });
+
+  it("puts the client's own name on an answer, never an email or a name staff borrowed", async () => {
+    const senderName = async (session: Parameters<typeof portalInboxService.reply>[0]) => {
+      db.socialInboxThread.findFirst.mockResolvedValueOnce({
+        id: 'thread-a',
+        platform: 'website',
+        kind: 'dm',
+        lastMessageAt: new Date(),
+        messages: [],
+      });
+      await portalInboxService.reply(session, 'thread-a', 'Thanks');
+      return vi.mocked(inboxService.reply).mock.lastCall?.[3]?.senderName;
+    };
+    db.clientApprover.findFirst.mockResolvedValueOnce({ name: ' Asha Verma ' });
+    expect(await senderName(sessionA)).toBe('Asha Verma');
+    expect(db.clientApprover.findFirst.mock.calls[0][0]).toEqual({
+      where: { id: 'apr-a', organizationId: ORG, customerId: CLIENT_A },
+      select: { name: true },
+    });
+    db.clientApprover.findFirst.mockResolvedValueOnce({ name: null });
+    expect(await senderName(sessionA)).toBeNull();
+    db.clientApprover.findFirst.mockResolvedValueOnce({ name: 'Asha Verma' });
+    expect(await senderName({ ...sessionA, agencyPreview: true })).toBeNull();
+    db.clientApprover.findFirst.mockReset().mockResolvedValue(null);
   });
 
   it('never uses another client id when building scope for reply', async () => {

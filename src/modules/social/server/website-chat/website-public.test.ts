@@ -216,6 +216,17 @@ describe('who may call', () => {
     expect(tables.threads).toEqual([]);
   });
 
+  it('switched off: nobody can write, but a visitor still reads and deletes their own chat', async () => {
+    const mine = await startChat();
+    tables.channels[0].active = false;
+    expect((await start()).status).toBe(404);
+    expect((await send(mine, { id: 'message-0002', text: 'Hello?' })).status).toBe(503);
+    expect((await poll(mine, '')).status).toBe(200);
+    expect(tables.messages).toHaveLength(1);
+    expect((await remove(mine)).status).toBe(204);
+    expect(tables.threads).toEqual([]);
+  });
+
   it('never opens a chat with a wrong token, a wrong id or the key of another website', async () => {
     const mine = await startChat();
     const other = await startChat();
@@ -349,9 +360,18 @@ describe('start', () => {
     expect(tables.threads[0].contactName).toMatch(/^Website visitor [0-9A-F]{4}$/);
   });
 
-  it('leaves nothing behind and logs no words when the visitor cannot be stored', async () => {
+  it('takes a name of invisible characters as no name', async () => {
+    await start({ name: '\u202e\u0000' });
+    expect(tables.visitors[0].name).toBeUndefined();
+    expect(tables.threads[0].contactName).toMatch(/^Website visitor [0-9A-F]{4}$/);
+  });
+
+  it.each([
+    ['visitor', prisma.socialWebsiteVisitor],
+    ['message', prisma.socialInboxMessage],
+  ])('leaves nothing behind and logs no words when the %s cannot be stored', async (_name, of) => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    prisma.socialWebsiteVisitor.create.mockRejectedValueOnce(new Error(`failed on ${TEXT}`));
+    of.create.mockRejectedValueOnce(new Error(`failed on ${TEXT}`));
     const response = await start();
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: 'Something went wrong' });
@@ -446,7 +466,7 @@ describe('poll', () => {
     });
   });
 
-  it('gives what came at or after a time, and the newest 50 without one', async () => {
+  it('gives what came since a time or just before it, and the newest 50 without one', async () => {
     const chat = await startChat();
     const threadId = tables.threads[0].id;
     tables.messages = [];
@@ -460,7 +480,9 @@ describe('poll', () => {
       );
     const latest = await ids();
     expect([latest.length, latest[0], latest.at(-1)]).toEqual([50, 'answer-10', 'answer-59']);
-    expect(await ids(`?after=${at(58).toISOString()}`)).toEqual(['answer-58', 'answer-59']);
+    // An answer can be stored a moment after a newer message was already fetched.
+    const since = ['answer-56', 'answer-57', 'answer-58', 'answer-59'];
+    expect(await ids(`?after=${at(58).toISOString()}`)).toEqual(since);
     expect((await poll(chat, '?after=yesterday')).status).toBe(400);
   });
 

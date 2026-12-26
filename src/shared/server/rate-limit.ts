@@ -25,6 +25,15 @@ async function inTime<T>(work: Promise<T>): Promise<T> {
   }
 }
 
+/** One step for the caller: a count that is stored late still gets its end, or it would last forever. */
+async function countAttempt(key: string, windowSeconds: number): Promise<number> {
+  const used = await redis.incr(key);
+  if (used === 1) {
+    await redis.expire(key, windowSeconds);
+  }
+  return used;
+}
+
 /** Counts one attempt for `key` and throws 429 after 10 attempts in 15 minutes. */
 export function assertRateLimit(key: string, message: string): Promise<void> {
   return assertRateLimitOf(key, RATE_LIMIT, RATE_WINDOW_SECONDS, message);
@@ -38,10 +47,7 @@ export async function assertRateLimitOf(
   message: string
 ): Promise<void> {
   try {
-    const used = await inTime(redis.incr(key));
-    if (used === 1) {
-      await redis.expire(key, windowSeconds);
-    }
+    const used = await inTime(countAttempt(key, windowSeconds));
     if (used > limit) {
       throw new HttpError(429, message);
     }

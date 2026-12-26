@@ -19,9 +19,6 @@ import { ChatFilters } from './chat-filters';
 import { ChatRow } from './chat-row';
 import { ErrorLine } from './inbox-fields';
 
-/** The most chats the server changes in one call. */
-const BULK_MAX = 100;
-
 const VIEWS: { value: InboxView; label: string; title: string }[] = [
   { value: 'open', label: 'Open', title: 'All chats that are not closed' },
   { value: 'unread', label: 'Unread', title: 'New messages nobody has opened' },
@@ -102,19 +99,12 @@ export function ChatList(props: ChatListProps) {
     setBulkBusy(true);
     setBulkError(null);
     try {
-      const result = { updated: 0, skipped: 0 };
-      for (let from = 0; from < chosen.length; from += BULK_MAX) {
-        const ids = chosen.slice(from, from + BULK_MAX);
-        const part = await bulkUpdateInbox({ ...input, ids });
-        result.updated += part.updated;
-        result.skipped += part.skipped;
-      }
+      const result = await bulkUpdateInbox(chosen, input, props.onBulkDone);
       // Someone may have pressed Cancel in the meantime.
       setTicked((current) => current && new Set());
       setBulkDone(bulkDoneText(input, result, props.members));
       // The pressed button goes away with the bar.
       selectButtonRef.current?.focus();
-      props.onBulkDone(chosen);
     } catch (err) {
       setBulkError(errorText(err, 'That did not work. Try again.'));
     } finally {

@@ -40,4 +40,17 @@ describe('assertRateLimitOf', () => {
     await waiting;
     vi.useRealTimers();
   });
+
+  it('still ends a count that Redis stored after we stopped waiting', async () => {
+    vi.useFakeTimers();
+    let answer: (used: number) => void = () => {};
+    redis.incr.mockReturnValueOnce(new Promise<number>((resolve) => (answer = resolve)));
+    const waiting = assertRateLimitOf('key', 3, 60, 'Too many');
+    await vi.advanceTimersByTimeAsync(500);
+    await waiting;
+    answer(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(redis.expire).toHaveBeenCalledWith('key', 60);
+    vi.useRealTimers();
+  });
 });

@@ -39,11 +39,12 @@ export async function readBody(request: Request): Promise<unknown> {
  */
 export async function withWebsiteChannel(
   request: Request,
-  run: (channel: WebsiteChannel) => Promise<Response>
+  run: (channel: WebsiteChannel) => Promise<Response>,
+  evenOff = false
 ): Promise<Response> {
   let response: Response;
   try {
-    response = await run(await websitePublicService.channelFromRequest(request));
+    response = await run(await websitePublicService.channelFromRequest(request, evenOff));
   } catch (error) {
     if (error instanceof HttpError || error instanceof ZodError) {
       response = errorResponse(error);
@@ -62,8 +63,12 @@ export function withVisitor(
   { params }: { params: Promise<{ id: string }> },
   run: (channel: WebsiteChannel, visitor: SocialWebsiteVisitor) => Promise<Response>
 ): Promise<Response> {
-  return withWebsiteChannel(request, async (channel) => {
-    const { id } = await params;
-    return run(channel, await websitePublicService.visitorFromRequest(channel, id, request));
-  });
+  return withWebsiteChannel(
+    request,
+    async (channel) => {
+      const { id } = await params;
+      return run(channel, await websitePublicService.visitorFromRequest(channel, id, request));
+    },
+    true
+  );
 }

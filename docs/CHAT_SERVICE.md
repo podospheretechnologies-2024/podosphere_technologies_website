@@ -46,7 +46,7 @@ A visitor of a client's website writes to the team, and the chat shows in this i
 
 Rules that must stay true:
 
-- Off by default: no channel, a channel that is switched off, or a wrong key means `404` on every public call, and nothing is stored.
+- Off by default: with no channel or a wrong key every public call answers `404`, and nothing is stored. While a channel is switched off, no chat can start (`404`) and no message is taken (`503`), but a visitor can still read, end and delete a chat they already have.
 - Only SHA-256 hashes of the key and of the visitor's token are stored. The key is shown once.
 - A chat is reachable only with its own token and its own website's key. A wrong key, id or token gets the same answer, and it is checked before the body is read.
 - A request with an `Origin` header is refused: a key that ended up in front-end code must not work.
@@ -71,8 +71,8 @@ Base: `/api/public/website-chat`. Every call sends `Authorization: Bearer {key}`
 
 - `message.id`: 8 to 64 of `A-Z a-z 0-9 _ -`, made by the browser. The same id comes back when polling.
 - `transcript`: `[{ from: 'visitor' | 'bot', text }]`. The last 20 lines are kept, 300 characters each.
-- `after`: the `createdAt` of the last message received. Messages of exactly that time come again: drop ids you already have. Without `after`: the last 50 messages.
-- Errors are `{ error }`: `400` bad body, `403` called from a browser, `404` wrong key, conversation or token, `409` chat ended, `413` over 32 KB, `429` too many.
+- `after`: the `createdAt` of the last message received. Messages of that time and of the 2 seconds before it come again: drop ids you already have. Without `after`: the last 50 messages.
+- Errors are `{ error }`: `400` bad body, `403` called from a browser, `404` wrong key, conversation or token, `409` chat ended, `413` over 32 KB, `429` too many, `503` the chat is switched off for now.
 - Limits: 60 new chats an hour and 500 a day per website; 20 messages in 5 minutes and 200 a day per chat; 60 polls a minute per chat. The website's server needs its own limit per visitor.
 
 ## WhatsApp from RockitCRM (not built)

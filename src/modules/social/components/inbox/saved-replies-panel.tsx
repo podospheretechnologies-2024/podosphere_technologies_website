@@ -7,7 +7,7 @@ import { EmptyState } from '@/shared/components/ui/empty-state';
 import { Input } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
 import { useClientScope } from '../../hooks/use-client-scope';
-import { useOwnedSavedReplies } from '../../hooks/use-inbox-tools';
+import { useSavedReplies } from '../../hooks/use-inbox-tools';
 import {
   canEditSavedReply,
   deleteSavedReply,
@@ -31,7 +31,7 @@ const VARIABLE_BUTTONS: { variable: SavedReplyVariable; label: string }[] = [
 
 export function SavedRepliesPanel() {
   const { scopeKey, clients } = useClientScope();
-  const { data: replies, error: loadError, mutate } = useOwnedSavedReplies();
+  const { data: replies, error: loadError, mutate } = useSavedReplies();
   // 'new' opens an empty form.
   const [editing, setEditing] = useState<OwnedSavedReply | 'new' | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -165,11 +165,10 @@ export function SavedRepliesPanel() {
 }
 
 function ReplyForm({
-  scopeKey,
   reply,
-  clientName,
   onClose,
   onSaved,
+  ...props
 }: {
   scopeKey: string;
   reply: OwnedSavedReply | null;
@@ -179,7 +178,7 @@ function ReplyForm({
   onSaved: () => Promise<void>;
 }) {
   // The form keeps the client it was opened for, also when another one is picked meanwhile.
-  const [openedFor] = useState(scopeKey);
+  const [{ scopeKey, clientName }] = useState(props);
   const [title, setTitle] = useState(reply?.title ?? '');
   const [body, setBody] = useState(reply?.body ?? '');
   const [saving, setSaving] = useState(false);
@@ -209,7 +208,7 @@ function ReplyForm({
     setSaving(true);
     setError(null);
     try {
-      await saveSavedReply(openedFor, { title: title.trim(), body: body.trim() }, reply?.id);
+      await saveSavedReply(scopeKey, { title: title.trim(), body: body.trim() }, reply?.id);
       await onSaved();
     } catch (err) {
       setError(errorText(err, 'Could not save'));

@@ -40,6 +40,8 @@ const contact = {
       .string()
       .transform(oneLine)
       .refine((value) => value.length <= WEBSITE_CHAT_NAME_MAX, 'The name is too long')
+      // Only invisible characters: not a name either.
+      .transform((value) => value || undefined)
       .optional()
   ),
   phone: z.preprocess(
@@ -94,7 +96,6 @@ export const pollSchema = z.object({
 const siteUrl = z
   .string()
   .trim()
-  .max(255)
   .transform((value, ctx) => {
     const url = URL.canParse(value) ? new URL(value) : null;
     if (
@@ -109,7 +110,9 @@ const siteUrl = z
       return z.NEVER;
     }
     return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
-  });
+  })
+  // After the change above, which writes other letters than a to z as longer codes.
+  .refine((value) => value.length <= 255, 'The address is too long');
 
 const channelName = z.string().trim().min(1, 'Enter a name').max(80, 'The name is too long');
 

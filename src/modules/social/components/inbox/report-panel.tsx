@@ -56,7 +56,7 @@ function ReportBody({ report }: { report: InboxReport }) {
   if (total.questions === 0) {
     return (
       <EmptyState
-        title="No messages in these days"
+        title="No questions in these days"
         description="Pick more days, or another client at the top."
       />
     );
@@ -79,8 +79,9 @@ function ReportBody({ report }: { report: InboxReport }) {
         {total.withinTargetPercent !== null &&
           `${total.withinTargetPercent}% of the team’s answers came within ${targetHours} hours. `}
         {total.answeredAuto > 0 && `Auto replies answered ${total.answeredAuto} first. `}A question
-        counts from the first message until someone answers. Comments with only an emoji or a short
-        “nice” are left out.
+        counts from the first message until someone answers. “Still waiting” is only about questions
+        from these days, in chats that are open. Comments with only an emoji or a short “nice” are
+        left out.
       </p>
       <RowsTable title="Clients" rows={byClient} />
       <RowsTable title="Channels" rows={byPlatform} />

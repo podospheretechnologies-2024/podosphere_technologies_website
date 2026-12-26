@@ -7,7 +7,8 @@ import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { INBOX_NOTE_MAX } from '../../config/inbox';
 import { WEBSITE_PLATFORM } from '../../config/website-chat';
-import { useNow, useSavedReplies } from '../../hooks/use-inbox';
+import { useNow } from '../../hooks/use-inbox';
+import { useSavedReplies } from '../../hooks/use-inbox-tools';
 import {
   appendText,
   defaultComposerMode,
@@ -16,8 +17,8 @@ import {
   LONG_FOR_INSTAGRAM,
   timeLeft,
   type ComposerMode,
-  type SavedReply,
 } from '../../lib/inbox.client';
+import { savedRepliesFor, type OwnedSavedReply } from '../../lib/inbox-tools.client';
 import { fillSavedReply } from '../../lib/saved-reply-vars';
 import { visitorLine } from '../../lib/website-chat.client';
 import type { InboxThreadDetail } from '../../types/inbox';
@@ -146,7 +147,7 @@ export function ChatComposer({
               side="top"
             >
               <SavedReplyList
-                replies={saved.data}
+                replies={saved.data && savedRepliesFor(saved.data, chat.clientId)}
                 failed={saved.error !== undefined}
                 onPick={(body) =>
                   insert(
@@ -231,7 +232,7 @@ function SavedReplyList({
   failed,
   onPick,
 }: {
-  replies: SavedReply[] | undefined;
+  replies: OwnedSavedReply[] | undefined;
   failed: boolean;
   onPick: (body: string) => void;
 }) {

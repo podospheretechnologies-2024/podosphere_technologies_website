@@ -142,7 +142,7 @@ export function ChatThread({
     onChanged();
   }
 
-  // A visitor can delete a website chat while it is open here.
+  // Deleted by the visitor while it was open here, or a link to a chat of another client.
   const gone = loadError instanceof ApiError && loadError.status === 404;
   if (!chat || gone) {
     return (
@@ -151,7 +151,7 @@ export function ChatThread({
           <>
             <p role="alert" className="text-danger text-center">
               {gone
-                ? 'This chat is not here any more.'
+                ? 'This chat is not here any more. It was deleted, or it belongs to a client that is not picked at the top.'
                 : errorText(loadError, 'Could not open this chat')}
             </p>
             <button type="button" className="font-medium underline" onClick={() => void mutate()}>

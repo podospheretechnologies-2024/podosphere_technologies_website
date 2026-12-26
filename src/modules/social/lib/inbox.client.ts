@@ -40,12 +40,6 @@ export interface InboxMember {
   email: string;
 }
 
-export interface SavedReply {
-  id: string;
-  title: string;
-  body: string;
-}
-
 export interface UpdateInboxThreadInput {
   assigneeId?: string | null;
   status?: InboxStatus;
