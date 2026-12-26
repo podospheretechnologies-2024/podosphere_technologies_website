@@ -104,10 +104,12 @@ const styles = StyleSheet.create({
   },
 });
 
-function formatInr(paise: number): string {
+/** "INR", because the PDF's built-in font has no rupee sign. */
+export function formatInr(paise: number): string {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
+    currencyDisplay: 'code',
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(paise / 100);
