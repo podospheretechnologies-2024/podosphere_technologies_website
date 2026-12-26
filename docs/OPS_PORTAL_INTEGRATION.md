@@ -75,7 +75,8 @@ exponential backoff over about a day (failed jobs are kept 30 days), no redirect
   several agency-shared numbers, the one connected first is the agency number. After changing it,
   messages on the previous number leave the thread.
 - **Client posts.** Only for a client linked in the portal, otherwise 404. One entry per channel
-  post, oldest first, at most 100; `truncated` is true when later posts were left out. `status` is
+  post, oldest first, at most 100 past and 100 coming
+  ones, nearest to now; `truncated` is true when some were left out. `status` is
   `scheduled`, `internal_review` (waiting for the team), `client_review` (waiting for the client),
   `published` or `failed`. Drafts, posts sent back for changes, thread replies and posts of removed
   channels are not listed. `publishAt` is the planned time. `publishedAt` is null until the post is

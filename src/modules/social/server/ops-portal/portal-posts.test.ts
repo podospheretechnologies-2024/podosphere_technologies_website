@@ -1,5 +1,5 @@
 import type { NextRequest } from 'next/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
@@ -63,10 +63,14 @@ vi.mock('@/shared/lib/prisma', () => ({
       ),
     },
     socialPost: {
-      findMany: vi.fn(async ({ where, take }) =>
+      findMany: vi.fn(async ({ where, take, orderBy }) =>
         (db.posts as Post[])
           .filter((row) => matches(row, where))
-          .sort((a, b) => a.publishDate.getTime() - b.publishDate.getTime())
+          .sort(
+            (a, b) =>
+              (a.publishDate.getTime() - b.publishDate.getTime() || a.id.localeCompare(b.id)) *
+              (orderBy[0].publishDate === 'asc' ? 1 : -1)
+          )
           .slice(0, take)
       ),
     },
@@ -87,7 +91,7 @@ vi.mock('../billing/plan.service', () => ({ planService: { assertFeature: vi.fn(
 
 import { GET } from '@/app/api/v1/ops/clients/[customerId]/posts/route';
 import { prisma } from '@/shared/lib/prisma';
-import { PORTAL_POSTS_MAX, portalPostsService } from './portal-posts.service';
+import { PORTAL_POSTS_PER_SIDE, portalPostsService } from './portal-posts.service';
 
 const ORG = 'org-a';
 const customer = (over: object = {}) => ({
@@ -130,9 +134,14 @@ const listed = async () => (await load()).posts.map((row) => row.id);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T06:00:00.000Z') });
   db.customers = [customer()];
   db.posts = [];
   db.external = [];
+});
+
+afterAll(() => {
+  vi.useRealTimers();
 });
 
 describe('posts of a client for the Operations portal', () => {
@@ -159,7 +168,7 @@ describe('posts of a client for the Operations portal', () => {
       post({ id: 'other-org', organizationId: 'org-b' }),
       post({ id: 'other-org-channel', integration: channel({ organizationId: 'org-b' }) }),
     ];
-    expect(await listed()).toEqual(['own-client', 'channel-client']);
+    expect(await listed()).toEqual(['channel-client', 'own-client']);
   });
 
   it('leaves out drafts, sent back, deleted, thread replies and removed channels', async () => {
@@ -250,25 +259,27 @@ describe('posts of a client for the Operations portal', () => {
       post({ id: 'requeued', releaseUrl: 'https://www.facebook.com/1_2' }),
     ];
     const { posts } = await load();
-    expect(posts.map((row) => row.permalink)).toEqual([
-      null,
-      null,
-      null,
-      null,
-      'https://www.facebook.com/1_2',
-      null,
+    expect(posts).toHaveLength(6);
+    expect(posts.flatMap((row) => (row.permalink ? [[row.id, row.permalink]] : []))).toEqual([
+      ['ok', 'https://www.facebook.com/1_2'],
     ]);
     expect(posts.every((row) => row.publishedAt === null)).toBe(true);
   });
 
-  it('caps the list and says so', async () => {
-    db.posts = Array.from({ length: PORTAL_POSTS_MAX }, (_, i) => post({ id: `p${i}` }));
+  it('caps past and coming posts apart, keeps those nearest to now, and says so', async () => {
+    const day = (date: string) => new Date(`2026-12-${date}T06:00:00.000Z`);
+    db.posts = Array.from({ length: PORTAL_POSTS_PER_SIDE }, (_, i) =>
+      post({ id: `past${i}`, publishDate: day('10') })
+    );
+    db.posts.push(post({ id: 'next', publishDate: day('20') }));
     expect(await load()).toMatchObject({ truncated: false });
-    db.posts.push(post({ id: 'one-more', publishDate: new Date('2026-12-20T06:00:00.000Z') }));
+
+    db.posts.push(post({ id: 'oldest', publishDate: day('02') }));
     const page = await load();
     expect(page.truncated).toBe(true);
-    expect(page.posts).toHaveLength(PORTAL_POSTS_MAX);
-    expect(page.posts.some((row) => row.id === 'one-more')).toBe(false);
+    expect(page.posts).toHaveLength(PORTAL_POSTS_PER_SIDE + 1);
+    expect(page.posts.at(-1)?.id).toBe('next');
+    expect(page.posts.some((row) => row.id === 'oldest')).toBe(false);
   });
 });
 

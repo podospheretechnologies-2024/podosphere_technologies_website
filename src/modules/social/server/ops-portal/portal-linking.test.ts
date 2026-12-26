@@ -5,10 +5,13 @@ vi.mock('@/shared/lib/env', () => ({
   getServerEnv: () => ({ APP_URL: 'https://social.example.test' }),
   allowPrivatePortalUrl: () => false,
 }));
-vi.mock('@/shared/lib/crypto', () => ({ encrypt: (value: string) => value }));
+vi.mock('@/shared/lib/crypto', () => ({
+  encrypt: (value: string) => value,
+  randomToken: () => 'r',
+}));
 vi.mock('@/shared/server/public-fetch', () => ({ assertPublicUrl: vi.fn() }));
 vi.mock('./ops-portal.audit', () => ({ opsAudit: vi.fn() }));
-vi.mock('../public-api/api-client.service', () => ({
+vi.mock('../api-clients/api-client.service', () => ({
   apiClientService: { create: vi.fn().mockResolvedValue({ id: 'key-2', token: 't' }) },
 }));
 vi.mock('@/shared/lib/prisma', () => ({
@@ -49,6 +52,7 @@ describe('which clients are linked', () => {
     db.socialOpsPortalLink.findUnique.mockResolvedValue({
       apiClientId: 'key-1',
       portalBaseUrl: 'https://old.example.test',
+      updatedAt: new Date(0),
     });
     await connect();
     expect(db.socialCustomer.updateMany).toHaveBeenCalledWith(unlinksEveryone);
@@ -58,6 +62,7 @@ describe('which clients are linked', () => {
     db.socialOpsPortalLink.findUnique.mockResolvedValue({
       apiClientId: 'key-1',
       portalBaseUrl: PORTAL,
+      updatedAt: new Date(0),
     });
     await connect();
     expect(db.socialCustomer.updateMany).not.toHaveBeenCalled();
@@ -67,6 +72,7 @@ describe('which clients are linked', () => {
     db.socialOpsPortalLink.findUnique.mockResolvedValue({
       apiClientId: 'key-1',
       portalBaseUrl: PORTAL,
+      updatedAt: new Date(0),
     });
     await portalLinkService.disconnect('org-a', 'u1');
     expect(db.socialCustomer.updateMany).toHaveBeenCalledWith(unlinksEveryone);
@@ -85,6 +91,11 @@ describe('which clients are linked', () => {
     ]);
     const [linked, other] = await portalClientsService.list('org-a');
     expect(linked).toMatchObject({ whatsappPhone: '+15550100', channels: [{ name: 'Page' }] });
-    expect(other).toMatchObject({ name: 'Other', clientType: null, whatsappPhone: null, channels: [] });
+    expect(other).toMatchObject({
+      name: 'Other',
+      clientType: null,
+      whatsappPhone: null,
+      channels: [],
+    });
   });
 });

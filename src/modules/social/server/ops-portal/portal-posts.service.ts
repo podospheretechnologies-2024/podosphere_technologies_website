@@ -4,7 +4,7 @@ import { resolveTimeZone, zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 
-export const PORTAL_POSTS_MAX = 100;
+export const PORTAL_POSTS_PER_SIDE = 100;
 const PREVIEW_LENGTH = 200;
 
 export type PortalPostStatus =
@@ -39,40 +39,51 @@ export const portalPostsService = {
     });
     if (!customer) throw new HttpError(404, 'Client not found');
 
-    const rows = await prisma.socialPost.findMany({
-      where: {
-        organizationId,
-        deletedAt: null,
-        parentPostId: null,
-        publishDate: zonedDayRange(from, to, resolveTimeZone(customer.organization.timeZone)),
-        integration: { organizationId, deletedAt: null },
-        AND: [
-          // The post's own client decides; the channel's client only when the post has none.
-          { OR: [{ customerId }, { customerId: null, integration: { customerId } }] },
-          {
-            OR: [
-              { state: { in: ['QUEUE', 'PUBLISHED', 'ERROR'] } },
-              { state: 'DRAFT', approvalStep: { in: ['INTERNAL', 'CLIENT'] } },
-            ],
-          },
-        ],
-      },
-      orderBy: [{ publishDate: 'asc' }, { id: 'asc' }],
-      take: PORTAL_POSTS_MAX + 1,
-      select: {
-        id: true,
-        group: true,
-        state: true,
-        approvalStep: true,
-        publishDate: true,
-        content: true,
-        releaseId: true,
-        releaseUrl: true,
-        integrationId: true,
-        integration: { select: { providerIdentifier: true, name: true } },
-      },
-    });
-    const posts = rows.slice(0, PORTAL_POSTS_MAX);
+    const range = zonedDayRange(from, to, resolveTimeZone(customer.organization.timeZone));
+    const now = new Date();
+    /** Each side has its own limit and keeps what is nearest to now: a busy week never hides what is coming. */
+    const find = (publishDate: { gte: Date; lt: Date }, order: 'asc' | 'desc') =>
+      prisma.socialPost.findMany({
+        where: {
+          organizationId,
+          deletedAt: null,
+          parentPostId: null,
+          publishDate,
+          integration: { organizationId, deletedAt: null },
+          AND: [
+            // The post's own client decides; the channel's client only when the post has none.
+            { OR: [{ customerId }, { customerId: null, integration: { customerId } }] },
+            {
+              OR: [
+                { state: { in: ['QUEUE', 'PUBLISHED', 'ERROR'] } },
+                { state: 'DRAFT', approvalStep: { in: ['INTERNAL', 'CLIENT'] } },
+              ],
+            },
+          ],
+        },
+        orderBy: [{ publishDate: order }, { id: order }],
+        take: PORTAL_POSTS_PER_SIDE + 1,
+        select: {
+          id: true,
+          group: true,
+          state: true,
+          approvalStep: true,
+          publishDate: true,
+          content: true,
+          releaseId: true,
+          releaseUrl: true,
+          integrationId: true,
+          integration: { select: { providerIdentifier: true, name: true } },
+        },
+      });
+    const [past, upcoming] = await Promise.all([
+      find({ gte: range.gte, lt: now < range.lt ? now : range.lt }, 'desc'),
+      find({ gte: now > range.gte ? now : range.gte, lt: range.lt }, 'asc'),
+    ]);
+    const posts = [
+      ...past.slice(0, PORTAL_POSTS_PER_SIDE).reverse(),
+      ...upcoming.slice(0, PORTAL_POSTS_PER_SIDE),
+    ];
 
     // The insights sync stores what it finds on the platform under the id publishing got back.
     const keyOf = (integrationId: string, externalId: string) => `${integrationId}:${externalId}`;
@@ -111,7 +122,7 @@ export const portalPostsService = {
           permalink: isLive ? postLink(onPlatform?.permalink, post.releaseUrl) : null,
         };
       }),
-      truncated: rows.length > PORTAL_POSTS_MAX,
+      truncated: [past, upcoming].some((side) => side.length > PORTAL_POSTS_PER_SIDE),
     };
   },
 };
