@@ -26,6 +26,7 @@ import {
   type CompetitorMediaItem,
 } from './competitor-media';
 
+import { fetchAccountInsights } from './account-insights';
 import { fetchPostMetrics } from './post-metrics';
 import { backfillInboxContactNames } from '../inbox/inbox.service';
 
@@ -758,63 +759,6 @@ async function upsertDailyMetric(
   });
 }
 
-/**
- * Try metric sets until one succeeds. Soft-fail when Meta omits / rejects a set
- * (deprecated metrics, missing permissions). Auth + rate-limit still propagate.
- */
-async function fetchAccountInsightRows(
-  config: GraphConfig,
-  objectId: string,
-  token: string,
-  metricSets: string[],
-  label: string
-): Promise<InsightRow[]> {
-  for (const metric of metricSets) {
-    try {
-      const res = await graphGet<GraphList<InsightRow>>(config, `${objectId}/insights`, token, {
-        metric,
-        period: 'day',
-      });
-      return res.data ?? [];
-    } catch (error) {
-      rethrowIfRetryable(error);
-      if (error instanceof GraphApiError && error.isAuthError) throw error;
-      console.warn(
-        `[analytics-worker] ${label} insights metric set "${metric}" unavailable: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-    }
-  }
-  return [];
-}
-
-function mapAccountInsights(
-  provider: string,
-  rows: InsightRow[]
-): Partial<Record<Exclude<DailyInsightMetric, 'followers'>, number | null>> {
-  if (provider === 'instagram') {
-    return {
-      reach: insightValue(rows, 'reach'),
-      // `views` replaces deprecated `impressions` on newer Graph versions.
-      impressions: firstInsight(rows, ['impressions', 'views']),
-      profile_views: insightValue(rows, 'profile_views'),
-      // Soft-map profile link taps when website_clicks is omitted (v22+).
-      website_clicks: firstInsight(rows, ['website_clicks', 'profile_links_taps']),
-    };
-  }
-  return {
-    reach: firstInsight(rows, ['page_impressions_unique', 'reach']),
-    impressions: firstInsight(rows, ['page_impressions', 'impressions', 'views']),
-    profile_views: firstInsight(rows, ['page_views_total', 'page_views', 'profile_views']),
-    website_clicks: firstInsight(rows, [
-      'page_website_clicks',
-      'page_website_clicks_logged_in_unique',
-      'website_clicks',
-    ]),
-  };
-}
-
 async function syncDailyInsights() {
   console.log(
     '[analytics-worker] Syncing daily insights (followers, reach, impressions, profile views, website clicks)...'
@@ -856,34 +800,15 @@ async function syncDailyInsights() {
         );
       }
 
-      const metricSets =
-        provider === 'instagram'
-          ? [
-              'reach,impressions,profile_views,website_clicks',
-              'reach,views,profile_views,website_clicks',
-              'reach,views,profile_links_taps',
-              'reach,views',
-              'reach',
-            ]
-          : [
-              'page_impressions_unique,page_impressions,page_views_total,page_website_clicks',
-              'page_impressions_unique,page_impressions,page_views_total,page_website_clicks_logged_in_unique',
-              'page_impressions_unique,page_impressions,page_views_total',
-              'page_impressions_unique,page_impressions',
-            ];
-
-      const rows = await fetchAccountInsightRows(
+      const insights = await fetchAccountInsights(
         config,
+        provider === 'instagram' ? 'instagram' : 'facebook',
         objectId,
-        token,
-        metricSets,
-        `${provider}:${objectId}`
+        token
       );
-      const mapped = mapAccountInsights(provider, rows);
-      await upsertDailyMetric(integration.id, today, 'reach', mapped.reach);
-      await upsertDailyMetric(integration.id, today, 'impressions', mapped.impressions);
-      await upsertDailyMetric(integration.id, today, 'profile_views', mapped.profile_views);
-      await upsertDailyMetric(integration.id, today, 'website_clicks', mapped.website_clicks);
+      for (const metric of ['reach', 'impressions', 'profile_views', 'website_clicks'] as const) {
+        await upsertDailyMetric(integration.id, today, metric, insights[metric]);
+      }
     } catch (e) {
       if (e instanceof GraphApiError && e.isAuthError) {
         await integrationRepository.markRefreshNeeded(integration.id);
