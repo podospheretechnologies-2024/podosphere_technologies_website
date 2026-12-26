@@ -11,6 +11,7 @@ import {
 } from '@/modules/social/server/ops/ops.constants';
 import { formatInr, opsCall, useOpsClients, type OpsClient } from './ops-api';
 import { AddClientModal } from './ops-modals';
+import { PortalDuplicateBadge, PortalManagedBadge } from './portal-badge';
 
 const STATUS_DOT: Record<OpsClientStatus, string> = {
   not_started: 'bg-gray-400',
@@ -140,7 +141,7 @@ export function OpsClientsTab({
           {OPS_CLIENT_STATUSES.map((status) => {
             const col = filtered.filter((c) => c.status === status);
             const retainer = col
-              .filter((c) => c.engagementType === 'retainer')
+              .filter((c) => c.engagementType === 'retainer' && !c.duplicateOfPortal)
               .reduce((s, c) => s + (c.monthlyFee ?? 0), 0);
             return (
               <div
@@ -193,7 +194,19 @@ export function OpsClientsTab({
             <tbody className="divide-border divide-y">
               {filtered.map((c) => (
                 <tr key={c.id}>
-                  <td className="px-4 py-3 font-medium">{c.name}</td>
+                  <td className="px-4 py-3 font-medium">
+                    {c.name}
+                    {c.managedByPortal ? (
+                      <div className="mt-1">
+                        <PortalManagedBadge />
+                      </div>
+                    ) : null}
+                    {c.duplicateOfPortal ? (
+                      <div className="mt-1">
+                        <PortalDuplicateBadge />
+                      </div>
+                    ) : null}
+                  </td>
                   <td className="px-4 py-3">
                     <ServicePills client={c} />
                   </td>
@@ -201,13 +214,15 @@ export function OpsClientsTab({
                   <td className="px-4 py-3">{OPS_CLIENT_STATUS_LABEL[c.status]}</td>
                   <td className="text-muted-foreground px-4 py-3">{c.teamNames ?? '—'}</td>
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      className="text-blue-600 text-xs font-medium"
-                      onClick={() => setEditing(c)}
-                    >
-                      Edit
-                    </button>
+                    {c.managedByPortal ? null : (
+                      <button
+                        type="button"
+                        className="text-blue-600 text-xs font-medium"
+                        onClick={() => setEditing(c)}
+                      >
+                        Edit
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -247,7 +262,12 @@ function ClientCard({
 }) {
   return (
     <div className="border-border bg-surface rounded-xl border p-3 shadow-sm">
-      <button type="button" onClick={onEdit} className="w-full text-left">
+      <button
+        type="button"
+        onClick={onEdit}
+        disabled={client.managedByPortal}
+        className="w-full text-left"
+      >
         <p className="font-semibold leading-tight">{client.name}</p>
         <div className="mt-2">
           <ServicePills client={client} />
@@ -265,11 +285,14 @@ function ClientCard({
         <span className="bg-surface-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px]">
           {client.engagementType === 'retainer' ? 'Retainer' : 'No payment due'}
         </span>
+        {client.managedByPortal ? <PortalManagedBadge /> : null}
+        {client.duplicateOfPortal ? <PortalDuplicateBadge /> : null}
       </div>
       <div className="mt-3 flex items-center justify-between gap-2">
         <p className="text-muted-foreground truncate text-xs">{client.teamNames ?? '—'}</p>
         <select
           value={client.status}
+          disabled={client.managedByPortal}
           onChange={(e) => onStatus(client, e.target.value as OpsClientStatus)}
           className="border-border max-w-[110px] rounded-md border bg-transparent px-1.5 py-1 text-[11px]"
         >

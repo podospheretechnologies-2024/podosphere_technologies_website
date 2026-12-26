@@ -25,6 +25,8 @@ export interface CreateMessageInput {
   status?: string | null;
   source?: WhatsAppMessageSource | null;
   senderLabel?: string | null;
+  /** Business number the message went through. Required so no write path can forget it. */
+  phoneNumberId: string | null;
   timestamp: Date;
 }
 
@@ -111,12 +113,14 @@ export const whatsappChatRepository = {
       if (existing) {
         const needsSource = !existing.source && input.source;
         const needsSender = !existing.senderLabel && input.senderLabel;
-        if (needsSource || needsSender) {
+        const needsNumber = !existing.phoneNumberId && input.phoneNumberId;
+        if (needsSource || needsSender || needsNumber) {
           return prisma.whatsAppMessage.update({
             where: { id: existing.id },
             data: {
               source: needsSource ? input.source : existing.source,
               senderLabel: needsSender ? input.senderLabel : existing.senderLabel,
+              ...(needsNumber ? { phoneNumberId: input.phoneNumberId } : {}),
             },
           });
         }
@@ -134,6 +138,7 @@ export const whatsappChatRepository = {
         status: input.status ?? null,
         source: input.source ?? null,
         senderLabel: input.senderLabel?.slice(0, 191) ?? null,
+        phoneNumberId: input.phoneNumberId,
         timestamp: input.timestamp,
       },
     });

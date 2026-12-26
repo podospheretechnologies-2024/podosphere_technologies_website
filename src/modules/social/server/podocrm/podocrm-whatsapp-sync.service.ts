@@ -366,6 +366,7 @@ export const podoCrmWhatsAppSyncService = {
           status: 'sent',
           source: 'podocrm',
           senderLabel: pickString(body.sender) || 'PodoCRM',
+          phoneNumberId,
           timestamp: Number.isNaN(timestamp.getTime()) ? new Date() : timestamp,
         });
         return { stored: true };

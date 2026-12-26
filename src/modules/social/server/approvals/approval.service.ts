@@ -8,6 +8,7 @@ import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
 import { notificationService } from '../notifications/notification.service';
+import { portalEvents } from '../ops-portal/portal-events.service';
 import { publishQueue } from '../publishing/publish.queue';
 import {
   resolveAgencyApprovalTransition,
@@ -366,6 +367,14 @@ export const approvalService = {
         approverId: session.approverId,
         ...(next.approvalStep === 'REJECTED' ? { reason: next.error } : {}),
       },
+    });
+    void portalEvents.postDecision({
+      organizationId: session.organizationId,
+      customerId: session.customerId,
+      approverId: session.approverId,
+      group,
+      approved: next.approvalStep === 'APPROVED',
+      comment: next.error,
     });
     return { approvalStep: next.approvalStep };
   },

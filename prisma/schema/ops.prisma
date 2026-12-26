@@ -22,6 +22,14 @@ model OpsClient {
   /// Escalation label for the selected month, e.g. "None", "Client waiting".
   escalation       String?   @db.VarChar(64)
   category         String?   @db.VarChar(64)
+  /// null = created in Social; "ops_portal" = mirrored from the Operations portal (read-only here).
+  externalSource   String?   @db.VarChar(32)
+  /// Client id in the source system.
+  externalId       String?   @db.VarChar(64)
+  /// Id of the last full-sync run that wrote this row.
+  externalSyncId   String?   @db.VarChar(64)
+  /// Last time the portal wrote this row. Not `updatedAt`, which local edits also move.
+  externalMirroredAt DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   deletedAt        DateTime?
@@ -31,6 +39,7 @@ model OpsClient {
   services       OpsClientService[]
   payments       OpsPayment[]
 
+  @@unique([organizationId, externalSource, externalId])
   @@index([organizationId, status])
   @@index([organizationId, deletedAt])
   @@index([socialCustomerId])
@@ -67,6 +76,8 @@ model OpsPayment {
   paidAt         DateTime?
   /// Billing month key YYYY-MM (defaults from dueDate or createdAt).
   monthKey       String    @db.VarChar(7)
+  /// Payment id in the Operations portal (mirrored rows only).
+  externalId     String?   @db.VarChar(64)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   deletedAt      DateTime?
@@ -74,6 +85,7 @@ model OpsPayment {
   organization Organization @relation(fields: [organizationId], references: [id])
   client       OpsClient    @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
+  @@unique([organizationId, externalId])
   @@index([organizationId, monthKey])
   @@index([organizationId, dueDate])
   @@index([clientId])

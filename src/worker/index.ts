@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { startAutomationWorker } from '@/modules/social/server/automation/automation.worker';
+import { startOpsPortalWorker } from '@/modules/social/server/ops-portal/portal-events.worker';
 import { startPublishWorker } from '@/modules/social/server/publishing/publish.worker';
 import { startAdsWorker } from '@/modules/social/server/ads/ads.worker';
 import { startAnalyticsWorker } from '@/modules/social/server/analytics/analytics.worker';
@@ -28,6 +29,7 @@ async function main() {
     await startOrderFlowWorker(), // WhatsApp order flows: due messages every 5 min
     await startGoogleSheetsWorker(), // Google Sheets sync every 15 min
     await startPodoCrmPingWorker(), // PodoCRM link keep-alive ping, daily
+    await startOpsPortalWorker(), // signed webhooks to the Operations portal
   ];
   console.log('[worker] started');
 

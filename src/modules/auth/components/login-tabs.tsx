@@ -1,5 +1,6 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { AuthForm } from './auth-form';
@@ -9,9 +10,17 @@ type LoginTab = 'workspace' | 'client';
 
 export function LoginTabs() {
   const [tab, setTab] = useState<LoginTab>('workspace');
+  const ssoFailed = useSearchParams().get('error') === 'sso';
 
   return (
     <div className="space-y-6">
+      {ssoFailed ? (
+        <p role="alert" className="text-danger text-sm">
+          That sign-in link has expired or was already used. Open Podo Social from the Operations
+          portal again, or log in below.
+        </p>
+      ) : null}
+
       <SegmentedControl
         label="Login type"
         options={[

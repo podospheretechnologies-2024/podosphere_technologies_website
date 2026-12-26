@@ -30,6 +30,10 @@ export type OpsClient = {
   escalation: string | null;
   category: string | null;
   socialCustomerId: string | null;
+  /** Mirrored from the Operations portal: read-only here. */
+  managedByPortal: boolean;
+  /** Hand-entered twin of a portal-managed client: left out of totals. */
+  duplicateOfPortal: boolean;
   services: OpsService[];
   createdAt: string;
   updatedAt: string;
@@ -46,6 +50,8 @@ export type OpsPayment = {
   monthKey: string;
   dueInDays: number | null;
   bucket: 'overdue' | 'next_7' | 'later' | 'no_due_date' | 'paid';
+  managedByPortal: boolean;
+  duplicateOfPortal: boolean;
 };
 
 export type OpsDashboard = {

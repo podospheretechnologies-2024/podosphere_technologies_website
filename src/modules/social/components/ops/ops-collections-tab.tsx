@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { monthLabel } from '@/modules/social/server/ops/ops.constants';
 import { formatInr, opsCall, useOpsPayments, type OpsPayment } from './ops-api';
+import { PortalDuplicateBadge, PortalManagedBadge } from './portal-badge';
 
 const BUCKETS = [
   { key: 'overdue', label: 'Overdue', dot: 'bg-red-500', empty: 'Nothing here' },
@@ -24,9 +25,10 @@ export function OpsCollectionsTab({ monthKey }: { monthKey: string }) {
   const [view, setView] = useState<'kanban' | 'list'>('kanban');
 
   const kpis = useMemo(() => {
-    const unpaidMonth = payments.filter((p) => !p.paidAt && p.monthKey === monthKey);
-    const paidMonth = payments.filter((p) => p.paidAt && p.monthKey === monthKey);
-    const overdue = payments.filter((p) => p.bucket === 'overdue');
+    const counted = payments.filter((p) => !p.duplicateOfPortal);
+    const unpaidMonth = counted.filter((p) => !p.paidAt && p.monthKey === monthKey);
+    const paidMonth = counted.filter((p) => p.paidAt && p.monthKey === monthKey);
+    const overdue = counted.filter((p) => p.bucket === 'overdue');
     const toCollect = unpaidMonth.reduce((s, p) => s + (p.amount ?? 0), 0);
     const collected = paidMonth.reduce((s, p) => s + (p.amount ?? 0), 0);
     return {
@@ -133,12 +135,21 @@ export function OpsCollectionsTab({ monthKey }: { monthKey: string }) {
                 .sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'))
                 .map((p) => (
                   <tr key={p.id}>
-                    <td className="px-4 py-3 font-medium">{p.clientName}</td>
+                    <td className="px-4 py-3 font-medium">
+                      {p.clientName}
+                      {p.duplicateOfPortal ? (
+                        <div className="mt-1">
+                          <PortalDuplicateBadge />
+                        </div>
+                      ) : null}
+                    </td>
                     <td className="px-4 py-3">{formatInr(p.amount)}</td>
                     <td className="px-4 py-3">{p.dueDate ?? '—'}</td>
                     <td className="px-4 py-3 capitalize">{p.bucket.replace('_', ' ')}</td>
                     <td className="px-4 py-3 text-right">
-                      {!p.paidAt ? (
+                      {p.managedByPortal ? (
+                        <PortalManagedBadge />
+                      ) : !p.paidAt ? (
                         <button
                           type="button"
                           className="text-sm font-medium text-emerald-600"
@@ -170,6 +181,7 @@ function PaymentCard({
   return (
     <div className="border-border bg-surface rounded-xl border p-3 shadow-sm">
       <p className="font-semibold">{payment.clientName}</p>
+      {payment.duplicateOfPortal ? <PortalDuplicateBadge /> : null}
       <p className="mt-1 text-base font-bold tabular-nums">
         {payment.amount != null ? formatInr(payment.amount) : 'Amount not set'}
       </p>
@@ -185,7 +197,11 @@ function PaymentCard({
               : `Due ${payment.dueDate}`
             : 'No due date'}
       </span>
-      {!payment.paidAt ? (
+      {payment.managedByPortal ? (
+        <div className="mt-3">
+          <PortalManagedBadge />
+        </div>
+      ) : !payment.paidAt ? (
         <div className="mt-3 flex gap-2">
           <button
             type="button"

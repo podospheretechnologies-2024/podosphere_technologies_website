@@ -17,6 +17,7 @@ import { integrationRepository } from '../integrations/integration.repository';
 import { integrationService } from '../integrations/integration.service';
 import { mediaRepository } from '../media/media.repository';
 import { notificationService } from '../notifications/notification.service';
+import { portalEvents } from '../ops-portal/portal-events.service';
 import { recurrenceService } from '../posts/recurrence.service';
 import { readMedia } from '../posts/post.service';
 import { getStorage } from '../storage/storage.factory';
@@ -172,6 +173,7 @@ export const publishService = {
       void notificationService
         .postFailed(post.organizationId, post.id, post.integration.providerIdentifier, message)
         .catch((err) => console.error('[publish] post_failed notify failed', err));
+      void portalEvents.postFailed(post.organizationId, post.id, message);
       return 'failed';
     }
 
@@ -196,6 +198,7 @@ export const publishService = {
       void notificationService
         .postFailed(post.organizationId, post.id, provider.identifier, message)
         .catch((err) => console.error('[publish] post_failed notify failed', err));
+      void portalEvents.postFailed(post.organizationId, post.id, message);
       return 'failed';
     }
 

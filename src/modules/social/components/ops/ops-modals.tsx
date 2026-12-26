@@ -323,7 +323,9 @@ export function AddPaymentModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [clientId, setClientId] = useState(clients[0]?.id ?? '');
+  // Payments of portal-managed clients are entered in the portal.
+  const editable = clients.filter((c) => !c.managedByPortal);
+  const [clientId, setClientId] = useState(editable[0]?.id ?? '');
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [dueDate, setDueDate] = useState('');
@@ -366,7 +368,7 @@ export function AddPaymentModal({
             onChange={(e) => setClientId(e.target.value)}
             className="border-border bg-background w-full rounded-lg border px-3 py-2"
           >
-            {clients.map((c) => (
+            {editable.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>

@@ -4,12 +4,14 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
+import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { HashtagGroupsCard } from './hashtag-groups-card';
+import { OpsPortalCard } from './ops-portal-card';
 import { SignaturesCard } from './signatures-card';
 import { TagsCard } from './tags-card';
 import { TemplatesCard } from './templates-card';
 
-type SettingsTab = 'sets' | 'signatures' | 'tags' | 'hashtags';
+type SettingsTab = 'sets' | 'signatures' | 'tags' | 'hashtags' | 'operations';
 
 const tabs: { id: SettingsTab; label: string; description: string }[] = [
   {
@@ -28,6 +30,11 @@ const tabs: { id: SettingsTab; label: string; description: string }[] = [
     label: 'Hashtags',
     description: 'Saved hashtag groups to drop into posts from the composer.',
   },
+  {
+    id: 'operations',
+    label: 'Operations portal',
+    description: 'Share clients and activity with your agency Operations portal.',
+  },
 ];
 
 const externalLinks = [
@@ -38,13 +45,15 @@ const externalLinks = [
 
 export function SettingsPanel() {
   const [tab, setTab] = useState<SettingsTab>('sets');
+  const { canManageCampaigns } = useWorkspaceRole();
+  const visibleTabs = tabs.filter((entry) => entry.id !== 'operations' || canManageCampaigns);
   const active = tabs.find((entry) => entry.id === tab)!;
 
   return (
     <div className="flex min-h-[70vh] gap-px overflow-hidden rounded-xl">
       <aside className="bg-surface-muted/40 border-border w-56 shrink-0 border-r p-4">
         <nav className="space-y-1">
-          {tabs.map((entry) => (
+          {visibleTabs.map((entry) => (
             <button
               key={entry.id}
               type="button"
@@ -83,6 +92,7 @@ export function SettingsPanel() {
         {tab === 'signatures' && <SignaturesCard />}
         {tab === 'tags' && <TagsCard />}
         {tab === 'hashtags' && <HashtagGroupsCard />}
+        {tab === 'operations' && canManageCampaigns && <OpsPortalCard />}
       </div>
     </div>
   );

@@ -98,11 +98,27 @@ const serverEnvSchema = z.object({
   BILLING_GST_PERCENT: z.coerce.number().nonnegative().optional(),
   // WhatsApp broadcast cost estimate (paise per template message). Default 80 (₹0.80).
   WHATSAPP_BROADCAST_RATE_PAISE: z.coerce.number().nonnegative().optional(),
+  // Local development only: "true" lets the Operations portal link use a localhost / private
+  // address. See `allowPrivatePortalUrl`; any other value is off.
+  OPS_PORTAL_ALLOW_PRIVATE_URL: z.string().optional(),
 });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 
 let cachedEnv: ServerEnv | undefined;
+
+/**
+ * The Operations portal may live on a private address only in local development: the switch is
+ * "true", NODE_ENV is not production, and this app itself is served from localhost.
+ */
+export function allowPrivatePortalUrl(): boolean {
+  const env = getServerEnv();
+  return (
+    env.OPS_PORTAL_ALLOW_PRIVATE_URL === 'true' &&
+    env.NODE_ENV !== 'production' &&
+    ['localhost', '127.0.0.1'].includes(new URL(env.APP_URL).hostname)
+  );
+}
 
 export function getServerEnv(): ServerEnv {
   if (cachedEnv) {

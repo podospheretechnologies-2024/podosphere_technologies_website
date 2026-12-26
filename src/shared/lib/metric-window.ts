@@ -55,7 +55,7 @@ function utcMidnight(y: number, m: number, d: number): Date {
 }
 
 /** 00:00:00 of calendar y-m-d in `timeZone`, as a UTC Date. */
-function zonedMidnight(y: number, m: number, d: number, timeZone: string): Date {
+export function zonedMidnight(y: number, m: number, d: number, timeZone: string): Date {
   const utcGuess = Date.UTC(y, m - 1, d);
   try {
     const formatter = new Intl.DateTimeFormat('en-US', {

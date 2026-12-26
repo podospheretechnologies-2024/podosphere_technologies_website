@@ -2,6 +2,7 @@ import 'server-only';
 import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
+import { portalEvents } from '../ops-portal/portal-events.service';
 import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
 import { autoReplyService } from './auto-reply.service';
 import { leadWhatsAppService } from './lead-whatsapp.service';
@@ -346,7 +347,7 @@ export const whatsappWebhookService = {
             timestamp,
             inbound: true,
           });
-          await whatsappChatRepository.createMessage({
+          const saved = await whatsappChatRepository.createMessage({
             organizationId,
             conversationId: conversation.id,
             wamid: message.id,
@@ -355,6 +356,7 @@ export const whatsappWebhookService = {
             body,
             status: 'received',
             source: 'customer',
+            phoneNumberId: webhookPhoneNumberId,
             timestamp,
           });
           if (isBroadcastOptOut(body)) {
@@ -364,6 +366,13 @@ export const whatsappWebhookService = {
             });
           }
           if (!alreadyStored) {
+            void portalEvents.whatsappReceived({
+              organizationId,
+              phoneNumberId: webhookPhoneNumberId,
+              waId: message.from,
+              message: { id: saved.id, text: body, type: message.type, createdAt: timestamp },
+            });
+
             // COD confirmation YES/NO → tag Shopify order (Phase 4 of order-flows plan).
             // TODO(order-flows): when the last outbound COD confirm template is recent for this
             // waId, map YES → keep / NO → cancel (or note) on the matching SocialWhatsAppOrderMessage
@@ -431,6 +440,7 @@ export const whatsappWebhookService = {
             status: 'sent',
             source: 'podocrm',
             senderLabel: 'PodoCRM',
+            phoneNumberId: webhookPhoneNumberId,
             timestamp,
           });
           stored += 1;
