@@ -10,3 +10,16 @@ export const WHATSAPP_MESSAGE_TYPES = [
 ] as const;
 
 export type WhatsAppMessageType = (typeof WHATSAPP_MESSAGE_TYPES)[number]['value'];
+
+/**
+ * Since usernames, Meta can leave the phone number out and send only its own id for the person,
+ * such as "IN.13491208655302741918". Such a chat is saved under that id.
+ */
+export function isWhatsAppUserId(contactId: string): boolean {
+  return /^[A-Z]{2}\./.test(contactId);
+}
+
+/** Contact line of a chat. */
+export function whatsAppNumberLabel(contactId: string): string {
+  return isWhatsAppUserId(contactId) ? 'Number hidden by WhatsApp' : `+${contactId}`;
+}

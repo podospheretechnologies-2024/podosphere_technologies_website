@@ -4,6 +4,7 @@ import type { SocialLead, SocialWhatsAppLeadFlow } from '@/generated/prisma/clie
 import { prisma } from '@/shared/lib/prisma';
 import { singleAssignedCustomerId, organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { isWhatsAppUserId } from '../../config/whatsapp';
 import type { WhatsAppTemplate } from '../../types/whatsapp';
 import type { WhatsAppLeadFlow } from '../../types/whatsapp-lead-flow';
 import { computeLeadScore, scoreReasonsToJson } from '../inbox/lead-score';
@@ -377,7 +378,9 @@ export const leadWhatsAppService = {
       });
       if (existing) return;
 
-      const phone = `+${input.waId}`;
+      // Without a phone number the lead is kept, but nothing can be sent to it.
+      const waId = isWhatsAppUserId(input.waId) ? null : input.waId;
+      const phone = waId ? `+${waId}` : null;
       const payload = JSON.parse(JSON.stringify(input.referral)) as object;
       const scored = computeLeadScore({
         stage: 'new',
@@ -392,7 +395,7 @@ export const leadWhatsAppService = {
           customerId: input.customerId,
           name: input.contactName,
           phone,
-          waId: input.waId,
+          waId,
           waRepliedAt: new Date(),
           stage: 'new',
           score: scored.score,

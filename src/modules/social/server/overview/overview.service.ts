@@ -106,6 +106,7 @@ async function countInboxWaiting(where: Prisma.SocialInboxThreadWhereInput): Pro
     where: {
       ...where,
       lastDirection: 'inbound',
+      status: 'open',
       closedAt: null,
       hiddenAt: null,
     },

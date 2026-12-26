@@ -79,6 +79,7 @@ async function countInboxWaiting(
       organizationId: session.organizationId,
       customerId: session.customerId,
       lastDirection: 'inbound',
+      status: 'open',
       closedAt: null,
       hiddenAt: null,
     },
