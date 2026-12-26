@@ -16,8 +16,8 @@ export async function GET() {
 }
 
 const schema = z.object({
-  name: z.string().trim().min(1).max(80),
-  permissions: z.array(z.string()).min(1),
+  name: z.string().trim().min(1, 'Give the key a name').max(80),
+  permissions: z.array(z.string()).min(1, 'Tick at least one right'),
   dailyLimit: z.number().int().min(1).max(100000).optional(),
   ipAllowlist: z.string().max(2000).optional(),
   customerId: z.string().uuid().nullable().optional(),

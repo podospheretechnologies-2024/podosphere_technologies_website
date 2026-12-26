@@ -1,5 +1,7 @@
 'use client';
 
+import { apiFetch, ApiError } from '@/shared/lib/fetcher';
+
 /** Starts a connection from the client portal. Pass `refreshId` to reconnect that channel. */
 export function ConnectChannelButton({
   provider,
@@ -17,13 +19,14 @@ export function ConnectChannelButton({
       portal: '1',
       ...(refreshId ? { refresh: refreshId } : {}),
     });
-    const response = await fetch(`/api/social/integrations/connect/${provider}?${params}`);
-    const payload = (await response.json()) as { url?: string; error?: string };
-    if (payload.url) {
-      window.location.href = payload.url;
-      return;
+    try {
+      const { url } = await apiFetch<{ url: string }>(
+        `/api/social/integrations/connect/${provider}?${params}`
+      );
+      window.location.href = url;
+    } catch (error) {
+      window.alert(error instanceof ApiError ? error.message : 'Could not start the connection');
     }
-    window.alert(payload.error || 'Could not start the connection');
   }
 
   return (
