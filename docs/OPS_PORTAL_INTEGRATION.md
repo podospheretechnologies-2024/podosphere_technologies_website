@@ -62,6 +62,12 @@ exponential backoff over about a day (failed jobs are kept 30 days), no redirect
   payment reminders for bills mirrored from the Operations portal" is on (off by default). When on,
   lost, on hold and completed clients are skipped, and only mirrored bills are used for a client
   that has them. Disconnecting stops them.
+- **Client requests.** A new request also shows in Podo Social's notification bell, for owners,
+  admins and members who may approve for that client. It is never emailed. If the client is not
+  linked in the portal, owners and admins see a line saying so at the client's requests; link it in
+  the portal under Setup > Podo Social > Client mapping.
+- **Request status.** `in_progress` never replaces `done` or `declined`, and `done` never replaces
+  `declined`. The answer is then 200 with the unchanged request, so check `status` in it.
 - **Desk sync.** One run per organization at a time: a different `X-Podo-Sync-Id` gets 409 until
   the final chunk (`fullSync: true`) or 5 quiet minutes.
 - **Single sign-on.** The link opens a confirmation page; the user clicks Continue to sign in.
