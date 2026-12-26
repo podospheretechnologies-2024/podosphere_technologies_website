@@ -5,6 +5,7 @@ import { Button } from '@/shared/components/ui/button';
 import { Card } from '@/shared/components/ui/card';
 import { Input } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
+import { UNASSIGNED_CLIENT_SCOPE } from '@/shared/config/client-scope';
 import { cn } from '@/shared/lib/cn';
 import {
   WHATSAPP_AUTO_REPLY_DAYS,
@@ -14,15 +15,22 @@ import {
 } from '../../config/whatsapp-auto-reply';
 import { WHATSAPP_TEXT_MAX_LENGTH } from '../../config/whatsapp';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
-import { useWhatsAppAutoReplies } from '../../hooks/use-whatsapp-auto-replies';
+import { useClientScope } from '../../hooks/use-client-scope';
 import {
+  useWhatsAppAutoReplies,
+  useWhatsAppAutoReplySwitch,
+} from '../../hooks/use-whatsapp-auto-replies';
+import {
+  assignWhatsAppAutoReply,
   deleteWhatsAppAutoReply,
   saveWhatsAppAutoReply,
+  switchWhatsAppAutoReplies,
 } from '../../lib/whatsapp-auto-reply.client';
 import type {
   SaveWhatsAppAutoReplyInput,
   WhatsAppAutoReplyItem,
 } from '../../types/whatsapp-auto-reply';
+import { useWorkspaceRole } from '../shell/workspace-role-context';
 
 type DialogState = { open: false } | { open: true; rule: WhatsAppAutoReplyItem | null };
 
@@ -61,22 +69,35 @@ function summarize(rule: WhatsAppAutoReplyItem): string {
 export function AutoRepliesCard() {
   const { data, error, mutate } = useWhatsAppAutoReplies();
   const whatsapp = useWhatsApp();
+  const { selectedClientId, clients } = useClientScope();
+  const isAdmin = useWorkspaceRole().role !== 'MEMBER';
+  // A rule belongs to one client, so "All clients" shows the rules but adds none.
+  const clientId = selectedClientId === UNASSIGNED_CLIENT_SCOPE ? null : selectedClientId;
   const [dialog, setDialog] = useState<DialogState>({ open: false });
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  async function remove(rule: WhatsAppAutoReplyItem) {
-    if (!window.confirm(`Delete auto-reply “${rule.name}”?`)) return;
+  async function change(id: string, action: () => Promise<unknown>, failed: string) {
     setActionError(null);
-    setBusyId(rule.id);
+    setBusyId(id);
     try {
-      await deleteWhatsAppAutoReply(rule.id);
+      await action();
       await mutate();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not delete');
+      setActionError(err instanceof Error ? err.message : failed);
     } finally {
       setBusyId(null);
     }
+  }
+
+  function remove(rule: WhatsAppAutoReplyItem) {
+    if (!window.confirm(`Delete auto-reply “${rule.name}”?`)) return;
+    void change(rule.id, () => deleteWhatsAppAutoReply(rule.id), 'Could not delete');
+  }
+
+  function assign(rule: WhatsAppAutoReplyItem, client: { id: string; name: string }) {
+    if (!window.confirm(`Give “${rule.name}” to ${client.name}? This cannot be undone.`)) return;
+    void change(rule.id, () => assignWhatsAppAutoReply(rule.id, client.id), 'Could not save');
   }
 
   if (!whatsapp.data?.configured) {
@@ -93,10 +114,20 @@ export function AutoRepliesCard() {
             business-hours window.
           </p>
         </div>
-        <Button size="sm" onClick={() => setDialog({ open: true, rule: null })}>
-          Add rule
-        </Button>
+        {clientId && (
+          <Button size="sm" onClick={() => setDialog({ open: true, rule: null })}>
+            Add rule
+          </Button>
+        )}
       </div>
+
+      {clientId ? (
+        <ClientSwitch key={clientId} clientId={clientId} canEdit={isAdmin} />
+      ) : (
+        <p className="text-muted-foreground text-sm">
+          Pick one client at the top to add a rule or to switch its replies on or off.
+        </p>
+      )}
 
       {actionError && (
         <div
@@ -134,10 +165,39 @@ export function AutoRepliesCard() {
                     </span>
                   )}
                   <span className="text-muted-foreground text-[11px]">#{rule.priority}</span>
+                  {!clientId && (
+                    <span className="text-muted-foreground text-[11px]">
+                      {rule.clientName ?? 'No client'}
+                    </span>
+                  )}
                 </div>
                 <p className="text-muted-foreground truncate text-xs">{summarize(rule)}</p>
+                {!rule.clientId && (
+                  <p className="text-warning text-xs">
+                    Does not answer on any client&apos;s number until it is given to a client.
+                  </p>
+                )}
               </div>
               <div className="flex shrink-0 gap-1">
+                {!rule.clientId && isAdmin && (
+                  <select
+                    aria-label={`Give ${rule.name} to a client`}
+                    className="border-border bg-surface h-8 max-w-40 rounded-lg border px-2 text-xs"
+                    value=""
+                    disabled={busyId === rule.id}
+                    onChange={(event) => {
+                      const client = clients.find((item) => item.id === event.target.value);
+                      if (client) assign(rule, client);
+                    }}
+                  >
+                    <option value="">Give to client…</option>
+                    {clients.map((client) => (
+                      <option key={client.id} value={client.id}>
+                        {client.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <Button
                   size="sm"
                   variant="secondary"
@@ -149,7 +209,7 @@ export function AutoRepliesCard() {
                   size="sm"
                   variant="danger-ghost"
                   disabled={busyId === rule.id}
-                  onClick={() => void remove(rule)}
+                  onClick={() => remove(rule)}
                 >
                   Delete
                 </Button>
@@ -169,6 +229,63 @@ export function AutoRepliesCard() {
         }}
       />
     </Card>
+  );
+}
+
+/** On/off for all keyword rules of the picked client. */
+function ClientSwitch({ clientId, canEdit }: { clientId: string; canEdit: boolean }) {
+  const { data, error, mutate } = useWhatsAppAutoReplySwitch(clientId);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+
+  if (!data) {
+    return error ? (
+      <p className="text-danger text-sm">
+        {error instanceof Error ? error.message : 'Could not load the switch'}
+      </p>
+    ) : null;
+  }
+  const { clientName, enabled } = data;
+
+  async function toggle() {
+    if (
+      !enabled &&
+      !window.confirm(
+        `Turn on keyword replies for ${clientName}? People who write to this client's WhatsApp number get the replies below.`
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    setFailed(null);
+    try {
+      await mutate(await switchWhatsAppAutoReplies(!enabled), { revalidate: false });
+    } catch (err) {
+      setFailed(err instanceof Error ? err.message : 'Could not save');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="border-border space-y-1 rounded-xl border p-3">
+      <label className="flex items-center gap-2 text-sm font-medium">
+        <input
+          type="checkbox"
+          role="switch"
+          className="accent-primary size-4"
+          checked={enabled}
+          disabled={!canEdit || saving}
+          onChange={() => void toggle()}
+        />
+        Keyword replies for {clientName}: {enabled ? 'On' : 'Off'}
+      </label>
+      <p className="text-muted-foreground text-xs">
+        {enabled ? 'Active rules answer real people.' : 'Nothing is sent by itself.'}
+        {!canEdit && ' Only admins can change this.'}
+      </p>
+      {failed && <p className="text-danger text-xs">{failed}</p>}
+    </div>
   );
 }
 
@@ -224,7 +341,11 @@ function AutoReplyForm({
           businessHoursEnd: rule.businessHoursEnd ?? '18:00',
           businessHoursTimezone:
             rule.businessHoursTimezone ?? WHATSAPP_AUTO_REPLY_DEFAULT_TIMEZONE,
-          businessHoursDays: rule.businessHoursDays,
+          // Older rules with hours but no day answer every day.
+          businessHoursDays:
+            rule.businessHoursEnabled && rule.businessHoursDays.length === 0
+              ? WHATSAPP_AUTO_REPLY_DAYS.map((day) => day.value)
+              : rule.businessHoursDays,
           priority: rule.priority,
           active: rule.active,
         }
@@ -432,6 +553,7 @@ function AutoReplyForm({
                   <button
                     key={day.value}
                     type="button"
+                    aria-pressed={on}
                     onClick={() => toggleDay(day.value)}
                     className={cn(
                       'rounded-lg border px-2.5 py-1 text-xs font-medium',

@@ -29,10 +29,16 @@ function toDb(data: WriteData) {
   };
 }
 
+/** A rule with the name of its client (null = the rule has no client). */
+export type AutoReplyRow = SocialWhatsAppAutoReply & { customer: { name: string } | null };
+
+const withClient = { customer: { select: { name: true } } } as const;
+
 export const autoReplyRepository = {
-  list(scope: ClientScope): Promise<SocialWhatsAppAutoReply[]> {
+  list(scope: ClientScope): Promise<AutoReplyRow[]> {
     return prisma.socialWhatsAppAutoReply.findMany({
       where: { ...scopeWhere(scope), deletedAt: null },
+      include: withClient,
       orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
     });
   },
@@ -43,39 +49,69 @@ export const autoReplyRepository = {
     });
   },
 
-  /** Agency-wide (null) + matching client rules for webhook matching. */
+  /**
+   * The rules of the client whose number got the message. A rule without a client only counts on
+   * a number without a client, never on a client's number.
+   */
   listActiveForInbound(
     organizationId: string,
     customerId: string | null
   ): Promise<SocialWhatsAppAutoReply[]> {
     return prisma.socialWhatsAppAutoReply.findMany({
-      where: {
-        organizationId,
-        active: true,
-        deletedAt: null,
-        OR: customerId
-          ? [{ customerId: null }, { customerId }]
-          : [{ customerId: null }],
-      },
+      where: { organizationId, customerId, active: true, deletedAt: null },
       orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
     });
   },
 
   create(
     organizationId: string,
-    customerId: string | null,
+    customerId: string,
     data: WriteData
-  ): Promise<SocialWhatsAppAutoReply> {
+  ): Promise<AutoReplyRow> {
     return prisma.socialWhatsAppAutoReply.create({
       data: { organizationId, customerId, ...toDb(data) },
+      include: withClient,
     });
   },
 
-  update(id: string, data: WriteData): Promise<SocialWhatsAppAutoReply> {
+  update(id: string, data: WriteData): Promise<AutoReplyRow> {
     return prisma.socialWhatsAppAutoReply.update({
       where: { id },
       data: toDb(data),
+      include: withClient,
     });
+  },
+
+  assignClient(id: string, customerId: string): Promise<AutoReplyRow> {
+    return prisma.socialWhatsAppAutoReply.update({
+      where: { id },
+      data: { customerId },
+      include: withClient,
+    });
+  },
+
+  findClient(organizationId: string, customerId: string) {
+    return prisma.socialCustomer.findFirst({
+      where: { id: customerId, organizationId, deletedAt: null },
+      select: { id: true, name: true, whatsappAutoReplyEnabled: true },
+    });
+  },
+
+  async setClientSwitch(
+    organizationId: string,
+    customerId: string,
+    enabled: boolean
+  ): Promise<boolean> {
+    const changed = await prisma.socialCustomer.updateMany({
+      where: {
+        id: customerId,
+        organizationId,
+        deletedAt: null,
+        whatsappAutoReplyEnabled: !enabled,
+      },
+      data: { whatsappAutoReplyEnabled: enabled },
+    });
+    return changed.count > 0;
   },
 
   softDelete(id: string): Promise<SocialWhatsAppAutoReply> {

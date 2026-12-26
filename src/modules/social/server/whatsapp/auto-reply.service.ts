@@ -10,10 +10,10 @@ import {
   type WhatsAppAutoReplyReplyType,
 } from '../../config/whatsapp-auto-reply';
 import type { SendWhatsAppInput } from '../../types/whatsapp';
-import type { WhatsAppAutoReplyItem } from '../../types/whatsapp-auto-reply';
+import type { WhatsAppAutoReplyItem, WhatsAppAutoReplySwitch } from '../../types/whatsapp-auto-reply';
 import { AUTO_REPLY_WINDOW_MS, autoReplyAllowed } from './auto-reply.limit';
 import { findMatchingAutoReply } from './auto-reply.match';
-import { autoReplyRepository } from './auto-reply.repository';
+import { autoReplyRepository, type AutoReplyRow } from './auto-reply.repository';
 import type { SaveWhatsAppAutoReplyBody } from './auto-reply.schema';
 import { outboundPreview, outboundSenderLabel } from './outbound-message';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
@@ -41,9 +41,11 @@ function asReplyType(value: string): WhatsAppAutoReplyReplyType {
     : 'text';
 }
 
-function toItem(row: SocialWhatsAppAutoReply): WhatsAppAutoReplyItem {
+function toItem(row: AutoReplyRow): WhatsAppAutoReplyItem {
   return {
     id: row.id,
+    clientId: row.customerId,
+    clientName: row.customer?.name ?? null,
     name: row.name,
     matchType: asMatchType(row.matchType),
     pattern: row.pattern,
@@ -65,8 +67,16 @@ function toItem(row: SocialWhatsAppAutoReply): WhatsAppAutoReplyItem {
   };
 }
 
-function customerIdForWrite(scope: ClientScope): string | null {
-  return singleAssignedCustomerId(scope);
+/** Free text reaches a person only within this time after their message. */
+const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** Rules and the switch belong to one client, so "All clients" has to be narrowed first. */
+async function requireOneClient(scope: ClientScope) {
+  const customerId = singleAssignedCustomerId(scope);
+  if (!customerId) throw new HttpError(400, 'Pick one client first. Every rule belongs to one client');
+  const client = await autoReplyRepository.findClient(scope.organizationId, customerId);
+  if (!client) throw new HttpError(404, 'Client not found');
+  return client;
 }
 
 /** What a matched rule sends, or null when the rule is incomplete. */
@@ -97,9 +107,31 @@ export const autoReplyService = {
   },
 
   async create(scope: ClientScope, body: SaveWhatsAppAutoReplyBody): Promise<WhatsAppAutoReplyItem> {
-    return toItem(
-      await autoReplyRepository.create(scope.organizationId, customerIdForWrite(scope), body)
-    );
+    const client = await requireOneClient(scope);
+    return toItem(await autoReplyRepository.create(scope.organizationId, client.id, body));
+  },
+
+  /** Gives a rule that has no client to one. It then answers on that client's numbers only. */
+  async assign(scope: ClientScope, id: string, customerId: string): Promise<WhatsAppAutoReplyItem> {
+    const rule = await findOrThrow(scope, id);
+    if (rule.customerId) throw new HttpError(400, 'This rule already belongs to a client');
+    const client = await autoReplyRepository.findClient(scope.organizationId, customerId);
+    if (!client) throw new HttpError(404, 'Client not found');
+    return toItem(await autoReplyRepository.assignClient(id, client.id));
+  },
+
+  async getSwitch(scope: ClientScope): Promise<WhatsAppAutoReplySwitch> {
+    const { id, name, whatsappAutoReplyEnabled } = await requireOneClient(scope);
+    return { clientId: id, clientName: name, enabled: whatsappAutoReplyEnabled };
+  },
+
+  async setSwitch(
+    scope: ClientScope,
+    enabled: boolean
+  ): Promise<WhatsAppAutoReplySwitch & { changed: boolean }> {
+    const { id, name } = await requireOneClient(scope);
+    const changed = await autoReplyRepository.setClientSwitch(scope.organizationId, id, enabled);
+    return { clientId: id, clientName: name, enabled, changed };
   },
 
   async update(
@@ -128,14 +160,24 @@ export const autoReplyService = {
     body: string;
     /** Business number that received the message; the reply goes out from the same one. */
     phoneNumberId?: string | null;
+    /** When the person sent it. */
+    sentAt?: Date;
     /** Skip when STOP/opt-out. */
     skip?: boolean;
   }): Promise<{ matched: boolean; ruleId?: string }> {
     if (input.skip || !input.body.trim()) {
       return { matched: false };
     }
+    // Meta can deliver a message days late; by then an answer is refused or only confuses.
+    if (input.sentAt && Date.now() - input.sentAt.getTime() > REPLY_WINDOW_MS) {
+      return { matched: false };
+    }
 
     try {
+      if (input.customerId) {
+        const client = await autoReplyRepository.findClient(input.organizationId, input.customerId);
+        if (!client?.whatsappAutoReplyEnabled) return { matched: false };
+      }
       const scope = organizationScope(input.organizationId, input.customerId);
       if (!(await whatsappService.isConfiguredForScope(scope, input.phoneNumberId))) {
         return { matched: false };

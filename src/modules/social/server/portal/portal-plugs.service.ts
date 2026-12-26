@@ -42,7 +42,11 @@ export const portalPlugsService = {
   ): Promise<PortalPlugsSummary> {
     const { organizationId, customerId } = session;
 
-    const [autoReplies, autoPosts] = await Promise.all([
+    const [client, autoReplies, autoPosts] = await Promise.all([
+      prisma.socialCustomer.findFirst({
+        where: { id: customerId, organizationId },
+        select: { whatsappAutoReplyEnabled: true },
+      }),
       prisma.socialWhatsAppAutoReply.findMany({
         where: {
           organizationId,
@@ -101,7 +105,8 @@ export const portalPlugsService = {
         businessHoursEnd: row.businessHoursEnd,
         businessHoursTimezone: row.businessHoursTimezone,
         priority: row.priority,
-        active: row.active,
+        // With the client's switch off no rule answers, whatever the rule itself says.
+        active: row.active && Boolean(client?.whatsappAutoReplyEnabled),
       })),
       autoPosts: autoPosts.map((row) => ({
         id: row.id,
