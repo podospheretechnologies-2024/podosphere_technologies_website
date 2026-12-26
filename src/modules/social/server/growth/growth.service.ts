@@ -20,6 +20,8 @@ export interface GrowthSettingsDto {
   contentSheetUrl: string | null;
   brandContext: string | null;
   insightsEnabled: boolean;
+  /** Show rule-based ad suggestions to the agency. Off by default. */
+  adAdviceEnabled: boolean;
   lastInsightsAt: string | null;
 }
 
@@ -37,6 +39,7 @@ export async function getSettings(organizationId: string, customerId: string): P
     contentSheetUrl: row?.contentSheetUrl ?? null,
     brandContext: row?.brandContext ?? null,
     insightsEnabled: row?.insightsEnabled ?? true,
+    adAdviceEnabled: row?.adAdviceEnabled ?? false,
     lastInsightsAt: row?.lastInsightsAt?.toISOString() ?? null,
   };
 }
@@ -61,6 +64,7 @@ export async function updateSettings(
     contentSheetUrl: (input.contentSheetUrl === undefined ? current : next).contentSheetUrl || null,
     brandContext: next.brandContext || null,
     insightsEnabled: next.insightsEnabled,
+    adAdviceEnabled: next.adAdviceEnabled,
   };
   await prisma.socialGrowthSettings.upsert({
     where: { customerId: gc.customerId },

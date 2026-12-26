@@ -6,6 +6,7 @@ import { HttpError } from '@/shared/server/http-error';
 import { askAI } from '../ai/claude.client';
 import { getSettings, overview } from './growth.service';
 import { dayToDate, localDay } from './growth-metrics';
+import { adAdviceContext } from '../ads/ad-advice.service';
 import { adPlanService, blogsService, insightsService } from './records.service';
 import { tasksService, TASK_AREAS } from './tasks.service';
 import type { GrowthClient } from './growth-scope';
@@ -30,8 +31,13 @@ const taskSchema = z.object({
   priority: z.enum(['high', 'med', 'low']),
 });
 
-async function buildContext(gc: GrowthClient): Promise<string> {
+/**
+ * `clientFacing`: the client can read what this call writes (reports, ad plan, blogs), so the
+ * agency-only ad suggestions stay out of it.
+ */
+async function buildContext(gc: GrowthClient, { clientFacing = false } = {}): Promise<string> {
   const { organizationId, customerId } = gc;
+  const adAdvice = clientFacing ? null : await adAdviceContext(gc);
   const [settings, last30, last7, changes, openTasks, adPlan, blogs, shopifySnapshot, ga4Snapshot, posts, competitors] =
     await Promise.all([
       getSettings(organizationId, customerId),
@@ -157,6 +163,7 @@ async function buildContext(gc: GrowthClient): Promise<string> {
       ctr: c.ctr == null ? null : Math.round(c.ctr * 10000) / 100,
       add_to_cart: c.atc,
     })),
+    ...(adAdvice ? { ad_advice: adAdvice } : {}),
     website: ga4Snapshot
       ? {
           source: 'ga4',
@@ -303,7 +310,7 @@ const adPlanSchema = z.object({
 });
 
 export async function generateAdPlan(gc: GrowthClient, brief: string | null) {
-  const context = await buildContext(gc);
+  const context = await buildContext(gc, { clientFacing: true });
   const result = await askAI({
     scope: gc.scope,
     feature: 'growth-ad-plan',
@@ -332,7 +339,7 @@ const blogIdeasSchema = z.object({
 
 export async function generateBlogIdeas(gc: GrowthClient) {
   const settings = await getSettings(gc.organizationId, gc.customerId);
-  const context = await buildContext(gc);
+  const context = await buildContext(gc, { clientFacing: true });
   const result = await askAI({
     scope: gc.scope,
     feature: 'growth-blog-ideas',
@@ -361,7 +368,7 @@ const blogDraftSchema = z.object({
 export async function writeBlogDraft(gc: GrowthClient, blogId: string) {
   const blog = await blogsService.get(gc.organizationId, gc.customerId, blogId);
   if (blog.status === 'published') throw new HttpError(409, 'This blog is already published.');
-  const context = await buildContext(gc);
+  const context = await buildContext(gc, { clientFacing: true });
   const result = await askAI({
     scope: gc.scope,
     feature: 'growth-blog-draft',
@@ -577,7 +584,7 @@ export async function generateGrowthReport(gc: GrowthClient) {
   let out: z.infer<typeof reportSchema>;
   let by = 'ai';
   try {
-    const context = await buildContext(gc);
+    const context = await buildContext(gc, { clientFacing: true });
     out = await askAI({
       scope: gc.scope,
       feature: 'growth-report',

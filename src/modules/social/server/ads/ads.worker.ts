@@ -15,6 +15,7 @@ import {
   adInsightRowSchema,
   adNodeSchema,
   adSetNodeSchema,
+  type AdSetNode,
 } from './ads.graph.schema';
 import { getServerEnv } from '@/shared/lib/env';
 import { ecommerceFromInsight } from './ads-ecommerce';
@@ -125,7 +126,10 @@ async function upsertEntity(input: {
   status: string;
   objective?: string | null;
   dailyBudget?: string | number | null;
+  /** Ad sets only; left out for campaigns and ads. */
+  learning?: LearningState;
 }) {
+  const learning = input.learning ?? {};
   await prisma.adEntity.upsert({
     where: {
       adAccountId_externalId: { adAccountId: input.adAccountId, externalId: input.externalId },
@@ -137,6 +141,7 @@ async function upsertEntity(input: {
       status: input.status,
       objective: input.objective ?? null,
       dailyBudget: input.dailyBudget ?? null,
+      ...learning,
     },
     create: {
       adAccountId: input.adAccountId,
@@ -147,11 +152,44 @@ async function upsertEntity(input: {
       status: input.status,
       objective: input.objective ?? null,
       dailyBudget: input.dailyBudget ?? null,
+      ...learning,
     },
   });
 }
 
-async function syncStructure() {
+interface LearningState {
+  learningStatus: string | null;
+  learningSince: Date | null;
+}
+
+const LEARNING_STATUSES = new Set(['LEARNING', 'SUCCESS', 'FAIL']);
+
+/** Unknown or missing learning info is stored as null, so an old "LEARNING" never sticks. */
+function learningState(info: AdSetNode['learning_stage_info']): LearningState {
+  const status = info?.status?.toUpperCase() ?? '';
+  const seconds = Number(info?.last_sig_edit_ts);
+  return {
+    learningStatus: LEARNING_STATUSES.has(status) ? status : null,
+    learningSince: Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000) : null,
+  };
+}
+
+const AD_SET_FIELDS = 'id,name,effective_status,campaign_id';
+
+/** Ad sets with Meta's learning state; if Meta refuses that field, the plain ad sets. */
+async function fetchAdSets(config: GraphConfig, externalId: string, token: string) {
+  const load = (fields: string) =>
+    graphGetAll(config, `${externalId}/adsets`, token, { fields, limit: STRUCTURE_PAGE_LIMIT });
+  try {
+    return await load(`${AD_SET_FIELDS},learning_stage_info`);
+  } catch (error) {
+    if (!(error instanceof GraphApiError) || error.isAuthError || error.isRateLimitError) throw error;
+    console.warn(`[ads-worker] No learning info for ${externalId}: ${error.message}`);
+    return load(AD_SET_FIELDS);
+  }
+}
+
+export async function syncStructure() {
   console.log('[ads-worker] Syncing ad structure (campaigns, ad sets, ads)...');
   const accounts = await prisma.adAccount.findMany({
     where: { status: 1 },
@@ -192,10 +230,7 @@ async function syncStructure() {
 
       const adSets = softParseGraphList(
         adSetNodeSchema,
-        await graphGetAll(config, `${account.externalId}/adsets`, token, {
-          fields: 'id,name,effective_status,campaign_id',
-          limit: STRUCTURE_PAGE_LIMIT,
-        }),
+        await fetchAdSets(config, account.externalId, token),
         `ads.adsets:${account.externalId}`
       );
 
@@ -207,6 +242,7 @@ async function syncStructure() {
           parentId: adset.campaign_id ?? null,
           name: adset.name ?? adset.id,
           status: adset.effective_status ?? 'UNKNOWN',
+          learning: learningState(adset.learning_stage_info),
         });
       }
 

@@ -1,0 +1,190 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('server-only', () => ({}));
+vi.mock('../growth/growth.service', () => ({ getSettings: vi.fn() }));
+vi.mock('@/shared/lib/prisma', () => ({
+  prisma: {
+    adAccount: { findMany: vi.fn() },
+    adEntity: { findMany: vi.fn() },
+    adInsightDaily: { findMany: vi.fn(), groupBy: vi.fn() },
+  },
+}));
+
+import { prisma } from '@/shared/lib/prisma';
+import { getSettings } from '../growth/growth.service';
+import { adAdviceContext, getAdAdvice } from './ad-advice.service';
+
+type Mock = ReturnType<typeof vi.fn>;
+const db = prisma as unknown as Record<string, Record<string, Mock>>;
+const settings = getSettings as unknown as Mock;
+
+const NOW = new Date('2026-12-26T06:30:00Z');
+const GC = {
+  scope: { organizationId: 'org-a', customerIds: ['client-a'] },
+  organizationId: 'org-a',
+  customerId: 'client-a',
+  customerName: 'Client A',
+};
+const dec = (n: number) => ({ toNumber: () => n });
+
+const account = (id = 'acc') => ({ id, name: `Account ${id}`, currency: 'INR', timezoneName: 'Asia/Kolkata' });
+const entity = (externalId: string, over: Record<string, unknown> = {}) => ({
+  adAccountId: 'acc',
+  level: 'campaign',
+  externalId,
+  parentId: null,
+  name: `Campaign ${externalId}`,
+  status: 'ACTIVE',
+  objective: 'OUTCOME_LEADS',
+  dailyBudget: null,
+  learningStatus: null,
+  updatedAt: NOW,
+  ...over,
+});
+const adSet = (id: string, parentId: string, learningStatus: string | null, over = {}) =>
+  entity(id, { level: 'adset', parentId, learningStatus, ...over });
+const insight = (entityId: string, day: string, spend: number, leads: number) => ({
+  entityId,
+  date: new Date(`${day}T00:00:00Z`),
+  spend: dec(spend),
+  leads,
+  purchases: 0,
+  purchaseValue: dec(0),
+  clicks: 10,
+  impressions: BigInt(1000),
+  frequency: dec(1.2),
+});
+
+function given(input: { entities: unknown[]; daily: unknown[]; first?: Record<string, string>; fetchedAt?: Date | null }) {
+  db.adEntity!.findMany!.mockResolvedValue(input.entities);
+  db.adInsightDaily!.findMany!.mockResolvedValue(input.daily);
+  db.adInsightDaily!.groupBy!.mockImplementation(async ({ by }: { by: string[] }) =>
+    by[0] === 'adAccountId'
+      ? [{ adAccountId: 'acc', _max: { fetchedAt: input.fetchedAt === undefined ? NOW : input.fetchedAt } }]
+      : Object.entries(input.first ?? {}).map(([entityId, d]) => ({ entityId, _min: { date: new Date(`${d}T00:00:00Z`) } }))
+  );
+}
+
+const three = {
+  entities: [entity('a', { dailyBudget: dec(20000) }), entity('b'), entity('c')],
+  daily: [
+    insight('a', '2026-12-19', 1077, 10),
+    insight('b', '2026-12-20', 842, 2),
+    insight('c', '2026-12-25', 225, 0),
+    // Outside the 7 full days: today, and the week before.
+    insight('a', '2026-12-26', 5000, 0),
+    insight('a', '2026-12-18', 500, 5),
+  ],
+  first: { a: '2026-12-01', b: '2026-12-01', c: '2026-12-24' },
+};
+
+describe('ad advice service', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    settings.mockResolvedValue({ adAdviceEnabled: true, targetCpl: null, targetRoas: 10 });
+    db.adAccount!.findMany!.mockResolvedValue([account()]);
+  });
+
+  it('returns nothing and reads no ad data when the switch is off', async () => {
+    settings.mockResolvedValue({ adAdviceEnabled: false, targetCpl: 200, targetRoas: 10 });
+    expect(await getAdAdvice(GC, NOW)).toEqual({ enabled: false, targetNote: null, accounts: [] });
+    expect(await adAdviceContext(GC)).toBeNull();
+    expect(db.adAccount!.findMany).not.toHaveBeenCalled();
+  });
+
+  it('judges the last 7 full days with the desk default target, budget in rupees', async () => {
+    given(three);
+    const result = await getAdAdvice(GC, NOW);
+    const advice = result.accounts[0]!.advice!;
+    expect(advice.items.map((i) => i.verdict)).toEqual(['scale', 'fix', 'wait']);
+    expect(advice.items[0]!.reasons).toMatchObject({ spend: 1077, results: 10, dailyBudget: 200, previousCostPerResult: 100 });
+    expect(result.targetNote).toContain('₹200');
+    expect(result.accounts[0]!.fetchedAt).toBe(NOW.toISOString());
+  });
+
+  it('waits for the campaign whose active ad set is learning; paused or deleted ad sets do not count', async () => {
+    const old = new Date(NOW.getTime() - 3 * 86_400_000);
+    given({
+      ...three,
+      entities: [
+        ...three.entities,
+        adSet('b1', 'b', 'LEARNING'),
+        adSet('a1', 'a', 'LEARNING', { status: 'PAUSED' }),
+        adSet('a2', 'a', 'LEARNING', { updatedAt: old }),
+      ],
+    });
+    const items = (await getAdAdvice(GC, NOW)).accounts[0]!.advice!.items;
+    expect(items.map((i) => i.verdict)).toEqual(['scale', 'wait', 'wait']);
+  });
+
+  it('leaves out paused campaigns and ones deleted in Meta', async () => {
+    given({
+      ...three,
+      entities: [entity('a'), entity('b', { status: 'PAUSED' }), entity('c', { updatedAt: new Date('2026-12-20T00:00:00Z') })],
+    });
+    expect((await getAdAdvice(GC, NOW)).accounts[0]!.advice!.items.map((i) => i.id)).toEqual(['a']);
+  });
+
+  it('says so instead of advising when the data is over 2 days old or missing', async () => {
+    given({ ...three, fetchedAt: new Date('2026-12-23T06:00:00Z') });
+    expect((await getAdAdvice(GC, NOW)).accounts[0]).toMatchObject({ advice: null, message: expect.stringContaining('23 Dec ke baad') });
+    given({ ...three, fetchedAt: null });
+    expect((await getAdAdvice(GC, NOW)).accounts[0]).toMatchObject({ advice: null, fetchedAt: null });
+  });
+
+  it('reads only this organization and client, never the agency account', async () => {
+    given(three);
+    await getAdAdvice(GC, NOW);
+    expect(settings).toHaveBeenCalledWith('org-a', 'client-a');
+    expect(db.adAccount!.findMany!.mock.calls[0]![0].where).toEqual({
+      organizationId: 'org-a',
+      customerId: 'client-a',
+      isAgencyAccount: false,
+      status: 1,
+    });
+    const reads = [db.adEntity!.findMany!, db.adInsightDaily!.findMany!, db.adInsightDaily!.groupBy!].flatMap((m) => m.mock.calls);
+    expect(reads).toHaveLength(4);
+    for (const [args] of reads) expect(args.where.adAccountId).toEqual({ in: ['acc'] });
+  });
+
+  it('tells the AI not to argue with a wait', async () => {
+    given({ ...three, first: { a: '2026-12-01', b: '2026-12-01', c: '2026-12-24' } });
+    vi.useFakeTimers({ now: NOW });
+    const context = await adAdviceContext(GC);
+    vi.useRealTimers();
+    expect(context!.note).toContain('Do not contradict a "wait"');
+    expect(JSON.stringify(context)).toContain('"verdict":"wait"');
+  });
+});
+
+describe('ad advice can only read', () => {
+  const src = resolve(__dirname, '../../../..');
+  const find = (base: string) => [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find((p) => /\.tsx?$/.test(p) && existsSync(p));
+
+  /** Every app file reachable through value imports (type-only imports vanish at build time). */
+  function reachable(entry: string, seen = new Set<string>()): Set<string> {
+    if (seen.has(entry)) return seen;
+    seen.add(entry);
+    const code = readFileSync(entry, 'utf8');
+    for (const [, spec] of code.matchAll(/(?:^import(?! type)[^;]*?from|^import|\bimport\()\s*'([^']+)'/gm)) {
+      const base = spec!.startsWith('@/') ? join(src, spec!.slice(2)) : spec!.startsWith('.') ? resolve(dirname(entry), spec!) : null;
+      const file = base && find(base);
+      if (file && !file.includes('/generated/')) reachable(file, seen);
+    }
+    return seen;
+  }
+
+  it('imports no Graph write function, directly or through another file', () => {
+    const files = [...reachable(join(__dirname, 'ad-advice.ts')), ...reachable(join(__dirname, 'ad-advice.service.ts'))];
+    expect(files.length).toBeGreaterThan(4);
+    for (const file of files) expect(readFileSync(file, 'utf8'), file).not.toMatch(/\bgraph(Post|Delete)\b|[./]\/ads\.service'/);
+  });
+
+  it('writes nothing to the database itself', () => {
+    for (const name of ['ad-advice.ts', 'ad-advice.service.ts']) {
+      expect(readFileSync(join(__dirname, name), 'utf8')).not.toMatch(/\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\bfetch\(/);
+    }
+  });
+});
