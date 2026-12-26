@@ -27,14 +27,18 @@ export type PortalPageContext = {
   canAct: (tabId: PortalTabId) => boolean;
 };
 
-export async function requirePortalPage(tabId?: PortalTabId): Promise<PortalPageContext> {
+/** `returnTo`: the portal address to open after signing in, for links from an email. */
+export async function requirePortalPage(
+  tabId?: PortalTabId,
+  returnTo?: string
+): Promise<PortalPageContext> {
   const session = await getPortalSessionOrNull();
   const headerStore = await headers();
   const hostSlug = headerStore.get('x-podo-org-slug');
   const customDomain = headerStore.get('x-podo-custom-domain');
 
   if (!session) {
-    redirect('/login');
+    redirect(returnTo ? `/login?next=${encodeURIComponent(returnTo)}` : '/login');
   }
   if (session.mustChangePassword && !session.agencyPreview) {
     redirect('/approver/change-password');

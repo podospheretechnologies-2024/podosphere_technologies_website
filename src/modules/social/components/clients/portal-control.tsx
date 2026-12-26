@@ -18,6 +18,7 @@ import type {
   WhatsAppAgencyNotify,
   WhatsAppClientNotify,
 } from '@/modules/social/types/whatsapp-agency';
+import { ApprovalReminderControl } from './approval-reminder-control';
 import { ClientApprovalControl } from './client-approval-control';
 
 type SettingsPayload = {
@@ -41,7 +42,7 @@ const REMINDERS = [
     key: 'approvalEnabled',
     template: 'approvalTemplate',
     label: 'Post approval reminder',
-    hint: 'By WhatsApp and email, once a day while posts wait for this client (10am–7pm, max 3 times).',
+    hint: 'By WhatsApp and email, once a day while posts wait for this client (10am–7pm, max 3 times). WhatsApp only while the approval reminder by email and chat above is on.',
   },
   {
     key: 'paymentEnabled',
@@ -66,7 +67,7 @@ const AUTOPILOT = [
   {
     key: 'autoSendToClient',
     label: 'Send the plan straight to the client',
-    hint: 'Skips your review: the client is asked to approve the plan by email, and by WhatsApp when the reminder above is on. Each post they approve is published at its planned time.',
+    hint: 'Skips your review: the client is asked to approve the plan by email, and by WhatsApp when the WhatsApp reminder above is on. Each post they approve is published at its planned time.',
   },
   {
     key: 'autoPlanImages',
@@ -383,8 +384,8 @@ export function PortalControl({ clientId }: { clientId: string }) {
             ))}
           </div>
           <p className="text-muted-foreground text-xs">
-            This replaces the portal tab settings of the selected clients. Logins and WhatsApp
-            reminders are not copied.
+            This replaces the portal tab settings of the selected clients. Logins and reminders are
+            not copied.
           </p>
           <Button
             type="button"
@@ -526,6 +527,14 @@ export function PortalControl({ clientId }: { clientId: string }) {
           clientId={clientId}
           clientName={clientName}
           canApprove={settings.levels.content === 'act'}
+        />
+      ) : null}
+
+      {settings && client ? (
+        <ApprovalReminderControl
+          key={`${settings.levels.content}-${settings.levels.chat}`}
+          clientId={clientId}
+          clientName={clientName}
         />
       ) : null}
 

@@ -54,9 +54,9 @@ function readFiles(value: Prisma.JsonValue): ChatFile[] {
   return (value as unknown as ChatFile[]).filter((file) => isSafeFileUrl(file?.url));
 }
 
-/** The Chat tab's default does not depend on what the client has connected. */
-export function chatTabLevel(portalTabs: unknown): PortalAccessLevel {
-  return portalTabLevel('chat', {
+/** Level of a tab whose default does not depend on what the client has connected. */
+export function fixedTabLevel(tab: 'chat' | 'content', portalTabs: unknown): PortalAccessLevel {
+  return portalTabLevel(tab, {
     hasChannels: false,
     hasAds: false,
     hasShopify: false,
@@ -64,6 +64,10 @@ export function chatTabLevel(portalTabs: unknown): PortalAccessLevel {
     hasWhatsApp: false,
     portalTabs: parsePortalTabsConfig(portalTabs),
   });
+}
+
+export function chatTabLevel(portalTabs: unknown): PortalAccessLevel {
+  return fixedTabLevel('chat', portalTabs);
 }
 
 /**
@@ -450,6 +454,16 @@ export const clientChatService = {
       .emailClient(tenantOf(tenant), client.name)
       .catch((error) => console.error('[client-chat] client email failed', error));
     return message;
+  },
+
+  /**
+   * A line the app writes by itself, shown on the agency's side under its own sender name. It is
+   * not a new message from a person, so nobody is emailed about it.
+   */
+  async postAutomatic(tenant: ChatTenant, senderName: string, text: string): Promise<void> {
+    await prisma.socialClientMessage.create({
+      data: { ...tenantOf(tenant), senderType: 'AGENCY', senderName, body: text, media: [] },
+    });
   },
 
   async uploadForAgency(tenant: ChatTenant, input: ChatUpload) {

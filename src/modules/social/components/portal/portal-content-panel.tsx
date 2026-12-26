@@ -6,14 +6,17 @@ import { portalContentService } from '@/modules/social/server/portal/portal-cont
 export async function PortalContentPanel({
   session,
   month,
+  showWaiting = false,
   canAct = true,
 }: {
   session: PortalSession;
   month?: string;
+  /** From a reminder: open on the posts that wait for the client. */
+  showWaiting?: boolean;
   /** False when the agency set this tab to "View only": no approve / note buttons. */
   canAct?: boolean;
 }) {
-  const initial = await portalContentService.get(session, month);
+  const initial = await portalContentService.get(session, month, showWaiting);
 
   return (
     <div className="space-y-8">
@@ -26,7 +29,7 @@ export async function PortalContentPanel({
         </p>
       </div>
 
-      <PortalCalendar initial={initial} canAct={canAct} />
+      <PortalCalendar initial={initial} canAct={canAct} showWaiting={showWaiting} />
 
       {canAct ? <PortalRequestPostForm /> : null}
     </div>

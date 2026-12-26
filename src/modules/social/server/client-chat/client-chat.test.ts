@@ -377,6 +377,24 @@ describe('agency chat', () => {
     expect(clientChatAlertService.alertAgency).not.toHaveBeenCalled();
   });
 
+  it('an automatic line is unread for the client only, and nobody is emailed', async () => {
+    signIn('OWNER');
+    const unread = async () =>
+      ((await (await LIST()).json()) as { unread: number }[]).map((row) => row.unread).sort();
+    const before = await unread();
+    await clientChatService.postAutomatic(tenant('a'), 'Automatic reminder', '1 post is waiting');
+    expect(await unread()).toEqual(before);
+    expect(await clientChatService.unreadForPortal(portal('a'))).toBe(2);
+    expect(await clientChatService.unreadForPortal(portal('b'))).toBe(1);
+    expect((await clientChatService.listForPortal(portal('a'))).messages.at(-1)).toMatchObject({
+      from: 'AGENCY',
+      senderName: 'Automatic reminder',
+      text: '1 post is waiting',
+    });
+    expect(clientChatAlertService.emailClient).not.toHaveBeenCalled();
+    expect(clientChatAlertService.alertAgency).not.toHaveBeenCalled();
+  });
+
   it('does not send while the client cannot see the chat', async () => {
     await expect(
       clientChatService.sendFromAgency(tenant('c'), user, body({ text: 'Hi' }))

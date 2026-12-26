@@ -67,6 +67,14 @@ describe('PortalCalendar', () => {
     expect(out).toContain('Needs you, Fri 1 Jan, 12:10 am, Instagram, Facebook, New year');
   });
 
+  it('lists every waiting post when it is opened from a reminder', () => {
+    const initial = page(['One', 'Two', 'Three', 'Four'].map((text) => item(text)));
+    const from = (showWaiting: boolean) =>
+      renderToStaticMarkup(createElement(PortalCalendar, { initial, canAct: true, showWaiting }));
+    expect(from(false)).toContain('Show all 4');
+    expect(from(true)).toContain('Approve all shown (4)');
+  });
+
   it('offers no approval to a client who may only look', () => {
     const posts = [item('One'), item('Two')];
     expect(calendar(posts, false)).not.toContain('Approve all');

@@ -10,7 +10,8 @@ type LoginResponse = {
   redirectTo: string;
 };
 
-export function ClientLoginForm() {
+/** `next`: the portal page that asked for the login. */
+export function ClientLoginForm({ next }: { next?: string }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -31,7 +32,9 @@ export function ClientLoginForm() {
         }),
       });
       // A full page load, so nothing of a client who used this tab before is still in memory.
-      window.location.replace(result.redirectTo);
+      window.location.replace(
+        result.mustChangePassword ? result.redirectTo : (next ?? result.redirectTo)
+      );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not reach the server. Check your connection.');
       setPending(false);

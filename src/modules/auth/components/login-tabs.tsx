@@ -9,8 +9,12 @@ import { ClientLoginForm } from './client-login-form';
 type LoginTab = 'workspace' | 'client';
 
 export function LoginTabs() {
-  const [tab, setTab] = useState<LoginTab>('workspace');
-  const ssoFailed = useSearchParams().get('error') === 'sso';
+  const searchParams = useSearchParams();
+  const next = searchParams.get('next');
+  // From a link to the portal, so this is a client.
+  const portalPath = next?.startsWith('/portal/') ? next : undefined;
+  const [tab, setTab] = useState<LoginTab>(portalPath ? 'client' : 'workspace');
+  const ssoFailed = searchParams.get('error') === 'sso';
 
   return (
     <div className="space-y-6">
@@ -47,7 +51,7 @@ export function LoginTabs() {
               Log in with the email and password your agency gave you.
             </p>
           </div>
-          <ClientLoginForm />
+          <ClientLoginForm next={portalPath} />
         </>
       )}
     </div>

@@ -40,9 +40,12 @@ type Dialog =
 export function PortalCalendar({
   initial,
   canAct,
+  showWaiting = false,
 }: {
   initial: PortalContentDto;
   canAct: boolean;
+  /** Start with every waiting post listed, not only the first ones. */
+  showWaiting?: boolean;
 }) {
   const [view, setView] = useState<View>('month');
   const [cursor, setCursor] = useState(
@@ -112,6 +115,7 @@ export function PortalCalendar({
         now={now}
         timeZone={timeZone}
         canAct={canAct}
+        startWithAll={showWaiting}
         onOpen={openPost}
         onApproveAll={(items) => show({ kind: 'all', items })}
       />

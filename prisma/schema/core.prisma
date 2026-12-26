@@ -86,6 +86,7 @@ model Organization {
   portalRequests        SocialPortalRequest[]
   clientMessages        SocialClientMessage[]
   clientMessageReads    SocialClientMessageRead[]
+  approvalReminders     SocialApprovalReminder[]
   opsClients            OpsClient[]
   opsClientServices     OpsClientService[]
   opsPayments           OpsPayment[]

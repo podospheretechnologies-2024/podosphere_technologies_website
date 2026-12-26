@@ -209,21 +209,33 @@ async function loadExternal(
 }
 
 export const portalContentService = {
-  /** The client's calendar for one month, cut in the workspace's time zone. */
-  async get(tenant: Tenant, monthInput?: string | null): Promise<PortalContentDto> {
-    const organization = await prisma.organization.findUnique({
-      where: { id: tenant.organizationId },
-      select: { timeZone: true },
-    });
+  /**
+   * The client's calendar for one month, cut in the workspace's time zone. `openWaiting`: without
+   * a month, the one of the next post that waits for them.
+   */
+  async get(
+    tenant: Tenant,
+    monthInput?: string | null,
+    openWaiting = false
+  ): Promise<PortalContentDto> {
+    const [organization, waiting] = await Promise.all([
+      prisma.organization.findUnique({
+        where: { id: tenant.organizationId },
+        select: { timeZone: true },
+      }),
+      loadPosts(tenant, { state: 'DRAFT', approvalStep: 'CLIENT' }),
+    ]);
     const timeZone = resolveTimeZone(organization?.timeZone);
     const now = new Date().toISOString();
     const today = dayIn(timeZone, now);
-    const month = isMonth(monthInput) ? monthInput : monthOf(today);
+    const next = openWaiting
+      ? waiting.find((row) => row.publishDate.toISOString() > now)?.publishDate
+      : undefined;
+    const month = isMonth(monthInput) ? monthInput : monthOf(next ? dayIn(timeZone, next) : today);
     const days = monthWeeks(month).flat();
     const range = zonedDayRange(days[0]!, days.at(-1)!, timeZone);
 
-    const [waiting, planned, external] = await Promise.all([
-      loadPosts(tenant, { state: 'DRAFT', approvalStep: 'CLIENT' }),
+    const [planned, external] = await Promise.all([
       loadPosts(tenant, { ...CLIENT_VISIBLE_POSTS, publishDate: range }),
       loadExternal(tenant, range),
     ]);

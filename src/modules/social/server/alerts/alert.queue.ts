@@ -8,6 +8,7 @@ export const ALERT_JOB = {
   slaSweep: 'alerts.slaSweep',
   leadFollowUps: 'leads.whatsappFollowUps',
   agencyApprovalReminders: 'agency.whatsappApprovals',
+  clientApprovalReminders: 'clients.approvalReminders',
   agencyPaymentReminders: 'agency.whatsappPayments',
 } as const;
 // Monthly PDF reports: social-reports-queue / REPORT_JOB.generateMonthly.
