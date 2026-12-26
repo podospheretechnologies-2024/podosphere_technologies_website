@@ -4,6 +4,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 import { socialCustomerIdWhere, type ClientScope } from '@/shared/server/client-scope';
 import { parsePortalTabsConfig } from '../../config/portal-tabs';
+import { CONFIRM_MOVE } from '../../lib/client-move';
 import { planService } from '../billing/plan.service';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { logAudit } from '@/shared/server/audit.service';
@@ -51,16 +52,22 @@ function assertAllFound(found: string[], requested: string[], label: string) {
   throw new HttpError(400, `One or more ${label} were not found in this workspace`);
 }
 
+/** Did the admin already say yes to exactly this question? */
+type Agreed = (question: string) => boolean;
+
+function agreedTo(body: { force?: boolean; confirmed?: string[] }): Agreed {
+  return (question) => body.force === true || Boolean(body.confirmed?.includes(question));
+}
+
 /** Moves needing a confirm (R6 / PS-04): the asset is already on another client. */
 async function refuseSilentMoves(
   tx: Prisma.TransactionClient,
   organizationId: string,
   owners: { name: string; customerId: string | null }[],
   customerId: string,
-  force: boolean,
+  agreed: Agreed,
   label: string
 ) {
-  if (force) return;
   const elsewhere = owners.filter((row) => row.customerId && row.customerId !== customerId);
   if (elsewhere.length === 0) return;
   const clients = await tx.socialCustomer.findMany({
@@ -71,10 +78,8 @@ async function refuseSilentMoves(
   const list = elsewhere
     .map((row) => `${row.name} (on ${nameById.get(row.customerId as string) ?? 'another client'})`)
     .join(', ');
-  throw new HttpError(
-    409,
-    `These ${label} already belong to another client: ${list}. Confirm the move to continue.`
-  );
+  const question = `These ${label} already belong to another client: ${list}. ${CONFIRM_MOVE}`;
+  if (!agreed(question)) throw new HttpError(409, question);
 }
 
 async function assignIntegrations(
@@ -83,7 +88,7 @@ async function assignIntegrations(
   customerId: string,
   ids: string[],
   replace: boolean,
-  force = false
+  agreed: Agreed
 ) {
   const requested =
     ids.length > 0
@@ -98,7 +103,7 @@ async function assignIntegrations(
       ids,
       'social channels'
     );
-    await refuseSilentMoves(tx, organizationId, requested, customerId, force, 'channels');
+    await refuseSilentMoves(tx, organizationId, requested, customerId, agreed, 'channels');
   }
 
   const moves: { channel: (typeof requested)[number]; from: string | null; to: string | null }[] = [];
@@ -139,7 +144,7 @@ async function assignMetaAdAccounts(
   customerId: string,
   ids: string[],
   replace: boolean,
-  force = false
+  agreed: Agreed
 ) {
   if (ids.length > 0) {
     const rows = await tx.adAccount.findMany({
@@ -152,13 +157,11 @@ async function assignMetaAdAccounts(
       'Meta ad accounts'
     );
     // PS-04: an ad account on another client (or the agency's own account) never moves silently.
-    await refuseSilentMoves(tx, organizationId, rows, customerId, force, 'ad accounts');
+    await refuseSilentMoves(tx, organizationId, rows, customerId, agreed, 'ad accounts');
     const agency = rows.filter((row) => row.isAgencyAccount);
-    if (agency.length > 0 && !force) {
-      throw new HttpError(
-        409,
-        `${agency.map((row) => row.name).join(', ')} is marked as the agency's own ad account. Confirm to assign it to a client.`
-      );
+    if (agency.length > 0) {
+      const question = `${agency.map((row) => row.name).join(', ')} is marked as the agency's own ad account. ${CONFIRM_MOVE}`;
+      if (!agreed(question)) throw new HttpError(409, question);
     }
   }
 
@@ -223,13 +226,13 @@ async function assignLinks(
   customerId: string,
   links: Partial<ClientAssetLinks>,
   replace: boolean,
-  force = false
+  agreed: Agreed = () => false
 ) {
   if (links.integrationIds) {
-    await assignIntegrations(tx, organizationId, customerId, links.integrationIds, replace, force);
+    await assignIntegrations(tx, organizationId, customerId, links.integrationIds, replace, agreed);
   }
   if (links.adAccountIds) {
-    await assignMetaAdAccounts(tx, organizationId, customerId, links.adAccountIds, replace, force);
+    await assignMetaAdAccounts(tx, organizationId, customerId, links.adAccountIds, replace, agreed);
   }
   if (links.googleAdAccountIds) {
     await assignGoogleAdAccounts(tx, organizationId, customerId, links.googleAdAccountIds, replace);
@@ -282,7 +285,7 @@ export const customerService = {
         },
       });
 
-      await assignLinks(tx, organizationId, customer.id, links, false, body.force === true);
+      await assignLinks(tx, organizationId, customer.id, links, false, agreedTo(body));
       return customer;
     });
   },
@@ -308,7 +311,7 @@ export const customerService = {
     };
 
     await prisma.$transaction(async (tx) => {
-      await assignLinks(tx, organizationId, customerId, links, true, body.force === true);
+      await assignLinks(tx, organizationId, customerId, links, true, agreedTo(body));
       if (Object.values(settings).some((value) => value !== undefined)) {
         await tx.socialCustomer.update({ where: { id: customerId }, data: settings });
       }

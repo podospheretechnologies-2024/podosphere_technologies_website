@@ -84,6 +84,7 @@ export default function SortChannelsPage() {
   const plan = useMemo(() => {
     const groups = data?.groups ?? [];
     let items = 0;
+    let unnamed = 0;
     const newNames = new Set<string>();
     for (const group of groups) {
       const choice = choices[group.key];
@@ -91,9 +92,11 @@ export default function SortChannelsPage() {
       const count = group.assets.filter((a) => !choice.excluded.has(assetKey(a))).length;
       if (count === 0) continue;
       items += count;
-      if (choice.target === NEW && choice.newName.trim()) newNames.add(choice.newName.trim().toLowerCase());
+      if (choice.target !== NEW) continue;
+      if (choice.newName.trim()) newNames.add(choice.newName.trim().toLowerCase());
+      else unnamed += 1;
     }
-    return { items, newClients: newNames.size };
+    return { items, newClients: newNames.size, unnamed };
   }, [data, choices]);
 
   function update(key: string, patch: Partial<Choice>) {
@@ -116,6 +119,10 @@ export default function SortChannelsPage() {
 
   async function apply() {
     if (!data) return;
+    if (plan.unnamed > 0) {
+      setMessage({ tone: 'error', text: 'Type a name for each new client, or pick an existing one.' });
+      return;
+    }
     const groups = data.groups.flatMap((group) => {
       const choice = choices[group.key];
       if (!choice || choice.target === SKIP) return [];

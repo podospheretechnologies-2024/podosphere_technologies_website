@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import {
   Plus,
   Link as LinkIcon,
@@ -19,8 +19,9 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import { apiFetch } from '@/shared/lib/fetcher';
-import { useClientScopeKey } from '@/modules/social/hooks/use-client-scope';
+import { apiFetch, ApiError } from '@/shared/lib/fetcher';
+import { CLIENT_SCOPE_API_ROUTE, useClientScopeKey } from '@/modules/social/hooks/use-client-scope';
+import { saveWithMoves } from '@/modules/social/lib/client-move';
 import { PortalAccessModal } from '@/modules/social/components/clients/portal-access-modal';
 
 type ClientTemplateListItem = {
@@ -147,7 +148,8 @@ function ChipList({ items }: { items: { id: string; label: string }[] }) {
 
 export default function ClientsPage() {
   const scopeKey = useClientScopeKey();
-  const { data: clients, mutate } = useSWR<ClientRow[]>(['/api/social/clients', scopeKey], ([url]) => apiFetch(url));
+  const { mutate: globalMutate } = useSWRConfig();
+  const { data: clients, error: loadError, mutate } = useSWR<ClientRow[]>(['/api/social/clients', scopeKey], ([url]) => apiFetch(url));
   const { data: templates, mutate: mutateTemplates } = useSWR<ClientTemplateListItem[]>(
     ['/api/social/client-templates', scopeKey],
     ([url]) => apiFetch(url)
@@ -184,6 +186,7 @@ export default function ClientsPage() {
   const [savedTemplateId, setSavedTemplateId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [portalAccessClient, setPortalAccessClient] = useState<{ id: string; name: string } | null>(null);
 
   // `?requests=<client id>` (from a notification) opens that client's requests. The client may be
@@ -236,27 +239,50 @@ export default function ClientsPage() {
     setFormError(null);
   }
 
+  /** After a client was added or removed: this list, the free channels and the picker in the header. */
+  function refreshClients() {
+    return Promise.all([mutate(), mutateAssignable(), globalMutate(CLIENT_SCOPE_API_ROUTE)]);
+  }
+
+  /** Runs a button of the table and shows why it failed. */
+  async function runAction(fallback: string, action: () => Promise<void>) {
+    setActionError(null);
+    try {
+      await action();
+    } catch (error) {
+      setActionError(error instanceof ApiError ? error.message : fallback);
+    }
+  }
+
+  /** A channel that is on another client only moves here after a yes to the server's question. */
+  function saveLinks(url: string, method: 'POST' | 'PATCH', body: object) {
+    return saveWithMoves(
+      (confirmed) =>
+        apiFetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...body, confirmed }),
+        }),
+      (question) => window.confirm(question)
+    );
+  }
+
   async function handleAddClient(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setFormError(null);
     try {
-      await apiFetch('/api/social/clients', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: form.name,
-          clientType: form.clientType || undefined,
-          approverName: form.approverName,
-          approverEmail: form.approverEmail,
-          integrationIds: form.integrationIds,
-          adAccountIds: form.adAccountIds,
-          googleAdAccountIds: form.googleAdAccountIds,
-        }),
+      await saveLinks('/api/social/clients', 'POST', {
+        name: form.name,
+        clientType: form.clientType || undefined,
+        approverName: form.approverName,
+        approverEmail: form.approverEmail,
+        integrationIds: form.integrationIds,
+        adAccountIds: form.adAccountIds,
+        googleAdAccountIds: form.googleAdAccountIds,
       });
       closeForms();
-      mutate();
-      mutateAssignable();
+      void refreshClients();
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Could not create client');
     } finally {
@@ -270,15 +296,11 @@ export default function ClientsPage() {
     setSaving(true);
     setFormError(null);
     try {
-      await apiFetch(`/api/social/clients/${editingClient.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          clientType: form.clientType || null,
-          integrationIds: form.integrationIds,
-          adAccountIds: form.adAccountIds,
-          googleAdAccountIds: form.googleAdAccountIds,
-        }),
+      await saveLinks(`/api/social/clients/${editingClient.id}`, 'PATCH', {
+        clientType: form.clientType || null,
+        integrationIds: form.integrationIds,
+        adAccountIds: form.adAccountIds,
+        googleAdAccountIds: form.googleAdAccountIds,
       });
       closeForms();
       mutate();
@@ -292,14 +314,22 @@ export default function ClientsPage() {
 
   async function handleCreateFromTemplate(e: React.FormEvent) {
     e.preventDefault();
-    await apiFetch('/api/social/client-templates/apply', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(templateForm),
-    });
-    setTemplateForm({ templateId: '', name: '', approverName: '', approverEmail: '' });
-    setIsFromTemplate(false);
-    mutate();
+    setSaving(true);
+    setFormError(null);
+    try {
+      await apiFetch('/api/social/client-templates/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(templateForm),
+      });
+      setTemplateForm({ templateId: '', name: '', approverName: '', approverEmail: '' });
+      setIsFromTemplate(false);
+      void refreshClients();
+    } catch (error) {
+      setFormError(error instanceof ApiError ? error.message : 'Could not create the client');
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function saveAsTemplate(client: { id: string; name: string }) {
@@ -369,7 +399,7 @@ export default function ClientsPage() {
     setDeletingId(client.id);
     try {
       await apiFetch(`/api/social/clients/${client.id}`, { method: 'DELETE' });
-      await Promise.all([mutate(), mutateAssignable()]);
+      await refreshClients();
     } finally {
       setDeletingId(null);
     }
@@ -472,6 +502,7 @@ export default function ClientsPage() {
           </Link>
           <button
             onClick={() => {
+              setFormError(null);
               setIsFromTemplate(true);
               setIsAdding(false);
               setEditingClient(null);
@@ -547,6 +578,7 @@ export default function ClientsPage() {
                   />
                 </div>
               </div>
+              {formError ? <p className="text-sm text-red-600">{formError}</p> : null}
               <div className="flex justify-end gap-3 pt-4">
                 <button
                   type="button"
@@ -557,9 +589,10 @@ export default function ClientsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-2 text-sm font-medium transition"
+                  disabled={saving}
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-2 text-sm font-medium transition disabled:opacity-60"
                 >
-                  Create from template
+                  {saving ? 'Creating…' : 'Create from template'}
                 </button>
               </div>
             </form>
@@ -670,6 +703,12 @@ export default function ClientsPage() {
         </div>
       )}
 
+      {actionError ? (
+        <p role="alert" className="text-danger text-sm">
+          {actionError}
+        </p>
+      ) : null}
+
       <div className="bg-surface rounded-xl border overflow-hidden">
         <table className="w-full text-left text-sm">
           <thead className="bg-surface-muted/50 border-b text-xs uppercase">
@@ -685,7 +724,11 @@ export default function ClientsPage() {
             {!clients ? (
               <tr>
                 <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                  Loading...
+                  {loadError
+                    ? loadError instanceof ApiError
+                      ? loadError.message
+                      : 'Could not load the clients. Check your connection.'
+                    : 'Loading...'}
                 </td>
               </tr>
             ) : clients.length === 0 ? (
@@ -760,7 +803,7 @@ export default function ClientsPage() {
                         <Wand2 className="size-3.5" /> Onboard
                       </Link>
                       <button
-                        onClick={() => saveAsTemplate(client)}
+                        onClick={() => void runAction('Could not save the template.', () => saveAsTemplate(client))}
                         disabled={savingTemplateId === client.id}
                         className="inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-xs font-medium shadow-sm hover:bg-surface-muted transition disabled:opacity-60"
                       >
@@ -776,7 +819,7 @@ export default function ClientsPage() {
                         )}
                       </button>
                       <button
-                        onClick={() => generateLink(client.id)}
+                        onClick={() => void runAction('Could not copy the link.', () => generateLink(client.id))}
                         className="inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-xs font-medium shadow-sm hover:bg-surface-muted transition"
                       >
                         {copiedId === client.id ? (
@@ -792,7 +835,7 @@ export default function ClientsPage() {
                       {client.approvers?.[0] ? (
                         <>
                           <button
-                            onClick={() => loginAsClient(client.id)}
+                            onClick={() => void runAction('Could not open the portal.', () => loginAsClient(client.id))}
                             disabled={loggingInId === client.id}
                             className="inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-xs font-medium shadow-sm transition hover:bg-surface-muted disabled:opacity-60"
                             title="Open the client portal as this client's approver"
@@ -801,7 +844,11 @@ export default function ClientsPage() {
                             {loggingInId === client.id ? 'Opening…' : 'Login as client'}
                           </button>
                           <button
-                            onClick={() => revokeLink(client.id, client.approvers[0].id)}
+                            onClick={() =>
+                              void runAction('Could not revoke the link.', () =>
+                                revokeLink(client.id, client.approvers[0].id)
+                              )
+                            }
                             disabled={revokingId === client.id}
                             className="inline-flex items-center gap-1.5 rounded-md border border-red-500/30 bg-surface px-3 py-1.5 text-xs font-medium text-red-600 shadow-sm transition hover:bg-red-500/10 disabled:opacity-60"
                           >
@@ -819,7 +866,7 @@ export default function ClientsPage() {
                         </>
                       ) : null}
                       <button
-                        onClick={() => deleteClient(client)}
+                        onClick={() => void runAction('Could not delete the client.', () => deleteClient(client))}
                         disabled={deletingId === client.id}
                         className="inline-flex items-center gap-1.5 rounded-md border border-red-500/40 bg-surface px-3 py-1.5 text-xs font-medium text-red-600 shadow-sm transition hover:bg-red-500/10 disabled:opacity-60"
                         title="Admin only: remove this client from the list"
