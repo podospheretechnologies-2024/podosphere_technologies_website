@@ -11,10 +11,14 @@ export interface WritingRuleItem {
   rule: string;
   reason: string;
   sources: WritingRuleSource[];
+  /** Posts it was learned from that are deleted since. */
+  deletedSources: number;
 }
 
 export interface WritingRulesResponse {
   suggested: WritingRuleItem[];
   /** The newest first: only the first `WRITING_RULES_IN_PROMPT` are given to the AI. */
   inUse: WritingRuleItem[];
+  /** The last ones dismissed or no longer used. They are never given to the AI as preferences. */
+  dismissed: WritingRuleItem[];
 }

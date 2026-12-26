@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
 import { prisma } from '@/shared/lib/prisma';
+import { HttpError } from '@/shared/server/http-error';
 import { askClaude } from './claude.client';
 import type { PlanFeedback } from './weekly-plan.history';
 import {
@@ -49,8 +50,17 @@ async function loadLastRun(organizationId: string, customerId: string) {
     orderBy: { createdAt: 'desc' },
     select: { createdAt: true, metadata: true },
   });
-  const seen = (row?.metadata as { seen?: unknown } | null | undefined)?.seen;
-  return { at: row?.createdAt ?? null, seen: Array.isArray(seen) ? seen.map(String) : [] };
+  const run = row?.metadata as { seen?: unknown; failed?: unknown } | null | undefined;
+  return {
+    at: row?.createdAt ?? null,
+    seen: Array.isArray(run?.seen) ? run.seen.map(String) : [],
+    failed: run?.failed === true,
+  };
+}
+
+/** The budget is reached, the AI is busy or the key is wrong: nothing was asked, nor paid. */
+function wasNotAsked(error: unknown): boolean {
+  return error instanceof HttpError && (error.status === 429 || error.status === 503);
 }
 
 async function saveRun(
@@ -85,6 +95,9 @@ async function learn(organizationId: string, customerId: string, feedback: PlanF
     select: { rule: true, status: true },
   });
 
+  // With the older ones, for when a part of the feedback could not be read this time.
+  const seen = [...new Set([...all.map(feedbackKey), ...lastRun.seen])].slice(0, MAX_SEEN);
+
   let rules: ReturnType<typeof pickNewRules>;
   try {
     const answer = await askClaude({
@@ -97,17 +110,19 @@ async function learn(organizationId: string, customerId: string, feedback: PlanF
     });
     rules = pickNewRules(LearnedRulesFormat.parse(answer), items, known);
   } catch (error) {
-    // Not again this week, but next week the same feedback still counts as new.
-    await saveRun(organizationId, customerId, { seen: lastRun.seen, suggested: 0, failed: true });
+    // Not again this week. Next week the same feedback gets one more chance, but no more than that:
+    // an AI that cannot handle it would be asked, and paid, every week.
+    const failed = !wasNotAsked(error);
+    await saveRun(organizationId, customerId, {
+      seen: failed && lastRun.failed ? seen : lastRun.seen,
+      suggested: 0,
+      failed,
+    });
     throw error;
   }
 
   // First the run: when saving the rules fails, the AI is not asked (and paid) a second time.
-  await saveRun(organizationId, customerId, {
-    // With the older ones, for when a part of the feedback could not be read this time.
-    seen: [...new Set([...all.map(feedbackKey), ...lastRun.seen])].slice(0, MAX_SEEN),
-    suggested: rules.length,
-  });
+  await saveRun(organizationId, customerId, { seen, suggested: rules.length });
   if (rules.length > 0) {
     await prisma.socialWritingRule.createMany({
       data: rules.map((rule) => ({ organizationId, customerId, ...rule })),

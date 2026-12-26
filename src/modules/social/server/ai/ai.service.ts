@@ -270,7 +270,9 @@ async function writeVariations(
       `Write ${AI_POST_VARIATIONS} clearly different social media post variations based on the input.`,
       shape,
       lengthRule(maxLength),
-      'Write in the language of the input.',
+      preferences.length > 0
+        ? 'Write in the language of the input, unless a writing preference below asks for another one.'
+        : 'Write in the language of the input.',
       toneRule,
       ...extraRules,
       ...preferences,

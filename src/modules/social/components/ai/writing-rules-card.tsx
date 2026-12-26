@@ -15,7 +15,8 @@ import {
 import { useClientScope } from '../../hooks/use-client-scope';
 import type { WritingRuleItem, WritingRulesResponse } from '../../types/writing-rule';
 
-type Change = { action: 'use' | 'dismiss' } | { action: 'edit'; rule: string };
+type Change = { action: 'dismiss' | 'restore' } | { action: 'use' | 'edit'; rule: string };
+type RuleKind = 'suggested' | 'inUse' | 'dismissed';
 
 /** Suggestions from edits and rejections. Nothing here is used before someone approves it. */
 export function WritingRulesCard() {
@@ -99,7 +100,7 @@ function ClientRules({ clientId }: { clientId: string }) {
           </p>
         )}
         {data.suggested.map((rule) => (
-          <RuleRow key={rule.id} rule={rule} suggested busy={busy} onChange={change} />
+          <RuleRow key={rule.id} rule={rule} kind="suggested" busy={busy} onChange={change} />
         ))}
       </div>
       {data.inUse.length > 0 && (
@@ -112,9 +113,23 @@ function ClientRules({ clientId }: { clientId: string }) {
             </p>
           )}
           {data.inUse.map((rule) => (
-            <RuleRow key={rule.id} rule={rule} suggested={false} busy={busy} onChange={change} />
+            <RuleRow key={rule.id} rule={rule} kind="inUse" busy={busy} onChange={change} />
           ))}
         </div>
+      )}
+      {data.dismissed.length > 0 && (
+        <details className="space-y-2">
+          <summary className="text-muted-foreground cursor-pointer text-xs font-semibold">
+            Dismissed ({data.dismissed.length})
+          </summary>
+          <p className="text-muted-foreground mt-2 text-xs">
+            The AI does not follow these or suggest them again. Restore puts one back under
+            Suggested.
+          </p>
+          {data.dismissed.map((rule) => (
+            <RuleRow key={rule.id} rule={rule} kind="dismissed" busy={busy} onChange={change} />
+          ))}
+        </details>
       )}
     </div>
   );
@@ -122,12 +137,12 @@ function ClientRules({ clientId }: { clientId: string }) {
 
 function RuleRow({
   rule,
-  suggested,
+  kind,
   busy,
   onChange,
 }: {
   rule: WritingRuleItem;
-  suggested: boolean;
+  kind: RuleKind;
   busy: boolean;
   onChange: (id: string, change: Change) => Promise<boolean>;
 }) {
@@ -168,15 +183,31 @@ function RuleRow({
             </p>
           );
         })}
+        {rule.deletedSources > 0 && (
+          <p>
+            {rule.deletedSources === 1
+              ? '1 post it came from is deleted.'
+              : `${rule.deletedSources} posts it came from are deleted.`}
+          </p>
+        )}
       </div>
       <div className="flex flex-wrap gap-2">
-        {draft === null ? (
+        {kind === 'dismissed' ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() => void onChange(rule.id, { action: 'restore' })}
+          >
+            Restore
+          </Button>
+        ) : draft === null ? (
           <>
-            {suggested && (
+            {kind === 'suggested' && (
               <Button
                 size="sm"
                 disabled={busy}
-                onClick={() => void onChange(rule.id, { action: 'use' })}
+                onClick={() => void onChange(rule.id, { action: 'use', rule: rule.rule })}
               >
                 Use this rule
               </Button>
@@ -195,7 +226,7 @@ function RuleRow({
               disabled={busy}
               onClick={() => void onChange(rule.id, { action: 'dismiss' })}
             >
-              {suggested ? 'Dismiss' : 'Stop using'}
+              {kind === 'suggested' ? 'Dismiss' : 'Stop using'}
             </Button>
           </>
         ) : (
