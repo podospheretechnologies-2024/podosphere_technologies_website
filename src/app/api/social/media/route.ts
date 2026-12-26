@@ -5,6 +5,7 @@ import {
   uploadFormatSchema,
 } from '@/modules/social/server/media/media.schema';
 import { mediaService } from '@/modules/social/server/media/media.service';
+import { DRAFT_WORK } from '@/modules/social/server/posts/post-access';
 import { getClientScope } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
 
@@ -24,7 +25,7 @@ export async function POST(request: NextRequest) {
   try {
     // PS-24: under "All clients" the uploader can tag the file to one client (access-checked).
     const forClient = request.headers.get('x-client-id')?.trim() || undefined;
-    const scope = await getClientScope('draft', forClient);
+    const scope = await getClientScope(DRAFT_WORK, forClient);
     const fileName = uploadFileNameSchema.parse(
       decodeURIComponent(request.headers.get('x-file-name') ?? '')
     );

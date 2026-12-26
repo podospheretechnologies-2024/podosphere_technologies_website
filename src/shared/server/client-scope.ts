@@ -1,7 +1,7 @@
 import 'server-only';
 import { cookies, headers } from 'next/headers';
-import { UNASSIGNED_CLIENT_SCOPE } from '@/shared/config/client-scope';
-import { getAccess, type AccessContext, type ClientPermission } from './access';
+import { UNASSIGNED_CLIENT_SCOPE, type ClientRights } from '@/shared/config/client-scope';
+import { getAccess, type AccessContext, type PermissionNeed } from './access';
 import { HttpError } from './http-error';
 
 export { UNASSIGNED_CLIENT_SCOPE };
@@ -44,12 +44,25 @@ export function customerIdAllowed(scope: ClientScope, customerId: string | null)
   return customerId !== null && scope.customerIds.includes(customerId);
 }
 
-/** Clients the switcher may list. OWNER/ADMIN → `'all'`; MEMBER → assigned ids they can `permission`. */
+/** Clients the switcher may list. OWNER/ADMIN → `'all'`; MEMBER → assigned ids where they hold `permission` (any one of a list). */
 export function listableClientIds(
   ctx: AccessContext,
-  permission: ClientPermission = 'view'
+  permission: PermissionNeed = 'view'
 ): 'all' | string[] {
-  return ctx.clientIds === 'all' ? 'all' : ctx.clientIds.filter((id) => ctx.can(permission, id));
+  const needs = [permission].flat();
+  return ctx.clientIds === 'all'
+    ? 'all'
+    : ctx.clientIds.filter((id) => needs.some((need) => ctx.can(need, id)));
+}
+
+/** What the signed-in user may do on one client, for the screens. The API checks it again. */
+export function clientRights(ctx: AccessContext, customerId: string): ClientRights {
+  return {
+    draft: ctx.can('draft', customerId),
+    publish: ctx.can('publish', customerId),
+    approve: ctx.can('approve', customerId),
+    adsView: ctx.can('ads_view', customerId),
+  };
 }
 
 /**
@@ -61,7 +74,7 @@ export function listableClientIds(
 export function scopeFromAccess(
   ctx: AccessContext,
   selectedClientId?: string | null,
-  permission: ClientPermission = 'view'
+  permission: PermissionNeed = 'view'
 ): ClientScope {
   const organizationId = ctx.organization.id;
   const allowed = listableClientIds(ctx, permission);
@@ -130,7 +143,7 @@ export async function resolveSelectedClientId(): Promise<string | null> {
 
 /** Request-time helper for route handlers. Workers and webhooks build a ClientScope from job data instead. */
 export async function getClientScope(
-  permission: ClientPermission = 'view',
+  permission: PermissionNeed = 'view',
   selectedClientId?: string | null
 ): Promise<ClientScope> {
   const resolved =

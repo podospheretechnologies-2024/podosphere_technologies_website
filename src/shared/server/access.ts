@@ -37,6 +37,9 @@ export type ClientPermission =
   | 'leads'
   | 'reports';
 
+/** One permission, or a list where any one of them is enough. */
+export type PermissionNeed = ClientPermission | ClientPermission[];
+
 export interface AccessContext {
   user: User;
   organization: Organization;
@@ -110,9 +113,9 @@ export async function requireRole(min: 'ADMIN' | 'OWNER'): Promise<AccessContext
   return ctx;
 }
 
-export async function requireClient(customerId: string, p: ClientPermission): Promise<AccessContext> {
+export async function requireClient(customerId: string, p: PermissionNeed): Promise<AccessContext> {
   const ctx = await getAccess();
-  if (!ctx.can(p, customerId)) {
+  if (![p].flat().some((permission) => ctx.can(permission, customerId))) {
     throw new HttpError(404, 'Not found'); // 404 to avoid leaking client existence
   }
   return ctx;

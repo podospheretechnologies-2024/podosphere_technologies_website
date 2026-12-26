@@ -238,6 +238,14 @@ export const postRepository = {
     });
   },
 
+  /** State and client of every row of a group, also the rows of other clients. */
+  listGroupOwners(organizationId: string, group: string) {
+    return prisma.socialPost.findMany({
+      where: { organizationId, group, deletedAt: null },
+      select: { customerId: true, state: true },
+    });
+  },
+
   createGroup(data: CreateGroupData): Promise<void> {
     return prisma.$transaction((tx) => createThreads(tx, data));
   },

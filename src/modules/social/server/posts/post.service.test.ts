@@ -16,7 +16,7 @@ vi.mock('../publishing/publish.queue', () => ({ publishQueue: { schedule: vi.fn(
 vi.mock('../tags/tag.repository', () => ({ tagRepository: { findManyByIds: vi.fn() } }));
 vi.mock('../tags/tag.service', () => ({ toTagItem: vi.fn() }));
 vi.mock('./post.repository', () => ({
-  postRepository: { findGroup: vi.fn(), replaceGroup: vi.fn() },
+  postRepository: { findGroup: vi.fn(), replaceGroup: vi.fn(), createGroup: vi.fn() },
 }));
 vi.mock('./recurrence.service', () => ({ recurrenceService: { saveForGroup: vi.fn() } }));
 
@@ -68,4 +68,24 @@ describe('editing a draft', () => {
       })
     );
   });
+});
+
+describe('creating a post', () => {
+  it.each(['draft', 'schedule'] as const)(
+    'refuses a %s on a channel outside the scope',
+    async (type) => {
+      vi.mocked(integrationRepository.findManyByIds).mockResolvedValue([
+        { id: 'fb', name: 'Page', providerIdentifier: 'facebook', customerId: 'client-b' },
+      ] as never);
+      await expect(
+        postService.create({ organizationId: 'org-a', customerIds: ['client-a'] }, {
+          type,
+          date: '2030-01-05T05:30:00Z',
+          tagIds: [],
+          posts: [{ integrationId: 'fb', values: [{ content: 'Hello', mediaIds: [], delay: 0 }] }],
+        })
+      ).rejects.toMatchObject({ status: 404 });
+      expect(postRepository.createGroup).not.toHaveBeenCalled();
+    }
+  );
 });

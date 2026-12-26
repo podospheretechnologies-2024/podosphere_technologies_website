@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  clientRights,
   concreteCustomerIds,
   customerIdAllowed,
   customerIdFilter,
@@ -159,6 +160,27 @@ describe('pinSelectedClientId', () => {
       UNASSIGNED_CLIENT_SCOPE
     );
     expect(pinSelectedClientId('MEMBER', clients, UNASSIGNED_CLIENT_SCOPE)).toBe('client-a');
+  });
+});
+
+describe('rights on a client', () => {
+  it('a list of permissions matches a client where the member holds any one of them', () => {
+    const access = ctx(['client-a', 'client-b'], { 'client-a': ['view'], 'client-b': ['publish'] });
+    expect(scopeFromAccess(access, 'client-b', ['draft', 'publish']).customerIds).toEqual([
+      'client-b',
+    ]);
+    expect(() => scopeFromAccess(access, 'client-a', ['draft', 'publish'])).toThrow('Not found');
+  });
+
+  it('clientRights tells the screens what the member holds, per client', () => {
+    const access = ctx(['client-a'], { 'client-a': ['draft', 'ads_view'] });
+    expect(clientRights(access, 'client-a')).toEqual({
+      draft: true,
+      publish: false,
+      approve: false,
+      adsView: true,
+    });
+    expect(Object.values(clientRights(ctx('all'), 'client-a'))).toEqual([true, true, true, true]);
   });
 });
 

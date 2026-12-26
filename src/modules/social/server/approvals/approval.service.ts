@@ -11,6 +11,7 @@ import { logAudit } from '@/shared/server/audit.service';
 import { readClientNotes } from '../../lib/client-notes';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { notificationService } from '../notifications/notification.service';
+import { permissionForApproval } from '../posts/post-access';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { publishQueue } from '../publishing/publish.queue';
 import {
@@ -382,8 +383,8 @@ export const approvalService = {
   },
 
   /**
-   * Agency workflow actions. Requires `approve` on the post's client.
-   * - submit_internal: draft → INTERNAL (optional step)
+   * Agency workflow actions. Requires `approve` on the post's client, except the first step.
+   * - submit_internal: draft → INTERNAL (optional step; `draft` is enough)
    * - submit_client: draft / INTERNAL / REJECTED → CLIENT
    * - approve (at INTERNAL): → CLIENT
    * - reject (at INTERNAL or CLIENT): → REJECTED
@@ -395,7 +396,7 @@ export const approvalService = {
     reason?: string
   ): Promise<{ approvalStep: SocialApprovalStep }> {
     const { rows, customerId } = await loadDraftGroup(scope, group);
-    await requireClient(customerId, 'approve');
+    await requireClient(customerId, permissionForApproval(action));
 
     const step = rows[0].approvalStep;
     const next = resolveAgencyApprovalTransition(step, action, reason);

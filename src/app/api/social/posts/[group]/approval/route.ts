@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { approvalService } from '@/modules/social/server/approvals/approval.service';
-import { getClientScope } from '@/shared/server/client-scope';
+import { permissionForApproval, scopeForPostChange } from '@/modules/social/server/posts/post-access';
 import { errorResponse } from '@/shared/server/http-error';
 
 type Context = RouteContext<'/api/social/posts/[group]/approval'>;
@@ -14,8 +14,8 @@ const bodySchema = z.object({
 export async function POST(request: NextRequest, ctx: Context) {
   try {
     const { group } = await ctx.params;
-    const scope = await getClientScope('approve');
     const body = bodySchema.parse(await request.json());
+    const scope = await scopeForPostChange(group, permissionForApproval(body.action));
     const result = await approvalService.agencyAction(scope, group, body.action, body.reason);
     return Response.json(result);
   } catch (error) {

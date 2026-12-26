@@ -5,6 +5,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { getAccess } from '@/shared/server/access';
 import {
   CLIENT_SCOPE_COOKIE,
+  clientRights,
   listableClientIds,
   pinSelectedClientId,
   resolveSelectedClientId,
@@ -21,7 +22,7 @@ const putSchema = z.object({
 async function listSwitcherClients() {
   const ctx = await getAccess();
   const listable = listableClientIds(ctx, 'view');
-  return prisma.socialCustomer.findMany({
+  const clients = await prisma.socialCustomer.findMany({
     where: {
       organizationId: ctx.organization.id,
       // Deleted clients stay in the table (soft delete) — never offer them in the switcher.
@@ -31,6 +32,7 @@ async function listSwitcherClients() {
     select: { id: true, name: true },
     orderBy: { name: 'asc' },
   });
+  return clients.map((client) => ({ ...client, rights: clientRights(ctx, client.id) }));
 }
 
 function writeClientCookie(
