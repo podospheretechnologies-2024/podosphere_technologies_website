@@ -10,6 +10,7 @@ Screen: Dashboard > Social > Inbox, tabs **Chats** and **Auto replies**.
 | Sending through a messaging service | `inbox-channels.ts` (list), `meta-channel.ts` (Instagram, Facebook)      |
 | Which rule answers                  | `inbox-auto.match.ts` (no database, no network)                          |
 | Checks on an AI answer              | `inbox-auto.guard.ts`                                                    |
+| Posts a rule can be limited to      | `inbox-auto.posts.ts`                                                    |
 | Answering, limits, hand-over        | `inbox-auto.service.ts`, run by the worker through `inbox-auto.queue.ts` |
 
 ## Rules that must stay true
@@ -22,6 +23,29 @@ Screen: Dashboard > Social > Inbox, tabs **Chats** and **Auto replies**.
 - Replies under a comment never get an automatic answer. Our own answers arrive that way, and answering them would never end.
 - An AI answer with an unknown number, an unknown link or a blank is kept as a draft.
 - Team notes and labels never go to the client portal.
+
+## A private message after a comment
+
+Example: "Comment DEMO and we'll message you". The rule answers comments, has the word `demo` and a private message, and can be limited to one post.
+
+- **One post.** `postExternalId` on the rule is the post's id at Meta. A comment webhook names it: `media.original_media_id` or `media.id` on Instagram (the first one points from a boosted copy to the real post), `post_id` on Facebook. It is stored on the message. A rule for the post wins over every general rule. A comment stored without a post only gets general rules.
+- **Which posts can be picked.** The 30 latest from the analytics sync (every two hours, also posts made elsewhere), plus posts published from here since. A Facebook video published from here shows up after the sync: publishing returns the id of the video, comments name the post around it.
+- **Albums.** A Facebook comment on a single photo of an album may name that photo instead of the post. Then only general rules answer.
+- **Words.** Whole words, in any script. Capitals, accents on Latin letters, and `#`, quotes or emoji around a word do not matter. `c++`, `c#` and `.net` keep their signs. In a number, the letter O counts as 0. Hindi vowel signs always count.
+
+## Our own limits
+
+| Limit                                        | When it is reached                                         |
+| -------------------------------------------- | ---------------------------------------------------------- |
+| 5 automatic messages an hour in one chat     | Nothing more goes out (loop protection)                    |
+| 200 an hour for one client                   | The message is left to the team                            |
+| 150 an hour, comments with a private message | The comment waits in the queue, 15 to 20 minutes each time |
+
+A comment waits too when Meta still says "too fast" after three tries. It can wait until one hour before Meta's 7 days end. Comments that did not wait get no automatic answer after 24 hours. After each wait everything is checked again: the switch, the rules, a person's answer, a hidden or deleted comment, and the one-action-per-comment key. The working hours of the moment the person wrote decide.
+
+Each public answer and each private message counts, so 150 is about 75 comments an hour. Meta documents 750 private messages an hour for one Instagram account, but OpenReply saw accounts blocked at about 85 to 134.
+
+Instagram does not tell us when a comment is deleted or hidden in its own app. Meta then refuses the private message, and it is recorded as failed.
 
 ## Meta's limits
 

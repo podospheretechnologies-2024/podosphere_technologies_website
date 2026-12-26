@@ -2,7 +2,7 @@ import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
-import { INBOX_AUTO_RULES_MAX } from '../../config/inbox';
+import { INBOX_AUTO_RULES_MAX, type InboxPlatform } from '../../config/inbox';
 import type {
   InboxAutoOverview,
   InboxAutoRuleItem,
@@ -10,6 +10,7 @@ import type {
   InboxAutoTestInput,
   InboxAutoTestResult,
 } from '../../types/inbox';
+import { listAutoChannels, listAutoPosts } from './inbox-auto.posts';
 import { inboxAutoRepository, toAutoRule, toAutoSettings } from './inbox-auto.repository';
 import type { SaveInboxAutoRuleBody, SaveInboxAutoSettingsBody } from './inbox-auto.schema';
 import { inboxAutoService } from './inbox-auto.service';
@@ -37,25 +38,30 @@ async function requireRule({ organizationId, customerId }: AutoOwner, id: string
   return rule;
 }
 
+/** A rule for one post needs a post of this client, and works only where that post stands. */
+async function withPost(
+  { organizationId, customerId }: AutoOwner,
+  body: SaveInboxAutoRuleBody
+): Promise<SaveInboxAutoRuleBody> {
+  const { postExternalId } = body;
+  if (!postExternalId) return body;
+  const channels = await listAutoChannels(organizationId, customerId);
+  const posts = await listAutoPosts(channels, [postExternalId]);
+  const post = posts.find((item) => item.externalId === postExternalId);
+  if (!post) throw new HttpError(400, 'Pick a published post of this client');
+  return { ...body, platform: post.platform };
+}
+
 export const inboxAutoAdminService = {
   async overview(scope: ClientScope, canEdit: boolean): Promise<InboxAutoOverview> {
     const { organizationId, customerId, name } = await requireAutoOwner(scope);
     const [settings, rules, channels, logs] = await Promise.all([
       inboxAutoRepository.findSettings(organizationId, customerId),
       inboxAutoRepository.listRules(organizationId, customerId),
-      prisma.socialIntegration.findMany({
-        where: {
-          organizationId,
-          customerId,
-          providerIdentifier: { in: ['instagram', 'facebook'] },
-          deletedAt: null,
-          disabled: false,
-        },
-        select: { id: true, providerIdentifier: true, name: true, refreshNeeded: true },
-        orderBy: { createdAt: 'asc' },
-      }),
+      listAutoChannels(organizationId, customerId),
       inboxAutoRepository.listLogs(organizationId, customerId),
     ]);
+    const limitedTo = rules.flatMap((rule) => rule.postExternalId ?? []);
     return {
       clientId: customerId,
       clientName: name,
@@ -68,6 +74,7 @@ export const inboxAutoAdminService = {
       canEdit,
       settings: toAutoSettings(settings),
       rules: rules.map(toAutoRule),
+      posts: await listAutoPosts(channels, limitedTo),
       recent: logs.map((row) => ({
         id: row.id,
         threadId: row.threadId,
@@ -120,7 +127,8 @@ export const inboxAutoAdminService = {
     ) {
       throw new HttpError(400, `Up to ${INBOX_AUTO_RULES_MAX} rules per client`);
     }
-    return toAutoRule(await inboxAutoRepository.createRule(organizationId, customerId, body));
+    const rule = await withPost(owner, body);
+    return toAutoRule(await inboxAutoRepository.createRule(organizationId, customerId, rule));
   },
 
   async updateRule(
@@ -128,8 +136,13 @@ export const inboxAutoAdminService = {
     id: string,
     body: SaveInboxAutoRuleBody
   ): Promise<InboxAutoRuleItem> {
-    await requireRule(owner, id);
-    return toAutoRule(await inboxAutoRepository.updateRule(id, body));
+    const { postExternalId, platform } = await requireRule(owner, id);
+    // A rule can still be edited or switched off when its post is no longer stored.
+    const samePost = body.postExternalId !== null && body.postExternalId === postExternalId;
+    const rule = samePost
+      ? { ...body, platform: platform as InboxPlatform | null }
+      : await withPost(owner, body);
+    return toAutoRule(await inboxAutoRepository.updateRule(id, rule));
   },
 
   async removeRule(owner: AutoOwner, id: string): Promise<void> {

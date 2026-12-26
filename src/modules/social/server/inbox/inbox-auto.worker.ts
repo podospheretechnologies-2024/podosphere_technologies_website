@@ -1,5 +1,5 @@
 import 'server-only';
-import { Worker, type Job } from 'bullmq';
+import { DelayedError, Worker, type Job } from 'bullmq';
 import { createQueueConnection } from '@/shared/lib/queue';
 import {
   closeInboxQueue,
@@ -11,6 +11,9 @@ import {
 import { inboxAutoService } from './inbox-auto.service';
 
 const CONCURRENCY = 5;
+/** When a comment that waits for the limit is tried again; spread, so they don't all come at once. */
+const HOLD_MS = 15 * 60 * 1000;
+const HOLD_SPREAD_MS = 5 * 60 * 1000;
 
 /** The last job of each chat. One chat's messages are handled in order; other chats don't wait. */
 const chats = new Map<string, Promise<unknown>>();
@@ -26,14 +29,23 @@ function inChatOrder<T>(chat: string, work: () => Promise<T>): Promise<T> {
   return result;
 }
 
-function processJob(job: Job) {
+async function autoReply(job: Job<InboxAutoReplyJob>, token?: string) {
+  const result = await inChatOrder(job.data.threadId, () =>
+    inboxAutoService.run(job.data, {
+      lastAttempt: job.attemptsMade + 1 >= (job.opts.attempts ?? 1),
+    })
+  );
+  if (result !== 'waiting') return result;
+  await job.updateData({ ...job.data, held: true });
+  const wait = HOLD_MS + Math.round(Math.random() * HOLD_SPREAD_MS);
+  await job.moveToDelayed(Date.now() + wait, token);
+  throw new DelayedError();
+}
+
+function processJob(job: Job, token?: string) {
   switch (job.name) {
     case INBOX_JOB.autoReply:
-      return inChatOrder((job.data as InboxAutoReplyJob).threadId, () =>
-        inboxAutoService.run(job.data as InboxAutoReplyJob, {
-          lastAttempt: job.attemptsMade + 1 >= (job.opts.attempts ?? 1),
-        })
-      );
+      return autoReply(job, token);
     case INBOX_JOB.echo:
       return inboxAutoService.recordEcho(job.data as InboxEchoJob);
     default:

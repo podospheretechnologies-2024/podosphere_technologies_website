@@ -97,6 +97,7 @@ const rule = (over = {}) => ({
   active: true,
   source: 'both',
   platform: null,
+  postExternalId: null,
   trigger: 'keyword',
   keywords: ['price'],
   when: 'always',
@@ -118,6 +119,8 @@ function incoming(message: Row = {}, thread: Row = {}, earlier: Row[] = []) {
     kind: 'dm',
     body: 'price?',
     externalId: 'mid-1',
+    postExternalId: null,
+    hiddenAt: null,
     sentBy: null,
     createdAt: new Date(),
     ...message,
@@ -279,6 +282,122 @@ describe('inboxAutoService.run', () => {
       expect(replyToComment).not.toHaveBeenCalled();
       expect(lastStatus()).toMatchObject({ status: 'failed', error: 'Meta permission denied' });
       expect(db.threadUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it('uses the rule for the post the comment stands under', async () => {
+      db.rules.mockResolvedValue([
+        rule(),
+        rule({ id: 'demo', dmText: 'Demo', postExternalId: 'p7' }),
+      ]);
+      const comment = { kind: 'comment', externalId: 'comment-1' };
+      db.message.mockResolvedValue(incoming({ ...comment, postExternalId: 'p7' }));
+      await inboxAutoService.run(job);
+      expect(sendPrivateReply.mock.calls[0][3]).toContain('Demo');
+      db.message.mockResolvedValue(incoming({ ...comment, externalId: 'comment-2' }));
+      await inboxAutoService.run(job);
+      expect(sendPrivateReply.mock.calls[1][3]).toContain('₹30,000');
+    });
+
+    describe('that wait for a limit', () => {
+      const held = { ...job, held: true };
+      const daysAgo = (days: number, over: Row = {}, thread: Row = {}, earlier: Row[] = []) =>
+        db.message.mockResolvedValue(
+          incoming(
+            {
+              kind: 'comment',
+              externalId: 'comment-1',
+              createdAt: new Date(Date.now() - days * 86400_000),
+              ...over,
+            },
+            thread,
+            earlier
+          )
+        );
+
+      it('keep the private message for later, and leave room for direct messages', async () => {
+        db.logCount.mockResolvedValue(150);
+        expect(await inboxAutoService.run(job)).toBe('waiting');
+        nothingSent();
+        db.message.mockResolvedValue(incoming());
+        expect(await inboxAutoService.run(job)).toBe('sent');
+      });
+
+      it.each([
+        ['has no private message', rule({ source: 'comment', dmText: null })],
+        ['is only drafted', rule({ replyWith: 'ai_draft' })],
+      ])('are dropped as before when the answer %s', async (_name, row) => {
+        db.rules.mockResolvedValue([row]);
+        db.logCount.mockResolvedValue(200);
+        expect(await inboxAutoService.run(job)).toBe('skipped');
+        nothingSent();
+      });
+
+      it('are answered within seven days, others only within one', async () => {
+        daysAgo(2);
+        expect(await inboxAutoService.run(job)).toBe('skipped');
+        daysAgo(7);
+        expect(await inboxAutoService.run(held)).toBe('skipped');
+        nothingSent();
+        daysAgo(2);
+        expect(await inboxAutoService.run(held)).toBe('sent');
+        expect(await inboxAutoService.run(held)).toBe('skipped');
+        expect(sendPrivateReply).toHaveBeenCalledTimes(1);
+        expect(replyToComment).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        [
+          'the switch is off',
+          () => {
+            daysAgo(2);
+            db.settings.mockResolvedValue(settings({ enabled: false }));
+          },
+        ],
+        ['the comment was hidden or deleted', () => daysAgo(2, { hiddenAt: new Date() })],
+        ['the comment was deleted here', () => daysAgo(2, {}, { closedAt: new Date() })],
+        ['a person took over', () => daysAgo(2, {}, { autoPausedAt: new Date() })],
+        [
+          'a person answered',
+          () =>
+            daysAgo(2, {}, {}, [
+              {
+                id: 'm2',
+                direction: 'outbound',
+                kind: 'comment',
+                sentBy: 'team',
+                createdAt: new Date(Date.now() - 86400_000),
+              },
+            ]),
+        ],
+      ])('get nothing when %s meanwhile', async (_name, meanwhile) => {
+        meanwhile();
+        expect(await inboxAutoService.run(held)).toBe('skipped');
+        nothingSent();
+      });
+
+      it('follow the working hours of the moment the person wrote', async () => {
+        // Monday 28 Dec 2026, 18:55 and 19:10 in India.
+        vi.useFakeTimers({ now: new Date('2026-12-28T13:40:00Z'), toFake: ['Date'] });
+        try {
+          db.settings.mockResolvedValue(settings({ hoursStart: '10:00', hoursEnd: '19:00' }));
+          db.rules.mockResolvedValue([rule({ when: 'open_hours' })]);
+          daysAgo(0, { createdAt: new Date('2026-12-28T13:25:00Z') });
+          expect(await inboxAutoService.run(job)).toBe('skipped');
+          expect(await inboxAutoService.run(held)).toBe('sent');
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('wait too when Meta slows us down for longer than a few tries', async () => {
+        sendPrivateReply.mockRejectedValueOnce(new HttpError(429, 'slow down'));
+        expect(await inboxAutoService.run(job, { lastAttempt: true })).toBe('waiting');
+        expect(replyToComment).not.toHaveBeenCalled();
+        expect(claimed.size).toBe(0);
+        expect(await inboxAutoService.run(held, { lastAttempt: true })).toBe('sent');
+        expect(sendPrivateReply).toHaveBeenCalledTimes(2);
+        expect(replyToComment).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('goes on where it stopped after a rate limit, without sending twice', async () => {
@@ -542,10 +661,25 @@ describe('inboxAutoService.preview', () => {
       platform: 'instagram',
       text: 'Price?',
       firstMessage: true,
+      postExternalId: null,
     });
     expect(result).toMatchObject({ outcome: 'reply', commentText: 'We sent you a message.' });
     expect(result.dmText).toContain('₹30,000');
     nothingSent();
     expect(db.messageCreate).not.toHaveBeenCalled();
+  });
+
+  it('knows the rule of one post', async () => {
+    db.rules.mockResolvedValue([rule(), rule({ id: 'demo', name: 'Demo', postExternalId: 'p7' })]);
+    const comment = {
+      kind: 'comment',
+      platform: 'instagram',
+      text: 'price',
+      firstMessage: false,
+    } as const;
+    const ruleUnder = async (postExternalId: string | null) =>
+      (await inboxAutoService.preview(owner, { ...comment, postExternalId })).ruleName;
+    expect(await ruleUnder('p7')).toBe('Demo');
+    expect(await ruleUnder(null)).toBe('Price');
   });
 });

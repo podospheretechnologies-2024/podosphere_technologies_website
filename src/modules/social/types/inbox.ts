@@ -90,6 +90,8 @@ export interface InboxAutoRuleItem {
   source: InboxAutoSource;
   /** Null = both Instagram and Facebook. */
   platform: InboxPlatform | null;
+  /** Only for comments under this post (its id on Instagram or Facebook). Null = every post. */
+  postExternalId: string | null;
   trigger: InboxAutoTrigger;
   keywords: string[];
   when: InboxAutoWhen;
@@ -103,6 +105,17 @@ export interface InboxAutoRuleItem {
   /** After this reply a person takes over the chat. */
   handOver: boolean;
   priority: number;
+}
+
+/** A published post that a rule can be limited to. */
+export interface InboxAutoPost {
+  /** The post's id on Instagram or Facebook. */
+  externalId: string;
+  platform: InboxPlatform;
+  publishedAt: string;
+  /** The first words of the caption. */
+  text: string;
+  thumbnailUrl: string | null;
 }
 
 export type SaveInboxAutoRuleInput = Omit<InboxAutoRuleItem, 'id'>;
@@ -148,6 +161,8 @@ export interface InboxAutoOverview {
   canEdit: boolean;
   settings: InboxAutoSettings;
   rules: InboxAutoRuleItem[];
+  /** The latest posts, and older ones that a rule is limited to. */
+  posts: InboxAutoPost[];
   recent: InboxAutoLogItem[];
 }
 
@@ -156,6 +171,8 @@ export interface InboxAutoTestInput {
   kind: InboxKind;
   platform: InboxPlatform;
   firstMessage: boolean;
+  /** The post a comment stands under. Null = a post without its own rule. */
+  postExternalId: string | null;
 }
 
 /** What would happen. Nothing is sent. */

@@ -58,6 +58,7 @@ export function toAutoRule(row: SocialInboxAutoRule): InboxAutoRuleItem {
     active: row.active,
     source: row.source as InboxAutoSource,
     platform: row.platform as InboxPlatform | null,
+    postExternalId: row.postExternalId,
     trigger: row.trigger as InboxAutoTrigger,
     keywords: strings(row.keywords),
     when: row.when as InboxAutoWhen,

@@ -12,6 +12,8 @@ import {
 } from '../integrations/providers/meta/graph-client';
 import type { ChannelThread, InboxChannel, SentMessage } from './inbox-channels';
 
+/** Meta's "too fast" for messages: 613, and the hourly quotas of Instagram and Messenger. */
+const MESSAGING_RATE_CODES = new Set([613, 80002, 80006]);
 const MESSAGING_WINDOW_SUBCODES = new Set([2018278, 2534022, 2534014]);
 
 export function graphConfig(): GraphConfig {
@@ -42,7 +44,7 @@ function mapGraphError(error: unknown): never {
         'The Page token expired. Reconnect the Facebook or Instagram channel.'
       );
     }
-    if (error.isRateLimitError) {
+    if (error.isRateLimitError || MESSAGING_RATE_CODES.has(error.code ?? 0)) {
       throw new HttpError(429, 'Meta asked us to slow down. Try again in a few minutes.');
     }
     const msg = error.message.toLowerCase();

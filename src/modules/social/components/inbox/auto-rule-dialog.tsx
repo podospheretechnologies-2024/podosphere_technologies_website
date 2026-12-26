@@ -20,10 +20,12 @@ import {
   cleanAutoRule,
   errorText,
   INBOX_AUTO_NAME_MAX,
+  limitToPost,
   newAutoRule,
   saveInboxAutoRule,
 } from '../../lib/inbox.client';
-import type { InboxAutoRuleItem, SaveInboxAutoRuleInput } from '../../types/inbox';
+import type { InboxAutoPost, InboxAutoRuleItem, SaveInboxAutoRuleInput } from '../../types/inbox';
+import { AutoPostPicker } from './auto-post-picker';
 import { AutoRuleAnswer } from './auto-rule-answer';
 import { SOURCE_LABELS, TRIGGER_LABELS, WHEN_LABELS } from './auto-rule-summary';
 import { ErrorLine, Field, Select } from './inbox-fields';
@@ -33,6 +35,7 @@ const PRIORITY_MAX = 10_000;
 
 interface DialogProps {
   clientId: string;
+  posts: InboxAutoPost[];
   editing: InboxAutoRuleItem | 'new' | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -54,6 +57,7 @@ export function AutoRuleDialog(props: DialogProps) {
 
 function RuleForm({
   clientId,
+  posts,
   editing,
   onClose,
   onSaved,
@@ -111,7 +115,11 @@ function RuleForm({
           onChange={(event) => {
             const trigger = event.target.value as InboxAutoTrigger;
             // A first message is always a direct message.
-            patch(trigger === 'first_message' ? { trigger, source: 'dm' } : { trigger });
+            patch(
+              trigger === 'first_message'
+                ? { trigger, source: 'dm', postExternalId: null }
+                : { trigger }
+            );
           }}
         >
           {INBOX_AUTO_TRIGGERS.map((trigger) => (
@@ -124,7 +132,7 @@ function RuleForm({
       {form.trigger === 'keyword' && (
         <TagInput
           label="Words"
-          hint="Press Enter after each one. Whole words count, in any language, and capitals do not matter."
+          hint="Press Enter after each one. Whole words count, in any language. Capitals, accents and a # do not matter."
           values={form.keywords}
           onChange={(keywords) => patch({ keywords })}
           max={INBOX_AUTO_KEYWORDS_MAX}
@@ -134,11 +142,19 @@ function RuleForm({
         />
       )}
 
+      {form.source !== 'dm' && (
+        <AutoPostPicker
+          posts={posts}
+          value={form.postExternalId}
+          onChange={(post) => patch(limitToPost(post))}
+        />
+      )}
+
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Where">
           <Select
             value={form.source}
-            disabled={form.trigger === 'first_message'}
+            disabled={form.trigger === 'first_message' || form.postExternalId !== null}
             onChange={(event) => patch({ source: event.target.value as InboxAutoSource })}
           >
             {INBOX_AUTO_SOURCES.map((source) => (
@@ -151,6 +167,7 @@ function RuleForm({
         <Field label="Platform">
           <Select
             value={form.platform ?? ''}
+            disabled={form.postExternalId !== null}
             onChange={(event) =>
               patch({ platform: (event.target.value || null) as InboxPlatform | null })
             }

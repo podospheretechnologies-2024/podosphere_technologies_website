@@ -10,6 +10,7 @@ const threadUpsert = vi.fn();
 const messageFindFirst = vi.fn();
 const messageCreate = vi.fn();
 const messageUpdate = vi.fn();
+const messageUpdateMany = vi.fn();
 const threadUpdateMany = vi.fn();
 
 vi.mock('@/shared/lib/prisma', () => ({
@@ -26,6 +27,7 @@ vi.mock('@/shared/lib/prisma', () => ({
       findFirst: (...args: unknown[]) => messageFindFirst(...args),
       create: (...args: unknown[]) => messageCreate(...args),
       update: (...args: unknown[]) => messageUpdate(...args),
+      updateMany: (...args: unknown[]) => messageUpdateMany(...args),
     },
   },
 }));
@@ -171,6 +173,7 @@ describe('inboxService.ingestPageWebhook', () => {
         kind: 'dm',
         body: `[Image] ${url}`,
         externalId: 'mid-1',
+        postExternalId: null,
         // When the person sent it, not when Meta delivered it.
         createdAt: new Date(payload.entry[0].messaging[0].timestamp),
       },
@@ -251,6 +254,12 @@ describe('inboxService.ingestPageWebhook', () => {
       from: { id: 'psid-1', name: 'Asha' },
     };
 
+    const instagramComment = (over: Record<string, unknown>) => {
+      const payload = comment('Price?');
+      Object.assign(payload.entry[0].changes[0].value, over);
+      return payload;
+    };
+
     it('queues a new direct message and a new comment for the client they were written to', async () => {
       await inboxService.ingestPageWebhook(dm);
       await inboxService.ingestPageWebhook(change(pageComment));
@@ -260,6 +269,38 @@ describe('inboxService.ingestPageWebhook', () => {
         messageId: 'message-1',
         edited: false,
       });
+    });
+
+    it.each([
+      ['a Facebook comment', change(pageComment), 'post-1'],
+      ['an Instagram comment', instagramComment({ media: { id: 'media-1' } }), 'media-1'],
+      [
+        'a comment under a boosted post',
+        instagramComment({ media: { id: 'ad-copy', original_media_id: 'media-1' } }),
+        'media-1',
+      ],
+      ['a comment without a post', instagramComment({}), null],
+    ])('stores the post of %s', async (_name, payload, postExternalId) => {
+      await inboxService.ingestPageWebhook(payload);
+      expect(messageCreate.mock.calls[0][0].data).toMatchObject({ postExternalId });
+    });
+
+    it.each([
+      ['remove', expect.any(Date)],
+      ['hide', expect.any(Date)],
+      ['unhide', null],
+    ])('notes that a Facebook comment got "%s"', async (verb, hiddenAt) => {
+      const { comment_id, item } = pageComment;
+      await inboxService.ingestPageWebhook(change({ item, comment_id, verb }));
+      expect(messageUpdateMany).toHaveBeenCalledWith({
+        where: {
+          externalId: 'post-1_2',
+          direction: 'inbound',
+          thread: { organizationId: 'org-1', platform: 'facebook' },
+        },
+        data: { hiddenAt },
+      });
+      expect(messageCreate).not.toHaveBeenCalled();
     });
 
     it.each([
