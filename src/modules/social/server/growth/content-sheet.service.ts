@@ -14,6 +14,7 @@ import { localDay, shiftDay } from './growth-metrics';
 import {
   clientRows,
   FORMAT_HINTS,
+  otherClientsTab,
   pickValue,
   PLATFORM_HINTS,
   STATUS_HINTS,
@@ -179,6 +180,25 @@ async function otherClaims(gc: GrowthClient, spreadsheetId: string): Promise<She
     .map((row) => ({ tab: row.contentSheetTab || null, brand: row.contentSheetBrand || null }));
 }
 
+/** A tab of `rows` that is named after another client, when neither a tab nor a brand is chosen. */
+async function foreignTab(
+  gc: GrowthClient,
+  own: SheetClaim,
+  sheet: { sheetNames: string[] },
+  rows: GoogleSheetRow[]
+): Promise<string | null> {
+  if (own.tab || own.brand || sheet.sheetNames.length < 2) return null;
+  const others = await prisma.socialCustomer.findMany({
+    where: { organizationId: gc.organizationId, deletedAt: null, id: { not: gc.customerId } },
+    select: { name: true },
+  });
+  return otherClientsTab(
+    [...new Set(rows.map((row) => row.sheetName))],
+    gc.customerName,
+    others.map((client) => client.name)
+  );
+}
+
 /** The linked sheet with only this client's rows. `problem` says why nothing can be made from it. */
 export async function readClientSheet(
   gc: GrowthClient,
@@ -192,9 +212,13 @@ export async function readClientSheet(
   const own = { tab: link.tab, brand: settings.contentSheetBrand || null };
   const found = clientRows(sheet.rows, own, await otherClaims(gc, link.spreadsheetId));
   const tabMissing = link.tab && !sheet.sheetNames.includes(link.tab);
-  const problem = tabMissing
+  let problem = tabMissing
     ? `The tab "${link.tab}" is no longer in this sheet. Pick the tab again in Setup.`
     : found.problem;
+  const foreign = problem ? null : await foreignTab(gc, own, sheet, found.rows);
+  if (foreign) {
+    problem = `The tab "${foreign}" looks like another client's. Choose this client's tab in Setup.`;
+  }
   return { ...found, sheet, problem };
 }
 

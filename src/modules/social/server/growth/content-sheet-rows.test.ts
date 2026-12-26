@@ -5,6 +5,7 @@ import {
   draftBrief,
   draftText,
   isClosed,
+  otherClientsTab,
   parseTime,
   rowChannels,
   rowKey,
@@ -244,5 +245,17 @@ describe('clientRows', () => {
       shown: rows,
       problem: SHARED_SHEET,
     });
+  });
+});
+
+describe('a tab per client', () => {
+  it('finds a tab named after another client, by whole words', () => {
+    const others = ['Acme Foods', 'Jan Jewels Pvt', 'VS'];
+    const find = (...tabs: string[]) => otherClientsTab(tabs, 'Siyara Beauty', others);
+    expect(find('Siyara', 'ACME foods - Jan')).toBe('ACME foods - Jan');
+    expect(find('Acme')).toBe('Acme');
+    expect(find('January 2027', 'February 2027', 'Sheet1', 'VSLL', '2027')).toBeNull();
+    // A name that fits both clients is taken as this one's.
+    expect(otherClientsTab(['Acme Jan'], 'Acme', ['Acme Foods'])).toBeNull();
   });
 });

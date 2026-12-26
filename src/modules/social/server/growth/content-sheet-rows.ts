@@ -137,6 +137,18 @@ export function clientRows(
   return { rows: mine, shown: mine, brands, problem: null };
 }
 
+/** Whole words from the start: the tabs "Acme" and "Acme Foods Jan" both name "Acme Foods". */
+function namesClient(tab: string, client: string): boolean {
+  const [a, b] = [`${plain(tab)} `, `${plain(client)} `];
+  return a.startsWith(b) || b.startsWith(a);
+}
+
+/** The first tab that is named after another client and not after this one. */
+export function otherClientsTab(tabs: string[], own: string, others: string[]): string | null {
+  const isOther = (tab: string) => others.some((client) => namesClient(tab, client));
+  return tabs.find((tab) => !namesClient(tab, own) && isOther(tab)) ?? null;
+}
+
 // ---------- what the post says ----------
 
 const NOT_A_TEXT_COLUMN =

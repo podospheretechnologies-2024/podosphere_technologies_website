@@ -240,6 +240,33 @@ describe('content sheet drafts', () => {
     expect(await contentSheetDraftsService.run(GC)).toMatchObject({ created: 1 });
   });
 
+  it('makes nothing from a sheet with a tab per client until the tab is chosen', async () => {
+    const tabs = (rows: GoogleSheetRow[]) =>
+      mocked(googleSheetsService.clientSpreadsheet).mockResolvedValue({
+        sheetNames: ['Client A', 'Siyara Jan'],
+        rows,
+      });
+    tabs([
+      { ...row('2027-01-04'), sheetName: 'Client A' },
+      { ...row('2027-01-05'), sheetName: 'Siyara Jan' },
+    ]);
+    db.socialCustomer.findMany.mockResolvedValue([{ id: 'client-b', name: 'Siyara' }]);
+    expect(await contentSheetDraftsService.run(GC)).toEqual({
+      created: 0,
+      skipped: [],
+      message:
+        'The tab "Siyara Jan" looks like another client\'s. Choose this client\'s tab in Setup.',
+    });
+    expect(postService.create).not.toHaveBeenCalled();
+
+    db.socialGrowthSettings.findFirst.mockResolvedValue({
+      contentSheetUrl: 'sheet-1',
+      contentSheetTab: 'Client A',
+      contentSheetBrand: null,
+    });
+    expect(await contentSheetDraftsService.run(GC)).toMatchObject({ created: 1, message: null });
+  });
+
   it('never drafts a row twice, also when it moved, its caption changed or the draft was deleted', async () => {
     const first = row('2027-01-04', { Topic: 'Tea' });
     sheet([first]);
