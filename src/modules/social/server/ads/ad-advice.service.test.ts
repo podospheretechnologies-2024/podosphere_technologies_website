@@ -40,6 +40,7 @@ const entity = (externalId: string, over: Record<string, unknown> = {}) => ({
   objective: 'OUTCOME_LEADS',
   dailyBudget: null,
   learningStatus: null,
+  learningSince: null,
   updatedAt: NOW,
   ...over,
 });
@@ -70,7 +71,7 @@ function given(input: { entities: unknown[]; daily: unknown[]; first?: Record<st
 const three = {
   entities: [entity('a', { dailyBudget: dec(20000) }), entity('b'), entity('c')],
   daily: [
-    insight('a', '2026-12-19', 1077, 10),
+    insight('a', '2026-12-24', 1077, 10),
     insight('b', '2026-12-20', 842, 2),
     insight('c', '2026-12-25', 225, 0),
     // Outside the 7 full days: today, and the week before.
@@ -117,6 +118,20 @@ describe('ad advice service', () => {
     });
     const items = (await getAdAdvice(GC, NOW)).accounts[0]!.advice!.items;
     expect(items.map((i) => i.verdict)).toEqual(['scale', 'wait', 'wait']);
+  });
+
+  it('compares the last 3 full days with last week and knows the last edit, in account time', async () => {
+    const days = (from: number, to: number, spend: number, leads: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => insight('a', `2026-12-${from + i}`, spend, leads));
+    given({
+      ...three,
+      entities: [entity('a'), adSet('a1', 'a', 'SUCCESS', { learningSince: new Date('2026-12-20T20:00:00Z') })],
+      daily: [...days(12, 18, 200, 2), ...days(19, 22, 200, 2), ...days(23, 25, 200, 1), ...days(26, 26, 0, 0)],
+    });
+    const item = (await getAdAdvice(GC, NOW)).accounts[0]!.advice!.items[0]!;
+    expect(item).toMatchObject({ verdict: 'watch', reasons: { alert: 'cost', previousCostPerResult: 100 } });
+    expect(item.line).toContain('ek lead ₹200 ki pad rahi hai');
+    expect(item.line).toContain('21 Dec ke bade badlav');
   });
 
   it('leaves out paused campaigns and ones deleted in Meta', async () => {

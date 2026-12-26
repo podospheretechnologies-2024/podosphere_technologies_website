@@ -6,6 +6,7 @@ import { getSettings, type GrowthSettingsDto } from '../growth/growth.service';
 import {
   adMoney,
   buildAdAdvice,
+  RECENT_DAYS,
   shortDay,
   type AdAdvice,
   type AdAdviceWindow,
@@ -71,6 +72,7 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
         objective: true,
         dailyBudget: true,
         learningStatus: true,
+        learningSince: true,
         updatedAt: true,
       },
     }),
@@ -166,19 +168,26 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
       currency: account.currency,
       targetCpl: settings.targetCpl ?? defaultTargetCpl(account.currency),
       targetRoas: settings.targetRoas,
-      campaigns: own.map((c) => ({
-        id: c.externalId,
-        name: c.name,
-        objective: c.objective,
-        dailyBudget: c.dailyBudget == null ? null : fromMinorUnits(c.dailyBudget.toNumber(), account.currency),
-        firstSpendDate: firstSpendBy.get(c.externalId)?.toISOString().slice(0, 10) ?? null,
-        last7: windowOf(c.externalId, shiftDay(today, -7), shiftDay(today, -1)),
-        prev7: windowOf(c.externalId, shiftDay(today, -14), shiftDay(today, -8)),
-        learning: active
-          .filter((e) => e.level === 'adset' && e.adAccountId === account.id && e.parentId === c.externalId)
-          .map((e) => e.learningStatus)
-          .filter((s): s is AdLearning => s === 'LEARNING' || s === 'SUCCESS' || s === 'FAIL'),
-      })),
+      campaigns: own.map((c) => {
+        const adSets = active.filter((e) => e.level === 'adset' && e.adAccountId === account.id && e.parentId === c.externalId);
+        return {
+          id: c.externalId,
+          name: c.name,
+          objective: c.objective,
+          dailyBudget: c.dailyBudget == null ? null : fromMinorUnits(c.dailyBudget.toNumber(), account.currency),
+          firstSpendDate: firstSpendBy.get(c.externalId)?.toISOString().slice(0, 10) ?? null,
+          last7: windowOf(c.externalId, shiftDay(today, -7), shiftDay(today, -1)),
+          prev7: windowOf(c.externalId, shiftDay(today, -14), shiftDay(today, -8)),
+          recentDays: Array.from({ length: RECENT_DAYS }, (_, n) => shiftDay(today, n - RECENT_DAYS)).map((day) =>
+            windowOf(c.externalId, day, day)
+          ),
+          sameDaysBefore: windowOf(c.externalId, shiftDay(today, -7 - RECENT_DAYS), shiftDay(today, -8)),
+          adSetEdits: adSets.map((e) => (e.learningSince ? localDay(e.learningSince, account.timezoneName) : null)),
+          learning: adSets
+            .map((e) => e.learningStatus)
+            .filter((s): s is AdLearning => s === 'LEARNING' || s === 'SUCCESS' || s === 'FAIL'),
+        };
+      }),
     });
     result.push({ ...base, message: null, advice });
   }

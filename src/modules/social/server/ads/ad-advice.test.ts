@@ -12,6 +12,9 @@ function campaign(name: string, last7: Partial<AdAdviceWindow>, over: Partial<Ad
     firstSpendDate: '2026-12-01',
     last7: { ...none, ...last7 },
     prev7: none,
+    recentDays: [none, none, none],
+    sameDaysBefore: none,
+    adSetEdits: ['2026-12-01'],
     learning: ['SUCCESS'],
     ...over,
   };
@@ -25,6 +28,41 @@ const verdicts = (a: ReturnType<typeof run>) => a.items.map((i) => i.verdict);
 const A = campaign('Digital marketing 24/8 Copy', { spend: 1077, leads: 10 });
 const B = campaign('Performance marketing / UGC', { spend: 842, leads: 2 });
 const C = campaign('UGC Copy', { spend: 225, leads: 0 }, { firstSpendDate: '2026-12-24' });
+
+/** `last` and `prev` are whole weeks at an even pace; `recent` replaces each of the last 3 days. */
+function trend(
+  name: string,
+  last: Partial<AdAdviceWindow>,
+  prev: Partial<AdAdviceWindow>,
+  recent: Partial<AdAdviceWindow> | null,
+  over: Partial<AdAdviceCampaign> = {}
+): AdAdviceCampaign {
+  const part = (w: Partial<AdAdviceWindow>, days: number) =>
+    ({ ...none, ...Object.fromEntries(Object.entries(w).map(([k, v]) => [k, k === 'frequency' ? v : (v! * days) / 7])) }) as AdAdviceWindow;
+  const day = recent ? { ...none, ...recent } : part(last, 1);
+  return campaign(name, last, { prev7: { ...none, ...prev }, recentDays: [day, day, day], sameDaysBefore: part(prev, 3), ...over });
+}
+
+const TROUBLE = {
+  // Spent 100 a day, then nothing for 3 days.
+  delivery: trend('Stopped', { spend: 420, leads: 5 }, { spend: 700, leads: 8 }, { spend: 5 }),
+  // Seen more often, fewer clicks, 50% dearer.
+  fatigue: trend(
+    'Tired',
+    { spend: 1200, leads: 8, clicks: 60, impressions: 10000, frequency: 1.5 },
+    { spend: 1000, leads: 10, clicks: 100, impressions: 10000, frequency: 1.2 },
+    null
+  ),
+  // 50% more spend, same clicks per rupee, fewer leads per click.
+  conversion: trend(
+    'Form',
+    { spend: 1500, leads: 10, clicks: 150, impressions: 15000, frequency: 1.2 },
+    { spend: 1000, leads: 10, clicks: 100, impressions: 10000, frequency: 1.2 },
+    null
+  ),
+  // 100 per lead last week, 200 per lead on each of the last 3 days.
+  cost: trend('Jump', { spend: 1400, leads: 10 }, { spend: 1400, leads: 14 }, { spend: 200, leads: 1 }),
+};
 
 describe('ad advice', () => {
   it("matches what the owner wrote by hand: A best, B's budget to A, C left alone", () => {
@@ -55,7 +93,7 @@ describe('ad advice', () => {
   });
 
   it('treats learning FAIL as a setup hint next to the verdict, not as a verdict', () => {
-    const [, b] = run([A, { ...B, learning: ['FAIL'] }]).items;
+    const [, b] = run([A, { ...B, learning: ['FAIL'], adSetEdits: [null, null] }]).items;
     expect(b!.verdict).toBe('fix');
     expect(b!.line).toContain('ad sets kam karke ya audience badi karke');
   });
@@ -143,9 +181,138 @@ describe('ad advice', () => {
       run([campaign('X', { spend: 599 }, { learning: ['FAIL'] })]),
       run([campaign('X', { spend: 2800, leads: 10 })]),
       run([campaign('X', { spend: 2000, leads: 10 })]),
+      ...Object.values(TROUBLE).map((c) => run([c])),
+      run([{ ...TROUBLE.cost, adSetEdits: ['2026-12-21'] }]),
+      run([{ ...B, dailyBudget: 200, adSetEdits: [null, null] }]),
     ];
     // Campaign names are Meta's text; only our own words are checked.
     const text = all.flatMap((a) => [a.topLine, ...a.items.map((i) => i.line)]).join('\n');
     expect(text).not.toMatch(/[–—]| - |CPL|guarantee|zaroor milenge|sakte hain|sakti hain/i);
+  });
+});
+
+describe('what changed against last week', () => {
+  const one = (c: AdAdviceCampaign, over = {}) => run([c], over).items[0]!;
+  const alerts = (...list: AdAdviceCampaign[]) => list.map((c) => one(c).reasons.alert);
+
+  it('names one change per campaign, with the numbers, and never suggests more budget then', () => {
+    for (const [alert, c] of Object.entries(TROUBLE)) {
+      const advice = run([{ ...c, dailyBudget: 150 }]);
+      expect(advice.items).toHaveLength(1);
+      expect(advice.items[0]).toMatchObject({ verdict: 'watch', reasons: { alert } });
+      expect(advice.items[0]!.line).toContain('Abhi budget na badhayein');
+      expect(advice.items[0]!.line + advice.topLine).not.toMatch(/badhana ho|badhakar|jaise chal raha/i);
+      expect(advice.topLine).toContain(`"${c.name}"`);
+    }
+    expect(one(TROUBLE.delivery).line).toContain('Pichhle 3 din mein kul ₹15 kharch hua, jabki 12 Dec se 18 Dec mein roz lagbhag ₹100');
+    expect(one(TROUBLE.fatigue).line).toContain('1.2 ki jagah 1.5 baar dikha, 100 baar dikhne par clicks 1 se 0.6 hue');
+    expect(one(TROUBLE.conversion).line).toContain('Kharch ₹1,000 se ₹1,500 hua, par 100 clicks par leads 10 se ghatkar 6.7');
+    expect(one(TROUBLE.cost).line).toContain('ek lead ₹200 ki pad rahi hai, 12 Dec se 18 Dec mein ₹100 ki thi (100% zyada)');
+  });
+
+  it('stays quiet on normal ups and downs', () => {
+    const { cost, delivery, fatigue, conversion } = TROUBLE;
+    const day = cost.recentDays[0]!;
+    expect(
+      alerts(
+        // 30% dearer three days in a row; two bad days and a normal one.
+        { ...cost, recentDays: [day, day, day].map((d) => ({ ...d, spend: 130 * 2, leads: 2 })) },
+        { ...cost, recentDays: [day, { ...day, spend: 200, leads: 2 }, day] },
+        // The same weekdays were as expensive last week.
+        { ...cost, sameDaysBefore: { ...none, spend: 600, leads: 3 } },
+        // Too few leads last week to compare with.
+        { ...cost, prev7: { ...none, spend: 400, leads: 4 } },
+        // Off on the same weekdays last week; budget lowered on purpose.
+        { ...delivery, sameDaysBefore: none },
+        { ...delivery, dailyBudget: 5 },
+        // Seen more often and clicked less, but leads cost the same.
+        { ...fatigue, last7: { ...fatigue.last7, leads: 12 }, recentDays: [day, day, { ...day, leads: 2 }] },
+        // Fewer leads per click, but spend went up only 20%.
+        { ...conversion, last7: { ...conversion.last7, spend: 1200, leads: 9 }, recentDays: [day, day, { ...day, leads: 2 }] }
+      )
+    ).toEqual(Array(8).fill(null));
+  });
+
+  it('judges no change while learning, while new, or without a full week before', () => {
+    for (const c of Object.values(TROUBLE)) {
+      const learning = one({ ...c, learning: ['LEARNING'] });
+      expect(learning).toMatchObject({ verdict: 'wait', reasons: { alert: null } });
+      expect(learning.line).not.toMatch(/Pichhle 3 din|thak gaye|ghatkar/);
+      expect(alerts({ ...c, firstSpendDate: '2026-12-24' }, { ...c, firstSpendDate: '2026-12-13' })).toEqual([null, null]);
+    }
+  });
+
+  it('says whether an edit came before the jump, only when Meta told us', () => {
+    const line = (adSetEdits: (string | null)[]) => one({ ...TROUBLE.cost, adSetEdits }).line;
+    expect(line(['2026-12-01', '2026-12-21'])).toContain('21 Dec ke bade badlav');
+    expect(line(['2026-12-01'])).toContain('koi bada badlav nahi dikha');
+    for (const edits of [[], ['2026-12-01', null], ['2026-12-14']]) expect(line(edits)).not.toContain('badlav');
+    // A fresh edit explains it better than a worn-out ad.
+    const edited = one({ ...TROUBLE.fatigue, adSetEdits: ['2026-12-21'] });
+    expect(edited.reasons.alert).toBe('cost');
+    expect(edited.line).toContain('21 Dec ke bade badlav');
+  });
+
+  it('counts days with spend and no result as expensive', () => {
+    const line = one({ ...TROUBLE.cost, recentDays: Array(3).fill({ ...none, spend: 200 }) }).line;
+    expect(line).toContain('₹600 kharch par ek bhi lead nahi aayi');
+  });
+
+  it('does not warn about dearer sales that bring in as much money', () => {
+    const sales = (value: number) =>
+      trend('S', { spend: 1400, purchases: 10, purchaseValue: 20000 }, { spend: 1400, purchases: 14, purchaseValue: 14000 }, { spend: 200, purchases: 1, purchaseValue: value }, { objective: 'OUTCOME_SALES' });
+    expect(alerts(sales(2000), sales(1000))).toEqual([null, 'cost']);
+    expect(one(sales(1000)).line).toContain('der se judti hain');
+  });
+
+  it('keeps the cheapest campaign as best while warning about it, and sends no budget there', () => {
+    const advice = run([TROUBLE.cost, B, campaign('Ok', { spend: 1900, leads: 10 })]);
+    expect(verdicts(advice)).toEqual(['watch', 'fix', 'keep']);
+    expect(advice).toMatchObject({ best: 'Jump', weakest: B.id });
+    expect(advice.items[1]!.line).not.toContain('"Jump"');
+    expect(advice.topLine).toContain('"Jump" mein results pichhle hafte se mehnge');
+  });
+
+  it('keeps an older verdict: fix stays fix, little data stays wait unless delivery stopped', () => {
+    expect(one(TROUBLE.cost, { targetCpl: 60 })).toMatchObject({ verdict: 'fix', reasons: { alert: 'cost' } });
+    expect(one({ ...TROUBLE.cost, last7: { ...none, spend: 500, leads: 2 } })).toMatchObject({ verdict: 'wait', reasons: { alert: null } });
+    const stopped = run([{ ...TROUBLE.delivery, last7: { ...none, spend: 90, leads: 0 } }]);
+    expect(stopped.items[0]).toMatchObject({ verdict: 'watch', reasons: { alert: 'delivery' } });
+    expect(stopped.items[0]!.line).not.toContain('chalne dein');
+    expect(stopped.weakest).toBeNull();
+  });
+
+  it('works without a target or a lead goal, but gives no verdict then', () => {
+    expect(one(TROUBLE.cost, { targetCpl: null })).toMatchObject({ verdict: null, reasons: { alert: 'cost' } });
+    expect(one({ ...TROUBLE.delivery, objective: 'OUTCOME_TRAFFIC' })).toMatchObject({ verdict: null, reasons: { alert: 'delivery' } });
+    expect(alerts({ ...TROUBLE.cost, objective: 'OUTCOME_TRAFFIC' })).toEqual([null]);
+  });
+});
+
+describe('learning limited and the breakdown effect', () => {
+  it('takes no budget from a learning limited or stopped campaign', () => {
+    const limited = run([A, { ...B, learning: ['FAIL', 'FAIL'], adSetEdits: ['2026-12-01', null] }]);
+    expect(limited.items[1]!.verdict).toBe('fix');
+    expect(limited.items[1]!.line).toContain('hafte mein lagbhag 50 chahiye, yahan 2 ad sets ko milakar 2 mile');
+    expect(JSON.stringify(limited)).not.toContain('daalein');
+    expect(JSON.stringify(run([A, B]))).toContain('daalein');
+    const stopped = run([A, { ...TROUBLE.delivery, last7: { ...none, spend: 2100, leads: 5 } }]);
+    expect(stopped.items[1]).toMatchObject({ verdict: 'fix', reasons: { alert: 'delivery' } });
+    expect(JSON.stringify(stopped)).not.toContain('daalein');
+  });
+
+  it('does not tell a campaign with one ad set to have fewer', () => {
+    const line = run([{ ...B, learning: ['FAIL'] }]).items[0]!.line;
+    expect(line).toContain('isliye audience badi karke');
+    expect(line).not.toContain('ad sets kam');
+  });
+
+  it('warns against cutting an ad set by its average only when the campaign shares one budget', () => {
+    const line = (over: Partial<AdAdviceCampaign>) => run([A, { ...B, ...over }]).items[1]!.line;
+    const two = { adSetEdits: [null, null] };
+    expect(line({ ...two, dailyBudget: 200 })).toMatch(/mehnge average ki wajah se band na karein.*sasta mile\.$/);
+    expect(line(two)).not.toContain('average');
+    expect(line({ dailyBudget: 200 })).not.toContain('average');
+    expect(run([{ ...A, ...two, dailyBudget: 200 }]).items[0]!.line).not.toContain('average');
   });
 });
