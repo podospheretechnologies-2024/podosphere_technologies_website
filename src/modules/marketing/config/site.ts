@@ -4,6 +4,9 @@ export const SITE_URL =
   process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') ||
   'https://social.podospheretechnologies.com';
 
+/** The company's own website. */
+export const COMPANY_URL = 'https://podospheretechnologies.com/';
+
 export const API_BASE_URL = `${SITE_URL}/api/v1`;
 
 export const PLATFORMS = [

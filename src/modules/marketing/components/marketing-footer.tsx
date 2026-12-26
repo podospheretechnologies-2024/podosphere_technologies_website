@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { legal } from '../config/legal';
-import { PRODUCT_NAV } from '../config/site';
+import { COMPANY_URL, PRODUCT_NAV } from '../config/site';
 import { PodoWordmark } from './wordmark';
 
 export function MarketingFooter() {
@@ -33,6 +33,11 @@ export function MarketingFooter() {
         <div>
           <p className="text-sm font-semibold">Company</p>
           <ul className="text-muted-foreground mt-3 space-y-2 text-sm">
+            <li>
+              <a href={COMPANY_URL} className="hover:text-foreground">
+                Podosphere Technologies
+              </a>
+            </li>
             <li>
               <Link href="/pricing" className="hover:text-foreground">
                 Pricing
