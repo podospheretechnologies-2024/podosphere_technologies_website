@@ -526,7 +526,7 @@ export const notificationService = {
     return this.create({
       organizationId,
       type: 'client_message',
-      content: `${client.customerName} wrote in Client chat.`,
+      content: `${client.customerName} wrote in Chat.`,
       link,
       email: !last,
     });

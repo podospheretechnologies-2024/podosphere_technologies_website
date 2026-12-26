@@ -198,7 +198,7 @@ export const portalTabs: PortalTabDefinition[] = [
     href: `${PORTAL_BASE_PATH}/chat`,
     enabled: (client) => isPortalTabEnabled('chat', client),
     actions: 'Write to your team and send files',
-    defaultHint: 'Off by default. Your side is in Client chat',
+    defaultHint: 'Off by default. Your side is in Chat',
   },
   {
     id: 'ads',

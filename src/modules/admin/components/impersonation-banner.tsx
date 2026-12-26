@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { ShieldAlert } from 'lucide-react';
 import { apiFetch } from '@/shared/lib/fetcher';
 
@@ -11,15 +10,14 @@ interface ImpersonationBannerProps {
 }
 
 export function ImpersonationBanner({ viewingAsName, viewingAsOrg }: ImpersonationBannerProps) {
-  const router = useRouter();
   const [stopping, setStopping] = useState(false);
 
   async function stop() {
     setStopping(true);
     try {
       await apiFetch('/api/admin/impersonate', { method: 'DELETE' });
-      router.push('/admin');
-      router.refresh();
+      // A full page load: nothing of the other person's workspace may stay in memory.
+      window.location.assign('/admin');
     } catch {
       setStopping(false);
     }

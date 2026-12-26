@@ -169,7 +169,7 @@ export function ChatList(props: ChatListProps) {
   );
 }
 
-function ListSkeleton() {
+export function ListSkeleton() {
   return (
     <div role="status">
       <span className="sr-only">Loading chats</span>
