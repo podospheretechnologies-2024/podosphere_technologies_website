@@ -292,6 +292,106 @@ describe('whatsappWebhookService.ingest redelivery', () => {
   });
 });
 
+describe('whatsappWebhookService.ingest without a phone number', () => {
+  const USER_ID = 'US.13491208655302741918';
+
+  /** Meta's payload for a person with a username: no wa_id, no from. */
+  function usernamePayload(message: Record<string, unknown> = {}, field = 'messages') {
+    return {
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          id: 'waba-1',
+          changes: [
+            {
+              field,
+              value: {
+                messaging_product: 'whatsapp',
+                metadata: {
+                  display_phone_number: '15550783881',
+                  phone_number_id: 'phone-of-client',
+                },
+                contacts: [
+                  { profile: { name: 'Sheena Nelson', username: 'sheena' }, user_id: USER_ID },
+                ],
+                [field]: [
+                  {
+                    from_user_id: USER_ID,
+                    id: 'wamid.no-phone-1',
+                    timestamp: '1700000000',
+                    type: 'text',
+                    text: { body: 'price' },
+                    ...message,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    findUniqueConnection.mockResolvedValue({ organizationId: 'org-1', customerId: 'client-1' });
+    upsertConversation.mockResolvedValue({ id: 'conv-1', adSourceId: null });
+    claimMessage.mockResolvedValue({ message: { id: 'msg-1' }, isNew: true });
+    maybeReply.mockResolvedValue({ matched: false });
+  });
+
+  it('saves the message under the user id and sends no automatic answer', async () => {
+    expect(await whatsappWebhookService.ingest(usernamePayload())).toEqual({ stored: 1 });
+
+    expect(upsertConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ waId: USER_ID, contactName: 'Sheena Nelson', preview: 'price' })
+    );
+    expect(claimMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ wamid: 'wamid.no-phone-1', body: 'price' })
+    );
+    expect(maybeReply).toHaveBeenCalledWith(expect.objectContaining({ skip: true }));
+  });
+
+  it('still uses the phone number when Meta sends both', async () => {
+    await whatsappWebhookService.ingest(usernamePayload({ from: '919999000011' }));
+
+    expect(upsertConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ waId: '919999000011' })
+    );
+    expect(maybeReply).toHaveBeenCalledWith(expect.objectContaining({ skip: false }));
+  });
+
+  it('saves the copy of a message another app sent to a person without a number', async () => {
+    const payload = usernamePayload({ to_user_id: USER_ID }, 'message_echoes');
+
+    expect(await whatsappWebhookService.ingest(payload)).toEqual({ stored: 1 });
+    expect(upsertConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ waId: USER_ID, inbound: false })
+    );
+  });
+
+  it('logs a message with no id at all and goes on', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const payload = usernamePayload({ from_user_id: undefined });
+    payload.entry.push(...(inboundPayload('hello').entry as never[]));
+
+    expect(await whatsappWebhookService.ingest(payload)).toEqual({ stored: 1 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('wamid.no-phone-1'));
+    warn.mockRestore();
+  });
+
+  it('takes a status without recipient_id', async () => {
+    const payload = usernamePayload();
+    Object.assign(payload.entry[0].changes[0].value, {
+      messages: undefined,
+      statuses: [{ id: 'wamid.out-1', status: 'delivered', recipient_user_id: USER_ID }],
+    });
+
+    expect(await whatsappWebhookService.ingest(payload)).toEqual({ stored: 0 });
+    expect(updateMessageStatus).toHaveBeenCalledWith('wamid.out-1', 'delivered');
+  });
+});
+
 describe('whatsappWebhookService.assertSignature without META_APP_SECRET', () => {
   afterEach(() => {
     env.META_APP_SECRET = 'test-secret';

@@ -1,4 +1,5 @@
 import 'server-only';
+import { dmText, type DmMessage } from './dm-text';
 import { commentNeedsReply, slaChangeForInbound } from './inbox-sla';
 import type { SocialIntegration } from '@/generated/prisma/client';
 import { getServerEnv } from '@/shared/lib/env';
@@ -626,7 +627,9 @@ export const inboxService = {
     const token = await integrationService.getAccessToken(integration);
     const graph = graphConfig();
 
-    await callGraph(() => graphPost<{ success?: boolean }>(graph, commentId, token, { is_hidden: true }));
+    // Same action, two names: Instagram comments take `hide`, Facebook comments `is_hidden`.
+    const change = thread.platform === 'instagram' ? { hide: true } : { is_hidden: true };
+    await callGraph(() => graphPost<{ success?: boolean }>(graph, commentId, token, change));
 
     const now = new Date();
     await prisma.socialInboxMessage.updateMany({
@@ -959,7 +962,7 @@ export const inboxService = {
       id: string;
       messaging?: {
         sender?: { id?: string };
-        message?: { mid?: string; text?: string; is_echo?: boolean };
+        message?: DmMessage;
       }[];
       changes?: { field: string; value: Record<string, unknown> }[];
     }[];
@@ -975,9 +978,9 @@ export const inboxService = {
       const platform = payload.object === 'instagram' ? 'instagram' : 'facebook';
 
       for (const event of entry.messaging ?? []) {
-        const text = event.message?.text?.trim();
+        const content = dmText(event.message);
         const sender = event.sender?.id;
-        if (!text || !sender) continue;
+        if (!content || !sender) continue;
         // Echo of a message the Page itself sent (sender = the Page) is not a customer message.
         if (sender === entry.id || event.message?.is_echo) continue;
         const existingThread = await findThreadForInbound(organizationId, platform, sender);
@@ -1001,13 +1004,13 @@ export const inboxService = {
             channelInternalId: entry.id,
             externalId: sender,
             contactName: resolvedName ?? sender,
-            lastPreview: text.slice(0, 500),
+            lastPreview: content.preview.slice(0, 500),
             lastMessageAt: new Date(),
             lastDirection: 'inbound',
             slaDueAt: slaDueFromNow(),
           },
           update: {
-            lastPreview: text.slice(0, 500),
+            lastPreview: content.preview.slice(0, 500),
             lastMessageAt: new Date(),
             lastDirection: 'inbound',
             kind: 'dm',
@@ -1019,7 +1022,7 @@ export const inboxService = {
           data: {
             threadId: thread.id,
             direction: 'inbound',
-            body: text,
+            body: content.body,
             externalId: event.message?.mid ?? null,
           },
         });

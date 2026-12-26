@@ -126,4 +126,83 @@ describe('inboxService.ingestPageWebhook', () => {
     const { update } = threadUpsert.mock.calls[0][0] as { update: Record<string, unknown> };
     expect(update).not.toHaveProperty('slaDueAt');
   });
+
+  /** Instagram messaging webhook without `text`, as in Meta's docs. */
+  function instagramDm(message: Record<string, unknown>) {
+    return {
+      object: 'instagram',
+      entry: [
+        {
+          id: 'ig-1',
+          time: 1518479195594,
+          messaging: [
+            {
+              sender: { id: 'igsid-1' },
+              recipient: { id: 'ig-1' },
+              timestamp: 1518479195308,
+              message: { mid: 'mid-1', ...message },
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  it('stores a message that is only a photo, with its link in the text and not in the preview', async () => {
+    const url = 'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=1&signature=abc';
+    const payload = instagramDm({ attachments: [{ type: 'image', payload: { url } }] });
+
+    expect(await inboxService.ingestPageWebhook(payload)).toEqual({ stored: 1 });
+    expect(messageCreate).toHaveBeenCalledWith({
+      data: {
+        threadId: 'thread-1',
+        direction: 'inbound',
+        body: `[Image] ${url}`,
+        externalId: 'mid-1',
+      },
+    });
+    const { update, create } = threadUpsert.mock.calls[0][0];
+    expect(update.lastPreview).toBe('[Image]');
+    expect(create).toMatchObject({ platform: 'instagram', kind: 'dm', lastPreview: '[Image]' });
+  });
+
+  it.each([
+    [
+      { attachments: [{ type: 'story_mention', payload: { url: 'https://a.test/1' } }] },
+      '[Story mention] https://a.test/1',
+    ],
+    [
+      { attachments: [{ type: 'image', payload: { url: 'https://a.test/2', sticker_id: 3 } }] },
+      '[Sticker] https://a.test/2',
+    ],
+    [{ attachments: [{ type: 'something_new' }] }, '[Attachment]'],
+    [
+      {
+        attachments: [
+          { type: 'image', payload: { url: 'https://a.test/3' } },
+          { type: 'video', payload: {} },
+        ],
+      },
+      '[Image] https://a.test/3\n[Video]',
+    ],
+    [{ is_unsupported: true }, '[Message that can only be seen in the app]'],
+    [
+      {
+        text: 'See this',
+        attachments: [{ type: 'fallback', payload: { url: 'https://a.test/4' } }],
+      },
+      'See this',
+    ],
+  ])('stores %j as %s', async (message, body) => {
+    await inboxService.ingestPageWebhook(instagramDm(message));
+    expect(messageCreate.mock.calls[0][0].data.body).toBe(body);
+  });
+
+  it.each([{ is_deleted: true }, { is_echo: true, attachments: [{ type: 'image' }] }, {}])(
+    'stores nothing for %j',
+    async (message) => {
+      expect(await inboxService.ingestPageWebhook(instagramDm(message))).toEqual({ stored: 0 });
+      expect(messageCreate).not.toHaveBeenCalled();
+    }
+  );
 });
