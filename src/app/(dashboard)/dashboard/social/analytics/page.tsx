@@ -4,7 +4,7 @@ import { AnalyticsPanel } from '@/modules/social/components/analytics/analytics-
 import { AudiencePanel } from '@/modules/social/components/analytics/audience-panel';
 
 export const metadata: Metadata = {
-  title: 'Analytics',
+  title: 'Instagram & Facebook',
 };
 
 export default async function AnalyticsPage(props: { searchParams: Promise<{ tab?: string }> }) {
@@ -13,11 +13,11 @@ export default async function AnalyticsPage(props: { searchParams: Promise<{ tab
 
   return (
     <div className="space-y-6">
-      <div className="flex gap-6 border-b border-gray-200">
+      <div className="flex gap-6 border-border border-b">
         <a 
           href="/dashboard/social/analytics?tab=publishing"
           className={`pb-3 font-medium text-sm transition-colors border-b-2 ${
-            tab === 'publishing' ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-700'
+            tab === 'publishing' ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
           }`}
         >
           Publishing Performance
@@ -25,7 +25,7 @@ export default async function AnalyticsPage(props: { searchParams: Promise<{ tab
         <a 
           href="/dashboard/social/analytics?tab=audience"
           className={`pb-3 font-medium text-sm transition-colors border-b-2 ${
-            tab === 'audience' ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-700'
+            tab === 'audience' ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
           }`}
         >
           Audience & Competitors

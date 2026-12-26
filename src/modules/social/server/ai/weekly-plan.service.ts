@@ -87,7 +87,7 @@ async function skipReason(
   week: PlanWeek
 ): Promise<string | null> {
   if (!(await aiSettingsService.isTextConfigured({ organizationId, customerIds: [customerId] }))) {
-    return 'AI is not set up. Add an AI provider key for this client on the Agent page.';
+    return 'AI is not set up. Add an AI provider key for this client on the AI assistant page.';
   }
   if (await planExists(organizationId, customerId, week)) {
     const { year, month, day } = week.monday;

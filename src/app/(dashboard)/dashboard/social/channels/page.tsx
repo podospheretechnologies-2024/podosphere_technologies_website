@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { ChannelsManager } from '@/modules/social/components/channels/channels-manager';
 
 export const metadata: Metadata = {
-  title: 'Integrations',
+  title: 'Connect accounts',
 };
 
 function firstValue(value: string | string[] | undefined): string | undefined {

@@ -23,7 +23,7 @@ function useSheetsRedirectNote(): string | null {
 
 const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 
-/** Setup tab: the agency Google login (shared with Plugs → Google Sheets) + this client's calendar sheet. */
+/** Setup tab: the agency Google login (shared with Auto-posting → Google Sheets) + this client's calendar sheet. */
 export function ContentSheetPanel({ canReview }: { canReview: boolean }) {
   const { data: status, mutate } = useGrowth<ContentSheet>('/content-sheet');
   const { data: options, mutate: mutateOptions } = useGrowth<{ sheets: ContentSheetOption[] }>(
@@ -118,7 +118,7 @@ export function ContentSheetPanel({ canReview }: { canReview: boolean }) {
             <p className="text-muted-foreground text-sm">Ask an owner or admin to connect Google Sheets.</p>
           )}
           <p className="text-muted-foreground text-xs">
-            One Google login for the whole agency (also used in Plugs). Each client&apos;s sheet must be shared with that Google account.
+            One Google login for the whole agency (also used in Auto-posting). Each client&apos;s sheet must be shared with that Google account.
           </p>
         </div>
       )}

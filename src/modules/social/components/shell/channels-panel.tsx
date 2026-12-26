@@ -3,7 +3,7 @@
 import { ChevronDown, ChevronLeft, MoreVertical, Plus, Search, Sparkles, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
@@ -58,6 +58,11 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [menuId, setMenuId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+
+  // On a phone the full panel leaves no room for the page, so it starts folded.
+  useEffect(() => {
+    if (window.matchMedia('(max-width: 767px)').matches) setCollapsed(true);
+  }, []);
 
   const channels = data?.channels ?? [];
   const providers = data?.providers ?? [];

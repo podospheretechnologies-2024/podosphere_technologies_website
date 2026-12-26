@@ -2733,7 +2733,7 @@ export function AdsManager({
                   )}
                   onClick={() => openDetail(row.original)}
                 >
-                  {row.getAllCells().map((cell) => {
+                  {row.getVisibleCells().map((cell) => {
                     const sticky =
                       cell.column.id === 'select' ||
                       cell.column.id === 'toggle' ||

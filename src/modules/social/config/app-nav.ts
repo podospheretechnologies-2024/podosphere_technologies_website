@@ -3,21 +3,27 @@ import {
   Briefcase,
   CalendarDays,
   ChartColumn,
+  ClipboardList,
+  Contact,
   CreditCard,
+  FileText,
+  Globe,
   Image as ImageIcon,
   Inbox,
   KeyRound,
   LayoutDashboard,
+  Link2,
   Megaphone,
   MessageCircle,
+  PenLine,
   Plug,
   Puzzle,
+  Search,
   Settings,
+  ShoppingBag,
   Sparkles,
-  Users,
-  FileText,
-  Contact,
   TrendingUp,
+  Users,
 } from 'lucide-react';
 import { SOCIAL_BASE_PATH } from './navigation';
 
@@ -30,124 +36,208 @@ export interface SocialAppNavItem {
   showChannelsPanel?: boolean;
 }
 
-export const socialAppNav: SocialAppNavItem[] = [
+/** Tells apart menu items that open the same page with another query parameter. */
+export interface SocialNavMatch {
+  param: 'tab' | 'platform';
+  value: string;
+  /** Also the active item when the parameter is missing or no other item claims its value. */
+  default?: boolean;
+}
+
+export interface SocialNavItem extends SocialAppNavItem {
+  /** Page path without the query. */
+  path: string;
+  /** One key per page (not per item); the developer data panel is looked up with it. */
+  sectionKey: string;
+  match?: SocialNavMatch;
+  /** Hides the entry from members. The page keeps its own check. */
+  adminOnly?: boolean;
+}
+
+export interface SocialNavGroup {
+  key: string;
+  /** No label = always open, shown without a heading. */
+  label: string | null;
+  items: SocialNavItem[];
+}
+
+type NavItemInput = Omit<SocialNavItem, 'path' | 'href' | 'sectionKey'> & { sectionKey?: string };
+
+function navItem(slug: string, input: NavItemInput): SocialNavItem {
+  const path = `${SOCIAL_BASE_PATH}/${slug}`;
+  const { match } = input;
+  return {
+    ...input,
+    path,
+    href: match ? `${path}?${match.param}=${match.value}` : path,
+    sectionKey: input.sectionKey ?? input.key,
+  };
+}
+
+export const socialNavGroups: SocialNavGroup[] = [
   {
-    key: 'overview',
-    label: 'Overview',
-    href: `${SOCIAL_BASE_PATH}/overview`,
-    icon: LayoutDashboard,
+    key: 'home',
+    label: null,
+    items: [navItem('overview', { key: 'overview', label: 'Home', icon: LayoutDashboard })],
   },
   {
-    key: 'calendar',
-    label: 'Calendar',
-    href: `${SOCIAL_BASE_PATH}/calendar`,
-    icon: CalendarDays,
-    showChannelsPanel: true,
-  },
-  {
-    key: 'ai',
-    label: 'Agent',
-    href: `${SOCIAL_BASE_PATH}/ai`,
-    icon: Sparkles,
-    showChannelsPanel: true,
-  },
-  {
-    key: 'analytics',
-    label: 'Analytics',
-    href: `${SOCIAL_BASE_PATH}/analytics`,
-    icon: ChartColumn,
-    showChannelsPanel: true,
-  },
-  {
-    key: 'media',
-    label: 'Media',
-    href: `${SOCIAL_BASE_PATH}/media`,
-    icon: ImageIcon,
-  },
-  {
-    key: 'automation',
-    label: 'Plugs',
-    href: `${SOCIAL_BASE_PATH}/automation`,
-    icon: Plug,
-  },
-  {
-    key: 'channels',
-    label: 'Integrations',
-    href: `${SOCIAL_BASE_PATH}/channels`,
-    icon: Puzzle,
-  },
-  {
-    key: 'whatsapp',
-    label: 'WhatsApp',
-    href: `${SOCIAL_BASE_PATH}/whatsapp`,
-    icon: MessageCircle,
-  },
-  {
-    key: 'growth',
-    label: 'Growth',
-    href: `${SOCIAL_BASE_PATH}/growth`,
-    icon: TrendingUp,
-  },
-  {
-    key: 'ops',
-    label: 'Client Desk',
-    href: `${SOCIAL_BASE_PATH}/ops`,
-    icon: Briefcase,
+    key: 'insights',
+    label: 'Insights',
+    items: [
+      navItem('reports', { key: 'reports', label: 'Client reports', icon: FileText }),
+      navItem('growth', {
+        key: 'growth-reports',
+        sectionKey: 'growth',
+        label: 'Growth reports',
+        icon: ClipboardList,
+        match: { param: 'tab', value: 'reports' },
+      }),
+    ],
   },
   {
     key: 'ads',
     label: 'Ads',
-    href: `${SOCIAL_BASE_PATH}/ads`,
-    icon: Megaphone,
+    items: [
+      navItem('ads', {
+        key: 'meta-ads',
+        sectionKey: 'ads',
+        label: 'Meta Ads',
+        icon: Megaphone,
+        match: { param: 'platform', value: 'meta', default: true },
+        adminOnly: true,
+      }),
+      navItem('ads', {
+        key: 'google-ads',
+        sectionKey: 'ads',
+        label: 'Google Ads',
+        icon: Search,
+        match: { param: 'platform', value: 'google' },
+        adminOnly: true,
+      }),
+    ],
   },
   {
-    key: 'settings',
-    label: 'Settings',
-    href: `${SOCIAL_BASE_PATH}/settings`,
-    icon: Settings,
+    key: 'social',
+    label: 'Social',
+    items: [
+      navItem('analytics', {
+        key: 'analytics',
+        label: 'Instagram & Facebook',
+        icon: ChartColumn,
+        showChannelsPanel: true,
+      }),
+      navItem('calendar', {
+        key: 'calendar',
+        label: 'Calendar',
+        icon: CalendarDays,
+        showChannelsPanel: true,
+      }),
+      navItem('inbox', { key: 'inbox', label: 'Inbox', icon: Inbox }),
+      navItem('media', { key: 'media', label: 'Media', icon: ImageIcon }),
+      navItem('ai', {
+        key: 'ai',
+        label: 'AI assistant',
+        icon: Sparkles,
+        showChannelsPanel: true,
+      }),
+      navItem('whatsapp', { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle }),
+    ],
+  },
+  {
+    key: 'store',
+    label: 'Store & website',
+    items: [
+      navItem('growth', {
+        key: 'shopify',
+        sectionKey: 'growth',
+        label: 'Shopify sales',
+        icon: ShoppingBag,
+        match: { param: 'tab', value: 'performance' },
+      }),
+      navItem('growth', {
+        key: 'website',
+        sectionKey: 'growth',
+        label: 'Website traffic',
+        icon: Globe,
+        match: { param: 'tab', value: 'website' },
+      }),
+      navItem('growth', {
+        key: 'blogs',
+        sectionKey: 'growth',
+        label: 'Blogs',
+        icon: PenLine,
+        match: { param: 'tab', value: 'blogs' },
+      }),
+    ],
   },
   {
     key: 'clients',
     label: 'Clients',
-    href: `${SOCIAL_BASE_PATH}/clients`,
-    icon: Users,
+    items: [
+      navItem('clients', { key: 'clients', label: 'Clients', icon: Users }),
+      navItem('ops', { key: 'ops', label: 'Client desk', icon: Briefcase, adminOnly: true }),
+      navItem('leads', { key: 'leads', label: 'Leads', icon: Contact }),
+      navItem('growth', {
+        key: 'growth',
+        label: 'Growth desk & tasks',
+        icon: TrendingUp,
+        match: { param: 'tab', value: 'today', default: true },
+      }),
+    ],
   },
   {
-    key: 'inbox',
-    label: 'Inbox',
-    href: `${SOCIAL_BASE_PATH}/inbox`,
-    icon: Inbox,
-  },
-  {
-    key: 'leads',
-    label: 'Leads',
-    href: `${SOCIAL_BASE_PATH}/leads`,
-    icon: Contact,
-  },
-  {
-    key: 'reports',
-    label: 'Reports',
-    href: `${SOCIAL_BASE_PATH}/reports`,
-    icon: FileText,
-  },
-  {
-    key: 'billing',
-    label: 'Billing',
-    href: `${SOCIAL_BASE_PATH}/billing`,
-    icon: CreditCard,
-  },
-  {
-    key: 'api',
-    label: 'API',
-    href: `${SOCIAL_BASE_PATH}/api`,
-    icon: KeyRound,
+    key: 'setup',
+    label: 'Setup',
+    items: [
+      navItem('channels', { key: 'channels', label: 'Connect accounts', icon: Puzzle }),
+      navItem('automation', { key: 'automation', label: 'Auto-posting', icon: Plug }),
+      navItem('bio', { key: 'bio', label: 'Bio link page', icon: Link2 }),
+      navItem('billing', { key: 'billing', label: 'Billing', icon: CreditCard }),
+      navItem('api', { key: 'api', label: 'API keys', icon: KeyRound }),
+      navItem('settings', { key: 'settings', label: 'Settings', icon: Settings }),
+    ],
   },
 ];
 
+const allNavItems: SocialNavItem[] = socialNavGroups.flatMap((group) => group.items);
+
+/** One entry per page, for code that only knows the path. */
+export const socialAppNav: SocialAppNavItem[] = allNavItems
+  .filter((item) => !item.match || item.match.default)
+  .map(({ sectionKey, label, path, icon, showChannelsPanel }) => ({
+    key: sectionKey,
+    label,
+    href: path,
+    icon,
+    ...(showChannelsPanel ? { showChannelsPanel } : {}),
+  }));
+
 export const socialAppHome = `${SOCIAL_BASE_PATH}/overview`;
 
+function isOnPath(pathname: string, path: string): boolean {
+  return pathname === path || pathname.startsWith(`${path}/`);
+}
+
 export function getSocialAppNavItem(pathname: string): SocialAppNavItem | undefined {
-  return socialAppNav.find(
-    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
+  return socialAppNav.find((item) => isOnPath(pathname, item.href));
+}
+
+/** Menu groups for a workspace role. Empty groups are left out. */
+export function visibleNavGroups(role: 'OWNER' | 'ADMIN' | 'MEMBER'): SocialNavGroup[] {
+  if (role !== 'MEMBER') return socialNavGroups;
+  return socialNavGroups
+    .map((group) => ({ ...group, items: group.items.filter((item) => !item.adminOnly) }))
+    .filter((group) => group.items.length > 0);
+}
+
+/** The one menu item for an address. Items that share a page are told apart by their parameter. */
+export function findActiveNavItem(
+  pathname: string,
+  params: { get(name: string): string | null }
+): SocialNavItem | undefined {
+  const onPage = allNavItems.filter((item) => isOnPath(pathname, item.path));
+  return (
+    onPage.find((item) => item.match && params.get(item.match.param) === item.match.value) ??
+    onPage.find((item) => !item.match || item.match.default)
   );
 }

@@ -8,7 +8,7 @@ import { WeeklyPlanButton } from '@/modules/social/components/ai/weekly-plan-but
 import { getAccess } from '@/shared/server/access';
 
 export const metadata: Metadata = {
-  title: 'Agent',
+  title: 'AI assistant',
 };
 
 export default async function AiStudioPage() {

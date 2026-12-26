@@ -186,7 +186,7 @@ export function GeneratePostFromSheetsDialog({
           ) : !data.connection.connected ? (
             <div className="space-y-3">
               <p className="text-muted-foreground text-sm">
-                Connect Google Sheets in Plugs first, or connect here.
+                Connect Google Sheets in Auto-posting first, or connect here.
               </p>
               {!data.connection.configured && (
                 <p className="text-muted-foreground text-sm">
