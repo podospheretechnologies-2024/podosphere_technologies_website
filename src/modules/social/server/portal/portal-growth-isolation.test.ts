@@ -68,6 +68,7 @@ vi.mock('@/shared/lib/prisma', () => {
       adInsightDaily: model(),
       adEntity: model(),
       socialPost: model(),
+      organization: { findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }) },
       socialAdPlanItem: model(),
       socialBlog: model(),
       socialGrowthReport: model(),

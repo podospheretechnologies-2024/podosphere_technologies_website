@@ -2,19 +2,18 @@ import 'server-only';
 import { last30Days, resolveTimeZone } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { PUBLISHED_POST_TYPE_VALUES } from '../../config/published-posts';
-import { PORTAL_BASE_PATH, isPortalAdSpendVisible, parsePortalTabsConfig } from '../../config/portal-tabs';
+import {
+  PORTAL_BASE_PATH,
+  isPortalAdSpendVisible,
+  parsePortalTabsConfig,
+} from '../../config/portal-tabs';
 import type { PortalSession } from '../approvals/approval.service';
 import { parsePortalGoals, type PortalGoalsConfig } from './portal-goals.schema';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type PortalOverviewTileId =
-  | 'postsDue'
-  | 'waitingApproval'
-  | 'leads'
-  | 'inboxWaiting'
-  | 'spend30d'
-  | 'followers';
+  'postsDue' | 'waitingApproval' | 'leads' | 'inboxWaiting' | 'spend30d' | 'followers';
 
 export type PortalOverviewStat = {
   id: PortalOverviewTileId;
@@ -168,7 +167,8 @@ export const portalOverviewService = {
           publishDate: { gte: now, lte: weekAhead },
         },
       }),
-      prisma.socialPost.count({
+      // One decision covers every channel of a post, so posts are counted, not channels.
+      prisma.socialPost.findMany({
         where: {
           organizationId,
           customerId,
@@ -176,6 +176,8 @@ export const portalOverviewService = {
           state: 'DRAFT',
           approvalStep: 'CLIENT',
         },
+        distinct: ['group'],
+        select: { group: true },
       }),
       prisma.socialLead.count({
         where: { organizationId, customerId, createdAt: { gte: window.fromAt, lt: window.until } },
@@ -211,7 +213,10 @@ export const portalOverviewService = {
         : Promise.resolve({ _sum: { spend: null } }),
       integrationIds.length
         ? prisma.socialExternalPost.findMany({
-            where: { integrationId: { in: integrationIds }, type: { in: PUBLISHED_POST_TYPE_VALUES } },
+            where: {
+              integrationId: { in: integrationIds },
+              type: { in: PUBLISHED_POST_TYPE_VALUES },
+            },
             orderBy: { publishedAt: 'desc' },
             take: 6,
             select: {
@@ -261,11 +266,7 @@ export const portalOverviewService = {
     const followers = integrationIds.length ? followersTotal : null;
     const spendThisMonth = Number(spendMonthAgg._sum.spend ?? 0);
     const spend30d =
-      spend30Agg._sum.spend != null
-        ? Number(spend30Agg._sum.spend)
-        : metaIds.length
-          ? 0
-          : null;
+      spend30Agg._sum.spend != null ? Number(spend30Agg._sum.spend) : metaIds.length ? 0 : null;
 
     const stats: PortalOverviewStat[] = [
       {
@@ -277,7 +278,7 @@ export const portalOverviewService = {
       {
         id: 'waitingApproval',
         label: 'Waiting approval',
-        value: formatCount(waitingApproval),
+        value: formatCount(waitingApproval.length),
         href: `${PORTAL_BASE_PATH}/content`,
       },
       {
