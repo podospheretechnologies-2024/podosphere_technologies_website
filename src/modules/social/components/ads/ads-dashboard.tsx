@@ -20,6 +20,7 @@ import {
 } from '../../hooks/use-ads';
 import { replaceQueryParam } from '../../lib/query-param.client';
 import type { AdAccountItem } from '../../types/ads';
+import { AdAdviceCard } from '../growth/ad-advice-card';
 import { AdsDetailPanel, type AdsDetailSelection } from './ads-detail-panel';
 import { AdsManager } from './ads-manager';
 import { GoogleAdsPanel } from './google-ads-panel';
@@ -504,6 +505,8 @@ export function AdsDashboard() {
         ))}
       </div>
       <div className="p-5">
+        {/* mb-10: the Meta dashboard below pulls itself up by its own -m-5. */}
+        {platform === 'meta' && <AdAdviceCard className="mb-10" />}
         {platform === 'meta' ? <MetaAdsDashboard /> : <GoogleAdsPanel />}
       </div>
     </div>
