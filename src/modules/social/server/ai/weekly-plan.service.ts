@@ -5,6 +5,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { type ClientScope, scopeWhere } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { BRAND_KIT_FIELDS } from '../../config/brand-kit';
+import { isOnHold } from '../../config/hold';
 import { publishProblem, type PublishRuleMedia } from '../../config/publish-rules';
 import { TAG_DEFAULT_COLOR } from '../../config/settings';
 import { analyticsService } from '../analytics/analytics.service';
@@ -19,14 +20,41 @@ import { aiSettingsService } from './ai-settings.service';
 import { askClaude } from './claude.client';
 import { brandKitService } from './brand-kit.service';
 import {
+  campaignFact,
+  campaignTask,
+  holdUnknownFacts,
+  isSameTopic,
+  longDay,
+  optionText,
+  topicsFact,
+  type PlanTheme,
+} from './campaign-theme.prompt';
+import {
+  brandKitText,
+  ensureThemeTag,
+  loadActiveTheme,
+  type ActiveTheme,
+} from './campaign-theme.service';
+import {
+  inRange,
+  isWholeWeek,
+  monthRange,
+  remainingWeeks,
+  weekTarget,
+  type CampaignWeek,
+  type DayRange,
+} from './campaign-theme.weeks';
+import {
   busyWeekReason,
   freeDays,
   isDayTaken,
   loadPublishedCaptions,
+  loadUsedTopics,
   loadWeekPosts,
   weekLabel,
   weekOccasionsFact,
   weekPostsFact,
+  type WeekPost,
 } from './weekly-plan.context';
 import { loadFeedback, loadResults, WEEKLY_PLAN_TAG } from './weekly-plan.history';
 import {
@@ -49,23 +77,31 @@ import { writingRulesService } from './writing-rules.service';
 const INSIGHT_LOOKBACK_DAYS = 28;
 const POSTS_PER_WEEK_MIN = 3;
 const POSTS_PER_WEEK_MAX = 7;
+const WHOLE_WEEK: DayRange = { from: 0, to: 6 };
 /** What `aiService.generateImage` saves; used to ask whether one image would be enough. */
 const AI_IMAGE: PublishRuleMedia = { type: 'image', format: 'post', mimeType: 'image/png' };
 
-const WeeklyPlanFormat = z.object({
-  posts: z
-    .array(
-      z.object({
-        dayOffset: z.number().int().min(0).max(6),
-        content: z.string().min(1),
-        platformHint: z.string().optional(),
-        /** What the image should show; empty for a text-only post. */
-        mediaBrief: z.string().optional(),
-      })
-    )
-    .min(POSTS_PER_WEEK_MIN)
-    .max(POSTS_PER_WEEK_MAX),
+const PlanPostFormat = z.object({
+  dayOffset: z.number().int().min(0).max(6),
+  content: z.string().min(1),
+  platformHint: z.string().optional(),
+  /** What the image should show; empty for a text-only post. */
+  mediaBrief: z.string().optional(),
 });
+const WeeklyPlanFormat = z.object({
+  posts: z.array(PlanPostFormat).min(POSTS_PER_WEEK_MIN).max(POSTS_PER_WEEK_MAX),
+});
+/** A week at the edge of a month can have one post; what is too much is left out afterwards. */
+const CampaignWeekFormat = z.object({ posts: z.array(PlanPostFormat) });
+
+/** One week of "Draft the month" (campaign-theme.drafts.ts). */
+export interface CampaignRun {
+  theme: PlanTheme;
+  week: CampaignWeek;
+  timeZone: string;
+  /** False once the theme was ended or changed hands to another run. */
+  isCurrent: () => Promise<boolean>;
+}
 
 type PlanChannel = { id: string; name: string; providerIdentifier: string };
 
@@ -99,12 +135,34 @@ async function planExists(
   return post !== null;
 }
 
+async function hasThemeDrafts(
+  organizationId: string,
+  customerId: string,
+  tagId: string | null,
+  range: { start: Date; end: Date }
+): Promise<boolean> {
+  if (!tagId) return false;
+  const post = await prisma.socialPost.findFirst({
+    where: {
+      organizationId,
+      customerId,
+      deletedAt: null,
+      parentPostId: null,
+      publishDate: { gte: range.start, lt: range.end },
+      tags: { some: { tagId } },
+    },
+    select: { id: true },
+  });
+  return post !== null;
+}
+
 /** Why no plan should be made for this client now, in words for the button. */
 async function skipReason(
   organizationId: string,
   customerId: string,
   week: PlanWeek,
-  timeZone: string
+  timeZone: string,
+  active: ActiveTheme | null
 ): Promise<string | null> {
   if (!(await aiSettingsService.isTextConfigured({ organizationId, customerIds: [customerId] }))) {
     return 'AI is not set up. Add an AI provider key for this client on the AI assistant page.';
@@ -112,7 +170,56 @@ async function skipReason(
   if (await planExists(organizationId, customerId, week)) {
     return `The week of ${weekLabel(week)} already has a plan. Delete those posts first to make a new one.`;
   }
+  if (active?.isDrafting) {
+    return `The week of ${weekLabel(week)} is being drafted for the campaign theme "${active.theme.title}".`;
+  }
+  // In a week with days of another month, the campaign only filled its own; the rest is planned here.
+  if (
+    active &&
+    isWholeWeek(week) &&
+    (await hasThemeDrafts(organizationId, customerId, active.theme.tagId, week))
+  ) {
+    return `The week of ${weekLabel(week)} already has the drafts of the campaign theme "${active.theme.title}".`;
+  }
   return busyWeekReason(week, await loadWeekPosts(organizationId, customerId, week, timeZone));
+}
+
+/** The days of a campaign week from tomorrow on; it can lose some while its job waits. */
+function openWeek({ theme, week, timeZone }: CampaignRun): CampaignWeek | null {
+  return (
+    remainingWeeks(theme.month, new Date(), timeZone).find((item) => item.monday === week.monday) ??
+    null
+  );
+}
+
+function takenDays(posts: readonly WeekPost[], days: DayRange): number {
+  return new Set(
+    posts.filter((post) => inRange(days, post.dayOffset)).map((post) => post.dayOffset)
+  ).size;
+}
+
+/** Why this week of "Draft the month" stays as it is, or null when it gets drafts. */
+async function campaignSkipReason(
+  organizationId: string,
+  customerId: string,
+  run: CampaignRun
+): Promise<string | null> {
+  const label = `The week of ${weekLabel(run.week.week)}`;
+  const open = openWeek(run);
+  if (!open) return `${label} is over.`;
+  const month = monthRange(run.theme.month, run.timeZone);
+  const { start, end } = run.week.week;
+  const range = {
+    start: start > month.start ? start : month.start,
+    end: end < month.end ? end : month.end,
+  };
+  if (await hasThemeDrafts(organizationId, customerId, run.theme.tagId, range)) {
+    return `${label} already has drafts of this theme.`;
+  }
+  const posts = await loadWeekPosts(organizationId, customerId, run.week.week, run.timeZone);
+  return weekTarget(open.days, takenDays(posts, open.days)).max === 0
+    ? `${label} already has enough posts.`
+    : null;
 }
 
 /** The job id is shared by the sweep and the button, so a client is never planned twice at once. */
@@ -129,6 +236,26 @@ function brandKitSummary(kit: Record<string, string>): string {
     const value = kit[field.key]?.trim();
     return value ? [`${field.label}: ${value}`] : [];
   }).join('\n');
+}
+
+/** One post per topic, and per channel and day. */
+function withoutRepeats<Post extends { content: string; dayOffset: number; channel: PlanChannel }>(
+  posts: readonly Post[],
+  topics: readonly string[]
+): Post[] {
+  const kept: Post[] = [];
+  for (const post of posts) {
+    const isRepeat =
+      !post.content.trim() ||
+      topics.some((topic) => isSameTopic(topic, post.content)) ||
+      kept.some(
+        (other) =>
+          isSameTopic(other.content, post.content) ||
+          (other.channel.id === post.channel.id && other.dayOffset === post.dayOffset)
+      );
+    if (!isRepeat) kept.push(post);
+  }
+  return kept;
 }
 
 async function resolveCustomerIds(scope: ClientScope): Promise<string[]> {
@@ -330,7 +457,8 @@ export const weeklyPlanService = {
     let reason: string | null = null;
 
     for (const customerId of customerIds) {
-      const skip = await skipReason(organizationId, customerId, week, timeZone);
+      const active = await loadActiveTheme(organizationId, customerId, week);
+      const skip = await skipReason(organizationId, customerId, week, timeZone, active);
       if (skip) {
         reason = skip;
         continue;
@@ -386,16 +514,29 @@ export const weeklyPlanService = {
    * Worker entry: AI writes posts for the gaps in next week as drafts tagged "Weekly plan" at
    * INTERNAL approval. Days on which a channel already has a post are left alone.
    * With `autoSendToClient` on, the ones that can be published as they are go on to the client.
+   *
+   * The posts follow the campaign theme of the month, if there is one in use. With `run` it drafts
+   * one week of that theme's month instead: only the open days of the month, tagged with the theme,
+   * and never sent to the client.
    */
-  async generateForClient(data: WeeklyPlanJobData) {
+  async generateForClient(data: WeeklyPlanJobData, run?: CampaignRun) {
     const { organizationId, customerId } = data;
     await planService.assertFeature(organizationId, 'ai');
 
-    const { week, timeZone } = await loadPlanWeek(organizationId);
-    const skip = await skipReason(organizationId, customerId, week, timeZone);
+    const { week, timeZone } = run
+      ? { week: run.week.week, timeZone: run.timeZone }
+      : await loadPlanWeek(organizationId);
+    const active = run ? null : await loadActiveTheme(organizationId, customerId, week);
+    const theme = run?.theme ?? active?.theme ?? null;
+    const findSkip = () =>
+      run
+        ? campaignSkipReason(organizationId, customerId, run)
+        : skipReason(organizationId, customerId, week, timeZone, active);
+    const skip = await findSkip();
     if (skip) {
       return { created: 0, skipped: true as const, reason: skip };
     }
+    const days = run ? (openWeek(run)?.days ?? run.week.days) : WHOLE_WEEK;
 
     const scope: ClientScope = { organizationId, customerIds: [customerId] };
     const { customer, integrations, facts, results } = await loadContext(
@@ -405,9 +546,10 @@ export const weeklyPlanService = {
     );
     const feedback = await loadFeedback(organizationId, customerId);
     const history: PlanHistory = { results, ...feedback };
-    const newRules = customer.weeklyPlanEnabled
-      ? await learnWritingRules(organizationId, customerId, feedback)
-      : 0;
+    const newRules =
+      !run && customer.weeklyPlanEnabled
+        ? await learnWritingRules(organizationId, customerId, feedback)
+        : 0;
     const edits = editsFact(history.edits);
     const rejections = rejectionsFact(history.rejections, timeZone);
 
@@ -418,16 +560,33 @@ export const weeklyPlanService = {
       integrations.map((row) => row.id)
     );
     const preferences = await writingRulesService.promptLines(scope);
-    const maxPosts = Math.min(POSTS_PER_WEEK_MAX, freeDays(planned));
+    const target = run
+      ? weekTarget(days, takenDays(planned, days))
+      : { min: POSTS_PER_WEEK_MIN, max: Math.min(POSTS_PER_WEEK_MAX, freeDays(planned)) };
+    const makeImages = customer.autoPlanImages && (await aiService.status(scope)).imageConfigured;
+    const usedTopics = theme
+      ? await loadUsedTopics(
+          organizationId,
+          customerId,
+          integrations.map((row) => row.id),
+          monthRange(theme.month, timeZone),
+          week
+        )
+      : [];
 
     let plan: z.infer<typeof WeeklyPlanFormat>;
     try {
       plan = await askClaude({
         scope,
         feature: 'weekly-plan',
-        schema: WeeklyPlanFormat,
+        schema: run ? CampaignWeekFormat : WeeklyPlanFormat,
         task: [
-          `Write a ${POSTS_PER_WEEK_MIN}–${maxPosts} post content calendar for the next week for this client.`,
+          `Write a ${target.min}–${target.max} post content calendar for ${run ? `the week of ${weekLabel(week)}` : 'the next week'} for this client.`,
+          ...(run && (days.from > 0 || days.to < 6)
+            ? [
+                `Only plan posts on dayOffset ${days.from} to ${days.to}; the other days are closed.`,
+              ]
+            : []),
           'Each post needs dayOffset 0–6 (Mon–Sun), plain-text content (no markdown), and an optional platformHint (instagram, facebook, linkedin, x).',
           'For a channel that needs an image or video, also write mediaBrief: 1–3 sentences on what the picture shows, without text in the picture. Never mention the brief in the content.',
           'Vary themes: one awareness, one product/value, one engagement/community. Match brand kit tone. Do not invent offers or metrics.',
@@ -437,9 +596,16 @@ export const weeklyPlanService = {
           ...learningRules(history),
           'Use only the facts in the input.',
           ...preferences,
+          ...(theme ? campaignTask(theme, { formats: !makeImages }) : []),
         ].join('\n'),
         input: [
           facts,
+          ...(theme
+            ? [
+                campaignFact(theme),
+                `Topics that are already used this month or in the last 30 days:\n${topicsFact(usedTopics) || '(none)'}`,
+              ]
+            : []),
           `Posts already in the calendar for that week:\n${weekPostsFact(week, planned) || '(none)'}`,
           `Occasions in that week:\n${weekOccasionsFact(week) || '(none)'}`,
           `Last published captions:\n${published.map((text, index) => `${index + 1}. ${text}`).join('\n') || '(none)'}`,
@@ -451,43 +617,75 @@ export const weeklyPlanService = {
     } catch (error) {
       console.error(`[weekly-plan] AI failed for ${customer.name}`, error);
       if (error instanceof HttpError && error.status < 500) {
-        return { created: 0, skipped: true as const, reason: error.message };
+        // The next week would end the same way, so a campaign stops here.
+        return { created: 0, skipped: true as const, reason: error.message, stop: true as const };
       }
       throw error; // Outage: let the queue try again, or the week has no plan and nobody knows.
     }
 
     // The AI call takes a while; another run or a person may have added posts in the meantime.
-    if (await planExists(organizationId, customerId, week)) {
+    if (run && !(await run.isCurrent())) {
+      return { created: 0, skipped: true as const, reason: 'The theme was ended.' };
+    }
+    const lateSkip = run ? await findSkip() : null;
+    if (lateSkip) {
+      return { created: 0, skipped: true as const, reason: lateSkip };
+    }
+    if (!run && (await planExists(organizationId, customerId, week))) {
       return { created: 0, skipped: true as const, reason: 'This week already has a plan.' };
     }
     const taken = await loadWeekPosts(organizationId, customerId, week, timeZone);
-    const busy = busyWeekReason(week, taken);
+    const busy = run ? null : busyWeekReason(week, taken);
     if (busy) {
       return { created: 0, skipped: true as const, reason: busy };
     }
-    const items = plan.posts
+    const openDays = run ? openWeek(run)?.days : WHOLE_WEEK;
+    const placed = plan.posts
       .map((item) => ({ ...item, channel: pickIntegration(integrations, item.platformHint) }))
-      .filter((item) => !isDayTaken(taken, item.channel.id, item.dayOffset));
+      .filter((item) => !isDayTaken(taken, item.channel.id, item.dayOffset))
+      .filter((item) => openDays !== undefined && inRange(openDays, item.dayOffset));
+    const items = theme
+      ? withoutRepeats(placed, [
+          ...usedTopics,
+          ...taken.map((post) => post.text),
+          ...published,
+        ]).slice(0, target.max)
+      : placed;
     if (items.length === 0) {
       return {
         created: 0,
         skipped: true as const,
-        reason: 'Every new post fell on a day that already has one, so nothing was added.',
+        reason: theme
+          ? `The AI had no new topics for the open days of the week of ${weekLabel(week)}.`
+          : 'Every new post fell on a day that already has one, so nothing was added.',
       };
     }
 
-    const tagId = await ensureWeeklyPlanTag(organizationId, customerId);
-    const makeImages = customer.autoPlanImages && (await aiService.status(scope)).imageConfigured;
+    const tagIds = [
+      ...(run ? [] : [await ensureWeeklyPlanTag(organizationId, customerId)]),
+      ...(theme ? [await ensureThemeTag(organizationId, customerId, theme)] : []),
+    ];
+    // Prices, dates and offers may only come from these; anything else puts the draft on hold.
+    const known = theme
+      ? [
+          theme.focus,
+          optionText({ ...theme, angles: [{ monday: '', angle: theme.angle }] }),
+          theme.launchDate ? longDay(theme.launchDate) : '',
+          await brandKitText(scope),
+          weekOccasionsFact(week),
+        ].join('\n')
+      : '';
     const channels = new Map<string, { bestHours: BestHour[]; taken: Set<number> }>();
     const groups: string[] = [];
     const ready: string[] = [];
+    let needMedia = 0;
     let failure: unknown = null;
 
     for (const item of items) {
       // One bad post must not fail the job: a retry would find the others and stop there.
       try {
         const { channel } = item;
-        const content = item.content.trim();
+        const content = theme ? holdUnknownFacts(item.content, known) : item.content.trim();
         const brief = item.mediaBrief?.trim() || null;
 
         let slots = channels.get(channel.id);
@@ -517,7 +715,7 @@ export const weeklyPlanService = {
           {
             type: 'draft',
             date: publishDate.toISOString(),
-            tagIds: [tagId],
+            tagIds,
             posts: [
               {
                 integrationId: channel.id,
@@ -534,7 +732,8 @@ export const weeklyPlanService = {
           // `description` is never published; it keeps the brief for whoever makes the media.
           data: { approvalStep: 'INTERNAL', ...(canPublish ? {} : { description: brief }) },
         });
-        if (canPublish) ready.push(group);
+        if (!canPublish) needMedia += 1;
+        else if (!isOnHold(content)) ready.push(group);
       } catch (error) {
         failure = error;
         console.error(`[weekly-plan] could not create a post for ${customer.name}`, error);
@@ -544,11 +743,14 @@ export const weeklyPlanService = {
       throw failure ?? new Error('The weekly plan has no posts');
     }
 
+    const learned = learnedFrom(history);
+    if (run) {
+      // A month of drafts always waits for the team, also when the weekly plan skips its review.
+      return { created: groups.length, skipped: false as const, groups, needMedia, learned };
+    }
     const sentToClient = customer.autoSendToClient
       ? await sendToClient(organizationId, customerId, ready)
       : 0;
-    const needMedia = groups.length - ready.length;
-    const learned = learnedFrom(history);
     await notificationService
       .planReady(organizationId, {
         customerName: customer.name,

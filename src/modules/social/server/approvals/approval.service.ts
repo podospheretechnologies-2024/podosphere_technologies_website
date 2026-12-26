@@ -8,6 +8,7 @@ import { requireClient } from '@/shared/server/access';
 import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
+import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import {
   lastChangeRequest,
   readClientNotes,
@@ -115,6 +116,7 @@ async function loadDraftGroup(scope: ClientScope, group: string) {
       publishDate: true,
       integrationId: true,
       content: true,
+      firstComment: true,
       media: true,
       settings: true,
       integration: {
@@ -138,11 +140,19 @@ async function loadDraftGroup(scope: ClientScope, group: string) {
 async function setGroupStep(
   organizationId: string,
   group: string,
-  data: { approvalStep: SocialApprovalStep; error?: string | null }
+  data: { approvalStep: SocialApprovalStep; error?: string | null },
+  /** Only these rows: an edit makes new ones, which nobody checked. */
+  ids?: string[]
 ) {
   const { count } = await prisma.socialPost.updateMany({
     // Only drafts: the client may have approved it since it was read.
-    where: { organizationId, group, deletedAt: null, state: 'DRAFT' },
+    where: {
+      organizationId,
+      group,
+      deletedAt: null,
+      state: 'DRAFT',
+      ...(ids ? { id: { in: ids } } : {}),
+    },
     data: {
       approvalStep: data.approvalStep,
       ...(data.error !== undefined ? { error: data.error } : {}),
@@ -162,6 +172,7 @@ async function assertPublishable(
   rows: DraftGroup['rows'],
   refusal: string
 ) {
+  if (hasHold(rows)) throw new HttpError(400, `${refusal} ${HOLD_MESSAGE}.`);
   const mediaIds = [
     ...new Set(rows.flatMap((row) => storedMedia(row.media).map((item) => item.id))),
   ];
@@ -286,7 +297,8 @@ async function scheduleReviewed(
 ): Promise<{ publishDate: Date; label: string | null }> {
   const refusal = 'This post cannot be scheduled yet.';
   for (const { integration } of rows) {
-    if (integration.disabled) throw new HttpError(400, `${refusal} ${integration.name} is disabled.`);
+    if (integration.disabled)
+      throw new HttpError(400, `${refusal} ${integration.name} is disabled.`);
     if (integration.refreshNeeded) {
       throw new HttpError(400, `${refusal} ${integration.name} must be reconnected first.`);
     }
@@ -446,7 +458,10 @@ export const approvalService = {
   async verifyPortalSession(token: string): Promise<PortalSession> {
     let payload;
     try {
-      ({ payload } = await jwtVerify(token, SECRET, { issuer: ISSUER, audience: SESSION_AUDIENCE }));
+      ({ payload } = await jwtVerify(token, SECRET, {
+        issuer: ISSUER,
+        audience: SESSION_AUDIENCE,
+      }));
     } catch {
       throw new HttpError(401, 'Invalid or expired session');
     }
@@ -479,10 +494,12 @@ export const approvalService = {
     const { rows } = await loadDraftGroup(organizationScope(organizationId, customerId), group);
     const next = resolveAgencyApprovalTransition(rows[0].approvalStep, 'submit_client');
     await assertPublishable(organizationId, rows, 'This post cannot go to the client yet.');
-    await setGroupStep(organizationId, group, {
-      approvalStep: next.approvalStep,
-      error: next.error ?? null,
-    });
+    await setGroupStep(
+      organizationId,
+      group,
+      { approvalStep: next.approvalStep, error: next.error ?? null },
+      rows.map((row) => row.id)
+    );
   },
 
   /**
@@ -616,6 +633,9 @@ export const approvalService = {
     if (action === 'approve' && version !== postVersion(rows)) {
       throw new HttpError(412, 'This post was changed, please look again');
     }
+    if (action === 'approve' && hasHold(rows)) {
+      throw new HttpError(409, `${HOLD_MESSAGE}. The agency still has to complete this post.`);
+    }
 
     const next = resolvePortalApprovalTransition(action, reason);
     const moved =
@@ -661,7 +681,8 @@ export const approvalService = {
     }
 
     await logAudit({
-      action: next.approvalStep === 'APPROVED' ? 'approval.client_approve' : 'approval.client_reject',
+      action:
+        next.approvalStep === 'APPROVED' ? 'approval.client_approve' : 'approval.client_reject',
       organizationId: session.organizationId,
       targetType: 'post_group',
       targetId: group,

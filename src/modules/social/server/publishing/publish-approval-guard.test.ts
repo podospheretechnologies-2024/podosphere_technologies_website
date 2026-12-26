@@ -3,7 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
-    socialPost: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    socialPost: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      updateMany: vi.fn(),
+      update: vi.fn(),
+    },
+    socialPostError: { create: vi.fn() },
+    $transaction: vi.fn(),
   },
 }));
 vi.mock('../integrations/core/integration.registry', () => ({
@@ -15,9 +23,12 @@ vi.mock('../integrations/integration.service', () => ({
 }));
 vi.mock('../media/media.repository', () => ({ mediaRepository: {} }));
 vi.mock('../notifications/notification.service', () => ({
-  notificationService: { publishHeld: vi.fn().mockResolvedValue(null) },
+  notificationService: {
+    publishHeld: vi.fn().mockResolvedValue(null),
+    postFailed: vi.fn().mockResolvedValue(null),
+  },
 }));
-vi.mock('../ops-portal/portal-events.service', () => ({ portalEvents: {} }));
+vi.mock('../ops-portal/portal-events.service', () => ({ portalEvents: { postFailed: vi.fn() } }));
 vi.mock('../posts/recurrence.service', () => ({
   recurrenceService: { afterGroupFinished: vi.fn() },
 }));
@@ -62,6 +73,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.updateMany!.mockResolvedValue({ count: 1 });
   db.findFirst!.mockResolvedValue(null);
+  db.findMany!.mockResolvedValue([]);
   vi.mocked(integrationRegistry.get).mockReturnValue({ identifier: 'linkedin', post } as never);
   post.mockResolvedValue({ releaseId: 'r', releaseUrl: 'u' });
 });
@@ -85,6 +97,7 @@ describe('the last guard before publishing', () => {
     expect(notificationService.publishHeld).toHaveBeenCalledWith('org-a', {
       customerName: 'Brand A',
       group: 'group-1',
+      reason: 'not_approved',
     });
   });
 
@@ -111,5 +124,52 @@ describe('the last guard before publishing', () => {
     queued(fields);
     expect(await publishService.publish(job, true)).toBe('published');
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  describe('with an open [HOLD]', () => {
+    const text = (content: string, state = 'QUEUE', firstComment: string | null = null) => ({
+      state,
+      content,
+      firstComment,
+    });
+
+    it.each([
+      ['its text', [text('[HOLD: price] Now cheaper')]],
+      ['the text of another channel', [text('Hello'), text(' [hold: date] Hello')]],
+      ['the first comment', [text('Hello', 'QUEUE', '[HOLD: link]')]],
+    ])('takes an approved post back when %s has it', async (_name, texts) => {
+      queued({ approvalStep: 'APPROVED' });
+      db.findMany!.mockResolvedValue(texts);
+      expect(await publishService.publish(job, true)).toBe('held');
+      expect(post).not.toHaveBeenCalled();
+      expect(db.findMany!.mock.calls[0]![0].where).toEqual({
+        organizationId: 'org-a',
+        group: 'group-1',
+        deletedAt: null,
+      });
+      expect(db.updateMany).toHaveBeenCalledWith({
+        where: { organizationId: 'org-a', group: 'group-1', deletedAt: null, state: 'QUEUE' },
+        data: {
+          state: 'DRAFT',
+          approvalStep: 'INTERNAL',
+          error: 'Not published: Finish the [HOLD] part first.',
+        },
+      });
+      expect(notificationService.publishHeld).toHaveBeenCalledWith(
+        'org-a',
+        expect.objectContaining({ reason: 'open_hold' })
+      );
+    });
+
+    it('fails a comment under a post that is live already', async () => {
+      queued({
+        approvalStep: 'APPROVED',
+        parentPostId: 'root',
+        parentPost: { state: 'PUBLISHED', releaseId: 'r' },
+      });
+      db.findMany!.mockResolvedValue([text('Hello', 'PUBLISHED'), text('[HOLD: link]')]);
+      expect(await publishService.publish(job, true)).toBe('failed');
+      expect(post).not.toHaveBeenCalled();
+    });
   });
 });

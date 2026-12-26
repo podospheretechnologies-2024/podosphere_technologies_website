@@ -57,6 +57,7 @@ model Organization {
   socialPostErrors    SocialPostError[]
   socialBrandKits     SocialBrandKit[]
   socialWritingRules  SocialWritingRule[]
+  socialCampaignThemes SocialCampaignTheme[]
   socialAiSettings    SocialAiSettings[]
   socialAiUsages      SocialAiUsage[]
   socialAiThreads     SocialAiThread[]

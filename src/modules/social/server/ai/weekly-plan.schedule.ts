@@ -15,17 +15,20 @@ export interface PlanWeek {
   plannedSince: Date;
 }
 
-/** The next Monday-to-Sunday week that has not started yet. */
-export function nextPlanWeek(now: Date, timeZone: string): PlanWeek {
-  const today = toLocal(now, timeZone);
-  const daysUntilMonday = (8 - today.weekday) % 7 || 7;
-  const monday = addLocalDays(today, daysUntilMonday);
+export function planWeek(monday: LocalDate, timeZone: string): PlanWeek {
   return {
     monday,
     start: fromLocal(monday, 0, timeZone),
     end: fromLocal(addLocalDays(monday, 7), 0, timeZone),
     plannedSince: fromLocal(addLocalDays(monday, -7), 0, timeZone),
   };
+}
+
+/** The next Monday-to-Sunday week that has not started yet. */
+export function nextPlanWeek(now: Date, timeZone: string): PlanWeek {
+  const today = toLocal(now, timeZone);
+  const daysUntilMonday = (8 - today.weekday) % 7 || 7;
+  return planWeek(addLocalDays(today, daysUntilMonday), timeZone);
 }
 
 export interface BestHour {

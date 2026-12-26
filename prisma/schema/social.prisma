@@ -143,6 +143,7 @@ model SocialCustomer {
   media                 SocialMedia[]
   brandKits             SocialBrandKit[]
   writingRules          SocialWritingRule[]
+  campaignThemes        SocialCampaignTheme[]
   aiSettings            SocialAiSettings[]
   inboxThreads          SocialInboxThread[]
   leads                 SocialLead[]
@@ -622,6 +623,77 @@ model SocialWritingRule {
   @@index([customerId, status])
   @@index([organizationId])
   @@map("social_writing_rules")
+}
+
+enum SocialCampaignGoal {
+  LEADS
+  LAUNCH
+  SALES
+  AWARENESS
+  ENGAGEMENT
+  AUTHORITY
+}
+
+enum SocialCampaignThemeStatus {
+  DRAFT
+  ACTIVE
+  ENDED
+}
+
+enum SocialCampaignDraftStatus {
+  NONE
+  RUNNING
+  DONE
+  STOPPED
+}
+
+// One goal and theme for a client's month (campaign-theme.service.ts). Agency only: never shown to
+// clients. DRAFT = the AI suggested themes and none is chosen yet; the weekly plan uses ACTIVE.
+model SocialCampaignTheme {
+  id             String                    @id @default(uuid())
+  organizationId String
+  customerId     String
+  /// 'YYYY-MM' in the workspace time zone.
+  month          String                    @db.VarChar(7)
+  goal           SocialCampaignGoal
+  /// What to promote, typed by the team.
+  focus          String                    @db.VarChar(300)
+  /// 'YYYY-MM-DD', only for a launch.
+  launchDate     String?                   @db.VarChar(10)
+  /// The themes the AI suggested: { title, message, hook, cta, angles }[].
+  options        Json
+  title          String?                   @db.VarChar(40)
+  message        String?                   @db.VarChar(200)
+  hook           String?                   @db.VarChar(160)
+  cta            String?                   @db.VarChar(80)
+  /// One per week of the month: { monday: 'YYYY-MM-DD', angle }[].
+  angles         Json?
+  status         SocialCampaignThemeStatus @default(DRAFT)
+  /// "customerId:month" while ACTIVE, else null: at most one ACTIVE theme per client and month.
+  activeKey      String?                   @unique @db.VarChar(191)
+  /// Tag on the drafts of this theme. Set by the first run; the title is fixed from then on.
+  tagId          String?
+  // Progress of "Draft the month": one job per week, one after another.
+  draftStatus    SocialCampaignDraftStatus @default(NONE)
+  /// Mondays of the weeks of this run, 'YYYY-MM-DD'[].
+  draftWeeks     Json?
+  /// Weeks of this run that are finished.
+  draftWeeksDone Int                       @default(0)
+  /// Names the run, so a job of an earlier run does nothing.
+  draftRunId     String?                   @db.VarChar(36)
+  /// Why the run stopped, in words for the screen.
+  draftNote      String?                   @db.VarChar(300)
+  /// No relation, so removing a user keeps the theme.
+  createdById    String?
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, month, status])
+  @@index([organizationId])
+  @@map("social_campaign_themes")
 }
 
 // Per-client (or workspace default when customerId is null) AI provider + encrypted key.

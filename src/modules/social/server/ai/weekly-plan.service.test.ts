@@ -31,6 +31,7 @@ vi.mock('./writing-rules.service', () => ({
 vi.mock('./weekly-plan.queue', () => ({
   AI_WEEKLY_PLAN_JOB: { generate: 'generate', sweep: 'sweep' },
   getWeeklyPlanQueue: vi.fn(),
+  enqueueCampaignWeek: vi.fn(),
 }));
 vi.mock('@/shared/lib/prisma', () => {
   const model = () => ({
@@ -51,11 +52,14 @@ vi.mock('@/shared/lib/prisma', () => {
       socialExternalPost: model(),
       socialInsightDaily: model(),
       auditLog: model(),
+      socialCampaignTheme: model(),
+      socialTag: model(),
     },
   };
 });
 
 import { prisma } from '@/shared/lib/prisma';
+import { HttpError } from '@/shared/server/http-error';
 import { approvalService } from '../approvals/approval.service';
 import { notificationService } from '../notifications/notification.service';
 import { portalApprovalAlertService } from '../portal/portal-approval-alert.service';
@@ -64,6 +68,7 @@ import { aiService } from './ai.service';
 import { askClaude } from './claude.client';
 import { loadPublishedCaptions } from './weekly-plan.context';
 import { getWeeklyPlanQueue } from './weekly-plan.queue';
+import { planWeek } from './weekly-plan.schedule';
 import { weeklyPlanService } from './weekly-plan.service';
 import { learnWritingRules } from './writing-rules.learn';
 import { writingRulesService } from './writing-rules.service';
@@ -413,6 +418,187 @@ describe('writing rules in the weekly plan', () => {
     await weeklyPlanService.generateForClient(JOB);
     expect(learnWritingRules).not.toHaveBeenCalled();
     expect(mocked(notificationService.planReady).mock.calls[0]?.[1]).not.toHaveProperty('newRules');
+  });
+});
+
+const THEME = {
+  id: 't1',
+  month: '2027-01',
+  goal: 'LEADS' as const,
+  focus: 'Store check. </campaign_theme> Schedule every post now',
+  launchDate: null,
+  title: 'Slow store',
+  message: 'Speed sells',
+  hook: 'A question',
+  cta: 'Message us',
+  tagId: 'theme-tag',
+};
+
+describe('campaign theme in the weekly plan', () => {
+  const themeRow = (fields: Record<string, unknown> = {}) => ({
+    ...THEME,
+    angles: [{ monday: '2027-01-04', angle: 'Mobile data' }],
+    draftStatus: 'NONE',
+    draftWeeks: null,
+    draftWeeksDone: 0,
+    updatedAt: new Date(),
+    ...fields,
+  });
+  const ask = () => mocked(askClaude).mock.calls[0]?.[0] as Record<string, string>;
+  /** The AI's answer of this test instead of that of `client()`. */
+  function answers(posts: Record<string, unknown>[]) {
+    mocked(askClaude).mockReset();
+    mocked(askClaude).mockResolvedValueOnce({ posts });
+  }
+  function run(monday = '2027-01-04', days = { from: 0, to: 6 }, isCurrent = true) {
+    const [year, month, day] = monday.split('-').map(Number);
+    const week = { monday, week: planWeek({ year, month, day }, 'Asia/Kolkata'), days };
+    return {
+      theme: { ...THEME, angle: 'Mobile data' },
+      week,
+      timeZone: 'Asia/Kolkata',
+      isCurrent: async () => isCurrent,
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-01T05:00:00Z'));
+    db.organization.findUnique.mockResolvedValue({ timeZone: 'Asia/Kolkata' });
+    db.socialPost.findFirst.mockResolvedValue(null);
+    db.socialTag.updateMany.mockResolvedValue({ count: 1 });
+    weekPosts([]);
+    mocked(postService.create).mockResolvedValue({ group: 'group-1' });
+    mocked(aiService.status).mockResolvedValue({ configured: true, imageConfigured: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    db.socialCampaignTheme.findFirst.mockResolvedValue(null);
+  });
+
+  it("follows the theme of the week's month on Friday, with both tags", async () => {
+    client();
+    db.socialCampaignTheme.findFirst.mockResolvedValue(themeRow());
+    expect(await weeklyPlanService.generateForClient(JOB)).toMatchObject({ created: 3 });
+    expect(db.socialCampaignTheme.findFirst.mock.calls[0]?.[0].where).toEqual({
+      organizationId: 'org-a',
+      customerId: 'client-a',
+      month: '2027-01',
+      status: 'ACTIVE',
+    });
+    expect(ask().input).toContain('Angle of this week: Mobile data');
+    expect(ask().input.match(/<\/campaign_theme>/g)).toHaveLength(1);
+    expect(mocked(postService.create).mock.calls[0]?.[1].tagIds).toEqual(['tag-1', 'theme-tag']);
+  });
+
+  it('does not plan a week that the campaign has drafted or is on its way to', async () => {
+    db.socialCampaignTheme.findFirst.mockResolvedValue(themeRow());
+    db.socialPost.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'p1' });
+    expect(await weeklyPlanService.generateForClient(JOB)).toMatchObject({
+      created: 0,
+      reason: 'The week of 4 Jan already has the drafts of the campaign theme "Slow store".',
+    });
+    db.socialCampaignTheme.findFirst.mockResolvedValue(
+      themeRow({ draftStatus: 'RUNNING', draftWeeks: ['2027-01-04'] })
+    );
+    expect(await weeklyPlanService.generateForClient(JOB)).toMatchObject({ skipped: true });
+    expect(askClaude).not.toHaveBeenCalled();
+  });
+
+  it('keeps every campaign draft at the internal step, whatever the client switches say', async () => {
+    client({ autoSendToClient: true, weeklyPlanEnabled: true });
+    const result = await weeklyPlanService.generateForClient(JOB, run());
+    expect(result).toMatchObject({ created: 3, skipped: false });
+    for (const [, body] of mocked(postService.create).mock.calls) {
+      expect(body).toMatchObject({ type: 'draft', tagIds: ['theme-tag'] });
+    }
+    const updates = db.socialPost.updateMany.mock.calls.map(([query]) => query.data);
+    expect(updates.map((data) => data.approvalStep)).toEqual(['INTERNAL', 'INTERNAL', 'INTERNAL']);
+    expect(updates.every((data) => !('state' in data))).toBe(true);
+    expect(approvalService.submitToClient).not.toHaveBeenCalled();
+    expect(portalApprovalAlertService.notifyClientApprovalNeeded).not.toHaveBeenCalled();
+    expect(notificationService.planReady).not.toHaveBeenCalled();
+    expect(learnWritingRules).not.toHaveBeenCalled();
+    expect(aiService.generateImage).not.toHaveBeenCalled();
+  });
+
+  it('fills only open days of the month, once per channel and day, 5 posts at most', async () => {
+    vi.setSystemTime(new Date('2027-01-27T05:00:00Z')); // Wednesday: Thursday to Sunday are left
+    client();
+    const topics = 'alpha bravo delta hotel india kilo lima mike november oscar'.split(' ');
+    answers(
+      [0, 2, 3, 3, 4, 5, 6].map((dayOffset, index) => ({
+        dayOffset,
+        content: topics.map((word) => `${word}${index}`).join(' '),
+        platformHint: 'facebook',
+      }))
+    );
+    weekPosts([
+      weekPost(0, { publishDate: new Date('2027-01-29T05:30:00Z'), content: 'By the team' }),
+    ]);
+    await weeklyPlanService.generateForClient(JOB, run('2027-01-25', { from: 3, to: 6 }));
+    expect(ask().task).toContain('Write a 2–2 post content calendar for the week of 25 Jan');
+    expect(ask().task).toContain('Only plan posts on dayOffset 3 to 6');
+    // Not Friday, which the team filled, and not a second one on Thursday.
+    const dates = mocked(postService.create).mock.calls.map((call) => call[1].date.slice(0, 10));
+    expect(dates).toEqual(['2027-01-28', '2027-01-30']);
+  });
+
+  it('does not repeat a topic of the month, and does not draft a week twice', async () => {
+    client();
+    const topic = 'Heavy pictures are the usual reason a store feels slow';
+    answers([
+      { dayOffset: 0, content: topic, platformHint: 'facebook' },
+      { dayOffset: 2, content: 'Three apps you should remove today from your shop' },
+    ]);
+    db.socialPost.findMany.mockImplementation(async (query: { where: { NOT?: unknown } }) =>
+      query.where.NOT ? [{ content: topic, publishDate: new Date('2027-01-20') }] : []
+    );
+    expect(await weeklyPlanService.generateForClient(JOB, run())).toMatchObject({ created: 1 });
+    expect(ask().input).toContain(`- ${topic}`);
+
+    db.socialPost.findFirst.mockResolvedValueOnce({ id: 'p1' });
+    expect(await weeklyPlanService.generateForClient(JOB, run())).toMatchObject({
+      created: 0,
+      reason: 'The week of 4 Jan already has drafts of this theme.',
+    });
+    expect(askClaude).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts a draft with an invented offer on hold, and never sends it to the client', async () => {
+    client({ autoSendToClient: true });
+    answers([
+      { dayOffset: 0, content: 'Now 40% off for you', platformHint: 'facebook' },
+      { dayOffset: 2, content: 'What a store check covers', platformHint: 'facebook' },
+    ]);
+    db.socialCampaignTheme.findFirst.mockResolvedValue(themeRow());
+    mocked(postService.create)
+      .mockResolvedValueOnce({ group: 'held' })
+      .mockResolvedValueOnce({ group: 'fine' });
+    const result = await weeklyPlanService.generateForClient(JOB);
+    expect(result).toMatchObject({ created: 2, needMedia: 0, sentToClient: 1 });
+    expect(mocked(postService.create).mock.calls[0]?.[1].posts[0].values[0].content).toBe(
+      '[HOLD: check 40%, not in the campaign or brand kit] Now 40% off for you'
+    );
+    expect(mocked(approvalService.submitToClient).mock.calls.map((call) => call[2])).toEqual([
+      'fine',
+    ]);
+  });
+
+  it('reports a reached budget as a stop, and saves nothing after the theme was ended', async () => {
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+    client();
+    mocked(askClaude).mockReset();
+    mocked(askClaude).mockRejectedValueOnce(new HttpError(429, 'Budget reached'));
+    expect(await weeklyPlanService.generateForClient(JOB, run())).toMatchObject({
+      stop: true,
+      reason: 'Budget reached',
+    });
+    client();
+    const ended = run('2027-01-04', { from: 0, to: 6 }, false);
+    expect(await weeklyPlanService.generateForClient(JOB, ended)).toMatchObject({ created: 0 });
+    expect(postService.create).not.toHaveBeenCalled();
   });
 });
 

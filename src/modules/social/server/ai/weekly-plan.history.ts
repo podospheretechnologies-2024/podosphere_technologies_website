@@ -68,12 +68,20 @@ async function loadPlanEdits(
 ): Promise<PlanEdits<PlanEdit>> {
   const since = daysAgo(FEEDBACK_LOOKBACK_DAYS);
   const ownPosts = { organizationId, customerId, parentPostId: null };
+  // The drafts of a campaign theme are plan posts too; they carry the theme's tag.
+  const themes = await prisma.socialCampaignTheme.findMany({
+    where: { organizationId, customerId, tagId: { not: null } },
+    select: { tagId: true },
+  });
+  const themeTagIds = themes.flatMap((theme) => theme.tagId ?? []);
   const planRows = await prisma.socialPost.findMany({
     where: {
       ...ownPosts,
       creationMethod: 'AI',
       createdAt: { gte: since },
-      tags: { some: { tag: { name: WEEKLY_PLAN_TAG } } },
+      tags: {
+        some: { OR: [{ tag: { name: WEEKLY_PLAN_TAG } }, { tagId: { in: themeTagIds } }] },
+      },
     },
     select: { id: true, group: true },
     orderBy: { createdAt: 'desc' },

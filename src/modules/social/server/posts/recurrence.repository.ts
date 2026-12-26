@@ -2,6 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { Prisma, SocialRecurrenceRule } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
+import { hasHold } from '../../config/hold';
 import { settingsForNextRun } from '../../lib/client-notes';
 
 export interface UpsertRecurrenceData {
@@ -173,11 +174,14 @@ export const recurrenceRepository = {
         return null;
       }
 
-      const approval = await approvalForNextRun(
-        tx,
-        input.organizationId,
-        sourcePosts.map((post) => post.customerId)
-      );
+      // A failed run can still have a gap; its copy waits for the agency.
+      const approval = hasHold(sourcePosts)
+        ? () => ({ state: 'DRAFT' as const, approvalStep: 'INTERNAL' as const })
+        : await approvalForNextRun(
+            tx,
+            input.organizationId,
+            sourcePosts.map((post) => post.customerId)
+          );
 
       const idMap = new Map<string, string>();
       for (const post of sourcePosts) {
