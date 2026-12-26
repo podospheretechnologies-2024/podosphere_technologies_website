@@ -1,0 +1,271 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+type Row = {
+  id: string;
+  organizationId: string;
+  customerId: string | null;
+  title: string;
+  narrative: string | null;
+  periodStart: Date;
+  periodEnd: Date;
+  pdfUrl: string | null;
+  sentAt: Date | null;
+  sentById: string | null;
+  sentTo: unknown;
+  customer: { name: string; deletedAt: Date | null } | null;
+};
+
+const mocks = vi.hoisted(() => ({
+  sendEmail: vi.fn(),
+  assertFeature: vi.fn(),
+  monthlyReportTarget: vi.fn(),
+  sendMonthlyReport: vi.fn(),
+  db: {
+    socialClientReport: { findFirst: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
+    clientApprover: { findMany: vi.fn() },
+    socialCustomer: { findFirst: vi.fn() },
+    organization: { findUnique: vi.fn() },
+    socialIntegration: { findMany: vi.fn() },
+    adAccount: { findMany: vi.fn() },
+    adInsightDaily: { aggregate: vi.fn() },
+    socialPost: { count: vi.fn() },
+    socialLead: { count: vi.fn() },
+    socialInboxThread: { count: vi.fn() },
+  },
+}));
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/shared/lib/prisma', () => ({ prisma: mocks.db }));
+vi.mock('@/shared/lib/env', () => ({
+  getServerEnv: () => ({ APP_URL: 'https://social.example.com' }),
+}));
+vi.mock('@/shared/server/mailer', () => ({ sendEmail: mocks.sendEmail }));
+vi.mock('../billing/plan.service', () => ({ planService: { assertFeature: mocks.assertFeature } }));
+vi.mock('../ai/ai-settings.service', () => ({
+  aiSettingsService: { isTextConfigured: vi.fn().mockResolvedValue(false) },
+}));
+vi.mock('../ai/claude.client', () => ({ askClaude: vi.fn() }));
+vi.mock('../storage/storage.factory', () => ({
+  getStorage: () => ({ save: vi.fn().mockResolvedValue({ url: '/api/social/media/files/a.pdf' }) }),
+}));
+vi.mock('./report.queue', () => ({ getReportQueue: vi.fn(), REPORT_JOB: {} }));
+vi.mock('./report-pdf', () => ({
+  renderMonthlyClientReport: vi.fn().mockResolvedValue(Buffer.from('pdf')),
+}));
+vi.mock('../whatsapp/agency-whatsapp.service', () => ({
+  agencyWhatsAppService: {
+    monthlyReportTarget: mocks.monthlyReportTarget,
+    sendMonthlyReport: mocks.sendMonthlyReport,
+  },
+}));
+
+import { Prisma } from '@/generated/prisma/client';
+import type { ClientScope } from '@/shared/server/client-scope';
+import { reportService } from './report.service';
+
+const { db, sendEmail } = mocks;
+const scope: ClientScope = { organizationId: 'org-a', customerIds: 'all' };
+let row: Row;
+
+/** Does the in-memory report match this `where`? Enough of Prisma for the filters used here. */
+function matches(where: Record<string, unknown>): boolean {
+  return Object.entries(where).every(([key, wanted]) => {
+    const value = row[key as keyof Row];
+    if (wanted instanceof Date) return value instanceof Date && +value === +wanted;
+    if (wanted && typeof wanted === 'object' && 'in' in wanted) {
+      return (wanted.in as unknown[]).includes(value);
+    }
+    return value === wanted;
+  });
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  row = {
+    id: 'report-1',
+    organizationId: 'org-a',
+    customerId: 'client-a',
+    title: 'Monthly report',
+    narrative: null,
+    periodStart: new Date('2027-01-01T00:00:00.000Z'),
+    periodEnd: new Date('2027-01-31T23:59:59.999Z'),
+    pdfUrl: '/api/social/media/files/a.pdf',
+    sentAt: null,
+    sentById: null,
+    sentTo: null,
+    customer: { name: 'Client A', deletedAt: null },
+  };
+  db.socialClientReport.findFirst.mockImplementation(async ({ where }) =>
+    matches(where) ? { ...row } : null
+  );
+  db.socialClientReport.updateMany.mockImplementation(async ({ where, data }) => {
+    if (!matches(where)) return { count: 0 };
+    Object.assign(row, data);
+    return { count: 1 };
+  });
+  db.clientApprover.findMany.mockResolvedValue([
+    { email: 'one@client.example' },
+    { email: 'two@client.example ' },
+  ]);
+  sendEmail.mockResolvedValue({ ok: true, id: 'mail-1' });
+  mocks.monthlyReportTarget.mockResolvedValue(null);
+});
+
+describe('making a report', () => {
+  it('sends nothing, even for an old queued job that still asks for delivery', async () => {
+    db.socialCustomer.findFirst.mockResolvedValue({ id: 'client-a', name: 'Client A' });
+    db.organization.findUnique.mockResolvedValue({ name: 'Agency' });
+    db.socialIntegration.findMany.mockResolvedValue([]);
+    db.adAccount.findMany.mockResolvedValue([]);
+    for (const model of [db.socialPost, db.socialLead, db.socialInboxThread]) {
+      model.count.mockResolvedValue(0);
+    }
+    db.socialClientReport.create.mockImplementation(async ({ data }) => ({ id: 'new', ...data }));
+    const { renderMonthlyClientReport } = await import('./report-pdf');
+    vi.mocked(renderMonthlyClientReport).mockResolvedValue(Buffer.from('pdf'));
+
+    const staleJob = { organizationId: 'org-a', customerId: 'client-a', deliverEmail: true };
+    await reportService.generateMonthlyPdf(staleJob);
+
+    expect(db.socialClientReport.create).toHaveBeenCalledTimes(1);
+    expect(db.socialClientReport.create.mock.calls[0][0].data).not.toHaveProperty('sentAt');
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(mocks.sendMonthlyReport).not.toHaveBeenCalled();
+  });
+});
+
+describe('sending a report', () => {
+  it('names who it would go to without sending', async () => {
+    mocks.monthlyReportTarget.mockResolvedValue({ to: '919999999999' });
+    await expect(reportService.recipients(scope, 'report-1')).resolves.toMatchObject({
+      clientName: 'Client A',
+      emails: ['one@client.example', 'two@client.example'],
+      whatsapp: '919999999999',
+    });
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(row.sentAt).toBeNull();
+  });
+
+  it('emails the enabled approvers of that client once and records it', async () => {
+    const result = await reportService.send(scope, 'report-1', 'user-1');
+    expect(db.clientApprover.findMany.mock.calls[0][0].where).toEqual({
+      organizationId: 'org-a',
+      customerId: 'client-a',
+      disabledAt: null,
+    });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    const emails = ['one@client.example', 'two@client.example'];
+    expect(sendEmail.mock.calls[0][0].to).toEqual(emails);
+    expect(sendEmail.mock.calls[0][0].html).toContain(
+      'https://social.example.com/api/social/media/files/a.pdf'
+    );
+    expect(result).toMatchObject({ emails, whatsapp: null });
+    expect(row).toMatchObject({ sentById: 'user-1', sentTo: emails });
+    expect(row.sentAt).toBeInstanceOf(Date);
+
+    await expect(reportService.send(scope, 'report-1', 'user-1')).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('a double press sends one email', async () => {
+    const results = await Promise.allSettled([
+      reportService.send(scope, 'report-1', 'user-1'),
+      reportService.send(scope, 'report-1', 'user-1'),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(results.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: { status: 409 },
+    });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, ClientScope]>([
+    ['another organization', { organizationId: 'org-b', customerIds: 'all' }],
+    ['another client', { organizationId: 'org-a', customerIds: ['client-b'] }],
+  ])('404 for %s', async (_label, other) => {
+    await expect(reportService.send(other, 'report-1', 'user-1')).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(reportService.recipients(other, 'report-1')).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(row.sentAt).toBeNull();
+  });
+
+  it('refuses when the client has no approver address', async () => {
+    db.clientApprover.findMany.mockResolvedValue([]);
+    await expect(reportService.send(scope, 'report-1', 'user-1')).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining('no approver email'),
+    });
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(row.sentAt).toBeNull();
+  });
+
+  it('refuses a report without a PDF or a client', async () => {
+    row.pdfUrl = null;
+    await expect(reportService.send(scope, 'report-1', 'u')).rejects.toMatchObject({ status: 400 });
+    row.pdfUrl = '/a.pdf';
+    row.customerId = null;
+    await expect(reportService.send(scope, 'report-1', 'u')).rejects.toMatchObject({ status: 400 });
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['fails', () => sendEmail.mockResolvedValueOnce({ ok: false, error: 'down' })],
+    [
+      'is not set up',
+      () => sendEmail.mockResolvedValueOnce({ ok: false, skipped: true, reason: 'x' }),
+    ],
+    ['throws', () => sendEmail.mockRejectedValueOnce(new Error('down'))],
+  ])('stays ready to send when the email %s', async (_label, breakEmail) => {
+    breakEmail();
+    mocks.monthlyReportTarget.mockResolvedValue({ to: '919999999999' });
+    await expect(reportService.send(scope, 'report-1', 'user-1')).rejects.toMatchObject({
+      status: 502,
+    });
+    expect(row).toMatchObject({ sentAt: null, sentById: null });
+    expect(row.sentTo).toBe(Prisma.DbNull);
+    expect(mocks.sendMonthlyReport).not.toHaveBeenCalled();
+
+    await expect(reportService.send(scope, 'report-1', 'user-1')).resolves.toBeDefined();
+  });
+
+  describe('WhatsApp copy', () => {
+    beforeEach(() => {
+      mocks.monthlyReportTarget.mockResolvedValue({ to: '919999999999' });
+      mocks.sendMonthlyReport.mockResolvedValue('919999999999');
+      db.socialLead.count.mockResolvedValue(4);
+      db.adAccount.findMany.mockResolvedValue([{ id: 'ad-1' }]);
+      db.adInsightDaily.aggregate.mockResolvedValue({ _sum: { spend: 1000, leads: 9 } });
+    });
+
+    it("states the numbers of the report's own month and client", async () => {
+      const result = await reportService.send(scope, 'report-1', 'user-1');
+      expect(result.whatsapp).toBe('919999999999');
+      expect(db.socialLead.count.mock.calls[0][0].where).toEqual({
+        organizationId: 'org-a',
+        customerId: { in: ['client-a'] },
+        createdAt: { gte: row.periodStart, lte: row.periodEnd },
+      });
+      expect(mocks.sendMonthlyReport.mock.calls[0][0]).toMatchObject({
+        leads: 4,
+        spend: 1000,
+        costPerLead: 250,
+      });
+    });
+
+    it('is skipped, never sent with made-up numbers, when they cannot be read', async () => {
+      db.socialLead.count.mockRejectedValue(new Error('db'));
+      const result = await reportService.send(scope, 'report-1', 'user-1');
+      expect(result.whatsapp).toBeNull();
+      expect(mocks.sendMonthlyReport).not.toHaveBeenCalled();
+      expect(row.sentAt).toBeInstanceOf(Date);
+    });
+  });
+});
