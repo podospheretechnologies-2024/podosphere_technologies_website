@@ -18,6 +18,7 @@ import {
 } from '../../hooks/use-google-ads';
 import type { AdsTotals } from '../../types/ads';
 import type { GoogleAdsOverview } from '../../types/google-ads';
+import { useWorkspaceRole } from '../shell/workspace-role-context';
 
 const TABLE_PREVIEW = 10;
 
@@ -281,6 +282,8 @@ export function GoogleAdsPanel() {
     | { kind: 'ad'; ad: AdsAdItem }
     | null
   >(null);
+  // Members with "View ads" only look: connecting, syncing and assigning stay with admins.
+  const { canManageCampaigns: isAdmin } = useWorkspaceRole();
   const [busy, setBusy] = useState<'connect' | 'sync' | 'disconnect' | null>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
 
@@ -365,13 +368,15 @@ export function GoogleAdsPanel() {
             <div className="min-w-0">
               <h2 className="text-base font-semibold tracking-tight text-foreground">Google Ads</h2>
               <p className="text-muted-foreground mt-0.5 text-sm">
-                {connection?.connected
+                {!isAdmin
+                  ? 'Spend, campaigns and conversions of this client (read-only).'
+                  : connection?.connected
                   ? `Connected as ${connection.email} (read-only).`
                   : 'Connect your Google Ads login to see spend, campaigns and conversions here (read-only).'}
               </p>
             </div>
           </div>
-          {connection?.connected ? (
+          {!isAdmin ? null : connection?.connected ? (
             <div className="flex shrink-0 gap-2">
               <Button size="sm" variant="secondary" onClick={sync} disabled={busy !== null}>
                 <RefreshCw className={`size-3.5 ${busy === 'sync' ? 'animate-spin' : ''}`} />
@@ -400,7 +405,7 @@ export function GoogleAdsPanel() {
           )}
         </div>
 
-        {connection?.configured === false && (
+        {isAdmin && connection?.configured === false && (
           <p className="text-muted-foreground rounded-xl border border-dashed border-border bg-surface-muted px-3 py-2.5 text-sm">
             Set{' '}
             {connection.missing.map((name, index) => (
@@ -435,10 +440,11 @@ export function GoogleAdsPanel() {
         )}
       </Card>
 
-      {connection?.connected && accounts.length === 0 && !connection.lastError && (
+      {(connection?.connected || !isAdmin) && accounts.length === 0 && !connection?.lastError && (
         <p className="text-muted-foreground rounded-xl border border-dashed border-border px-3 py-6 text-center text-sm">
-          No Google Ads accounts are visible for this client scope. Use “Sync accounts”, or assign an
-          account to this client.
+          {isAdmin
+            ? 'No Google Ads accounts are visible for this client scope. Use “Sync accounts”, or assign an account to this client.'
+            : 'No Google Ads account is assigned to this client yet. Ask a workspace admin.'}
         </p>
       )}
 
@@ -531,7 +537,7 @@ export function GoogleAdsPanel() {
                 </Button>
               )}
             </div>
-            {clientScope && clientScope.clients.length > 0 && current && (
+            {isAdmin && clientScope && clientScope.clients.length > 0 && current && (
               <select
                 value={current.clientId ?? ''}
                 onChange={(event) => void assign(event.target.value || null)}
