@@ -5,6 +5,10 @@ Checked against Shopify's access-scopes page and protected-customer-data page on
 Goes with `PODO_SHOPIFY_APP_PLAN.md` (how the app is created and installed). This file is only
 about **which permissions to tick and why**.
 
+> **26 Dec 2026:** a new app now asks only for the 7 permissions the dashboard reads, see
+> `PODO_SHOPIFY_CONNECT_GUIDE.md`. Best sellers, coupon codes, returns, states and low stock come from
+> `read_reports` and `read_products`. The rest of this plan is kept for later builds.
+
 ## 1. Short answer
 
 Tick the 15 permissions in section 2 and switch on protected customer data (section 4).

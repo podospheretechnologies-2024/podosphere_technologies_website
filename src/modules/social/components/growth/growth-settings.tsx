@@ -49,7 +49,8 @@ function ShopifyPanel({ canReview, onChange }: { canReview: boolean; onChange: (
   }
 
   const connected = store?.connected;
-  const checks = store?.accessChecks ?? [];
+  // Access the dashboard does not read is not asked for, so it is only listed when it was granted.
+  const checks = (store?.accessChecks ?? []).filter((c) => c.inUse || c.ok);
   const missingLive = checks.filter((c) => c.group === 'core' && !c.ok);
   const missingOther = checks.filter((c) => c.group !== 'core' && !c.ok);
 
@@ -174,7 +175,8 @@ function ShopifyPanel({ canReview, onChange }: { canReview: boolean; onChange: (
         <div className="flex flex-col gap-3 text-sm">
           <Step label="Step 1" title="Create the app in Shopify">
             <p className="text-muted-foreground text-xs">
-              In the store&apos;s Dev Dashboard, create an app named &quot;Podo Social&quot;, tick the access list, enable protected customer data, then install it on the store.
+              Open the guide above. In short: one app per store, paste the permissions and the address below, switch on protected customer data, add the server to the IP
+              allowlist, then install it on the store.
             </p>
           </Step>
           <Step label="Step 2" title="Paste the app details">
@@ -214,7 +216,7 @@ function ShopifyPanel({ canReview, onChange }: { canReview: boolean; onChange: (
                         </span>
                         <span>{row.label}</span>
                         {!row.ok && <span className="text-muted-foreground break-all">({row.missing.join(', ')})</span>}
-                        {row.ok && !row.inUse && <span className="text-muted-foreground">(not shown in the dashboard yet)</span>}
+                        {row.ok && !row.inUse && <span className="text-muted-foreground">(not used)</span>}
                       </li>
                     ))}
                   </ul>
@@ -228,7 +230,7 @@ function ShopifyPanel({ canReview, onChange }: { canReview: boolean; onChange: (
             )}
             {missingLive.length === 0 && missingOther.length > 0 && (
               <p className="text-muted-foreground mt-1 text-xs">
-                Live events can run. To get all marketing data, add the missing permissions to the app in Shopify, approve the update on the store, then Re-check.
+                Live events can run. For all numbers and blogs, add the missing permissions to the app in Shopify, approve the update on the store, then Re-check.
               </p>
             )}
             {missingOther.length > 0 && <ScopeListBox />}
@@ -372,7 +374,7 @@ function RedirectUrlBox() {
 const ACCESS_GROUPS = [
   { group: 'core', title: 'Needed for live events and WhatsApp order flows' },
   { group: 'growth', title: 'Growth numbers and blogs' },
-  { group: 'extra', title: 'Extra marketing data' },
+  { group: 'extra', title: 'Also granted, not used here' },
 ] as const;
 
 /** The full permission list with a copy button, for pasting into the Shopify app. */
@@ -399,7 +401,8 @@ function ScopeListBox() {
       </div>
       <code className="text-muted-foreground text-[11px] break-all select-all">{SHOPIFY_SCOPE_STRING}</code>
       <p className="text-muted-foreground text-xs">
-        All read-only except publishing blogs. Orders older than 60 days (read_all_orders) need Shopify&apos;s approval first, so they are not in this list. Also turn on protected customer data (name, phone, email, address), or phone numbers arrive blank.
+        All read-only except publishing blogs. Also switch on protected customer data (name, email, phone, address) in the app&apos;s Settings → Access requests, or visitors
+        and phone numbers stay blank.
       </p>
     </div>
   );
@@ -460,18 +463,21 @@ function ShopifySetupGuide() {
     <div className="border-border bg-surface-muted mb-1 flex flex-col gap-2 rounded-lg border p-3 text-xs">
       <p className="font-medium">Setup guide (one app per client store)</p>
       <ol className="text-muted-foreground list-decimal space-y-1.5 pl-4">
-        <li>Open the store&apos;s Shopify Dev Dashboard (owner or app-development access).</li>
-        <li>Create an app named <b>Podo Social</b>.</li>
         <li>
-          In the app&apos;s access list, paste the permissions below, then release the version.
+          Open dev.shopify.com with your agency login and create an app named <b>Podo Social</b> plus the client&apos;s name. Do not reuse the app of another store or of the AI
+          SEO Bot.
+        </li>
+        <li>
+          In Versions, paste the permissions below and the address from Step 2 (Allowed redirection URL), then release the version.
           <div className="mt-1.5">
             <ScopeListBox />
           </div>
         </li>
-        <li>In Protected customer data, select name, phone, email and address (or orders arrive with the phone blank).</li>
-        <li>Install the app on the store, then copy Client ID and Client secret into Step 2 below.</li>
-        <li>Press Connect, fix any red crosses in Access, then Turn on live events.</li>
-        <li>Place one test order and confirm &quot;Last event received&quot; updates within a minute.</li>
+        <li>In Settings → Access requests → Protected customer data access, select customer data with name, email, phone and address. Shopify allows it at once.</li>
+        <li>In Settings → IP allowlist, create a policy with this server&apos;s address and set it to Enforced. Shopify does not install the app on a client&apos;s store without it.</li>
+        <li>On the app&apos;s Home, choose Custom distribution, enter the store&apos;s myshopify.com address and open the install link as the store&apos;s owner or staff.</li>
+        <li>Copy the Client ID and Client secret from the app&apos;s Settings into Step 2 below and press Connect with Shopify.</li>
+        <li>Only for WhatsApp order messages: Turn on live events, then place one test order.</li>
       </ol>
     </div>
   );

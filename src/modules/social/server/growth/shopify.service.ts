@@ -4,11 +4,10 @@ import { decrypt, encrypt, randomToken } from '@/shared/lib/crypto';
 import { redis } from '@/shared/lib/redis';
 import { getServerEnv } from '@/shared/lib/env';
 import { HttpError } from '@/shared/server/http-error';
-import type { SocialShopifyStore } from '@/generated/prisma/client';
+import { Prisma, type SocialShopifyStore } from '@/generated/prisma/client';
 import { SHOPIFY_ORDER_FLOW_TOPICS } from '@/modules/social/config/order-flows';
 import {
   SHOPIFY_ACCESS_CHECKS,
-  SHOPIFY_ALL_SCOPES,
   SHOPIFY_LIVE_EVENT_SCOPES,
   SHOPIFY_PASTE_SCOPES,
   hasShopifyScope,
@@ -41,6 +40,10 @@ import {
   shiftDay,
   type TrafficDay,
 } from './growth-metrics';
+import { fetchStoreInsights, insightsDue, type StoreInsights } from './shopify-insights';
+import { resolveStoreToken, withTokenLock } from './shopify-token';
+
+export { resolveStoreToken } from './shopify-token';
 
 /** read_orders only returns the last 60 days of orders. */
 const ORDER_LOOKBACK_DAYS = 60;
@@ -145,7 +148,7 @@ function toDto(store: SocialShopifyStore | null): ShopifyStoreDto {
     timeZone: store?.timeZone ?? null,
     authMode: store?.authMode ?? null,
     scopes,
-    missingScopes: store ? SHOPIFY_ALL_SCOPES.filter((s) => !hasShopifyScope(scopes, s)) : [],
+    missingScopes: store ? SHOPIFY_PASTE_SCOPES.filter((s) => !hasShopifyScope(scopes, s)) : [],
     accessChecks,
     canEnableLiveEvents: Boolean(store) && missingLive.length === 0 && hasSecret,
     hasClientSecret: hasSecret,
@@ -167,28 +170,6 @@ export interface ConnectInput {
   accessToken?: string;
   clientId?: string;
   clientSecret?: string;
-}
-
-/** Fresh Admin API token for a store; refreshes client-credential tokens when expired. */
-export async function resolveStoreToken(store: SocialShopifyStore): Promise<string> {
-  if (store.authMode === 'client_credentials') {
-    const valid = store.tokenExpiresAt && store.tokenExpiresAt.getTime() > Date.now() && store.accessTokenEncrypted;
-    if (valid) return decrypt(store.accessTokenEncrypted!);
-    if (!store.clientId || !store.clientSecretEncrypted) {
-      throw new ShopifyApiError('Client ID / secret missing. Connect the store again.', 401, true);
-    }
-    const fresh = await exchangeClientCredentials(store.shopDomain, store.clientId, decrypt(store.clientSecretEncrypted));
-    await prisma.socialShopifyStore.update({
-      where: { id: store.id },
-      data: { accessTokenEncrypted: encrypt(fresh.accessToken), tokenExpiresAt: fresh.expiresAt },
-    });
-    return fresh.accessToken;
-  }
-  if (!store.accessTokenEncrypted) throw new ShopifyApiError('No access token saved. Connect again.', 401, true);
-  if (store.authMode === 'oauth' && store.tokenExpiresAt && store.tokenExpiresAt.getTime() <= Date.now()) {
-    throw new ShopifyApiError('The Shopify approval has expired. Press Connect with Shopify again in Growth → Setup.', 401, true);
-  }
-  return decrypt(store.accessTokenEncrypted);
 }
 
 export const shopifyService = {
@@ -241,11 +222,16 @@ export const shopifyService = {
         clientId: usingToken ? null : input.clientId!.trim(),
         clientSecretEncrypted: usingToken ? null : encrypt(input.clientSecret!.trim()),
         tokenExpiresAt: expiresAt,
+        refreshTokenEncrypted: null,
+        refreshTokenExpiresAt: null,
         scopes: scopes.join(','),
         status: 'active',
         lastError: null,
         trafficAvailable: null,
         trafficError: null,
+        // Read again on the first sync: the numbers may belong to another store.
+        insights: Prisma.DbNull,
+        insightsAt: null,
         // Token-only stores cannot verify webhook HMAC — keep live events off.
         ...(usingToken ? { webhooksEnabled: false as const } : {}),
       };
@@ -332,37 +318,44 @@ export const shopifyService = {
     }
 
     try {
-      const fresh = await exchangeAuthorizationCode(pending.shopDomain, pending.clientId, clientSecret, code);
-      const shopInfo = await fetchShopInfo(pending.shopDomain, fresh.accessToken);
-      const scopes = fresh.scope ? fresh.scope.split(',').map((s) => s.trim()).filter(Boolean) : await fetchGrantedScopes(pending.shopDomain, fresh.accessToken);
-      if (scopes.length && !hasShopifyScope(scopes, 'read_orders')) {
-        throw new HttpError(400, 'The app needs the read_orders permission. Add it in the app settings, release the version, then connect again.');
-      }
-      const data = {
-        organizationId: pending.organizationId,
-        customerId: pending.customerId,
-        shopDomain: pending.shopDomain,
-        shopName: shopInfo.name,
-        primaryUrl: shopInfo.primaryUrl,
-        currency: shopInfo.currencyCode,
-        timeZone: shopInfo.ianaTimezone || 'Asia/Kolkata',
-        authMode: 'oauth',
-        accessTokenEncrypted: encrypt(fresh.accessToken),
-        clientId: pending.clientId,
-        clientSecretEncrypted: pending.clientSecretEncrypted,
-        tokenExpiresAt: fresh.expiresAt,
-        scopes: scopes.join(','),
-        status: 'active',
-        lastError: null,
-        trafficAvailable: null,
-        trafficError: null,
-      };
-      const store = await prisma.socialShopifyStore.upsert({
-        where: { customerId: pending.customerId },
-        update: data,
-        create: data,
+      return await withTokenLock(pending.shopDomain, async () => {
+        const fresh = await exchangeAuthorizationCode(pending.shopDomain, pending.clientId, clientSecret, code);
+        const shopInfo = await fetchShopInfo(pending.shopDomain, fresh.accessToken);
+        const scopes = fresh.scope ? fresh.scope.split(',').map((s) => s.trim()).filter(Boolean) : await fetchGrantedScopes(pending.shopDomain, fresh.accessToken);
+        if (scopes.length && !hasShopifyScope(scopes, 'read_orders')) {
+          throw new HttpError(400, 'The app needs the read_orders permission. Add it in the app settings, release the version, then connect again.');
+        }
+        const data = {
+          organizationId: pending.organizationId,
+          customerId: pending.customerId,
+          shopDomain: pending.shopDomain,
+          shopName: shopInfo.name,
+          primaryUrl: shopInfo.primaryUrl,
+          currency: shopInfo.currencyCode,
+          timeZone: shopInfo.ianaTimezone || 'Asia/Kolkata',
+          authMode: 'oauth',
+          accessTokenEncrypted: encrypt(fresh.accessToken),
+          clientId: pending.clientId,
+          clientSecretEncrypted: pending.clientSecretEncrypted,
+          tokenExpiresAt: fresh.expiresAt,
+          refreshTokenEncrypted: fresh.refreshToken ? encrypt(fresh.refreshToken) : null,
+          refreshTokenExpiresAt: fresh.refreshExpiresAt,
+          scopes: scopes.join(','),
+          status: 'active',
+          lastError: null,
+          trafficAvailable: null,
+          trafficError: null,
+          // Read again on the first sync: the numbers may belong to another store.
+          insights: Prisma.DbNull,
+          insightsAt: null,
+        };
+        const store = await prisma.socialShopifyStore.upsert({
+          where: { customerId: pending.customerId },
+          update: data,
+          create: data,
+        });
+        return { customerId: store.customerId, storeId: store.id };
       });
-      return { customerId: store.customerId, storeId: store.id };
     } catch (error) {
       if (error instanceof ShopifyApiError) {
         throw new HttpError(error.isAuthError ? 400 : 502, error.message);
@@ -524,8 +517,28 @@ export const shopifyService = {
     return toDto(updated);
   },
 
-  /** Pulls the last 60 days of orders and (when available) traffic into daily rows + a funnel snapshot. */
-  async syncStore(storeId: string): Promise<{ days: number; traffic: boolean }> {
+  /** Saved store insights (last 30 days, totals only) for the Shopify sales tab. Reads no live data. */
+  async insights(
+    organizationId: string,
+    customerId: string
+  ): Promise<{ connected: boolean; currency: string | null; insights: StoreInsights | null; insightsAt: string | null }> {
+    const store = await prisma.socialShopifyStore.findFirst({
+      where: { organizationId, customerId },
+      select: { currency: true, insights: true, insightsAt: true },
+    });
+    return {
+      connected: Boolean(store),
+      currency: store?.currency ?? null,
+      insights: (store?.insights as StoreInsights | null | undefined) ?? null,
+      insightsAt: store?.insightsAt?.toISOString() ?? null,
+    };
+  },
+
+  /**
+   * Pulls the last 60 days of orders and (when available) traffic into daily rows + a funnel snapshot,
+   * and every few hours (`forceInsights`: now) the store insights.
+   */
+  async syncStore(storeId: string, options: { forceInsights?: boolean } = {}): Promise<{ days: number; traffic: boolean }> {
     const store = await prisma.socialShopifyStore.findUnique({ where: { id: storeId } });
     if (!store) return { days: 0, traffic: false };
 
@@ -575,6 +588,7 @@ export const shopifyService = {
           trafficError: traffic ? null : trafficError,
         },
       });
+      if (options.forceInsights || insightsDue(store.insightsAt)) await saveInsights(store, token, today);
       return { days: ORDER_LOOKBACK_DAYS, traffic: Boolean(traffic) };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Sync failed';
@@ -679,6 +693,20 @@ async function saveTrafficSnapshot(
     select: { id: true },
   });
   if (old.length) await prisma.shopifyTrafficSnapshot.deleteMany({ where: { id: { in: old.map((o) => o.id) } } });
+}
+
+/** Never fails the sync: the orders above are already saved, and the old insights stay on a problem. */
+async function saveInsights(store: SocialShopifyStore, token: string, today: string): Promise<void> {
+  try {
+    const insights = await fetchStoreInsights(store.shopDomain, token, today);
+    // Only on the store we read: it may have been connected to another shop meanwhile.
+    await prisma.socialShopifyStore.updateMany({
+      where: { id: store.id, shopDomain: store.shopDomain },
+      data: { insights: insights as unknown as Prisma.InputJsonObject, insightsAt: new Date() },
+    });
+  } catch (error) {
+    console.error(`[growth] Shopify insights failed for ${store.shopDomain}: ${error instanceof Error ? error.message : error}`);
+  }
 }
 
 async function requireStore(organizationId: string, customerId: string): Promise<SocialShopifyStore> {

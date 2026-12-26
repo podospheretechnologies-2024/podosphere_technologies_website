@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { count, money, pct, times, type CampaignRow, type Overview } from './growth-api';
+import { StoreInsightsPanels } from './growth-store-insights';
 import { DualChart, Empty, ErrorLine, Panel, Pill } from './growth-ui';
 
 function CampaignTable({
@@ -161,6 +162,8 @@ export function PerformanceTab({ data }: { data: Overview }) {
           )}
         </Panel>
       </div>
+
+      {data.store.connected && <StoreInsightsPanels />}
 
       <Panel title="Day by day">
         <div className="overflow-x-auto">
