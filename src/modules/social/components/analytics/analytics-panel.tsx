@@ -27,11 +27,43 @@ import { PostTimeline } from './post-timeline';
 interface SparklineCardProps {
   label: string;
   value: string | number;
-  series: number[];
+  /** Daily values. Leave out when only the current count is known. */
+  series?: number[];
   accent?: 'primary' | 'success' | 'danger' | 'muted';
 }
 
 function SparklineCard({ label, value, series, accent = 'primary' }: SparklineCardProps) {
+  return (
+    <div className="border-border bg-surface flex flex-col gap-3 rounded-xl border p-4">
+      <p className="text-muted-foreground text-xs font-medium">{label}</p>
+      {series ? (
+        <Sparkline label={label} series={series} accent={accent} />
+      ) : (
+        <p className="text-muted-foreground flex h-12 items-end text-xs">Current count</p>
+      )}
+      <p
+        className={cn(
+          'text-2xl font-semibold tabular-nums',
+          accent === 'success' && 'text-success',
+          accent === 'danger' && 'text-danger',
+          accent === 'primary' && 'text-foreground'
+        )}
+      >
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function Sparkline({
+  label,
+  series,
+  accent,
+}: {
+  label: string;
+  series: number[];
+  accent: NonNullable<SparklineCardProps['accent']>;
+}) {
   const peak = Math.max(1, ...series);
   const width = 100;
   const height = 48;
@@ -58,44 +90,31 @@ function SparklineCard({ label, value, series, accent = 'primary' }: SparklineCa
           : 'var(--primary)';
 
   return (
-    <div className="border-border bg-surface flex flex-col gap-3 rounded-xl border p-4">
-      <p className="text-muted-foreground text-xs font-medium">{label}</p>
-      <div className="relative h-12 w-full" role="img" aria-label={`${label} trend`}>
-        <svg viewBox={`0 0 ${width} ${height}`} className="size-full overflow-visible" aria-hidden>
-          {area && <path d={area} fill={fill} opacity={0.85} />}
-          {line && (
-            <path
-              d={line}
-              fill="none"
-              stroke="white"
-              strokeWidth={1.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-          {points.map((point, index) => (
-            <circle
-              key={index}
-              cx={point.x}
-              cy={point.y}
-              r={1.6}
-              fill="white"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-        </svg>
-      </div>
-      <p
-        className={cn(
-          'text-2xl font-semibold tabular-nums',
-          accent === 'success' && 'text-success',
-          accent === 'danger' && 'text-danger',
-          accent === 'primary' && 'text-foreground'
+    <div className="relative h-12 w-full" role="img" aria-label={`${label} trend`}>
+      <svg viewBox={`0 0 ${width} ${height}`} className="size-full overflow-visible" aria-hidden>
+        {area && <path d={area} fill={fill} opacity={0.85} />}
+        {line && (
+          <path
+            d={line}
+            fill="none"
+            stroke="white"
+            strokeWidth={1.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
         )}
-      >
-        {value}
-      </p>
+        {points.map((point, index) => (
+          <circle
+            key={index}
+            cx={point.x}
+            cy={point.y}
+            r={1.6}
+            fill="white"
+            vectorEffect="non-scaling-stroke"
+          />
+        ))}
+      </svg>
     </div>
   );
 }
@@ -316,13 +335,11 @@ export function AnalyticsPanel() {
             <SparklineCard
               label="Scheduled"
               value={view.totals.scheduled}
-              series={allSeries}
               accent="primary"
             />
             <SparklineCard
               label="Drafts"
               value={view.totals.drafts}
-              series={allSeries.map((value) => Math.max(0, value))}
               accent="muted"
             />
             <SparklineCard

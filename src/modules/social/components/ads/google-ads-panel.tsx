@@ -56,9 +56,9 @@ const count = (value: number) => new Intl.NumberFormat('en-IN').format(Math.roun
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-[#E8EAED] bg-white p-3.5 shadow-sm">
+    <div className="rounded-xl border border-border bg-surface p-3.5 shadow-sm">
       <p className="text-muted-foreground text-xs">{label}</p>
-      <p className="mt-1 text-lg font-semibold text-[#1C1E21]">{value}</p>
+      <p className="mt-1 text-lg font-semibold text-foreground">{value}</p>
     </div>
   );
 }
@@ -81,7 +81,7 @@ function DailySpend({ daily, currency }: { daily: GoogleAdsOverview['daily']; cu
   const max = Math.max(...daily.map((point) => point.spend), 0);
   return (
     <Card className="space-y-2">
-      <h3 className="text-sm font-semibold text-[#1C1E21]">Daily spend</h3>
+      <h3 className="text-sm font-semibold text-foreground">Daily spend</h3>
       <div className="flex h-28 items-end gap-0.5">
         {daily.map((point) => (
           <div
@@ -122,7 +122,7 @@ function EntityTable({
   const visible = expanded ? rows : rows.slice(0, TABLE_PREVIEW);
   return (
     <Card className="space-y-3 overflow-hidden">
-      <h3 className="text-sm font-semibold text-[#1C1E21]">
+      <h3 className="text-sm font-semibold text-foreground">
         {title} <span className="text-muted-foreground font-normal">({rows.length})</span>
       </h3>
       {rows.length === 0 ? (
@@ -142,9 +142,9 @@ function EntityTable({
             </thead>
             <tbody>
               {visible.map((row) => (
-                <tr key={row.id} className="border-t border-[#F0F2F5]">
+                <tr key={row.id} className="border-t border-border">
                   <td className="max-w-[280px] py-2 pr-3">
-                    <p className="truncate font-medium text-[#1C1E21]">
+                    <p className="truncate font-medium text-foreground">
                       {onSelect ? (
                         <button type="button" className="text-left text-[#1877F2] hover:underline" onClick={() => onSelect(row.id)}>
                           {row.name}
@@ -363,7 +363,7 @@ export function GoogleAdsPanel() {
               <GoogleMark className="size-5" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-base font-semibold tracking-tight text-[#1C1E21]">Google Ads</h2>
+              <h2 className="text-base font-semibold tracking-tight text-foreground">Google Ads</h2>
               <p className="text-muted-foreground mt-0.5 text-sm">
                 {connection?.connected
                   ? `Connected as ${connection.email} (read-only).`
@@ -401,15 +401,15 @@ export function GoogleAdsPanel() {
         </div>
 
         {connection?.configured === false && (
-          <p className="text-muted-foreground rounded-xl border border-dashed border-[#DADCE0] bg-[#F8F9FA] px-3 py-2.5 text-sm">
+          <p className="text-muted-foreground rounded-xl border border-dashed border-border bg-surface-muted px-3 py-2.5 text-sm">
             Set{' '}
             {connection.missing.map((name, index) => (
               <span key={name}>
                 {index > 0 ? ', ' : ''}
-                <code className="rounded bg-white px-1.5 py-0.5 text-xs">{name}</code>
+                <code className="rounded bg-surface px-1.5 py-0.5 text-xs">{name}</code>
               </span>
             ))}{' '}
-            in <code className="rounded bg-white px-1.5 py-0.5 text-xs">.env</code>, then restart the
+            in <code className="rounded bg-surface px-1.5 py-0.5 text-xs">.env</code>, then restart the
             server.
           </p>
         )}
@@ -436,7 +436,7 @@ export function GoogleAdsPanel() {
       </Card>
 
       {connection?.connected && accounts.length === 0 && !connection.lastError && (
-        <p className="text-muted-foreground rounded-xl border border-dashed border-[#DADCE0] px-3 py-6 text-center text-sm">
+        <p className="text-muted-foreground rounded-xl border border-dashed border-border px-3 py-6 text-center text-sm">
           No Google Ads accounts are visible for this client scope. Use “Sync accounts”, or assign an
           account to this client.
         </p>
@@ -448,7 +448,7 @@ export function GoogleAdsPanel() {
             <select
               value={accountId ?? ''}
               onChange={(event) => setSelected(event.target.value)}
-              className="h-9 rounded-lg border border-[#DADCE0] bg-white px-3 text-sm"
+              className="h-9 rounded-lg border border-border bg-surface px-3 text-sm"
               aria-label="Google Ads account"
             >
               {accounts.map((account) => (
@@ -477,7 +477,7 @@ export function GoogleAdsPanel() {
                 value={since}
                 max={until || undefined}
                 onChange={(event) => setSince(event.target.value)}
-                className="h-8 rounded-lg border border-[#DADCE0] px-2 text-xs"
+                className="bg-surface h-8 rounded-lg border border-border px-2 text-xs"
                 aria-label="From"
               />
               <input
@@ -485,7 +485,7 @@ export function GoogleAdsPanel() {
                 value={until}
                 min={since || undefined}
                 onChange={(event) => setUntil(event.target.value)}
-                className="h-8 rounded-lg border border-[#DADCE0] px-2 text-xs"
+                className="bg-surface h-8 rounded-lg border border-border px-2 text-xs"
                 aria-label="To"
               />
               {overview.data && (
@@ -536,7 +536,7 @@ export function GoogleAdsPanel() {
                 value={current.clientId ?? ''}
                 onChange={(event) => void assign(event.target.value || null)}
                 disabled={busy !== null}
-                className="h-9 rounded-lg border border-[#DADCE0] bg-white px-3 text-sm"
+                className="h-9 rounded-lg border border-border bg-surface px-3 text-sm"
                 aria-label="Assigned client"
               >
                 <option value="">Agency (no client)</option>
@@ -578,10 +578,10 @@ export function GoogleAdsPanel() {
       {detail && overview.data && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/40 p-4">
           <button type="button" className="absolute inset-0 cursor-default" aria-label="Close" onClick={() => setDetail(null)} />
-          <aside className="relative w-full max-w-md space-y-3 rounded-2xl border border-[#DADCE0] bg-white p-5 shadow-2xl">
+          <aside className="relative w-full max-w-md space-y-3 rounded-2xl border border-border bg-surface p-5 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold tracking-wide text-[#65676B] uppercase">
+                <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   {detail.kind === 'campaign' ? 'Campaign' : detail.kind === 'adset' ? 'Ad group' : 'Ad'}
                 </p>
                 <h3 className="mt-1 text-lg font-semibold">

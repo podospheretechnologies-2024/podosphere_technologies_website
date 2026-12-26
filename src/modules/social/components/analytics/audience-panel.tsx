@@ -59,8 +59,8 @@ export function AudiencePanel() {
   const [summaryLoadingId, setSummaryLoadingId] = useState<string | null>(null);
   const [summaryErrorById, setSummaryErrorById] = useState<Record<string, string>>({});
 
-  if (error) return <div className="text-red-500">Failed to load audience data</div>;
-  if (!data) return <div className="text-gray-500 animate-pulse">Loading audience data...</div>;
+  if (error) return <div className="text-danger">Failed to load audience data</div>;
+  if (!data) return <div className="text-muted-foreground animate-pulse">Loading audience data...</div>;
 
   const {
     integrations,
@@ -138,21 +138,21 @@ export function AudiencePanel() {
         <h2 className="text-lg font-bold mb-4">Your Audience Growth</h2>
         <div className="flex gap-12">
           <div>
-            <div className="text-sm text-gray-500 font-medium">Total Audience Size</div>
+            <div className="text-sm text-muted-foreground font-medium">Total Audience Size</div>
             <div className="text-4xl font-extrabold mt-1">{totalAudienceSize.toLocaleString()}</div>
           </div>
         </div>
 
         {integrations.length > 0 && (
-          <div className="mt-8 border-t pt-6">
-            <h3 className="text-sm font-semibold mb-4 text-gray-500 uppercase">Followers by Channel</h3>
+          <div className="border-border mt-8 border-t pt-6">
+            <h3 className="text-sm font-semibold mb-4 text-muted-foreground uppercase">Followers by Channel</h3>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {integrations.map((channel) => {
                 const count = channel.followers ?? 0;
                 return (
-                  <div key={channel.id} className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-                    <div className="font-semibold text-gray-900 line-clamp-1">{channel.name}</div>
-                    <div className="text-xs text-gray-500 capitalize">{channel.providerIdentifier}</div>
+                  <div key={channel.id} className="bg-surface-muted p-4 rounded-xl border border-border">
+                    <div className="font-semibold text-foreground line-clamp-1">{channel.name}</div>
+                    <div className="text-xs text-muted-foreground capitalize">{channel.providerIdentifier}</div>
                     <div className="text-2xl font-bold mt-2">{Number(count).toLocaleString()}</div>
                   </div>
                 );
@@ -166,15 +166,15 @@ export function AudiencePanel() {
         <div className="flex items-center justify-between mb-6">
           <div>
             <h2 className="text-lg font-bold">Competitor Tracking</h2>
-            <p className="text-gray-500 text-sm mt-1">
+            <p className="text-muted-foreground text-sm mt-1">
               Track followers and their top posts this month via Meta Business Discovery.
             </p>
           </div>
         </div>
 
-        <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 mb-8 flex gap-4 items-end">
+        <div className="bg-surface-muted border border-border rounded-xl p-4 mb-8 flex gap-4 items-end">
           <label className="flex-1 space-y-1">
-            <span className="text-sm font-medium text-gray-700">Competitor Name</span>
+            <span className="text-sm font-medium text-foreground">Competitor Name</span>
             <Input
               value={newCompetitor.name}
               onChange={(e) => setNewCompetitor({ ...newCompetitor, name: e.target.value })}
@@ -182,7 +182,7 @@ export function AudiencePanel() {
             />
           </label>
           <label className="flex-1 space-y-1">
-            <span className="text-sm font-medium text-gray-700">Instagram Username</span>
+            <span className="text-sm font-medium text-foreground">Instagram Username</span>
             <Input
               value={newCompetitor.externalId}
               onChange={(e) => setNewCompetitor({ ...newCompetitor, externalId: e.target.value })}
@@ -198,7 +198,7 @@ export function AudiencePanel() {
         </div>
 
         {competitors.length === 0 ? (
-          <div className="text-center py-12 text-gray-500">
+          <div className="text-center py-12 text-muted-foreground">
             No competitors added yet. Add one above to start tracking!
           </div>
         ) : (
@@ -208,11 +208,11 @@ export function AudiencePanel() {
               const summary = summaryById[comp.id];
               const summaryError = summaryErrorById[comp.id];
               return (
-                <div key={comp.id} className="border border-gray-200 rounded-xl p-4 space-y-4">
+                <div key={comp.id} className="border border-border rounded-xl p-4 space-y-4">
                   <div className="flex items-center justify-between gap-4">
                     <div>
-                      <h3 className="font-bold text-gray-900 text-lg">{comp.name}</h3>
-                      <div className="text-sm text-gray-500">
+                      <h3 className="font-bold text-foreground text-lg">{comp.name}</h3>
+                      <div className="text-sm text-muted-foreground">
                         @{comp.externalId} • {comp.platform}
                       </div>
                     </div>
@@ -221,20 +221,20 @@ export function AudiencePanel() {
                       {latestSnapshot ? (
                         <>
                           <div>
-                            <div className="text-xs text-gray-500 font-medium uppercase">Followers</div>
+                            <div className="text-xs text-muted-foreground font-medium uppercase">Followers</div>
                             <div className="font-bold text-xl tabular-nums">
                               {latestSnapshot.followers.toLocaleString()}
                             </div>
                           </div>
                           <div>
-                            <div className="text-xs text-gray-500 font-medium uppercase">Posts</div>
+                            <div className="text-xs text-muted-foreground font-medium uppercase">Posts</div>
                             <div className="font-bold text-xl tabular-nums">
                               {latestSnapshot.postsCount?.toLocaleString() || '-'}
                             </div>
                           </div>
                           {latestSnapshot.engagementRate != null && (
                             <div>
-                              <div className="text-xs text-gray-500 font-medium uppercase">Eng. rate</div>
+                              <div className="text-xs text-muted-foreground font-medium uppercase">Eng. rate</div>
                               <div className="font-bold text-xl tabular-nums">
                                 {latestSnapshot.engagementRate.toFixed(2)}%
                               </div>
@@ -242,7 +242,7 @@ export function AudiencePanel() {
                           )}
                         </>
                       ) : (
-                        <div className="text-sm text-gray-400 italic">Syncing tonight...</div>
+                        <div className="text-sm text-muted-foreground italic">Syncing tonight...</div>
                       )}
                       {aiSummaryAvailable && (
                         <Button
@@ -258,7 +258,7 @@ export function AudiencePanel() {
                       )}
                       <button
                         onClick={() => handleDeleteCompetitor(comp.id)}
-                        className="p-2 text-gray-400 hover:text-red-600 transition bg-white border border-gray-200 rounded-lg shadow-sm hover:shadow"
+                        className="p-2 text-muted-foreground hover:text-danger transition bg-surface border border-border rounded-lg shadow-sm hover:shadow"
                         disabled={loading}
                         aria-label={`Delete ${comp.name}`}
                       >
@@ -269,7 +269,7 @@ export function AudiencePanel() {
 
                   {comp.topPosts?.length > 0 && (
                     <div>
-                      <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-3">
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
                         Top posts this month
                       </h4>
                       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -279,24 +279,24 @@ export function AudiencePanel() {
                             href={post.permalink || undefined}
                             target={post.permalink ? '_blank' : undefined}
                             rel={post.permalink ? 'noreferrer' : undefined}
-                            className={`block rounded-lg border border-gray-100 bg-gray-50 p-3 text-left ${
-                              post.permalink ? 'hover:border-gray-300 transition' : ''
+                            className={`block rounded-lg border border-border bg-surface-muted p-3 text-left ${
+                              post.permalink ? 'hover:border-muted-foreground transition' : ''
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2 mb-1">
-                              <span className="text-[10px] font-semibold uppercase text-gray-400">
+                              <span className="text-[10px] font-semibold uppercase text-muted-foreground">
                                 {post.mediaType.replace('_', ' ')}
                               </span>
                               {post.timestamp && (
-                                <span className="text-[10px] text-gray-400">
+                                <span className="text-[10px] text-muted-foreground">
                                   {dayjs(post.timestamp).format('D MMM')}
                                 </span>
                               )}
                             </div>
-                            <p className="text-sm text-gray-800 line-clamp-3 min-h-[3.75rem]">
+                            <p className="text-sm text-foreground line-clamp-3 min-h-[3.75rem]">
                               {post.caption?.trim() || 'No caption'}
                             </p>
-                            <div className="mt-2 flex gap-3 text-xs text-gray-500 tabular-nums">
+                            <div className="mt-2 flex gap-3 text-xs text-muted-foreground tabular-nums">
                               <span>{post.likeCount.toLocaleString()} likes</span>
                               <span>{post.commentsCount.toLocaleString()} comments</span>
                             </div>
@@ -307,21 +307,21 @@ export function AudiencePanel() {
                   )}
 
                   {latestSnapshot && (!comp.topPosts || comp.topPosts.length === 0) && (
-                    <p className="text-sm text-gray-400">
+                    <p className="text-sm text-muted-foreground">
                       No posts from this month in the latest sync yet.
                     </p>
                   )}
 
-                  {summaryError && <p className="text-sm text-red-600">{summaryError}</p>}
+                  {summaryError && <p className="text-sm text-danger">{summaryError}</p>}
 
                   {summary && (
-                    <div className="rounded-lg border border-amber-100 bg-amber-50/60 p-4 space-y-3">
-                      <h4 className="text-sm font-semibold text-gray-900">What is working</h4>
-                      <p className="text-sm text-gray-700 whitespace-pre-wrap">{summary.summary}</p>
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 space-y-3">
+                      <h4 className="text-sm font-semibold text-foreground">What is working</h4>
+                      <p className="text-sm text-foreground whitespace-pre-wrap">{summary.summary}</p>
                       {summary.themes.length > 0 && (
                         <div>
-                          <div className="text-xs font-medium uppercase text-gray-500 mb-1">Themes</div>
-                          <ul className="list-disc list-inside text-sm text-gray-700 space-y-0.5">
+                          <div className="text-xs font-medium uppercase text-muted-foreground mb-1">Themes</div>
+                          <ul className="list-disc list-inside text-sm text-foreground space-y-0.5">
                             {summary.themes.map((theme) => (
                               <li key={theme}>{theme}</li>
                             ))}
@@ -330,10 +330,10 @@ export function AudiencePanel() {
                       )}
                       {summary.whatWorks.length > 0 && (
                         <div>
-                          <div className="text-xs font-medium uppercase text-gray-500 mb-1">
+                          <div className="text-xs font-medium uppercase text-muted-foreground mb-1">
                             Patterns
                           </div>
-                          <ul className="list-disc list-inside text-sm text-gray-700 space-y-0.5">
+                          <ul className="list-disc list-inside text-sm text-foreground space-y-0.5">
                             {summary.whatWorks.map((item) => (
                               <li key={item}>{item}</li>
                             ))}
