@@ -7,7 +7,7 @@ import {
 import { segmentLine } from '../../config/brand-research';
 import type { AudienceSegment, BrandResearch, BrandSuggestion } from '../../types/brand-research';
 import type { BrandResearchAnswer } from './brand-research.schema';
-import { parseColour, type FoundColour, type FoundLogo } from './brand-research.site';
+import { parseColour, type FoundColour, type FoundLogo, type FoundName } from './brand-research.site';
 
 const MAX_OPTIONS = 4;
 const OPTION_MAX_LENGTH = 300;
@@ -24,6 +24,7 @@ export interface ResearchFacts {
   hasPosts: boolean;
   colours: FoundColour[];
   logos: FoundLogo[];
+  siteName: FoundName | null;
 }
 
 const COLOUR_FIELDS: readonly BrandKitKey[] = ['primary_colour', 'accent_colour', 'text_colour'];
@@ -90,12 +91,20 @@ function isCopied(value: string, facts: string): boolean {
     .every((line) => known.includes(wordsOnly(line.replace(/^\W*(?:post\s*)?\d{1,2}\s*[:.)]/i, ''))));
 }
 
+/** The AI's name stands; a person looks when the site's own code says something quite different. */
+function nameWarning(value: string, { siteName }: ResearchFacts): string | null {
+  const [name, own] = [wordsOnly(value), wordsOnly(siteName?.name ?? '')];
+  if (!siteName || !own || name.includes(own) || own.includes(name)) return null;
+  return `Check first: the website calls itself "${oneLine(siteName.name)}" (${siteName.from}).`;
+}
+
 function warningFor(field: BrandKitKey, value: string, source: string, facts: ResearchFacts): string | null {
   if (field === 'example_posts' && !isCopied(value, facts.text)) {
     return 'Check first: this is not word for word in the posts we read.';
   }
   const invented = ADVICE_FIELDS.includes(field) ? null : numberWarning(value, facts);
   if (invented) return invented;
+  if (field === 'brand_name') return nameWarning(value, facts);
   return FACT_FIELDS.includes(field) && source === SOURCE_GUESS
     ? "Check first: this is the AI's own idea, not something we read."
     : null;

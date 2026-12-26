@@ -3,8 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 
 import {
+  addColours,
   findColours,
   findLogos,
+  findName,
+  manifestUrl,
   parseColour,
   pickPages,
   registrableHost,
@@ -72,11 +75,13 @@ describe('pickPages', () => {
 
   it('stays fast on a hostile page', () => {
     const started = Date.now();
-    for (const piece of ['<a ', '<a>', '<style>', '<meta "', '<a href="/about">']) {
-      const html = piece.repeat(200_000);
+    const pieces = ['<a ', '<a>', '<style>', '<meta "', '<a href="/about">', '<!--', '<header>', '<img '];
+    for (const piece of [...pieces, '<nav></nav><img src=/logo.png>', `<img alt="${' '.repeat(1900)}">`]) {
+      const html = piece.repeat(Math.min(200_000, Math.floor(2_000_000 / piece.length)));
       pickPages(html, HOME, 6);
       findColours(html, []);
       findLogos(html, HOME);
+      findName(html, HOME);
     }
     expect(Date.now() - started).toBeLessThan(5_000);
   });
@@ -107,6 +112,30 @@ describe('colours', () => {
     ]);
   });
 
+  it('puts more colours after the theme colour and keeps the exact value of the site', () => {
+    const site = [
+      { hex: '#612BD3', from: 'theme colour' },
+      { hex: '#D82D7E', from: '--color-accent' },
+      { hex: '#E65100', from: 'used 3 times' },
+    ];
+    const more = [
+      { hex: '#E45303', from: 'from the logo' },
+      { hex: '#00AA77', from: 'from the logo' },
+    ];
+    expect(addColours(site, more)).toEqual([
+      site[0],
+      { hex: '#E65100', from: 'used 3 times, also from the logo' },
+      more[1],
+      site[1],
+    ]);
+    expect(addColours(site, [])).toEqual(site);
+  });
+
+  it('finds the manifest', () => {
+    expect(manifestUrl('<link rel="manifest" href="/site.webmanifest">', HOME)).toBe(`${HOME}site.webmanifest`);
+    expect(manifestUrl('<link rel="icon" href="/a.png">', HOME)).toBeNull();
+  });
+
   it('reads only style sheets of the same site', () => {
     const html = `<link rel="stylesheet" href="/a.css"><link rel='stylesheet' href='https://cdn.other.com/b.css'>
       <link rel="preload" href="/c.css"><link href="//static.acme.co.in/d.css" rel="stylesheet">`;
@@ -131,6 +160,45 @@ describe('logos', () => {
       { url: 'https://www.acme.co.in/apple.png', from: 'site icon' },
       { url: 'https://www.acme.co.in/favicon.ico', from: 'site icon' },
     ]);
+  });
+
+  const SHARE = '<meta property="og:image" content="/share.png">';
+
+  it('takes the header logo before the share image, the surest first', () => {
+    const html = `${SHARE}<!-- <header><img src="/old-logo.png"></header> -->
+      <header><img src="/menu.svg" alt="Menu"><img src="/acme-tea.png"><nav>
+        <img class="logo" src="data:image/gif;base64,AAAA" data-src="/files/logo.png" alt="Acme"></nav></header>
+      <main><img src="/partner-logo.png" alt="Partner logo"></main>
+      <footer><nav><img src="/acme-logo-small.png"></nav></footer>`;
+    expect(findLogos(html, HOME)).toEqual([
+      { url: 'https://www.acme.co.in/files/logo.png', from: 'logo in the page header' },
+      { url: 'https://www.acme.co.in/acme-tea.png', from: 'logo in the page header', maxWidth: 500 },
+      { url: 'https://www.acme.co.in/share.png', from: 'share image' },
+    ]);
+  });
+
+  it('takes a logo elsewhere only when it names the site and there is nothing better', () => {
+    const footer = '<footer><img src="/acme-logo.png"><img src="/visa-logo.png"></footer>';
+    expect(findLogos(footer + SHARE, HOME)[0]).toEqual({
+      url: 'https://www.acme.co.in/acme-logo.png',
+      from: 'logo in the page footer',
+      maxWidth: 500,
+    });
+    expect(findLogos(`<header><img src="/logo.png"></header>${footer}`, HOME)).toHaveLength(1);
+  });
+
+  it('does not count the host name as a hint', () => {
+    expect(findLogos(`<header><img src="${HOME}cart.png"></header>`, HOME)).toEqual([]);
+  });
+
+  it('reads the name from the tags, then from the header logo', () => {
+    const logo = '<header><img src="/logo.png" alt="Silicon  Acme Logo"></header>';
+    const app = '<meta name="application-name" content="Acme App">';
+    const site = '<meta property="og:site_name" content=" Acme &amp; Sons ">';
+    expect(findName(logo + app + site, HOME)).toEqual({ name: 'Acme & Sons', from: 'site name tag' });
+    expect(findName(logo + app, HOME)).toEqual({ name: 'Acme App', from: 'app name tag' });
+    expect(findName(logo, HOME)).toEqual({ name: 'Silicon Acme', from: 'text of the header logo' });
+    expect(findName('<title>Home | Acme</title>', HOME)).toBeNull();
   });
 
   it('ignores addresses that are not on the web', () => {

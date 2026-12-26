@@ -1,5 +1,5 @@
 import 'server-only';
-import { decodeEntities } from '@/shared/server/html-text';
+import { decodeEntities, dropBetween } from '@/shared/server/html-text';
 
 /** Reads links, colours and logos out of raw HTML and CSS. Pure: no network, no AI. */
 
@@ -12,10 +12,21 @@ export interface FoundColour {
 export interface FoundLogo {
   url: string;
   from: string;
+  /** Only a logo when it is no wider than this: the page gives a weak hint. */
+  maxWidth?: number;
+}
+
+/** What the site calls itself in its own code. A hint for the AI, never a value by itself. */
+export interface FoundName {
+  name: string;
+  from: string;
 }
 
 const MAX_COLOURS = 12;
 const MAX_LOGOS = 5;
+const MAX_PAGE_LOGOS = 2;
+const LOGO_MAX_WIDTH = 500;
+const NAME_MAX_LENGTH = 100;
 const MAX_BLOCKS = 3000;
 
 // Pages of these hosts belong to different owners, so their name has one more part.
@@ -53,15 +64,22 @@ function openTags(html: string, tag: string): string[] {
   return [...html.matchAll(new RegExp(`<${tag}\\b([^<>]{0,2000})>`, 'gi'))].map((match) => match[1]);
 }
 
-function blocks(html: string, tag: string): { attributes: string; body: string }[] {
+interface Block {
+  attributes: string;
+  body: string;
+  /** Where the body starts in the page. */
+  start: number;
+}
+
+function blocks(html: string, tag: string): Block[] {
   const open = new RegExp(`<${tag}\\b([^<>]{0,2000})>`, 'gi');
   const close = new RegExp(`</${tag}\\s{0,10}>`, 'gi');
-  const found: { attributes: string; body: string }[] = [];
+  const found: Block[] = [];
   for (let start = open.exec(html); start && found.length < MAX_BLOCKS; start = open.exec(html)) {
     close.lastIndex = open.lastIndex;
     const end = close.exec(html);
     if (!end) break;
-    found.push({ attributes: start[1], body: html.slice(open.lastIndex, end.index) });
+    found.push({ attributes: start[1], body: html.slice(open.lastIndex, end.index), start: open.lastIndex });
     open.lastIndex = close.lastIndex;
   }
   return found;
@@ -145,7 +163,7 @@ export function styleSheetUrls(html: string, pageUrl: string, limit: number): st
   return [...new Set(urls)].slice(0, limit);
 }
 
-function toHex(channels: number[]): string | null {
+export function toHex(channels: number[]): string | null {
   if (channels.length !== 3 || channels.some((value) => !(value >= 0 && value <= 255))) return null;
   return `#${channels.map((value) => Math.round(value).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
 }
@@ -160,12 +178,25 @@ export function parseColour(value: string): string | null {
   return channels ? toHex(channels.slice(1, 4).map(Number)) : null;
 }
 
+function channelsOf(hex: string): number[] {
+  return [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+}
+
+// Adapted from OpenBrand (MIT), areColorsSimilar; see THIRD_PARTY_NOTICES.md.
+export function areSimilar(a: string, b: string, distance: number): boolean {
+  const other = channelsOf(b);
+  return Math.hypot(...channelsOf(a).map((value, index) => value - other[index])) < distance;
+}
+
 /** Greys, black and white are on every site, so they say nothing about the brand. */
-function isNeutral(hex: string): boolean {
-  const channels = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+export function isNeutral(hex: string): boolean {
+  const channels = channelsOf(hex);
   return Math.max(...channels) - Math.min(...channels) < 28;
 }
 
+const THEME_COLOUR = 'theme colour';
+/** A logo picture gives almost the colour of the style sheet; closer than this it is the same one. */
+const SAME_COLOUR_DISTANCE = 25;
 const BRAND_PROPERTY = /primary|accent|brand|theme|secondary|button|highlight|main/i;
 // The palette WordPress puts on every site, used or not.
 const PRESET_PROPERTY = /^wp--preset/i;
@@ -181,7 +212,7 @@ export function findColours(html: string, styleSheets: string[]): FoundColour[] 
   for (const tag of openTags(html, 'meta')) {
     if (attribute(tag, 'name').toLowerCase() === 'theme-color') {
       const hex = parseColour(attribute(tag, 'content'));
-      if (hex !== '#FFFFFF') add(hex, 'theme colour');
+      if (hex !== '#FFFFFF') add(hex, THEME_COLOUR);
     }
   }
   for (const [, name, value] of css.matchAll(/--([\w-]{1,60})\s{0,5}:\s{0,5}([^;{}<>]{1,60})/g)) {
@@ -202,6 +233,27 @@ export function findColours(html: string, styleSheets: string[]): FoundColour[] 
   return [...found].slice(0, MAX_COLOURS).map(([hex, from]) => ({ hex, from }));
 }
 
+/**
+ * Puts more colours right after the theme colour. One the site already has keeps its exact value and
+ * moves up, because two places agree on it.
+ */
+export function addColours(site: FoundColour[], more: FoundColour[]): FoundColour[] {
+  const rest = [...site];
+  const added = more.map((colour) => {
+    const at = rest.findIndex(({ hex }) => areSimilar(hex, colour.hex, SAME_COLOUR_DISTANCE));
+    if (at < 0) return colour;
+    const [same] = rest.splice(at, 1);
+    return { hex: same.hex, from: `${same.from}, also ${colour.from}` };
+  });
+  const isTheme = ({ from }: FoundColour) => from.startsWith(THEME_COLOUR);
+  return [...rest.filter(isTheme), ...added, ...rest.filter((colour) => !isTheme(colour))].slice(0, MAX_COLOURS);
+}
+
+export function manifestUrl(html: string, pageUrl: string): string | null {
+  const tag = openTags(html, 'link').find((link) => /^manifest$/i.test(attribute(link, 'rel')));
+  return tag ? webUrl(attribute(tag, 'href'), pageUrl) : null;
+}
+
 /** Every `logo` in a JSON-LD tree, as a text or as an ImageObject. */
 function jsonLdLogos(node: unknown, depth = 0): string[] {
   if (typeof node !== 'object' || node === null || depth > 8) return [];
@@ -217,9 +269,103 @@ function jsonLdLogos(node: unknown, depth = 0): string[] {
   });
 }
 
-/** Logo candidates, the surest first: structured data, share image, site icon. */
+interface PageImage {
+  url: string;
+  alt: string;
+  place: 'header' | 'footer' | 'body';
+  saysLogo: boolean;
+  namesSite: boolean;
+}
+
+function lettersOnly(text: string): string {
+  return text.toLowerCase().replace(/[^a-z\d]+/g, '');
+}
+
+/** The picture of an <img>, also when a script loads it later. "{width}" is a pattern, not an address. */
+function imageUrl(attributes: string, pageUrl: string): string | null {
+  for (const name of ['src', 'data-src', 'data-lazy-src']) {
+    const value = attribute(attributes, name);
+    const url = value.includes('{') ? null : webUrl(value, pageUrl);
+    if (url) return url;
+  }
+  return null;
+}
+
+// Adapted from OpenBrand (MIT), extractImages; see THIRD_PARTY_NOTICES.md.
+function pageImages(html: string, pageUrl: string): PageImage[] {
+  // An old logo is often left in a comment.
+  const shown = dropBetween(html, /<!--|<(script|style|template)\b/gi, ([, tag]) => (tag ? `</${tag}>` : '-->'));
+  const places = (tag: string) => blocks(shown, tag);
+  const [footers, headers] = [places('footer'), [...places('header'), ...places('nav')]];
+  const isIn = (areas: Block[], at: number) =>
+    areas.some(({ start, body }) => at >= start && at < start + body.length);
+  const siteName = lettersOnly(registrableHost(new URL(pageUrl).hostname).split('.')[0]);
+
+  const images: PageImage[] = [];
+  const tags = /<img(?=[\s/])([^<>]{0,2000})>/gi;
+  for (let tag = tags.exec(shown), count = 0; tag && count < MAX_BLOCKS; tag = tags.exec(shown), count += 1) {
+    const url = imageUrl(tag[1], pageUrl);
+    if (!url) continue;
+    const alt = attribute(tag[1], 'alt');
+    // Only the path: the host name is in the address of every picture of the site.
+    const { pathname } = new URL(url);
+    const fileName = pathname.slice(pathname.lastIndexOf('/'));
+    images.push({
+      url,
+      alt,
+      place: isIn(footers, tag.index) ? 'footer' : isIn(headers, tag.index) ? 'header' : 'body',
+      saysLogo: /logo/i.test(`${pathname} ${alt} ${attribute(tag[1], 'class')} ${attribute(tag[1], 'id')}`),
+      namesSite: siteName.length > 2 && lettersOnly(`${fileName} ${alt}`).includes(siteName),
+    });
+  }
+  return images;
+}
+
+/** <img> logos: from the header or menu, else one elsewhere that names both "logo" and the site. */
+function pageLogos(images: PageImage[], hasBetter: boolean): FoundLogo[] {
+  const sureness = (image: PageImage) => Number(image.saysLogo) * 2 + Number(image.namesSite);
+  const header = images
+    .filter((image) => image.place === 'header' && sureness(image) > 0)
+    .sort((a, b) => sureness(b) - sureness(a))
+    .map(({ url, saysLogo }) => ({
+      url,
+      from: 'logo in the page header',
+      // A file called logo may be large; one that only names the site is often a banner.
+      ...(saysLogo ? {} : { maxWidth: LOGO_MAX_WIDTH }),
+    }));
+  if (header.length > 0 || hasBetter) return header;
+  return images
+    .filter((image) => image.saysLogo && image.namesSite)
+    .map(({ url, place }) => ({
+      url,
+      from: place === 'footer' ? 'logo in the page footer' : 'logo on the page',
+      maxWidth: LOGO_MAX_WIDTH,
+    }));
+}
+
+function metaContent(html: string, name: RegExp): string {
+  const tag = openTags(html, 'meta').find((meta) =>
+    name.test(attribute(meta, 'property') || attribute(meta, 'name'))
+  );
+  return tag ? attribute(tag, 'content') : '';
+}
+
+// Adapted from OpenBrand (MIT), extractBrandName; see THIRD_PARTY_NOTICES.md. Without its guesses from
+// the title and the domain: the AI reads the title itself, and the shortest part of it is often "Home".
+export function findName(html: string, pageUrl: string): FoundName | null {
+  const tidy = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX_LENGTH);
+  const siteName = tidy(metaContent(html, /^og:site_name$/i));
+  if (siteName) return { name: siteName, from: 'site name tag' };
+  const appName = tidy(metaContent(html, /^application-name$/i));
+  if (appName) return { name: appName, from: 'app name tag' };
+  const logo = pageImages(html, pageUrl).find((image) => image.place === 'header' && image.saysLogo);
+  const alt = tidy((logo?.alt ?? '').replace(/\b(?:logo|icon|image|img)\b/gi, ' '));
+  return alt ? { name: alt, from: 'text of the header logo' } : null;
+}
+
+/** Logo candidates, the surest first: structured data, header, share image, site icon. */
 export function findLogos(html: string, pageUrl: string): FoundLogo[] {
-  const candidates: { value: string; from: string }[] = [];
+  const candidates: { value: string; from: string; maxWidth?: number }[] = [];
   for (const block of blocks(html, 'script')) {
     if (!/ld\+json/i.test(attribute(block.attributes, 'type'))) continue;
     try {
@@ -229,6 +375,12 @@ export function findLogos(html: string, pageUrl: string): FoundLogo[] {
       // Broken structured data is common; the other sources still count.
     }
   }
+  const inPage = new Map(
+    pageLogos(pageImages(html, pageUrl), candidates.length > 0).map((logo) => [logo.url, logo] as const)
+  );
+  candidates.push(
+    ...[...inPage.values()].slice(0, MAX_PAGE_LOGOS).map(({ url, ...logo }) => ({ value: url, ...logo }))
+  );
   for (const tag of openTags(html, 'meta')) {
     if (/^og:image(:url)?$/i.test(attribute(tag, 'property') || attribute(tag, 'name'))) {
       candidates.push({ value: attribute(tag, 'content'), from: 'share image' });
@@ -239,10 +391,10 @@ export function findLogos(html: string, pageUrl: string): FoundLogo[] {
   icons.sort((a, b) => Number(/apple/i.test(attribute(b, 'rel'))) - Number(/apple/i.test(attribute(a, 'rel'))));
   candidates.push(...icons.map((tag) => ({ value: attribute(tag, 'href'), from: 'site icon' })));
 
-  const logos = new Map<string, string>();
-  for (const { value, from } of candidates) {
+  const logos = new Map<string, FoundLogo>();
+  for (const { value, ...logo } of candidates) {
     const url = webUrl(value, pageUrl);
-    if (url && url.length <= 2048 && !logos.has(url)) logos.set(url, from);
+    if (url && url.length <= 2048 && !logos.has(url)) logos.set(url, { url, ...logo });
   }
-  return [...logos].slice(0, MAX_LOGOS).map(([url, from]) => ({ url, from }));
+  return [...logos.values()].slice(0, MAX_LOGOS);
 }

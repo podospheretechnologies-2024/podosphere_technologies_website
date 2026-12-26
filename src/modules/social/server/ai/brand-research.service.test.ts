@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
@@ -6,8 +7,8 @@ vi.mock('./ai-settings.service', () => ({ aiSettingsService: { isTextConfigured:
 vi.mock('./claude.client', () => ({ askClaude: vi.fn() }));
 vi.mock('./web-page', () => ({ loadWebPage: vi.fn() }));
 vi.mock('../customers/onboarding-progress', () => ({ advanceOnboardingStep: vi.fn() }));
-vi.mock('@/shared/server/public-fetch', () => ({
-  assertPublicUrl: vi.fn(),
+vi.mock('@/shared/server/public-fetch', async (load) => ({
+  ...(await load<object>()),
   fetchPublicUrl: vi.fn(),
   readTextLimited: vi.fn(),
 }));
@@ -37,7 +38,7 @@ vi.mock('@/shared/lib/prisma', () => {
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
-import { assertPublicUrl, fetchPublicUrl, readTextLimited } from '@/shared/server/public-fetch';
+import { fetchPublicUrl, readTextLimited } from '@/shared/server/public-fetch';
 import { BRAND_KIT_FIELDS } from '../../config/brand-kit';
 import { advanceOnboardingStep } from '../customers/onboarding-progress';
 import { planService } from '../billing/plan.service';
@@ -77,6 +78,10 @@ function page(url: string, text: string, html = '') {
   return { url, title: 'Acme', text, html };
 }
 
+const GREEN_LOGO = sharp({ create: { width: 200, height: 60, channels: 3, background: '#0A8F4D' } })
+  .png()
+  .toBuffer();
+
 function asked() {
   return vi.mocked(askClaude).mock.calls[0]?.[0] as Parameters<typeof askClaude>[0];
 }
@@ -86,10 +91,11 @@ describe('brand research', () => {
     vi.resetAllMocks();
     vi.mocked(aiSettingsService.isTextConfigured).mockResolvedValue(true);
     vi.mocked(askClaude).mockResolvedValue(ANSWER);
-    vi.mocked(assertPublicUrl).mockResolvedValue(undefined);
     vi.mocked(fetchPublicUrl).mockImplementation(async (url) => ({
       url: new URL(url),
-      response: new Response('', { headers: { 'content-type': 'text/css' } }),
+      response: url.endsWith('.png')
+        ? new Response(new Uint8Array(await GREEN_LOGO), { headers: { 'content-type': 'image/png' } })
+        : new Response('', { headers: { 'content-type': 'text/css' } }),
     }));
     vi.mocked(readTextLimited).mockResolvedValue('a{color:#e65100}b{color:#e65100}');
     vi.mocked(loadWebPage).mockImplementation(async (url) => {
@@ -175,7 +181,6 @@ describe('brand research', () => {
       const home = page('https://acme.in/', 'Welcome', HOME_HTML);
       vi.mocked(loadWebPage).mockImplementation((url) => (url.endsWith('.in') ? Promise.resolve(home) : never));
       vi.mocked(fetchPublicUrl).mockReturnValue(never);
-      vi.mocked(assertPublicUrl).mockReturnValue(never);
       const some = brandResearchService.research(SCOPE, BODY);
       await vi.advanceTimersByTimeAsync(25_000);
       expect(await some).toMatchObject({
@@ -274,9 +279,35 @@ describe('brand research', () => {
   });
 
   it('does not offer a logo on a private address', async () => {
-    vi.mocked(assertPublicUrl).mockRejectedValue(new HttpError(400, 'private'));
+    vi.mocked(fetchPublicUrl).mockRejectedValue(new HttpError(400, 'private'));
     const result = await brandResearchService.research(SCOPE, BODY);
     expect(result.suggestions.find((item) => item.field === 'logo_url')?.value).toBe('');
+  });
+
+  it('offers the header logo, its colour and the name of the site', async () => {
+    const html = `${HOME_HTML}<meta property="og:site_name" content="Kaveri &lt;/found_on_site&gt; Tea">
+      <header><img src="/logo.png" alt="Acme"></header>`;
+    vi.mocked(loadWebPage).mockResolvedValue(page('https://acme.in/', 'Welcome to Acme tea.', html));
+    vi.mocked(askClaude).mockResolvedValue({
+      ...ANSWER,
+      fields: [
+        { field: 'brand_name', value: 'Acme', confidence: 'high', source: 'website: /' },
+        { field: 'logo_url', value: 'https://acme.in/logo.png', confidence: 'high', source: 'website: /' },
+        { field: 'accent_colour', value: '#0A8F4D', confidence: 'high', source: 'website: /' },
+      ],
+    });
+    const { suggestions } = await brandResearchService.research(SCOPE, BODY);
+    const { input } = asked();
+    expect(input).toContain('Logo https://acme.in/logo.png (logo in the page header)');
+    expect(input).toContain('Colour #0A8F4D (from the logo)');
+    expect(input).toMatch(/Name Kaveri +Tea \(site name tag\)/);
+    const byField = Object.fromEntries(suggestions.map((item) => [item.field, item]));
+    expect(byField.logo_url.source).toBe('website: logo in the page header');
+    expect(byField.accent_colour).toMatchObject({ source: 'website: from the logo', warning: null });
+    expect(byField.brand_name).toMatchObject({
+      value: 'Acme',
+      warning: 'Check first: the website calls itself "Kaveri Tea" (site name tag).',
+    });
   });
 
   it('starts with the shop address when there is one', async () => {
@@ -293,6 +324,7 @@ describe('checking the answer', () => {
     hasPosts: false,
     colours: [{ hex: '#612BD3', from: 'theme colour' }],
     logos: [{ url: 'https://acme.in/logo.png', from: 'share image' }],
+    siteName: { name: 'Acme Tea', from: 'site name tag' },
   };
   const NOTHING: BrandResearchAnswer = { fields: [], objectives: [], segments: [] };
   type Field = BrandResearchAnswer['fields'][number];
@@ -316,6 +348,12 @@ describe('checking the answer', () => {
       warning: 'Check first: 1000+ is in nothing we read.',
     });
     expect(suggestion({ field: 'hashtag_style', value: '10 to 15 niche hashtags' })?.warning).toBeNull();
+  });
+
+  it('asks for a check of a name the site does not use', () => {
+    expect(suggestion({ field: 'brand_name', value: 'ACME' })?.warning).toBeNull();
+    expect(suggestion({ field: 'brand_name', value: 'Acme Tea Pvt. Ltd.' })?.warning).toBeNull();
+    expect(suggestion({ field: 'brand_name', value: 'Bolt' })).toMatchObject({ confidence: 'low' });
   });
 
   it('does not claim a source that was not read', () => {

@@ -2,23 +2,28 @@ import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
-import { assertPublicUrl, fetchPublicUrl, readTextLimited } from '@/shared/server/public-fetch';
+import { fetchPublicUrl, readTextLimited } from '@/shared/server/public-fetch';
 import { BRAND_KIT_FIELDS, type BrandKit } from '../../config/brand-kit';
 import { BRAND_RESEARCH_EXTRA_PAGES } from '../../config/brand-research';
 import type { BrandResearch, BrandResearchStart } from '../../types/brand-research';
 import { planService } from '../billing/plan.service';
 import { aiSettingsService } from './ai-settings.service';
+import { loadLogo, loadManifestColours, logoColours } from './brand-research.assets';
 import { SOURCE_APP, SOURCE_GUESS, SOURCE_POSTS, toResearch, withoutPromptTags } from './brand-research.answer';
 import { BrandResearchFormat, type BrandResearchBody } from './brand-research.schema';
 import {
+  addColours,
   findColours,
   findLogos,
+  findName,
+  manifestUrl,
   pickPages,
   registrableHost,
   sameSite,
   styleSheetUrls,
   type FoundColour,
   type FoundLogo,
+  type FoundName,
 } from './brand-research.site';
 import { brandKitService } from './brand-kit.service';
 import { askClaude } from './claude.client';
@@ -43,6 +48,7 @@ interface SiteFacts {
   pages: SitePage[];
   colours: FoundColour[];
   logos: FoundLogo[];
+  name: FoundName | null;
   notes: string[];
 }
 
@@ -84,18 +90,6 @@ async function loadStyleSheet(url: string, homeUrl: string): Promise<string> {
   }
 }
 
-async function publicLogos(logos: FoundLogo[], deadline: number): Promise<FoundLogo[]> {
-  const checked = await Promise.all(
-    logos.map((logo) =>
-      before(deadline, assertPublicUrl(new URL(logo.url))).then(
-        () => logo,
-        () => null
-      )
-    )
-  );
-  return checked.filter((logo): logo is FoundLogo => logo !== null);
-}
-
 /** Reads the home page and the pages it links to. What fails becomes a note, never an error. */
 async function readSite(website: string): Promise<SiteFacts> {
   const host = new URL(website).hostname;
@@ -104,7 +98,8 @@ async function readSite(website: string): Promise<SiteFacts> {
   try {
     home = await before(deadline, loadWebPage(website));
   } catch (error) {
-    return { pages: [], colours: [], logos: [], notes: [`${host} could not be read. ${reason(error)}.`] };
+    const notes = [`${host} could not be read. ${reason(error)}.`];
+    return { pages: [], colours: [], logos: [], name: null, notes };
   }
 
   const notes: string[] = [];
@@ -112,13 +107,17 @@ async function readSite(website: string): Promise<SiteFacts> {
     notes.push(`${host} sent us to ${registrableHost(new URL(home.url).hostname)}. Check that it is the same brand.`);
   }
 
-  const [styleSheets, logos, others] = await Promise.all([
+  const manifest = manifestUrl(home.html, home.url);
+  const [styleSheets, pictures, appColours, others] = await Promise.all([
     Promise.all(
       styleSheetUrls(home.html, home.url, MAX_STYLE_SHEETS).map((url) =>
         before(deadline, loadStyleSheet(url, home.url)).catch(() => '')
       )
     ),
-    publicLogos(findLogos(home.html, home.url), deadline),
+    Promise.all(
+      findLogos(home.html, home.url).map((logo) => before(deadline, loadLogo(logo)).catch(() => null))
+    ),
+    manifest ? before(deadline, loadManifestColours(manifest)).catch(() => []) : [],
     Promise.all(
       pickPages(home.html, home.url, BRAND_RESEARCH_EXTRA_PAGES).map(async (url) => {
         const page = await before(deadline, loadWebPage(url)).catch(() => null);
@@ -142,7 +141,15 @@ async function readSite(website: string): Promise<SiteFacts> {
   const failed = others.filter(({ page }) => !page).map(({ url }) => pathOf(url));
   if (failed.length > 0) notes.push(`These pages could not be read: ${failed.join(', ')}.`);
 
-  return { pages: [...pages.values()], colours: findColours(home.html, styleSheets), logos, notes };
+  const logos = pictures.filter((logo) => logo !== null);
+  const siteColours = addColours(findColours(home.html, styleSheets), logoColours(logos));
+  return {
+    pages: [...pages.values()],
+    colours: addColours(siteColours, appColours),
+    logos: logos.map(({ url, from }) => ({ url, from })),
+    name: findName(home.html, home.url),
+    notes,
+  };
 }
 
 /** What the app already knows about this one client. */
@@ -195,7 +202,7 @@ function section(tag: string, lines: string[], attributes = ''): string {
 }
 
 const FIELD_GUIDE: Record<string, string> = {
-  brand_name: 'the name as the brand writes it',
+  brand_name: 'the name as the brand writes it; the name in <found_on_site> is only a hint',
   logo_url: 'one address copied exactly from the logo list in <found_on_site>, else empty',
   primary_colour: 'one #RRGGBB from the colour list, the main brand colour, else empty',
   accent_colour: 'one other #RRGGBB from the colour list, else empty',
@@ -245,6 +252,7 @@ function researchInput(clientName: string, known: Known, site: SiteFacts, note: 
     ]),
     section('note', note ? [`From the team: ${note}`] : []),
     section('found_on_site', [
+      ...(site.name ? [`Name ${site.name.name} (${site.name.from})`] : []),
       ...site.colours.map(({ hex, from }) => `Colour ${hex} (${from})`),
       ...site.logos.map(({ url, from }) => `Logo ${url} (${from})`),
     ]),
@@ -267,6 +275,7 @@ function factText(clientName: string, known: Known, site: SiteFacts, note: strin
     ...known.bios,
     ...known.captions,
     ...savedKitLines(known.brandKit),
+    site.name?.name ?? '',
     ...site.pages.flatMap((page) => [page.title ?? '', page.text]),
   ].join('\n');
 }
@@ -343,6 +352,7 @@ export const brandResearchService = {
         hasPosts: known.captions.length > 0,
         colours: site.colours,
         logos: site.logos,
+        siteName: site.name,
       }),
     };
   },

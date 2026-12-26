@@ -25,7 +25,7 @@ export function decodeEntities(text: string): string {
  * a lazy regex starts over at every opening that is never closed, and a page of 2 MB made of those
  * keeps the whole server busy for minutes.
  */
-function dropBetween(html: string, open: RegExp, closeOf: (opening: RegExpExecArray) => string): string {
+export function dropBetween(html: string, open: RegExp, closeOf: (opening: RegExpExecArray) => string): string {
   const unclosed = new Set<string>(); // Nothing closes these in the rest of the page.
   const kept: string[] = [];
   let from = 0;
