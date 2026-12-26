@@ -8,7 +8,7 @@ Podo Social and the Operations portal keep separate databases and talk over HTTP
    Events are delivered by the worker.
 2. In Podo Social, as OWNER or ADMIN: Settings → Operations portal. Enter the portal address and
    click Connect. Copy the API key and webhook secret (shown once).
-3. In the portal: Admin → Integrations → Podo Social. Paste the Podo Social address, key and secret.
+3. In the portal: Setup > Podo Social. Paste the Podo Social address, key and secret.
 4. In the portal, click "Send test event" and check that the last event time updates.
 
 Notes:
