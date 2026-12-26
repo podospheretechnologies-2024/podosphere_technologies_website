@@ -42,6 +42,8 @@ export const NORMAL_CHANGE = 1.3;
 export const COST_JUMP = 1.5;
 /** Full days in a row that count as "not just one bad day". */
 export const RECENT_DAYS = 3;
+/** Results needed on both sides before two costs are compared; with fewer, chance alone moves them. */
+export const MIN_TREND_RESULTS = 10;
 /** Spending under 10% of what it used to: delivery has practically stopped. */
 export const DELIVERY_STOPPED_SHARE = 0.1;
 /** Signs of a worn-out ad: shown 10% more often per person per day, and 20% fewer clicks per view. */
@@ -79,7 +81,7 @@ export interface AdAdviceCampaign {
   /** The 7 full days before today, and the 7 before those. */
   last7: AdAdviceWindow;
   prev7: AdAdviceWindow;
-  /** Each of the last RECENT_DAYS full days. */
+  /** Each of the last RECENT_DAYS full days. Empty when they were not all fetched: no trend checks then. */
   recentDays: AdAdviceWindow[];
   /** The same weekdays one week earlier, together. */
   sameDaysBefore: AdAdviceWindow;
@@ -130,6 +132,7 @@ export interface AdAdvice {
   /** Campaign ids. */
   best: string | null;
   weakest: string | null;
+  /** Warnings first (stopped delivery before the others), otherwise in the order given. */
   items: AdAdviceItem[];
   /** Active campaigns that spent nothing in the period, left out of `items`. */
   idleCount: number;
@@ -218,13 +221,16 @@ export function buildAdAdvice(input: AdAdviceInput): AdAdvice {
     topLine: topLine(judged, best, weakest, moves),
     best: best?.campaign.id ?? null,
     weakest: weakest?.campaign.id ?? null,
-    items: judged.map((j) => j.item),
+    items: judged.map((j) => j.item).sort((a, b) => urgency(a) - urgency(b)),
     idleCount: input.campaigns.length - running.length,
   };
 }
 
 /** Zero results is the worst cost there is. */
 const costOrder = (j: Judged): number => j.item.reasons.costRatio ?? Number.MAX_SAFE_INTEGER;
+
+const urgency = ({ reasons: { alert } }: AdAdviceItem): number =>
+  alert === 'delivery' ? 0 : alert ? 1 : 2;
 
 type Cash = (n: number) => string;
 const resultsOf = (w: AdAdviceWindow, kind: AdKind): number =>
@@ -273,12 +279,20 @@ function findAlert(c: AdAdviceCampaign, kind: AdKind, today: string, cash: Cash)
   if (recent.spend < Math.min(usual * RECENT_DAYS, safe(c.sameDaysBefore.spend)) * DELIVERY_STOPPED_SHARE)
     return {
       alert: 'delivery',
-      text: `Pichhle ${RECENT_DAYS} din mein kul ${cash(recent.spend)} kharch hua, jabki ${week} mein roz lagbhag ${cash(spendBefore)} hota tha. Ad lagbhag dikhna band ho gaya hai. Ads Manager mein ad ka status, end date aur payment check karein.`,
+      text: `Pichhle ${RECENT_DAYS} din mein kul ${cash(recent.spend)} kharch hua, jabki ${week} mein roz lagbhag ${cash(spendBefore)} hota tha. Ad lagbhag dikhna band ho gaya hai. Agar iski end date aa gayi thi ya ise khud roka gaya hai to theek hai, warna Ads Manager mein ad ka status aur payment check karein.`,
     };
 
   const before = resultsOf(prev7, kind);
   const costBefore = divide(safe(prev7.spend), before);
   if (before < MIN_RESULTS || !costBefore) return null;
+  // At last week's cost, enough results should have come to trust the difference. None at all says more.
+  const enough = (w: AdAdviceWindow) => {
+    const expected = safe(w.spend) / costBefore;
+    return (
+      Math.min(expected, before) >= MIN_TREND_RESULTS ||
+      (!resultsOf(w, kind) && expected >= MIN_RESULTS)
+    );
+  };
   const one = kind === 'sales' ? 'purchase' : 'lead';
   const now = resultsOf(last7, kind);
   const costNow = divide(safe(last7.spend), now);
@@ -289,8 +303,10 @@ function findAlert(c: AdAdviceCampaign, kind: AdKind, today: string, cash: Cash)
   const edits = c.adSetEdits.filter((d): d is string => d != null).sort();
   const lastEdit = edits.at(-1) ?? null;
   const editedLately = lastEdit != null && lastEdit >= shiftDay(today, -WINDOW_DAYS);
-  // Enough was spent this week to expect a fair number of results at last week's cost.
-  const weekCounts = safe(last7.spend) / costBefore >= MIN_RESULTS;
+  const editText = editedLately
+    ? ` Yeh ${shortDay(lastEdit)} ke bade badlav ke aas paas hua hai, use dekhein.`
+    : '';
+  const weekCounts = enough(last7);
 
   const clickRate = (w: AdAdviceWindow) => divide(safe(w.clicks), safe(w.impressions));
   const [clicksNow, clicksBefore] = [clickRate(last7), clickRate(prev7)];
@@ -323,11 +339,11 @@ function findAlert(c: AdAdviceCampaign, kind: AdKind, today: string, cash: Cash)
   )
     return {
       alert: 'conversion',
-      text: `Kharch ${cash(safe(prev7.spend))} se ${cash(safe(last7.spend))} hua, par 100 clicks par ${one}s ${round(rateBefore * 100, 1)} se ghatkar ${round(rateNow * 100, 1)} reh gayi aur ${costText}. ${kind === 'lead' ? 'Lead form' : 'Landing page aur checkout'} check karein.`,
+      text: `Kharch ${cash(safe(prev7.spend))} se ${cash(safe(last7.spend))} hua, par 100 clicks par ${one}s ${round(rateBefore * 100, 1)} se ghatkar ${round(rateNow * 100, 1)} reh gayi aur ${costText}. ${kind === 'lead' ? 'Lead form' : 'Landing page aur checkout'} check karein.${editText}`,
     };
 
   if (
-    recent.spend / costBefore >= MIN_RESULTS &&
+    enough(recent) &&
     c.recentDays.every((d) => costRose(d, prev7, kind, COST_JUMP)) &&
     (!safe(c.sameDaysBefore.spend) || costRose(recent, c.sameDaysBefore, kind, COST_JUMP))
   ) {
@@ -336,7 +352,7 @@ function findAlert(c: AdAdviceCampaign, kind: AdKind, today: string, cash: Cash)
       ? `ek ${one} ${cash(recentCost)} ki pad rahi hai, ${week} mein ${cash(costBefore)} ki thi (${Math.round((recentCost / costBefore - 1) * 100)}% zyada)`
       : `${cash(recent.spend)} kharch par ek bhi ${one} nahi aayi, ${week} mein ek ${one} ${cash(costBefore)} ki thi`;
     const reason = editedLately
-      ? ` Yeh ${shortDay(lastEdit)} ke bade badlav ke aas paas hua hai, use dekhein.`
+      ? editText
       : edits.length && edits.length === c.adSetEdits.length && lastEdit! < weekStart
         ? ' Active ad sets mein is dauran koi bada badlav nahi dikha, isliye ad, audience aur website ya form check karein.'
         : '';
@@ -490,7 +506,10 @@ function judge(c: AdAdviceCampaign, input: AdAdviceInput, cash: Cash): Judged {
   if (ratio >= BAD_COST_RATIO)
     return done('fix', `Ek ${one} target se ${round(ratio, 1)} guna mehngi pad rahi hai (target ${targetText}).${alertText}${hint}`);
   if (ratio > OK_COST_RATIO)
-    return done('watch', `Ek ${one} target se mehngi pad rahi hai (target ${targetText}). Abhi budget na badhayein, 3 se 4 din aur nazar rakhein.${alertText}${hint}`);
+    return done(
+      'watch',
+      `Ek ${one} target se mehngi pad rahi hai (target ${targetText}). Abhi budget na badhayein${found ? '' : ', 3 se 4 din aur nazar rakhein'}.${alertText}${hint}`
+    );
   // Good over 7 days, but getting worse or not running: never the moment to add budget.
   if (found) {
     const level = ratio > GOOD_COST_RATIO ? 'ke aas paas' : 'se behtar';
@@ -532,14 +551,22 @@ function topLine(judged: Judged[], best: Judged | null, weakest: Judged | null, 
 
   const steps: string[] = [];
   const stopped = judged.filter((j) => j.item.reasons.alert === 'delivery');
-  if (stopped.length) steps.push(`${names(stopped)} par kharcha lagbhag ruk gaya hai, pehle wahan delivery check karein`);
+  if (stopped.length)
+    steps.push(
+      `${names(stopped)} par kharcha lagbhag ruk gaya hai, khud nahi roka to pehle wahan delivery check karein`
+    );
   if (moves.length) {
     const to = moves[0]!.to;
     steps.push(
       `${names(moves.filter((m) => m.to === to).map((m) => m.from))} ka thoda budget "${to.campaign.name}" mein daalein, par uska budget ek baar mein ${BUDGET_STEP * 100}% se zyada na badhayein`
     );
-  } else if (weakest?.item.verdict === 'fix') steps.push(`"${weakest.campaign.name}" ko pehle theek karein`);
-  else if (best?.canTakeBudget) steps.push(`"${best.campaign.name}" ka budget ek baar mein ${BUDGET_STEP * 100}% tak badhakar dekhein`);
+  } else if (weakest?.item.verdict === 'fix') {
+    // Already named first when its delivery stopped.
+    if (!stopped.includes(weakest)) steps.push(`"${weakest.campaign.name}" ko pehle theek karein`);
+  } else if (best?.canTakeBudget)
+    steps.push(
+      `"${best.campaign.name}" ka budget ek baar mein ${BUDGET_STEP * 100}% tak badhakar dekhein`
+    );
   const worse = judged.filter((j) => j.item.reasons.alert && !stopped.includes(j));
   if (worse.length) steps.push(`${names(worse)} mein results pichhle hafte se mehnge ho rahe hain, wahan abhi budget na badhayein`);
   if (waiting.length) steps.push(`${names(waiting)} ko abhi waise hi chalne dein`);

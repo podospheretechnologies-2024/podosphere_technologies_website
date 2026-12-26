@@ -56,6 +56,7 @@ const insight = (entityId: string, day: string, spend: number, leads: number) =>
   clicks: 10,
   impressions: BigInt(1000),
   frequency: dec(1.2),
+  fetchedAt: NOW,
 });
 
 function given(input: { entities: unknown[]; daily: unknown[]; first?: Record<string, string>; fetchedAt?: Date | null }) {
@@ -71,7 +72,9 @@ function given(input: { entities: unknown[]; daily: unknown[]; first?: Record<st
 const three = {
   entities: [entity('a', { dailyBudget: dec(20000) }), entity('b'), entity('c')],
   daily: [
-    insight('a', '2026-12-24', 1077, 10),
+    // First and last week day that counts; steady, so no change against the week before.
+    insight('a', '2026-12-19', 577, 5),
+    insight('a', '2026-12-24', 500, 5),
     insight('b', '2026-12-20', 842, 2),
     insight('c', '2026-12-25', 225, 0),
     // Outside the 7 full days: today, and the week before.
@@ -114,6 +117,7 @@ describe('ad advice service', () => {
         adSet('b1', 'b', 'LEARNING'),
         adSet('a1', 'a', 'LEARNING', { status: 'PAUSED' }),
         adSet('a2', 'a', 'LEARNING', { updatedAt: old }),
+        adSet('a3', 'a', 'SUCCESS'),
       ],
     });
     const items = (await getAdAdvice(GC, NOW)).accounts[0]!.advice!.items;
@@ -125,13 +129,70 @@ describe('ad advice service', () => {
       Array.from({ length: to - from + 1 }, (_, i) => insight('a', `2026-12-${from + i}`, spend, leads));
     given({
       ...three,
-      entities: [entity('a'), adSet('a1', 'a', 'SUCCESS', { learningSince: new Date('2026-12-20T20:00:00Z') })],
-      daily: [...days(12, 18, 200, 2), ...days(19, 22, 200, 2), ...days(23, 25, 200, 1), ...days(26, 26, 0, 0)],
+      entities: [
+        entity('a'),
+        adSet('a1', 'a', 'SUCCESS', { learningSince: new Date('2026-12-20T20:00:00Z') }),
+      ],
+      daily: [
+        ...days(12, 18, 400, 4),
+        ...days(19, 22, 400, 4),
+        ...days(23, 25, 400, 2),
+        ...days(26, 26, 0, 0),
+      ],
     });
     const item = (await getAdAdvice(GC, NOW)).accounts[0]!.advice!.items[0]!;
     expect(item).toMatchObject({ verdict: 'watch', reasons: { alert: 'cost', previousCostPerResult: 100 } });
     expect(item.line).toContain('ek lead ₹200 ki pad rahi hai');
     expect(item.line).toContain('21 Dec ke bade badlav');
+  });
+
+  it('warns when a campaign spent nothing on the last 3 full days', async () => {
+    given({
+      ...three,
+      entities: [entity('b'), entity('a')],
+      daily: [
+        insight('a', '2026-12-19', 1077, 10),
+        insight('a', '2026-12-18', 500, 5),
+        insight('b', '2026-12-20', 842, 2),
+      ],
+    });
+    const items = (await getAdAdvice(GC, NOW)).accounts[0]!.advice!.items;
+    // Listed first, whatever the order in the database.
+    expect(items.map((i) => [i.id, i.verdict, i.reasons.alert])).toEqual([
+      ['a', 'watch', 'delivery'],
+      ['b', 'fix', null],
+    ]);
+  });
+
+  it('does not take days that were never fetched for days without spend', async () => {
+    const old = new Date('2026-12-23T06:00:00Z');
+    const daily = [insight('a', '2026-12-19', 1077, 10), insight('a', '2026-12-18', 500, 5)].map(
+      (r) => ({ ...r, fetchedAt: old })
+    );
+    // The account is fresh through another campaign, this one's rows are not.
+    given({ ...three, entities: [entity('a')], daily });
+    expect((await getAdAdvice(GC, NOW)).accounts[0]!.advice!.items[0]!.reasons.alert).toBeNull();
+  });
+
+  it('leaves out an ACTIVE campaign whose ad sets or ads were all turned off, not one with refused ads', async () => {
+    const stopped = [insight('a', '2026-12-19', 1077, 10), insight('a', '2026-12-18', 500, 5)];
+    const ad = (parentId: string, status: string, over = {}) =>
+      entity(`ad-${parentId}`, { level: 'ad', parentId, status, ...over });
+    const shown = async (...children: unknown[]) => {
+      given({ ...three, entities: [entity('a'), ...children], daily: stopped });
+      return (
+        (await getAdAdvice(GC, NOW)).accounts[0]?.advice?.items.map((i) => i.reasons.alert) ?? []
+      );
+    };
+    const old = { updatedAt: new Date(NOW.getTime() - 3 * 86_400_000) };
+    expect(await shown(adSet('a1', 'a', null, { status: 'PAUSED' }))).toEqual([]);
+    expect(await shown(adSet('a1', 'a', 'SUCCESS'), ad('a1', 'PAUSED'))).toEqual([]);
+    expect(await shown(adSet('a1', 'a', 'SUCCESS'), ad('a1', 'DISAPPROVED'))).toEqual(['delivery']);
+    expect(
+      await shown(adSet('a1', 'a', 'SUCCESS'), adSet('a2', 'a', null, { status: 'PAUSED' }))
+    ).toEqual(['delivery']);
+    // Ad states that stopped syncing say nothing about today.
+    expect(await shown(adSet('a1', 'a', 'SUCCESS'), ad('a1', 'PAUSED', old))).toEqual(['delivery']);
   });
 
   it('leaves out paused campaigns and ones deleted in Meta', async () => {

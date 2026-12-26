@@ -22,6 +22,8 @@ const MAX_DATA_AGE_MS = 2 * DAY_MS;
  * forever. Per level, so ad sets keep their learning state when only the ad set call fails.
  */
 const GONE_FROM_META_MS = DAY_MS;
+/** Turned off by a person. Statuses such as DISAPPROVED or WITH_ISSUES are not in here: those need a look. */
+const OFF_STATUSES = new Set(['PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED', 'ARCHIVED', 'DELETED']);
 
 export interface AdAdviceAccount {
   id: string;
@@ -61,7 +63,7 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
 
   const [entities, freshness] = await Promise.all([
     prisma.adEntity.findMany({
-      where: { adAccountId: { in: accountIds }, level: { in: ['campaign', 'adset'] } },
+      where: { adAccountId: { in: accountIds }, level: { in: ['campaign', 'adset', 'ad'] } },
       select: {
         adAccountId: true,
         level: true,
@@ -89,10 +91,32 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
     const key = levelKey(e.adAccountId, e.level);
     newest.set(key, Math.max(newest.get(key) ?? 0, e.updatedAt.getTime()));
   }
-  const active = entities.filter(
-    (e) => e.status === 'ACTIVE' && newest.get(levelKey(e.adAccountId, e.level))! - e.updatedAt.getTime() < GONE_FROM_META_MS
-  );
-  const campaigns = active.filter((e) => e.level === 'campaign');
+  type Entity = (typeof entities)[number];
+  const inMeta = (e: Entity) =>
+    newest.get(levelKey(e.adAccountId, e.level))! - e.updatedAt.getTime() < GONE_FROM_META_MS;
+  const active = entities.filter((e) => e.status === 'ACTIVE' && inMeta(e));
+
+  const childrenOf = new Map<string, Entity[]>();
+  for (const e of entities) {
+    if (e.level === 'campaign') continue;
+    const key = `${levelKey(e.adAccountId, e.level)}:${e.parentId}`;
+    childrenOf.set(key, [...(childrenOf.get(key) ?? []), e]);
+  }
+  /** Meta calls a campaign ACTIVE even when everything inside it is paused. Unknown or old rows never count as off. */
+  const allOff = (parent: Entity, level: 'adset' | 'ad'): boolean => {
+    const children =
+      childrenOf.get(`${levelKey(parent.adAccountId, level)}:${parent.externalId}`) ?? [];
+    const synced = newest.get(levelKey(parent.adAccountId, level)) ?? 0;
+    if (
+      !children.length ||
+      newest.get(levelKey(parent.adAccountId, 'campaign'))! - synced >= GONE_FROM_META_MS
+    )
+      return false;
+    return children.every(
+      (e) => !inMeta(e) || OFF_STATUSES.has(e.status) || (level === 'adset' && allOff(e, 'ad'))
+    );
+  };
+  const campaigns = active.filter((e) => e.level === 'campaign' && !allOff(e, 'adset'));
   const campaignIds = campaigns.map((c) => c.externalId);
   const ofCampaigns = { adAccountId: { in: accountIds }, level: 'campaign', entityId: { in: campaignIds } };
 
@@ -116,6 +140,7 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
             clicks: true,
             impressions: true,
             frequency: true,
+            fetchedAt: true,
           },
         }),
       ])
@@ -145,6 +170,10 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
     if (shown > 0) out.frequency = weighted / shown;
     return out;
   };
+
+  /** Every sync rewrites all recent rows of a campaign; if none is from that day, its last days are partial or missing. */
+  const fetchedOn = (campaignId: string, today: string, timezone: string): boolean =>
+    daily.some((row) => row.entityId === campaignId && localDay(row.fetchedAt, timezone) >= today);
 
   const result: AdAdviceAccount[] = [];
   for (const account of accounts) {
@@ -178,9 +207,11 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
           firstSpendDate: firstSpendBy.get(c.externalId)?.toISOString().slice(0, 10) ?? null,
           last7: windowOf(c.externalId, shiftDay(today, -7), shiftDay(today, -1)),
           prev7: windowOf(c.externalId, shiftDay(today, -14), shiftDay(today, -8)),
-          recentDays: Array.from({ length: RECENT_DAYS }, (_, n) => shiftDay(today, n - RECENT_DAYS)).map((day) =>
-            windowOf(c.externalId, day, day)
-          ),
+          recentDays: fetchedOn(c.externalId, today, account.timezoneName)
+            ? Array.from({ length: RECENT_DAYS }, (_, n) => shiftDay(today, n - RECENT_DAYS)).map(
+                (day) => windowOf(c.externalId, day, day)
+              )
+            : [],
           sameDaysBefore: windowOf(c.externalId, shiftDay(today, -7 - RECENT_DAYS), shiftDay(today, -8)),
           adSetEdits: adSets.map((e) => (e.learningSince ? localDay(e.learningSince, account.timezoneName) : null)),
           learning: adSets

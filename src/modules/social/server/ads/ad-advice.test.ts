@@ -61,7 +61,12 @@ const TROUBLE = {
     null
   ),
   // 100 per lead last week, 200 per lead on each of the last 3 days.
-  cost: trend('Jump', { spend: 1400, leads: 10 }, { spend: 1400, leads: 14 }, { spend: 200, leads: 1 }),
+  cost: trend(
+    'Jump',
+    { spend: 2800, leads: 20 },
+    { spend: 2800, leads: 28 },
+    { spend: 400, leads: 2 }
+  ),
 };
 
 describe('ad advice', () => {
@@ -216,21 +221,36 @@ describe('what changed against last week', () => {
     expect(
       alerts(
         // 30% dearer three days in a row; two bad days and a normal one.
-        { ...cost, recentDays: [day, day, day].map((d) => ({ ...d, spend: 130 * 2, leads: 2 })) },
-        { ...cost, recentDays: [day, { ...day, spend: 200, leads: 2 }, day] },
+        { ...cost, recentDays: [day, day, day].map((d) => ({ ...d, spend: 130 * 4, leads: 4 })) },
+        { ...cost, recentDays: [day, { ...day, leads: 4 }, day] },
         // The same weekdays were as expensive last week.
-        { ...cost, sameDaysBefore: { ...none, spend: 600, leads: 3 } },
-        // Too few leads last week to compare with.
-        { ...cost, prev7: { ...none, spend: 400, leads: 4 } },
+        { ...cost, sameDaysBefore: { ...none, spend: 1200, leads: 6 } },
+        // Too few leads to compare: last week, or to expect in these 3 days.
+        { ...cost, prev7: { ...none, spend: 900, leads: 9 } },
+        { ...cost, recentDays: [day, day, day].map((d) => ({ ...d, spend: 200, leads: 1 })) },
+        { ...fatigue, prev7: { ...fatigue.prev7, spend: 900, leads: 9 } },
+        {
+          ...conversion,
+          last7: { ...conversion.last7, spend: 650, leads: 4 },
+          prev7: { ...conversion.prev7, spend: 500, leads: 5 },
+        },
         // Off on the same weekdays last week; budget lowered on purpose.
         { ...delivery, sameDaysBefore: none },
         { ...delivery, dailyBudget: 5 },
         // Seen more often and clicked less, but leads cost the same.
-        { ...fatigue, last7: { ...fatigue.last7, leads: 12 }, recentDays: [day, day, { ...day, leads: 2 }] },
+        {
+          ...fatigue,
+          last7: { ...fatigue.last7, leads: 12 },
+          recentDays: [day, day, { ...day, leads: 4 }],
+        },
         // Fewer leads per click, but spend went up only 20%.
-        { ...conversion, last7: { ...conversion.last7, spend: 1200, leads: 9 }, recentDays: [day, day, { ...day, leads: 2 }] }
+        {
+          ...conversion,
+          last7: { ...conversion.last7, spend: 1200, leads: 9 },
+          recentDays: [day, day, { ...day, leads: 4 }],
+        }
       )
-    ).toEqual(Array(8).fill(null));
+    ).toEqual(Array(11).fill(null));
   });
 
   it('judges no change while learning, while new, or without a full week before', () => {
@@ -246,10 +266,14 @@ describe('what changed against last week', () => {
     const line = (adSetEdits: (string | null)[]) => one({ ...TROUBLE.cost, adSetEdits }).line;
     expect(line(['2026-12-01', '2026-12-21'])).toContain('21 Dec ke bade badlav');
     expect(line(['2026-12-01'])).toContain('koi bada badlav nahi dikha');
-    for (const edits of [[], ['2026-12-01', null], ['2026-12-14']]) expect(line(edits)).not.toContain('badlav');
-    // A fresh edit explains it better than a worn-out ad.
-    const edited = one({ ...TROUBLE.fatigue, adSetEdits: ['2026-12-21'] });
-    expect(edited.reasons.alert).toBe('cost');
+    for (const edits of [[], ['2026-12-01', null], ['2026-12-14']])
+      expect(line(edits)).not.toContain('badlav');
+    // A fresh edit explains it better than a worn-out ad, and is named for falling conversion too.
+    expect(one({ ...TROUBLE.fatigue, adSetEdits: ['2026-12-21'] }).reasons.alert).not.toBe(
+      'fatigue'
+    );
+    const edited = one({ ...TROUBLE.conversion, adSetEdits: ['2026-12-21'] });
+    expect(edited.reasons.alert).toBe('conversion');
     expect(edited.line).toContain('21 Dec ke bade badlav');
   });
 
@@ -260,9 +284,15 @@ describe('what changed against last week', () => {
 
   it('does not warn about dearer sales that bring in as much money', () => {
     const sales = (value: number) =>
-      trend('S', { spend: 1400, purchases: 10, purchaseValue: 20000 }, { spend: 1400, purchases: 14, purchaseValue: 14000 }, { spend: 200, purchases: 1, purchaseValue: value }, { objective: 'OUTCOME_SALES' });
-    expect(alerts(sales(2000), sales(1000))).toEqual([null, 'cost']);
-    expect(one(sales(1000)).line).toContain('der se judti hain');
+      trend(
+        'S',
+        { spend: 2800, purchases: 20, purchaseValue: 40000 },
+        { spend: 2800, purchases: 28, purchaseValue: 28000 },
+        { spend: 400, purchases: 2, purchaseValue: value },
+        { objective: 'OUTCOME_SALES' }
+      );
+    expect(alerts(sales(4000), sales(2000))).toEqual([null, 'cost']);
+    expect(one(sales(2000)).line).toContain('der se judti hain');
   });
 
   it('keeps the cheapest campaign as best while warning about it, and sends no budget there', () => {
@@ -271,6 +301,30 @@ describe('what changed against last week', () => {
     expect(advice).toMatchObject({ best: 'Jump', weakest: B.id });
     expect(advice.items[1]!.line).not.toContain('"Jump"');
     expect(advice.topLine).toContain('"Jump" mein results pichhle hafte se mehnge');
+  });
+
+  it('lists warnings first, stopped delivery before the rest', () => {
+    const items = run([A, TROUBLE.cost, B, TROUBLE.delivery]).items;
+    expect(items.map((i) => i.id)).toEqual(['Stopped', 'Jump', A.id, B.id]);
+  });
+
+  it('does not alarm about a planned end, and does not say to wait or fix the ad once delivery stopped', () => {
+    expect(one(TROUBLE.delivery).line).toContain(
+      'end date aa gayi thi ya ise khud roka gaya hai to theek hai'
+    );
+    const dear = one({ ...TROUBLE.delivery, last7: { ...none, spend: 1500, leads: 5 } });
+    expect(dear).toMatchObject({ verdict: 'watch', reasons: { alert: 'delivery' } });
+    expect(dear.line).not.toContain('aur nazar rakhein');
+    const topLine = run([
+      { ...TROUBLE.delivery, last7: { ...none, spend: 2100, leads: 5 } },
+    ]).topLine;
+    expect(topLine).toContain('delivery check karein');
+    expect(topLine).not.toContain('ko pehle theek karein');
+  });
+
+  it('does not present our own limits as a rule of Meta', () => {
+    const text = JSON.stringify(run(Object.values(TROUBLE)));
+    expect(text).not.toMatch(/\b(30|50)%/);
   });
 
   it('keeps an older verdict: fix stays fix, little data stays wait unless delivery stopped', () => {
@@ -297,7 +351,7 @@ describe('learning limited and the breakdown effect', () => {
     expect(JSON.stringify(limited)).not.toContain('daalein');
     expect(JSON.stringify(run([A, B]))).toContain('daalein');
     const stopped = run([A, { ...TROUBLE.delivery, last7: { ...none, spend: 2100, leads: 5 } }]);
-    expect(stopped.items[1]).toMatchObject({ verdict: 'fix', reasons: { alert: 'delivery' } });
+    expect(stopped.items[0]).toMatchObject({ verdict: 'fix', reasons: { alert: 'delivery' } });
     expect(JSON.stringify(stopped)).not.toContain('daalein');
   });
 
