@@ -152,7 +152,7 @@ export const aiSettingsService = {
         503,
         options?.clientOwnedOnly
           ? 'Add your own AI API key to use Agent. Agency keys are not used for client chat.'
-          : 'AI is not configured. An admin can set a provider + API key on the Agent page, or set ANTHROPIC_API_KEY.'
+          : 'AI is not configured. An admin can set a provider + API key on the AI assistant page, or set ANTHROPIC_API_KEY.'
       );
     }
     return resolved.config;

@@ -167,7 +167,7 @@ export async function runAgentTurn(input: {
       return runGroundedAskTurn({ scope: input.scope, history: input.history, feature });
     }
     const replyText =
-      'Podo AI is not configured yet. An admin can connect a provider on the Agent page.';
+      'Podo AI is not configured yet. An admin can connect a provider on the AI assistant page.';
     return {
       configured: false,
       replyText,

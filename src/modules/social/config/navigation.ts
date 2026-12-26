@@ -4,7 +4,7 @@ export const SOCIAL_BASE_PATH = '/dashboard/social';
 
 export const socialSections = {
   overview: {
-    label: 'Overview',
+    label: 'Home',
     href: `${SOCIAL_BASE_PATH}/overview`,
     description: 'Agency snapshot across clients from stored data.',
   },
@@ -14,7 +14,7 @@ export const socialSections = {
     description: 'Plan, schedule and publish posts across all channels.',
   },
   channels: {
-    label: 'Channels',
+    label: 'Connect accounts',
     href: `${SOCIAL_BASE_PATH}/channels`,
     description: 'Connect and manage social media accounts.',
   },
@@ -24,27 +24,27 @@ export const socialSections = {
     description: 'Upload and organise images and videos for your posts.',
   },
   ai: {
-    label: 'Agent',
+    label: 'AI assistant',
     href: `${SOCIAL_BASE_PATH}/ai`,
     description: 'Generate post ideas, threads and images with AI.',
   },
   automation: {
-    label: 'Automation',
+    label: 'Auto-posting',
     href: `${SOCIAL_BASE_PATH}/automation`,
     description: 'Auto-post from RSS feeds and send webhooks after publishing.',
   },
   bio: {
-    label: 'Bio Link',
+    label: 'Bio link page',
     href: `${SOCIAL_BASE_PATH}/bio`,
     description: 'Build a public link-in-bio page with click tracking.',
   },
   analytics: {
-    label: 'Analytics',
+    label: 'Instagram & Facebook',
     href: `${SOCIAL_BASE_PATH}/analytics`,
     description: 'Track channel and post performance.',
   },
   ops: {
-    label: 'Client Desk',
+    label: 'Client desk',
     href: `${SOCIAL_BASE_PATH}/ops`,
     description: 'Track retainers, collections, renewals and service delivery (admins only).',
   },
@@ -69,7 +69,7 @@ export const socialSections = {
     description: 'Lead-form submissions from connected Pages.',
   },
   reports: {
-    label: 'Reports',
+    label: 'Client reports',
     href: `${SOCIAL_BASE_PATH}/reports`,
     description: 'Automated monthly client reports.',
   },
@@ -79,7 +79,7 @@ export const socialSections = {
     description: 'Plans, Razorpay checkout and limits.',
   },
   api: {
-    label: 'API',
+    label: 'API keys',
     href: `${SOCIAL_BASE_PATH}/api`,
     description: 'Public API keys for /api/v1.',
   },

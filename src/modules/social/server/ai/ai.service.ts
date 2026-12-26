@@ -335,7 +335,7 @@ export const aiService = {
       // fail before loading the page when AI is switched off
       throw new HttpError(
         503,
-        'AI is not configured. An admin can set a provider + API key on the Agent page.'
+        'AI is not configured. An admin can set a provider + API key on the AI assistant page.'
       );
     }
     const page = await fetchWebPage(body.url);
