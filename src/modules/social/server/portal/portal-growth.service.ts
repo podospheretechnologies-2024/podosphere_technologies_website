@@ -144,7 +144,7 @@ export const portalGrowthService = {
           where: { organizationId: org, customerId, status: { in: ['draft', 'changes'] } },
         }),
         prisma.socialGrowthReport.findFirst({
-          where: { organizationId: org, customerId },
+          where: { organizationId: org, customerId, sentAt: { not: null } },
           orderBy: { createdAt: 'desc' },
           select: { createdAt: true },
         }),
