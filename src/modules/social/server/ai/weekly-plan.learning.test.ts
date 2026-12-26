@@ -343,7 +343,6 @@ describe('together', () => {
 describe('loading', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    db.socialCampaignTheme.findMany.mockResolvedValue([{ tagId: 'theme-tag' }]);
     for (const model of Object.values(db)) model.findMany.mockResolvedValue([]);
   });
 
@@ -356,12 +355,14 @@ describe('loading', () => {
 
   it('keeps every query inside the workspace and the client', async () => {
     db.socialPost.findMany.mockResolvedValue([version()]);
+    db.socialCampaignTheme.findMany.mockResolvedValue([{ tagId: 'theme-tag' }]);
     await loadFeedback('org-a', 'client-a');
     expect(db.socialPost.findMany).toHaveBeenCalledTimes(3);
     for (const [query] of db.socialPost.findMany.mock.calls) {
       expect(query.where).toMatchObject({ organizationId: 'org-a', customerId: 'client-a' });
     }
-    expect(db.socialPost.findMany.mock.calls[0][0].where.tags).toEqual({
+    const planQuery = db.socialPost.findMany.mock.calls.find(([query]) => query.where.tags);
+    expect(planQuery?.[0].where.tags).toEqual({
       some: { OR: [{ tag: { name: 'Weekly plan' } }, { tagId: { in: ['theme-tag'] } }] },
     });
     expect(db.auditLog.findMany.mock.calls[0][0].where).toMatchObject({
