@@ -626,7 +626,9 @@ export const inboxService = {
     const token = await integrationService.getAccessToken(integration);
     const graph = graphConfig();
 
-    await callGraph(() => graphPost<{ success?: boolean }>(graph, commentId, token, { is_hidden: true }));
+    // Same action, two names: Instagram comments take `hide`, Facebook comments `is_hidden`.
+    const change = thread.platform === 'instagram' ? { hide: true } : { is_hidden: true };
+    await callGraph(() => graphPost<{ success?: boolean }>(graph, commentId, token, change));
 
     const now = new Date();
     await prisma.socialInboxMessage.updateMany({
