@@ -3,12 +3,18 @@ import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 import { socialCustomerIdWhere, type ClientScope } from '@/shared/server/client-scope';
+import type { AssetMove } from '../../types/client';
 import { parsePortalTabsConfig } from '../../config/portal-tabs';
 import { planService } from '../billing/plan.service';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { logAudit } from '@/shared/server/audit.service';
 import { advanceOnboardingStep } from './onboarding-progress';
-import { CHANNEL_MAPPING_SELECT, moveChannelRows } from './channel-mapping';
+import {
+  CHANNEL_MAPPING_SELECT,
+  countChannelRows,
+  moveChannelRows,
+  type ChannelForMapping,
+} from './channel-mapping';
 import { groupAssets, type GroupableAsset } from './client-grouping';
 import {
   clientLinksFromCreate,
@@ -51,30 +57,111 @@ function assertAllFound(found: string[], requested: string[], label: string) {
   throw new HttpError(400, `One or more ${label} were not found in this workspace`);
 }
 
-/** Moves needing a confirm (R6 / PS-04): the asset is already on another client. */
-async function refuseSilentMoves(
+type OwnedAsset = {
+  move: Omit<AssetMove, 'fromClient' | 'follows'>;
+  owner: string | null;
+  channel?: ChannelForMapping;
+};
+
+/** The chosen assets that already have an owner: another client, or the agency itself. */
+async function findOwnedAssets(
   tx: Prisma.TransactionClient,
   organizationId: string,
-  owners: { name: string; customerId: string | null }[],
-  customerId: string,
-  force: boolean,
-  label: string
-) {
-  if (force) return;
-  const elsewhere = owners.filter((row) => row.customerId && row.customerId !== customerId);
-  if (elsewhere.length === 0) return;
-  const clients = await tx.socialCustomer.findMany({
-    where: { organizationId, id: { in: elsewhere.map((row) => row.customerId as string) } },
+  { integrationIds = [], adAccountIds = [], googleAdAccountIds = [] }: Partial<ClientAssetLinks>
+): Promise<OwnedAsset[]> {
+  const owned: OwnedAsset[] = [];
+  if (integrationIds.length > 0) {
+    const channels = await tx.socialIntegration.findMany({
+      where: { organizationId, id: { in: integrationIds }, deletedAt: null, customerId: { not: null } },
+      select: CHANNEL_MAPPING_SELECT,
+    });
+    for (const channel of channels) {
+      owned.push({
+        move: { kind: 'channel', id: channel.id, name: channel.name, agency: false },
+        owner: channel.customerId,
+        channel,
+      });
+    }
+  }
+  if (adAccountIds.length > 0) {
+    const accounts = await tx.adAccount.findMany({
+      where: {
+        organizationId,
+        externalId: { in: adAccountIds },
+        OR: [{ customerId: { not: null } }, { isAgencyAccount: true }],
+      },
+      select: { externalId: true, name: true, customerId: true, isAgencyAccount: true },
+    });
+    for (const row of accounts) {
+      owned.push({
+        move: { kind: 'meta_ad', id: row.externalId, name: row.name, agency: row.isAgencyAccount },
+        owner: row.customerId,
+      });
+    }
+  }
+  if (googleAdAccountIds.length > 0) {
+    const accounts = await tx.socialGoogleAdsAccount.findMany({
+      where: {
+        organizationId,
+        googleCustomerId: { in: googleAdAccountIds },
+        customerId: { not: null },
+      },
+      select: { googleCustomerId: true, name: true, customerId: true },
+    });
+    for (const row of accounts) {
+      owned.push({
+        move: { kind: 'google_ad', id: row.googleCustomerId, name: row.name, agency: false },
+        owner: row.customerId,
+      });
+    }
+  }
+  return owned;
+}
+
+/**
+ * Everything in `links` that would leave another client (or the agency) for `customerId`; null means a
+ * client that does not exist yet. All kinds are collected before asking, because one `force` confirms
+ * all of them (R6 / PS-04).
+ */
+async function findAssetMoves(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  customerId: string | null,
+  links: Partial<ClientAssetLinks>
+): Promise<AssetMove[]> {
+  const moving = (await findOwnedAssets(tx, organizationId, links)).filter(
+    (asset) => customerId === null || asset.owner !== customerId
+  );
+  const ownerIds = [...new Set(moving.flatMap((asset) => asset.owner ?? []))];
+  if (ownerIds.length === 0) {
+    return moving.map(({ move }) => ({ ...move, fromClient: null }));
+  }
+  const owners = await tx.socialCustomer.findMany({
+    where: { organizationId, id: { in: ownerIds } },
     select: { id: true, name: true },
   });
-  const nameById = new Map(clients.map((row) => [row.id, row.name]));
-  const list = elsewhere
-    .map((row) => `${row.name} (on ${nameById.get(row.customerId as string) ?? 'another client'})`)
+  const nameById = new Map(owners.map((row) => [row.id, row.name]));
+
+  const moves: AssetMove[] = [];
+  for (const { move, owner, channel } of moving) {
+    moves.push({
+      ...move,
+      fromClient: owner ? (nameById.get(owner) ?? 'another client') : null,
+      ...(channel ? { follows: await countChannelRows(tx, organizationId, channel, owner) } : {}),
+    });
+  }
+  return moves;
+}
+
+/** Nothing moves silently: 409 with the list of moves, which the screen shows before it sends `force`. */
+function refuseSilentMoves(moves: AssetMove[]) {
+  if (moves.length === 0) return;
+  const list = moves
+    .map(({ name, fromClient }) => `${name} (${fromClient ? `on ${fromClient}` : "the agency's own"})`)
     .join(', ');
-  throw new HttpError(
-    409,
-    `These ${label} already belong to another client: ${list}. Confirm the move to continue.`
-  );
+  throw new HttpError(409, `These already belong elsewhere: ${list}. Confirm the move to continue.`, {
+    moves,
+  });
 }
 
 async function assignIntegrations(
@@ -82,8 +169,7 @@ async function assignIntegrations(
   organizationId: string,
   customerId: string,
   ids: string[],
-  replace: boolean,
-  force = false
+  replace: boolean
 ) {
   const requested =
     ids.length > 0
@@ -98,7 +184,6 @@ async function assignIntegrations(
       ids,
       'social channels'
     );
-    await refuseSilentMoves(tx, organizationId, requested, customerId, force, 'channels');
   }
 
   const moves: { channel: (typeof requested)[number]; from: string | null; to: string | null }[] = [];
@@ -138,28 +223,18 @@ async function assignMetaAdAccounts(
   organizationId: string,
   customerId: string,
   ids: string[],
-  replace: boolean,
-  force = false
+  replace: boolean
 ) {
   if (ids.length > 0) {
     const rows = await tx.adAccount.findMany({
       where: { organizationId, externalId: { in: ids } },
-      select: { externalId: true, name: true, customerId: true, isAgencyAccount: true },
+      select: { externalId: true },
     });
     assertAllFound(
       rows.map((row) => row.externalId),
       ids,
       'Meta ad accounts'
     );
-    // PS-04: an ad account on another client (or the agency's own account) never moves silently.
-    await refuseSilentMoves(tx, organizationId, rows, customerId, force, 'ad accounts');
-    const agency = rows.filter((row) => row.isAgencyAccount);
-    if (agency.length > 0 && !force) {
-      throw new HttpError(
-        409,
-        `${agency.map((row) => row.name).join(', ')} is marked as the agency's own ad account. Confirm to assign it to a client.`
-      );
-    }
   }
 
   if (replace) {
@@ -225,11 +300,14 @@ async function assignLinks(
   replace: boolean,
   force = false
 ) {
+  if (!force) {
+    refuseSilentMoves(await findAssetMoves(tx, organizationId, customerId, links));
+  }
   if (links.integrationIds) {
-    await assignIntegrations(tx, organizationId, customerId, links.integrationIds, replace, force);
+    await assignIntegrations(tx, organizationId, customerId, links.integrationIds, replace);
   }
   if (links.adAccountIds) {
-    await assignMetaAdAccounts(tx, organizationId, customerId, links.adAccountIds, replace, force);
+    await assignMetaAdAccounts(tx, organizationId, customerId, links.adAccountIds, replace);
   }
   if (links.googleAdAccountIds) {
     await assignGoogleAdAccounts(tx, organizationId, customerId, links.googleAdAccountIds, replace);
@@ -450,6 +528,15 @@ export const customerService = {
     }
 
     return prisma.$transaction(async (tx) => {
+      if (!body.force) {
+        // Ask about every group at once, not one group per click.
+        const moves: AssetMove[] = [];
+        for (const group of body.groups) {
+          moves.push(...(await findAssetMoves(tx, organizationId, group.clientId ?? null, group)));
+        }
+        refuseSilentMoves(moves);
+      }
+
       let created = 0;
       let moved = 0;
       // Same new name twice (two groups the matcher kept apart) → one client.
@@ -484,7 +571,8 @@ export const customerService = {
             adAccountIds: [...new Set(group.adAccountIds)],
             googleAdAccountIds: [...new Set(group.googleAdAccountIds)],
           },
-          false
+          false,
+          body.force === true
         );
         moved += group.integrationIds.length + group.adAccountIds.length + group.googleAdAccountIds.length;
       }

@@ -43,6 +43,8 @@ function portalThreadWhere(session: PortalAgentSession) {
   return {
     organizationId: session.organizationId,
     customerId: session.customerId,
+    // The agency's own AI chats about this client have a user, and stay inside the agency.
+    userId: null,
   };
 }
 
@@ -130,7 +132,11 @@ export const portalAgentService = {
     const scope = scopeFor(session);
     const thread = await agentService.getThread(scope, threadId);
     // Defence in depth: scopeWhere already filters, but refuse any mismatch.
-    if (thread.customerId !== session.customerId || thread.organizationId !== session.organizationId) {
+    if (
+      thread.customerId !== session.customerId ||
+      thread.organizationId !== session.organizationId ||
+      thread.userId
+    ) {
       throw new HttpError(404, 'Thread not found');
     }
     return toPortalThread(thread);

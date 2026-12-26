@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/shared/lib/fetcher';
 
 interface ImpersonateOwnerButtonProps {
@@ -9,7 +8,6 @@ interface ImpersonateOwnerButtonProps {
 }
 
 export function ImpersonateOwnerButton({ ownerUserId }: ImpersonateOwnerButtonProps) {
-  const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,8 +24,8 @@ export function ImpersonateOwnerButton({ ownerUserId }: ImpersonateOwnerButtonPr
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: ownerUserId }),
       });
-      router.push('/dashboard');
-      router.refresh();
+      // A full page load: nothing of the admin's own workspace may stay in memory.
+      window.location.assign('/dashboard');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed');
       setLoading(false);

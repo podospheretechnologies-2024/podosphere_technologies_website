@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   assertFeature: vi.fn(),
   monthlyReportTarget: vi.fn(),
   sendMonthlyReport: vi.fn(),
+  brandKit: vi.fn(),
   db: {
     socialClientReport: { findFirst: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
     clientApprover: { findMany: vi.fn() },
@@ -45,6 +46,7 @@ vi.mock('../ai/ai-settings.service', () => ({
   aiSettingsService: { isTextConfigured: vi.fn().mockResolvedValue(false) },
 }));
 vi.mock('../ai/claude.client', () => ({ askClaude: vi.fn() }));
+vi.mock('../ai/brand-kit.service', () => ({ brandKitService: { get: mocks.brandKit } }));
 vi.mock('../storage/storage.factory', () => ({
   getStorage: () => ({ save: vi.fn().mockResolvedValue({ url: '/api/social/media/files/a.pdf' }) }),
 }));
@@ -61,6 +63,7 @@ vi.mock('../whatsapp/agency-whatsapp.service', () => ({
 
 import { Prisma } from '@/generated/prisma/client';
 import type { ClientScope } from '@/shared/server/client-scope';
+import { emptyBrandKit } from '../../config/brand-kit';
 import { reportService } from './report.service';
 
 const { db, sendEmail } = mocks;
@@ -109,6 +112,8 @@ beforeEach(() => {
     { email: 'one@client.example' },
     { email: 'two@client.example ' },
   ]);
+  db.organization.findUnique.mockResolvedValue({ name: 'Agency', slug: 'agency' });
+  mocks.brandKit.mockResolvedValue(emptyBrandKit());
   sendEmail.mockResolvedValue({ ok: true, id: 'mail-1' });
   mocks.monthlyReportTarget.mockResolvedValue(null);
 });
@@ -169,6 +174,32 @@ describe('sending a report', () => {
       status: 409,
     });
     expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the logo and colour of that client's own brand kit", async () => {
+    mocks.brandKit.mockResolvedValue({
+      ...emptyBrandKit(),
+      logo_url: 'https://client.example/logo.png',
+      primary_colour: '#C2410C',
+    });
+    await reportService.send(scope, 'report-1', 'user-1');
+    expect(mocks.brandKit).toHaveBeenCalledWith({
+      organizationId: 'org-a',
+      customerIds: ['client-a'],
+    });
+    const { html } = sendEmail.mock.calls[0][0];
+    expect(html).toContain('https://client.example/logo.png');
+    expect(html).toContain('#C2410C');
+    expect(html).toContain('Sent by Agency');
+  });
+
+  it('still goes out, without the logo, when the brand kit cannot be read', async () => {
+    mocks.brandKit.mockRejectedValue(new Error('db'));
+    await reportService.send(scope, 'report-1', 'user-1');
+    const { html } = sendEmail.mock.calls[0][0];
+    expect(html).toContain('Client A');
+    expect(html).not.toContain('<img');
+    expect(row.sentAt).toBeInstanceOf(Date);
   });
 
   it('a double press sends one email', async () => {

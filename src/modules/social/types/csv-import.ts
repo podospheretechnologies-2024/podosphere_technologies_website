@@ -50,6 +50,8 @@ export interface CsvImportCreateRow {
 export interface CsvImportCreateResponse {
   mode: CsvImportMode;
   created: number;
+  /** Scheduling only: how many of these wait for a client who approves posts first. */
+  sentToClient: number;
   /** Drafts only: media links that could not be added; each is kept in the brief of its draft. */
   mediaFailed: number;
   groups: string[];
