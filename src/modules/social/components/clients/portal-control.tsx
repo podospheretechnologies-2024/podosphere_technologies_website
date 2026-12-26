@@ -13,6 +13,7 @@ import {
   type PortalAccessLevel,
   type PortalTabId,
 } from '@/modules/social/config/portal-tabs';
+import { useWorkspaceRole } from '@/modules/social/components/shell/workspace-role-context';
 import type { ClientAutopilot } from '@/modules/social/types/client';
 import type {
   WhatsAppAgencyNotify,
@@ -24,6 +25,8 @@ type SettingsPayload = {
   levels: Record<PortalTabId, PortalAccessLevel>;
   order: PortalTabId[];
   adSpendVisible: boolean;
+  opsPortalLinked: boolean;
+  shareLeadsWithOpsPortal: boolean;
 };
 
 type ClientRow = { id: string; name: string } & ClientAutopilot;
@@ -80,6 +83,7 @@ function message(err: unknown, fallback: string): string {
 
 /** Agency screen: decide what one client sees and can do in their portal, and their WhatsApp reminders. */
 export function PortalControl({ clientId }: { clientId: string }) {
+  const { canManageCampaigns } = useWorkspaceRole();
   const tabsUrl = `/api/social/clients/${clientId}/portal-tabs`;
   const [settings, setSettings] = useState<SettingsPayload | null>(null);
   const [clients, setClients] = useState<ClientRow[]>([]);
@@ -519,6 +523,32 @@ export function PortalControl({ clientId }: { clientId: string }) {
           </section>
         </div>
       )}
+
+      {settings?.opsPortalLinked && canManageCampaigns ? (
+        <section className="space-y-3">
+          <h2 className="font-medium">Operations portal</h2>
+          <div className="border-border bg-surface flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3">
+            <div>
+              <p className="text-sm font-medium">Share new leads</p>
+              <p className="text-muted-foreground text-xs">
+                New form leads of this client also appear on the portal&apos;s Leads page.
+              </p>
+            </div>
+            <SegmentedControl
+              label="Share new leads"
+              options={[
+                { value: 'off', label: 'Off' },
+                { value: 'on', label: 'On' },
+              ]}
+              value={settings.shareLeadsWithOpsPortal ? 'on' : 'off'}
+              disabled={busy === 'shareLeads'}
+              onChange={(next) =>
+                void saveTabs({ shareLeadsWithOpsPortal: next === 'on' }, 'shareLeads')
+              }
+            />
+          </div>
+        </section>
+      ) : null}
 
       {notify ? (
         <section className="space-y-3">

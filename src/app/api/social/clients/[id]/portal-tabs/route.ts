@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { updatePortalTabsSchema } from '@/modules/social/server/portal/portal-tabs.schema';
 import { portalTabsService } from '@/modules/social/server/portal/portal-tabs.service';
-import { requireClient } from '@/shared/server/access';
+import { requireClient, requireRole } from '@/shared/server/access';
 import { errorResponse } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
 
@@ -23,6 +23,7 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
     const { id } = await props.params;
     const ctx = await requireClient(id, 'approve');
     const body = updatePortalTabsSchema.parse(await request.json());
+    if (body.shareLeadsWithOpsPortal !== undefined) await requireRole('ADMIN');
     const settings = await portalTabsService.updateSettings(ctx.organization.id, id, body);
     await logAudit({
       action: 'update_portal_tabs',
@@ -32,6 +33,7 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
         tabs: body.tabs ?? null,
         order: body.order ?? null,
         adSpendVisible: body.adSpendVisible ?? null,
+        shareLeadsWithOpsPortal: body.shareLeadsWithOpsPortal ?? null,
       },
     });
     return Response.json(settings);

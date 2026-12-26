@@ -16,6 +16,8 @@ vi.mock('@/shared/lib/prisma', () => ({
     socialWhatsAppConnection: { findFirst: vi.fn() },
     socialCustomer: { findMany: vi.fn(), findFirst: vi.fn() },
     user: { findFirst: vi.fn() },
+    socialLead: { findFirst: vi.fn() },
+    socialIntegration: { findFirst: vi.fn() },
   },
 }));
 
@@ -80,6 +82,74 @@ describe('portal events', () => {
     deliver.mockRejectedValueOnce(new Error('redis down'));
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await expect(inbound('919876543210')).resolves.toBeUndefined();
+    log.mockRestore();
+  });
+});
+
+describe('lead.created', () => {
+  const lead = {
+    id: 'lead-1',
+    customerId: 'c1',
+    name: 'Asha',
+    email: null,
+    phone: '+919800000000',
+    source: 'facebook',
+    payload: { ad_name: 'Diwali ad', campaign_name: 'Diwali', answers: { city: 'Jaipur' } },
+    createdAt: new Date('2026-12-26T06:00:00Z'),
+  };
+  const sharing = (portalTabs: unknown, deletedAt: Date | null = null) =>
+    db.socialLead.findFirst.mockResolvedValue({ ...lead, customer: { portalTabs, deletedAt } });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db.socialOpsPortalLink.findUnique.mockResolvedValue({ status: 'active' });
+    db.socialCustomer.findFirst.mockResolvedValue({ opsPortalClientId: '123' });
+    db.socialIntegration.findFirst.mockResolvedValue({ name: 'My Page' });
+  });
+
+  it('is sent with the lead’s details once the client’s switch is on', async () => {
+    sharing({ shareLeadsWithOpsPortal: true });
+    await portalEvents.leadCreated('org-a', 'lead-1', 'page-1');
+    const job = deliver.mock.calls[0]![0] as { body: string };
+    expect(JSON.parse(job.body)).toMatchObject({
+      event: 'lead.created',
+      customerId: 'c1',
+      opsPortalClientId: '123',
+      data: {
+        lead: {
+          id: 'lead-1',
+          name: 'Asha',
+          email: null,
+          phone: '+919800000000',
+          source: 'facebook',
+          formName: null,
+          adName: 'Diwali ad',
+          campaignName: 'Diwali',
+          channelName: 'My Page',
+          answers: [{ question: 'City', answer: 'Jaipur' }],
+          createdAt: '2026-12-26T06:00:00.000Z',
+        },
+      },
+    });
+  });
+
+  it('is off by default, and for an unlinked, deleted or unassigned client', async () => {
+    sharing(null);
+    await portalEvents.leadCreated('org-a', 'lead-1');
+    sharing({ shareLeadsWithOpsPortal: true }, new Date());
+    await portalEvents.leadCreated('org-a', 'lead-1');
+    db.socialLead.findFirst.mockResolvedValue({ ...lead, customerId: null, customer: null });
+    await portalEvents.leadCreated('org-a', 'lead-1');
+    sharing({ shareLeadsWithOpsPortal: true });
+    db.socialCustomer.findFirst.mockResolvedValue({ opsPortalClientId: null });
+    await portalEvents.leadCreated('org-a', 'lead-1');
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it('never throws', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    db.socialLead.findFirst.mockRejectedValue(new Error('db down'));
+    await expect(portalEvents.leadCreated('org-a', 'lead-1')).resolves.toBeUndefined();
     log.mockRestore();
   });
 });

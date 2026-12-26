@@ -11,6 +11,7 @@ import { notificationService } from '../notifications/notification.service';
 import { graphDelete, graphGet, graphPost } from '../integrations/providers/meta/graph-client';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
 import { toWaId } from '../whatsapp/wa-id';
+import { portalEvents } from '../ops-portal/portal-events.service';
 import { podoCrmLeadSyncService } from '../podocrm/podocrm-lead-sync.service';
 import {
   META_DM_WINDOW_MS,
@@ -29,6 +30,7 @@ import { isAutoReplyOn, mayAnswerComment, queueAutoReply, queueEcho } from './in
 import { channelFor } from './inbox-channels';
 import { callGraph, graphConfig, resolveChannel } from './meta-channel';
 import { commentNeedsReply } from './inbox-sla';
+import { leadAnswers } from './lead-answers';
 import { forgetUnsent, metaTime, storeInbound } from './store-inbound';
 import {
   LEAD_STAGES,
@@ -859,7 +861,10 @@ export const inboxService = {
     return mapThread(updated);
   },
 
-  async listLeads(scope: ClientScope, options?: { stage?: string; assigneeId?: string | null }) {
+  async listLeads(
+    scope: ClientScope,
+    options?: { stage?: string; assigneeId?: string | null; withAnswers?: boolean }
+  ) {
     const rows = await prisma.socialLead.findMany({
       where: {
         ...scopeWhere(scope),
@@ -870,7 +875,10 @@ export const inboxService = {
       take: 200,
       include: { assignee: { select: { id: true, name: true } } },
     });
-    return rows.map(mapLead);
+    return rows.map((row) => ({
+      ...mapLead(row),
+      ...(options?.withAnswers ? { answers: leadAnswers(row.payload) } : {}),
+    }));
   },
 
   async assignLeads(
@@ -1207,6 +1215,7 @@ export const inboxService = {
               .catch((err) => console.error('[inbox] new_lead notify failed', err));
             // Welcome template + team alert on WhatsApp (never blocks webhook ingest).
             void leadWhatsAppService.onNewLead(lead.id);
+            void portalEvents.leadCreated(organizationId, lead.id, entry.id);
           }
           // Soft push when CRM linked (never block webhook ingest).
           void podoCrmLeadSyncService

@@ -18,6 +18,8 @@ export const updatePortalTabsSchema = z.object({
   whatsappDailyCap: z.number().int().min(1).max(10_000).nullable().optional(),
   /** Client-prepared broadcasts need agency approval before send (default true). */
   whatsappBroadcastNeedsApproval: z.boolean().optional(),
+  /** Send this client's new leads to the Operations portal (default false). OWNER/ADMIN only. */
+  shareLeadsWithOpsPortal: z.boolean().optional(),
 });
 
 export type UpdatePortalTabsBody = z.infer<typeof updatePortalTabsSchema>;

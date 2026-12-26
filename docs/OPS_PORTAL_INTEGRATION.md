@@ -50,7 +50,13 @@ Errors are `{ "message": string }`.
 exponential backoff over about a day (failed jobs are kept 30 days), no redirects, 10s timeout.
 
 `link.test`, `portal_request.created`, `post.failed`, `post.changes_requested`, `post.approved`,
-`whatsapp.message.received`.
+`whatsapp.message.received`, `lead.created`.
+
+`lead.created` is sent when a Facebook / Instagram form lead or a WhatsApp ad lead is saved, only for
+a linked client whose "Share new leads" switch (Clients > Portal control) is on. It is off by default,
+is not copied between clients, and goes off when the client is unlinked. `data` is
+`{ lead: { id, name, email, phone, source, formName, adName, campaignName, channelName, answers: [{ question, answer }], createdAt } }`:
+at most 20 answers, `null` for what is not known.
 
 ## Behaviour
 

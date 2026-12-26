@@ -63,6 +63,11 @@ export type PortalTabsConfig = {
    * Default true. Unused until broadcast story A3.3.
    */
   whatsappBroadcastNeedsApproval?: boolean;
+  /**
+   * Send this client's new leads to the agency's Operations portal. Default false. Belongs to one
+   * client: never copied to other clients or to the defaults for new ones.
+   */
+  shareLeadsWithOpsPortal?: boolean;
 };
 
 /** Default daily outbound cap for portal WhatsApp act sends. */
@@ -360,12 +365,14 @@ export function parsePortalTabsConfig(value: unknown): PortalTabsConfig | null {
     typeof raw.whatsappBroadcastNeedsApproval === 'boolean'
       ? raw.whatsappBroadcastNeedsApproval
       : undefined;
+  const shareLeadsWithOpsPortal = raw.shareLeadsWithOpsPortal === true ? true : undefined;
   if (
     Object.keys(tabs).length === 0 &&
     order.length === 0 &&
     adSpendVisible === undefined &&
     whatsappDailyCap === undefined &&
-    whatsappBroadcastNeedsApproval === undefined
+    whatsappBroadcastNeedsApproval === undefined &&
+    shareLeadsWithOpsPortal === undefined
   ) {
     return null;
   }
@@ -375,5 +382,6 @@ export function parsePortalTabsConfig(value: unknown): PortalTabsConfig | null {
     ...(adSpendVisible !== undefined ? { adSpendVisible } : {}),
     ...(whatsappDailyCap !== undefined ? { whatsappDailyCap } : {}),
     ...(whatsappBroadcastNeedsApproval !== undefined ? { whatsappBroadcastNeedsApproval } : {}),
+    ...(shareLeadsWithOpsPortal ? { shareLeadsWithOpsPortal } : {}),
   };
 }

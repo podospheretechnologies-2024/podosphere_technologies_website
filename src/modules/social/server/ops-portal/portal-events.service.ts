@@ -1,6 +1,8 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@/shared/lib/prisma';
+import { parsePortalTabsConfig } from '../../config/portal-tabs';
+import { leadAnswers } from '../inbox/lead-answers';
 import { toWaId } from '../whatsapp/wa-id';
 import { agencyPhoneNumberId } from '../whatsapp/agency-number';
 import { opsPortalQueue } from './portal-events.queue';
@@ -11,7 +13,8 @@ export type PortalEventName =
   | 'post.failed'
   | 'post.changes_requested'
   | 'post.approved'
-  | 'whatsapp.message.received';
+  | 'whatsapp.message.received'
+  | 'lead.created';
 
 async function activeLink(organizationId: string): Promise<boolean> {
   const link = await prisma.socialOpsPortalLink.findUnique({
@@ -68,6 +71,16 @@ async function safely(
       `[ops-portal] could not queue ${event}: ${error instanceof Error ? error.message : 'unknown error'}`
     );
   }
+}
+
+/** A text value of a saved payload, or null. */
+function payloadText(payload: unknown, ...keys: string[]): string | null {
+  const data = (payload ?? {}) as Record<string, unknown>;
+  for (const key of keys) {
+    const value = data[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return null;
 }
 
 const preview = (content: string) => content.slice(0, 200);
@@ -159,6 +172,42 @@ export const portalEvents = {
           contentPreview: preview(root?.content ?? ''),
           ...(input.approved ? {} : { comment: input.comment ?? '' }),
           by,
+        },
+      });
+    });
+  },
+
+  /**
+   * A lead from a Facebook / Instagram form or a WhatsApp ad was saved. Sent only for a client whose
+   * "Share new leads" switch is on. `pageId` is the Page the form belongs to, when known.
+   */
+  leadCreated(organizationId: string, leadId: string, pageId?: string): Promise<void> {
+    return safely(organizationId, 'lead.created', async () => {
+      const lead = await prisma.socialLead.findFirst({
+        where: { id: leadId, organizationId },
+        include: { customer: { select: { portalTabs: true, deletedAt: true } } },
+      });
+      if (!lead?.customer || lead.customer.deletedAt) return;
+      if (!parsePortalTabsConfig(lead.customer.portalTabs)?.shareLeadsWithOpsPortal) return;
+      const channel = pageId
+        ? await prisma.socialIntegration.findFirst({
+            where: { organizationId, internalId: pageId, deletedAt: null },
+            select: { name: true },
+          })
+        : null;
+      await publishPortalEvent(organizationId, 'lead.created', lead.customerId, {
+        lead: {
+          id: lead.id,
+          name: lead.name,
+          email: lead.email,
+          phone: lead.phone,
+          source: lead.source,
+          formName: payloadText(lead.payload, 'form_name'),
+          adName: payloadText(lead.payload, 'ad_name', 'headline'),
+          campaignName: payloadText(lead.payload, 'campaign_name'),
+          channelName: channel?.name ?? null,
+          answers: leadAnswers(lead.payload),
+          createdAt: lead.createdAt.toISOString(),
         },
       });
     });

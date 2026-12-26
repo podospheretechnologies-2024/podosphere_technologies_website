@@ -9,6 +9,7 @@ import type { WhatsAppTemplate } from '../../types/whatsapp';
 import type { WhatsAppLeadFlow } from '../../types/whatsapp-lead-flow';
 import { computeLeadScore, scoreReasonsToJson } from '../inbox/lead-score';
 import { notificationService } from '../notifications/notification.service';
+import { portalEvents } from '../ops-portal/portal-events.service';
 import { podoCrmLeadSyncService } from '../podocrm/podocrm-lead-sync.service';
 import { isTemporarySendError, nextWelcomeRetryAt } from './send-retry';
 import { toWaId } from './wa-id';
@@ -407,6 +408,7 @@ export const leadWhatsAppService = {
       void notificationService
         .newLead(input.organizationId, 'a WhatsApp ad', lead.id)
         .catch((error) => console.error('[lead-flow] new_lead notify failed', error));
+      void portalEvents.leadCreated(input.organizationId, lead.id);
       await alertTeam(lead, await flowFor(lead.organizationId, lead.customerId));
     } catch (error) {
       console.error(`[lead-flow] onAdChat failed waId=${input.waId}: ${errorText(error)}`);
