@@ -166,6 +166,8 @@ model SocialCustomer {
   clientMessages        SocialClientMessage[]
   clientMessageReads    SocialClientMessageRead[]
   opsClients            OpsClient[]
+  inboxAutoSettings     SocialInboxAutoSettings?
+  inboxAutoRules        SocialInboxAutoRule[]
 
   @@unique([organizationId, opsPortalClientId])
   @@index([organizationId])
@@ -1223,12 +1225,21 @@ model SocialInboxThread {
   aiSentiment     String?   @map("ai_sentiment") @db.VarChar(16)
   aiDraft         String?   @map("ai_draft") @db.Text
   aiTriagedAt     DateTime? @map("ai_triaged_at")
+  // The team's own state: 'open' | 'closed'. A new message from the person opens it again.
+  // (closedAt above means the comment was deleted on Meta.)
+  status          String    @default("open") @db.VarChar(16)
+  unread          Boolean   @default(false)
+  // A person took over: auto replies stay quiet in this chat until it is closed or resumed.
+  autoPausedAt    DateTime? @map("auto_paused_at")
   createdAt       DateTime  @default(now())
 
-  organization Organization         @relation(fields: [organizationId], references: [id])
-  customer     SocialCustomer?      @relation(fields: [customerId], references: [id])
-  assignee     User?                @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
+  organization Organization              @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer?           @relation(fields: [customerId], references: [id])
+  assignee     User?                     @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
   messages     SocialInboxMessage[]
+  labels       SocialInboxThreadLabel[]
+  notes        SocialInboxNote[]
+  autoLogs     SocialInboxAutoLog[]
 
   @@unique([organizationId, platform, externalId])
   @@index([organizationId, lastMessageAt])
@@ -1239,6 +1250,7 @@ model SocialInboxThread {
   @@index([slaDueAt, firstResponseAt, slaBreachedAt])
   @@index([organizationId, aiLabel])
   @@index([organizationId, aiPriority])
+  @@index([organizationId, status, lastMessageAt])
   @@map("social_inbox_threads")
 }
 
@@ -1250,12 +1262,129 @@ model SocialInboxMessage {
   externalId String?
   // Set when this inbound comment is hidden on Meta (is_hidden=true).
   hiddenAt   DateTime?
+  // 'comment' | 'dm': one person's comments and direct messages share a chat. Null on old rows.
+  kind       String?   @db.VarChar(16)
+  // Who wrote an outbound message: 'team' | 'auto' | 'client'. Null on inbound and old rows.
+  sentBy     String?   @map("sent_by") @db.VarChar(16)
+  senderName String?   @map("sender_name") @db.VarChar(120)
   createdAt  DateTime  @default(now())
 
   thread SocialInboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
 
   @@index([threadId, createdAt])
   @@map("social_inbox_messages")
+}
+
+// Free-text labels on a chat. Team only: never shown in the client portal.
+model SocialInboxThreadLabel {
+  id        String   @id @default(uuid())
+  threadId  String
+  label     String   @db.VarChar(40)
+  createdAt DateTime @default(now())
+
+  thread SocialInboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@unique([threadId, label])
+  @@index([label])
+  @@map("social_inbox_thread_labels")
+}
+
+// Private team notes on a chat. Kept apart from the messages so they can never be sent or reach
+// the client portal.
+model SocialInboxNote {
+  id         String   @id @default(uuid())
+  threadId   String
+  authorId   String?
+  authorName String?  @db.VarChar(120)
+  body       String   @db.Text
+  createdAt  DateTime @default(now())
+
+  thread SocialInboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+  @@map("social_inbox_notes")
+}
+
+// Auto replies to Instagram and Facebook messages and comments: one row per client, off until
+// an admin switches that client on.
+model SocialInboxAutoSettings {
+  id               String    @id @default(uuid())
+  organizationId   String
+  customerId       String    @unique
+  enabled          Boolean   @default(false)
+  enabledAt        DateTime? @map("enabled_at")
+  enabledById      String?   @map("enabled_by_id")
+  hoursStart       String    @map("hours_start") @db.VarChar(5) // HH:mm
+  hoursEnd         String    @map("hours_end") @db.VarChar(5)
+  hoursTimezone    String    @map("hours_timezone") @db.VarChar(64)
+  hoursDays        Json      @map("hours_days") // number[] 0=Sun … 6=Sat
+  handoverKeywords Json      @map("handover_keywords") // string[]
+  handoverMessage  String    @map("handover_message") @db.Text
+  signature        String    @db.VarChar(300)
+  // Team member who gets chats that need a person.
+  assigneeId       String?   @map("assignee_id")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([organizationId])
+  @@map("social_inbox_auto_settings")
+}
+
+model SocialInboxAutoRule {
+  id             String    @id @default(uuid())
+  organizationId String
+  customerId     String
+  name           String    @db.VarChar(120)
+  active         Boolean   @default(true)
+  source         String    @db.VarChar(16) // 'comment' | 'dm' | 'both'
+  platform       String?   @db.VarChar(16) // null = Instagram and Facebook
+  trigger        String    @map("trigger_type") @db.VarChar(16) // 'keyword' | 'first_message' | 'any'
+  keywords       Json // string[]
+  when           String    @default("always") @map("when_active") @db.VarChar(16) // 'always' | 'open_hours' | 'closed_hours'
+  replyWith      String    @map("reply_with") @db.VarChar(16) // 'text' | 'ai_draft' | 'ai_send'
+  commentText    String?   @map("comment_text") @db.Text
+  dmText         String?   @map("dm_text") @db.Text
+  aiNotes        String?   @map("ai_notes") @db.Text
+  handOver       Boolean   @default(false) @map("hand_over")
+  priority       Int       @default(100) // lower runs first
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  organization Organization         @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer       @relation(fields: [customerId], references: [id])
+  logs         SocialInboxAutoLog[]
+
+  @@index([organizationId, customerId, active])
+  @@map("social_inbox_auto_rules")
+}
+
+// One row per automatic action. Written before anything is sent, so a webhook that Meta repeats
+// can never answer the same comment or message twice.
+model SocialInboxAutoLog {
+  id                String   @id @default(uuid())
+  organizationId    String
+  customerId        String
+  threadId          String
+  ruleId            String?
+  // Comment id or message id at Meta that this answers.
+  inboundExternalId String   @map("inbound_external_id") @db.VarChar(191)
+  action            String   @db.VarChar(16) // 'comment' | 'dm'
+  status            String   @db.VarChar(16) // 'pending' | 'sent' | 'failed' | 'draft' | 'handover'
+  body              String   @db.Text
+  error             String?  @db.VarChar(500)
+  createdAt         DateTime @default(now())
+
+  thread SocialInboxThread    @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  rule   SocialInboxAutoRule? @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+
+  @@unique([customerId, inboundExternalId, action])
+  @@index([organizationId, customerId, createdAt])
+  @@index([threadId])
+  @@map("social_inbox_auto_logs")
 }
 
 model SocialLead {

@@ -121,7 +121,8 @@ describe('portal inbox tenant isolation', () => {
     expect(inboxService.reply).toHaveBeenCalledWith(
       { organizationId: ORG, customerIds: [CLIENT_A] },
       'thread-a',
-      'Thanks'
+      'Thanks',
+      { sentBy: 'client' }
     );
     expect(logAudit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -154,5 +155,25 @@ describe('portal inbox tenant isolation', () => {
     };
     expect(scope.customerIds).toEqual([CLIENT_A]);
     expect(scope.customerIds).not.toContain(CLIENT_B);
+  });
+
+  it('never asks for team notes, labels or who sent a message', async () => {
+    db.socialInboxThread.findFirst.mockResolvedValueOnce({
+      id: 'thread-a',
+      platform: 'instagram',
+      kind: 'dm',
+      contactName: 'Alex',
+      lastPreview: 'Hi',
+      lastMessageAt: new Date(),
+      messages: [],
+    });
+    const detail = await portalInboxService.getThread(sessionA, 'thread-a');
+    const { select } = db.socialInboxThread.findFirst.mock.calls[0][0] as {
+      select: Record<string, unknown>;
+    };
+    for (const field of ['notes', 'labels', 'autoLogs', 'assignee', 'status']) {
+      expect(select).not.toHaveProperty(field);
+      expect(detail).not.toHaveProperty(field);
+    }
   });
 });

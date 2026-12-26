@@ -2,6 +2,7 @@ import 'server-only';
 import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
+import { isWhatsAppUserId } from '../../config/whatsapp';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
 import { autoReplyService } from './auto-reply.service';
@@ -37,13 +38,19 @@ function isBroadcastOptOut(body: string): boolean {
 }
 
 interface WebhookContact {
-  profile?: { name?: string };
-  wa_id: string;
+  profile?: { name?: string; username?: string };
+  /** Phone number; left out when the person uses a username and Meta may not share the number. */
+  wa_id?: string;
+  /** Meta's id for this person with this business. */
+  user_id?: string;
 }
 
 interface WebhookMessage {
-  from: string;
+  /** Phone number; can be left out, see WebhookContact.wa_id. */
+  from?: string;
+  from_user_id?: string;
   to?: string;
+  to_user_id?: string;
   id: string;
   timestamp: string;
   type: string;
@@ -82,6 +89,26 @@ interface WebhookValue {
 interface WebhookPayload {
   object?: string;
   entry?: { id: string; changes?: { field: string; value: WebhookValue }[] }[];
+}
+
+/** What a chat is saved under: the phone number, or Meta's id for the person when there is none. */
+function senderId(message: WebhookMessage): string | null {
+  return message.from || message.from_user_id || null;
+}
+
+function recipientId(echo: WebhookMessage): string | null {
+  return echo.to?.replace(/\D/g, '') || echo.to_user_id || null;
+}
+
+/** Contact names by phone number and by user id. */
+function contactNames(contacts: WebhookContact[] | undefined): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const { profile, wa_id, user_id } of contacts ?? []) {
+    const name = profile?.name || (profile?.username ? `@${profile.username}` : null);
+    if (!name) continue;
+    for (const id of [wa_id, user_id]) if (id) names.set(id, name);
+  }
+  return names;
 }
 
 function messageBody(message: WebhookMessage): string {
@@ -306,9 +333,7 @@ export const whatsappWebhookService = {
           }
         }
 
-        const nameByWaId = new Map(
-          (value.contacts ?? []).map((contact) => [contact.wa_id, contact.profile?.name ?? null])
-        );
+        const names = contactNames(value.contacts);
 
         const webhookPhoneNumberId = value.metadata?.phone_number_id ?? null;
 
@@ -317,17 +342,19 @@ export const whatsappWebhookService = {
           if (!body) {
             continue;
           }
+          const waId = senderId(message);
+          if (!waId) {
+            console.warn(`[whatsapp] message ${message.id} has no phone number or user id; not stored`);
+            continue;
+          }
           const timestamp = new Date(Number(message.timestamp) * 1000);
-          const { organizationId, customerId } = await resolveOwner(
-            message.from,
-            webhookPhoneNumberId
-          );
+          const { organizationId, customerId } = await resolveOwner(waId, webhookPhoneNumberId);
 
           const conversation = await whatsappChatRepository.upsertConversation({
             organizationId,
             customerId,
-            waId: message.from,
-            contactName: nameByWaId.get(message.from) ?? null,
+            waId,
+            contactName: names.get(waId) ?? null,
             preview: body,
             timestamp,
             inbound: true,
@@ -355,15 +382,16 @@ export const whatsappWebhookService = {
             await autoReplyService.maybeReply({
               organizationId,
               customerId,
-              waId: message.from,
+              waId,
               body,
               phoneNumberId: webhookPhoneNumberId,
-              skip: isBroadcastOptOut(body),
+              // Sending needs a phone number.
+              skip: isBroadcastOptOut(body) || isWhatsAppUserId(waId),
             });
             void portalEvents.whatsappReceived({
               organizationId,
               phoneNumberId: webhookPhoneNumberId,
-              waId: message.from,
+              waId,
               message: { id: saved.id, text: body, type: message.type, createdAt: timestamp },
             });
 
@@ -374,12 +402,12 @@ export const whatsappWebhookService = {
             void maybeHandleCodYesNoReply({
               organizationId,
               customerId,
-              waId: message.from,
+              waId,
               body,
             });
 
             // A reply stops the lead's follow-ups; a chat from an ad becomes a lead.
-            await leadWhatsAppService.onInbound(organizationId, message.from);
+            await leadWhatsAppService.onInbound(organizationId, waId);
             const referral = message.referral;
             if (referral && !conversation.adSourceId) {
               await prisma.whatsAppConversation.update({
@@ -393,8 +421,8 @@ export const whatsappWebhookService = {
               await leadWhatsAppService.onAdChat({
                 organizationId,
                 customerId,
-                waId: message.from,
-                contactName: nameByWaId.get(message.from) ?? null,
+                waId,
+                contactName: names.get(waId) ?? null,
                 referral: { ...referral },
               });
             }
@@ -405,7 +433,7 @@ export const whatsappWebhookService = {
         // Outbound echoes from other apps (CRM) on the same WhatsApp number.
         for (const echo of value.message_echoes ?? []) {
           const body = messageBody(echo);
-          const recipientWaId = echo.to?.replace(/\D/g, '') || null;
+          const recipientWaId = recipientId(echo);
           if (!body || !recipientWaId) {
             continue;
           }
@@ -418,7 +446,7 @@ export const whatsappWebhookService = {
             organizationId,
             customerId,
             waId: recipientWaId,
-            contactName: nameByWaId.get(recipientWaId) ?? null,
+            contactName: names.get(recipientWaId) ?? null,
             preview: body,
             timestamp,
             inbound: false,
