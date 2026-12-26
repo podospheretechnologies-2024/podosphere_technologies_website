@@ -29,7 +29,7 @@ import { isAutoReplyOn, mayAnswerComment, queueAutoReply, queueEcho } from './in
 import { channelFor } from './inbox-channels';
 import { callGraph, graphConfig, resolveChannel } from './meta-channel';
 import { commentNeedsReply } from './inbox-sla';
-import { forgetUnsent, storeInbound } from './store-inbound';
+import { forgetUnsent, metaTime, storeInbound } from './store-inbound';
 import {
   LEAD_STAGES,
   triageResultSchema,
@@ -1064,6 +1064,7 @@ export const inboxService = {
     object?: string;
     entry?: {
       id: string;
+      time?: number;
       messaging?: {
         sender?: { id?: string };
         recipient?: { id?: string };
@@ -1117,6 +1118,7 @@ export const inboxService = {
           contactExternalId: sender,
           messageExternalId: event.message?.mid ?? null,
           body: content.body,
+          sentAt: metaTime(event.timestamp),
           preview: content.preview,
           lookUpName: () => resolveContactName(entry.id, platform, sender),
           needsReply: true,
@@ -1261,6 +1263,7 @@ export const inboxService = {
             contactExternalId: from.id || commentId,
             messageExternalId: commentId,
             body: message,
+            sentAt: metaTime(value.created_time ?? entry.time),
             contactName: fromName,
             needsReply: commentNeedsReply(message),
           });

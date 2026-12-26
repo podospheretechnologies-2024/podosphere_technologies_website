@@ -21,11 +21,13 @@ import { decideAutoReply, type InboxAutoEvent } from './inbox-auto.match';
 import type { InboxAutoReplyJob, InboxEchoJob } from './inbox-auto.queue';
 import { inboxAutoRepository, toAutoRule, toAutoSettings } from './inbox-auto.repository';
 import { channelFor } from './inbox-channels';
-import { slaDueFromNow } from './store-inbound';
+import { slaDueFromNow, UNSENT_TEXT } from './store-inbound';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Stops a runaway: automatic messages one client's accounts may send in an hour. */
 export const AUTO_CLIENT_MAX_PER_HOUR = 200;
+/** After a stall, an automatic answer to an old message would only confuse. */
+const DM_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 /** "We are closed" once per evening is enough, however much the person writes. */
 const CATCH_ALL_REPEAT_MS = 12 * 60 * 60 * 1000;
 /** Instagram's limit for one direct message. */
@@ -106,7 +108,15 @@ async function writeAiAnswer(
     };
   }
   const facts = [rule.aiNotes ?? '', ...FACT_FIELDS.map((key) => kit[key] ?? '')];
-  return { text, needsPerson: false, problem: aiAnswerProblem(text, facts.join('\n'), maxLength) };
+  const tooLong =
+    event.kind === 'dm' && event.platform === 'instagram' && byteLength(text) > DM_MAX_BYTES;
+  return {
+    text,
+    needsPerson: false,
+    problem: tooLong
+      ? 'The AI answer is too long for Instagram.'
+      : aiAnswerProblem(text, facts.join('\n'), maxLength),
+  };
 }
 
 function loadInbound(job: InboxAutoReplyJob) {
@@ -154,10 +164,22 @@ async function takeOver(thread: ThreadRow, settings: InboxAutoSettings): Promise
       organizationId: thread.organizationId,
       type: 'alert',
       content: `${thread.contactName?.trim() || 'Someone'} on ${thread.platform} needs a person in the inbox.`,
-      link: `/dashboard/social/inbox?thread=${thread.id}`,
+      link: `/dashboard/social/inbox?thread=${thread.id}&client=${thread.customerId}`,
       email: false,
     })
     .catch((error) => console.error('[inbox] hand-over notice failed', error));
+}
+
+/** Messages sent right after each other open a chat together. */
+const OPENING_MS = 10 * 60 * 1000;
+
+function startsChat(thread: ThreadRow, sentAt: Date): boolean {
+  return !thread.messages.some(
+    (row) =>
+      row.kind !== 'comment' &&
+      row.createdAt < sentAt &&
+      (row.direction === 'outbound' || sentAt.getTime() - row.createdAt.getTime() > OPENING_MS)
+  );
 }
 
 interface AutoRun {
@@ -168,6 +190,7 @@ interface AutoRun {
   /** The last try of this job: a rate limit is then recorded as a failure. */
   lastAttempt: boolean;
   sentAny: boolean;
+  lastText: string | null;
 }
 
 /** Left out where it would make the message too long for Instagram. */
@@ -205,6 +228,31 @@ function claim(run: AutoRun, action: InboxKind, body: string, ruleId: string | n
   });
 }
 
+/** Asked right before each send: writing an AI answer takes time, and a person may have stepped in. */
+async function stopReason({ owner, thread, message }: AutoRun): Promise<string | null> {
+  if (!(await inboxAutoRepository.isEnabled(owner.organizationId, owner.customerId))) {
+    return 'Auto replies were switched off.';
+  }
+  const now = await prisma.socialInboxThread.findFirst({
+    where: { id: thread.id },
+    select: {
+      autoPausedAt: true,
+      messages: {
+        where: {
+          direction: 'outbound',
+          createdAt: { gt: message.createdAt },
+          OR: [{ sentBy: null }, { sentBy: { not: 'auto' } }],
+        },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  });
+  return !now || now.autoPausedAt || now.messages.length > 0
+    ? 'A person took over this chat.'
+    : null;
+}
+
 /**
  * Sends one claimed message and records what became of it. Returns false when it did not go out.
  * Throws only to be tried again.
@@ -218,6 +266,11 @@ async function sendClaimed(
 ): Promise<boolean> {
   const { thread, message } = run;
   const scope = organizationScope(run.owner.organizationId, run.owner.customerId);
+  const stop = await stopReason(run);
+  if (stop) {
+    await inboxAutoRepository.finish(claimId, 'draft', { body: text, error: stop });
+    return false;
+  }
   try {
     const channel = channelFor(thread.platform);
     const commentId = message.kind === 'comment' ? message.externalId : null;
@@ -228,6 +281,7 @@ async function sendClaimed(
           ? await channel.sendPrivateReply(scope, thread, commentId, text)
           : await channel.sendDirect(scope, thread, text);
     run.sentAny = true;
+    run.lastText = text;
     await prisma.socialInboxMessage.create({
       data: {
         threadId: thread.id,
@@ -265,6 +319,8 @@ function repeatsCatchAll(run: AutoRun, rule: InboxAutoRuleItem): boolean {
       row.sentBy === 'auto' &&
       row.kind === 'dm' &&
       row.createdAt.getTime() > since &&
+      // Newer ones came from an earlier try for this same message.
+      row.createdAt < run.message.createdAt &&
       row.body.startsWith(dmText)
   );
 }
@@ -299,12 +355,25 @@ async function answerWithAi(run: AutoRun, rule: InboxAutoRuleItem): Promise<AiOu
   if (!mayAnswer(run, kind, '')) return NOTHING_SENT;
   // Claimed before the AI is asked, so a repeated job costs nothing.
   const claimId = await claim(run, kind, '', rule.id);
-  if (!claimId) return NOTHING_SENT;
+  if (!claimId) {
+    // A second try after a rate limit goes on with what is left, if the answer itself went out.
+    const { organizationId, customerId } = run.owner;
+    const earlier = await inboxAutoRepository.actionStatus(
+      organizationId,
+      customerId,
+      message.externalId ?? '',
+      kind
+    );
+    if (earlier === 'sent') run.sentAny = true;
+    return { sent: earlier === 'sent', needsPerson: false };
+  }
 
   let answer: AiAnswer;
   try {
     const history = thread.messages
-      .filter((row) => row.id !== message.id && (row.kind === kind || row.kind === null))
+      .filter(
+        (row) => row.createdAt < message.createdAt && (row.kind === kind || row.kind === null)
+      )
       .slice(0, 8)
       .reverse();
     const platform = thread.platform as InboxPlatform;
@@ -343,6 +412,7 @@ async function markAnswered(run: AutoRun): Promise<void> {
     where: { id: thread.id, lastMessageAt: thread.lastMessageAt },
     data: {
       lastDirection: 'outbound',
+      ...(run.lastText ? { lastPreview: run.lastText.slice(0, 500) } : {}),
       firstResponseAt: thread.firstResponseAt ?? now,
       unread: false,
     },
@@ -362,10 +432,17 @@ export const inboxAutoService = {
     if (!message?.externalId || !message.kind) return 'skipped';
     const { thread } = message;
     if (thread.autoPausedAt || thread.closedAt || thread.hiddenAt) return 'skipped';
-    if (Date.now() - message.createdAt.getTime() > DAY_MS) return 'skipped';
+    if (message.body === UNSENT_TEXT) return 'skipped';
+    const age = Date.now() - message.createdAt.getTime();
+    if (age > (message.kind === 'comment' ? DAY_MS : DM_MAX_AGE_MS)) return 'skipped';
+    // Replies from before the switch did not pause the chat, so they are looked up here.
+    const { enabledAt } = settingsRow;
     const answeredByPerson = thread.messages.some(
       (row) =>
-        row.direction === 'outbound' && row.sentBy !== 'auto' && row.createdAt > message.createdAt
+        row.direction === 'outbound' &&
+        row.sentBy !== 'auto' &&
+        (row.createdAt > message.createdAt ||
+          (enabledAt && row.createdAt < enabledAt && Date.now() - row.createdAt.getTime() < DAY_MS))
     );
     if (answeredByPerson) return 'skipped';
 
@@ -374,9 +451,7 @@ export const inboxAutoService = {
       toAutoRule
     );
     const kind: InboxKind = message.kind === 'comment' ? 'comment' : 'dm';
-    const firstMessage =
-      kind === 'dm' &&
-      !thread.messages.some((row) => row.id !== message.id && row.kind !== 'comment');
+    const firstMessage = kind === 'dm' && startsChat(thread, message.createdAt);
     const decision = decideAutoReply(settings, rules, {
       kind,
       platform: thread.platform as InboxPlatform,
@@ -384,6 +459,18 @@ export const inboxAutoService = {
       firstMessage,
     });
     if (decision.type === 'none') return 'skipped';
+    // Someone who writes "Hi" and "are you there?" gets one greeting or AI answer, to the last one.
+    // A keyword answer stays, since the later message may be about something else.
+    const wroteAgain =
+      kind === 'dm' &&
+      thread.messages.some(
+        (row) =>
+          row.direction === 'inbound' && row.kind === 'dm' && row.createdAt > message.createdAt
+      );
+    const byKeyword =
+      decision.type === 'handover' ||
+      (decision.rule.trigger === 'keyword' && decision.rule.replyWith === 'text');
+    if (wroteAgain && !byKeyword) return 'skipped';
 
     const hourAgo = new Date(Date.now() - AUTO_REPLY_WINDOW_MS);
     const sentLately = await inboxAutoRepository.countSentSince(
@@ -403,6 +490,7 @@ export const inboxAutoService = {
       settings,
       lastAttempt: options?.lastAttempt ?? true,
       sentAny: false,
+      lastText: null,
     };
 
     if (decision.type === 'handover') {
@@ -470,9 +558,22 @@ export const inboxAutoService = {
     const byOtherTool =
       lastInbound && sentAt.getTime() - lastInbound.createdAt.getTime() < OTHER_TOOL_MS;
     if (byOtherTool) return 'stored';
+    const wroteSince = thread.messages.some(
+      (row) => row.direction === 'inbound' && row.createdAt > sentAt
+    );
     await prisma.socialInboxThread.update({
       where: { id: thread.id },
-      data: { autoPausedAt: new Date() },
+      data: {
+        autoPausedAt: new Date(),
+        ...(wroteSince
+          ? {}
+          : {
+              lastDirection: 'outbound',
+              lastPreview: job.body.slice(0, 500),
+              firstResponseAt: thread.firstResponseAt ?? sentAt,
+              unread: false,
+            }),
+      },
     });
     return 'paused';
   },

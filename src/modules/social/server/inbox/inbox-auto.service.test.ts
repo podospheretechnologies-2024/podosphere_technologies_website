@@ -14,6 +14,7 @@ const db = {
   logCount: vi.fn(),
   logUpdate: vi.fn(),
   logDelete: vi.fn(),
+  logFind: vi.fn(),
 };
 /** Stands in for the unique key on the log table. */
 const claimed = new Map<string, Record<string, unknown>>();
@@ -32,6 +33,7 @@ vi.mock('@/shared/lib/prisma', () => ({
       create: (a: { data: Record<string, unknown> }) => logCreate(a),
       update: (...a: unknown[]) => db.logUpdate(...a),
       delete: (...a: unknown[]) => db.logDelete(...a),
+      findFirst: (...a: unknown[]) => db.logFind(...a),
       count: (...a: unknown[]) => db.logCount(...a),
     },
     socialInboxMessage: {
@@ -152,6 +154,7 @@ beforeEach(() => {
   db.settings.mockResolvedValue(settings());
   db.rules.mockResolvedValue([rule()]);
   db.message.mockResolvedValue(incoming());
+  db.thread.mockResolvedValue({ autoPausedAt: null, messages: [] });
   db.logCount.mockResolvedValue(0);
   brandKit.mockResolvedValue({ what_we_sell: 'Websites start from ₹30,000' });
   db.logDelete.mockImplementation(async ({ where }: { where: { id: string } }) =>
@@ -287,6 +290,68 @@ describe('inboxAutoService.run', () => {
     });
   });
 
+  it.each([
+    [
+      'a person took over',
+      () => db.thread.mockResolvedValue({ autoPausedAt: new Date(), messages: [] }),
+    ],
+    [
+      'a person answered',
+      () => db.thread.mockResolvedValue({ autoPausedAt: null, messages: [{ id: 'm9' }] }),
+    ],
+    [
+      'the switch was turned off',
+      () =>
+        db.settings
+          .mockResolvedValueOnce(settings())
+          .mockResolvedValue(settings({ enabled: false })),
+    ],
+  ])('keeps the answer as a draft when %s while it was written', async (_name, meanwhile) => {
+    meanwhile();
+    expect(await inboxAutoService.run(job)).toBe('skipped');
+    expect(sendDirect).not.toHaveBeenCalled();
+    expect(lastStatus()).toMatchObject({ status: 'draft' });
+  });
+
+  it('leaves a chat alone that the team was handling before the switch', async () => {
+    db.settings.mockResolvedValue(settings({ enabledAt: new Date(Date.now() - 60_000) }));
+    const reply = { direction: 'outbound', kind: 'dm', sentBy: 'team', body: 'Hi' };
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    db.message.mockResolvedValue(
+      incoming({}, {}, [{ ...reply, id: 'm0', createdAt: minutesAgo(5) }])
+    );
+    expect(await inboxAutoService.run(job)).toBe('skipped');
+    nothingSent();
+  });
+
+  it('does not answer a message that was taken back or is hours old', async () => {
+    db.rules.mockResolvedValue([rule({ trigger: 'any', keywords: [] })]);
+    db.message.mockResolvedValue(incoming({ body: '[Message unsent by the person]' }));
+    expect(await inboxAutoService.run(job)).toBe('skipped');
+    db.message.mockResolvedValue(incoming({ createdAt: new Date(Date.now() - 3 * 3600_000) }));
+    expect(await inboxAutoService.run(job)).toBe('skipped');
+    nothingSent();
+  });
+
+  it('greets once when the person writes twice in a row, and still answers a keyword', async () => {
+    const createdAt = new Date(Date.now() - 5_000);
+    const next = {
+      id: 'm2',
+      direction: 'inbound',
+      kind: 'dm',
+      body: 'hello?',
+      createdAt: new Date(),
+    };
+    db.rules.mockResolvedValue([rule({ trigger: 'first_message', keywords: [] })]);
+    db.message.mockResolvedValue(incoming({ createdAt }, {}, [next]));
+    expect(await inboxAutoService.run(job)).toBe('skipped');
+    db.message.mockResolvedValue(incoming({}, {}, [{ ...next, createdAt }]));
+    expect(await inboxAutoService.run(job)).toBe('sent');
+    db.rules.mockResolvedValue([rule()]);
+    db.message.mockResolvedValue(incoming({ createdAt, externalId: 'mid-3' }, {}, [next]));
+    expect(await inboxAutoService.run(job)).toBe('sent');
+  });
+
   it('gives up on a rate limit at the last try', async () => {
     sendDirect.mockRejectedValue(new HttpError(429, 'slow down'));
     expect(await inboxAutoService.run(job, { lastAttempt: true })).toBe('skipped');
@@ -365,6 +430,26 @@ describe('inboxAutoService.run', () => {
       expect(lastStatus()).toMatchObject({ status: 'draft', body: reply });
     });
 
+    it('still sends the private message after a rate limit, without a second public answer', async () => {
+      db.message.mockResolvedValue(incoming({ kind: 'comment', externalId: 'comment-1' }));
+      db.rules.mockResolvedValue([aiRule({ dmText: 'Fixed text' })]);
+      db.logFind.mockResolvedValue({ status: 'sent' });
+      answer('Websites start from ₹30,000.');
+      sendPrivateReply.mockRejectedValueOnce(new HttpError(429, 'slow down'));
+      await expect(inboxAutoService.run(job, { lastAttempt: false })).rejects.toThrow('slow down');
+      expect(await inboxAutoService.run(job, { lastAttempt: true })).toBe('sent');
+      expect(replyToComment).toHaveBeenCalledTimes(1);
+      expect(sendPrivateReply).toHaveBeenCalledTimes(2);
+      expect(askClaude).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a Hindi answer that is too long for Instagram as a draft', async () => {
+      db.rules.mockResolvedValue([aiRule()]);
+      answer('क'.repeat(400));
+      expect(await inboxAutoService.run(job)).toBe('skipped');
+      expect(lastStatus()).toMatchObject({ status: 'draft' });
+    });
+
     it('never sends in draft mode, not even the private message of a comment', async () => {
       db.message.mockResolvedValue(incoming({ kind: 'comment', externalId: 'comment-1' }));
       db.rules.mockResolvedValue([aiRule({ replyWith: 'ai_draft', dmText: 'Fixed text' })]);
@@ -433,7 +518,11 @@ describe('inboxAutoService.recordEcho', () => {
   it('goes quiet when a person answered in the Instagram app', async () => {
     db.thread.mockResolvedValue(chat(60));
     expect(await inboxAutoService.recordEcho(echo)).toBe('paused');
-    expect(db.threadUpdate.mock.calls[0][0].data).toEqual({ autoPausedAt: expect.any(Date) });
+    expect(db.threadUpdate.mock.calls[0][0].data).toMatchObject({
+      autoPausedAt: expect.any(Date),
+      lastDirection: 'outbound',
+      firstResponseAt: new Date(sentAt),
+    });
   });
 
   it("does not take Meta's own instant reply for a person", async () => {

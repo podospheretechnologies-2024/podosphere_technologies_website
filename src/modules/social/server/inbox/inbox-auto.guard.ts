@@ -3,14 +3,23 @@
  * draft for the team.
  */
 
-/** Numbers of three digits or more, or next to a money / percent sign, without separators. */
-function importantNumbers(text: string): string[] {
-  const found = text.matchAll(
-    /(₹|rs\.?|inr|\$)?\s?(\d[\d,]*(?:\.\d+)?)\s?(%|k\b|lakh|lac|crore)?/giu
+/** "₹५,००० and 2.0" → ["5000", "2"]: every number, in any script, without separators. */
+function numbers(text: string): string[] {
+  const latin = text.replace(/\p{Nd}/gu, (digit) => String(digitValue(digit)));
+  return [...latin.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(([number]) =>
+    number.replace(/,/g, '').replace(/\.0+$/, '')
   );
-  return [...found]
-    .filter(([, sign, digits, unit]) => sign || unit || digits.replace(/\D/g, '').length >= 3)
-    .map(([, , digits]) => digits.replace(/,/g, '').replace(/\.0+$/, ''));
+}
+
+/** Unicode keeps the ten digits of a script next to each other, starting at a zero. */
+function digitValue(digit: string): number {
+  let code = digit.codePointAt(0) ?? 0;
+  let value = 0;
+  while (value < 9 && /\p{Nd}/u.test(String.fromCodePoint(code - 1))) {
+    code -= 1;
+    value += 1;
+  }
+  return value;
 }
 
 /** Returns why the answer needs a person, or null when it may be sent. */
@@ -20,16 +29,13 @@ export function aiAnswerProblem(answer: string, facts: string, maxLength: number
   if (text.length > maxLength) return 'The AI answer is too long.';
   if (/\[[^\]]*\]|\{\{|<[a-z_ ]+>/i.test(text)) return 'The AI answer has a blank to fill in.';
   const factsLower = facts.toLowerCase();
-  const links =
-    text.match(/(?:https?:\/\/|www\.)\S+|\b[\w-]+\.(?:com|in|org|net|co|io)\b\S*/gi) ?? [];
+  const links = text.match(/(?:https?:\/\/|www\.)\S+|[\p{L}\d-]{2,}\.[a-z]{2,}\b\S*/giu) ?? [];
   const cleanLink = (link: string) => link.toLowerCase().replace(/[.,!?)]+$/, '');
   if (links.some((link) => !factsLower.includes(cleanLink(link)))) {
     return 'The AI answer has a link that is not in the brand kit.';
   }
-  const known = new Set(
-    importantNumbers(facts).concat(facts.replace(/,/g, '').match(/\d+/g) ?? [])
-  );
-  const unknown = importantNumbers(text).find((number) => !known.has(number));
+  const known = new Set(numbers(facts));
+  const unknown = numbers(text).find((number) => !known.has(number));
   if (unknown) return `The AI answer has a number that is not in the brand kit (${unknown}).`;
   return null;
 }

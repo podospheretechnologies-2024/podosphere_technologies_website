@@ -79,6 +79,8 @@ export function ChatComposer({
     try {
       await onSend(mode, text.trim());
       setDraft(draftKey, '');
+      // The next answer follows the person's last message again, public or private.
+      setPicked(null);
     } catch (err) {
       setError(`${errorText(err, 'Could not send')} Your text is still here.`);
     } finally {
@@ -141,11 +143,12 @@ export function ChatComposer({
 
       <p className="text-muted-foreground mb-2 text-xs empty:hidden">
         {isNote && 'Only your team sees notes. They are never sent.'}
-        {!canDm && chat.dmBlockedReason && ` ${chat.dmBlockedReason}`}
+        {(!canDm || mode === 'dm') && chat.dmBlockedReason && ` ${chat.dmBlockedReason}`}
         {mode === 'dm' && canDm && windowLeft && `${windowLeft} to answer by DM.`}
         {mode === 'dm' &&
           canDm &&
           !windowLeft &&
+          !chat.dmBlockedReason &&
           chat.kind === 'comment' &&
           'You can send one private message to a person who commented.'}
       </p>

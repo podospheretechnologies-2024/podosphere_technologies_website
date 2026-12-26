@@ -45,15 +45,18 @@ function mapKind(kind: string | null | undefined): 'comment' | 'dm' | null {
   return kind === 'comment' || kind === 'dm' ? kind : null;
 }
 
-/** Trailing inbound messages since the last outbound reply. */
-function unreadFromDirections(directions: string[]): { unreadCount: number; awaitingReply: boolean } {
+/**
+ * Inbound messages since the last answer. An automatic greeting or "we are closed" is not one:
+ * `lastDirection` stays 'inbound' after it.
+ */
+function unreadFromMessages(
+  messages: { direction: string; sentBy: string | null }[],
+  lastDirection: string | null
+): { unreadCount: number; awaitingReply: boolean } {
   let unreadCount = 0;
-  for (let i = directions.length - 1; i >= 0; i -= 1) {
-    if (directions[i] === 'inbound') {
-      unreadCount += 1;
-      continue;
-    }
-    break;
+  for (const { direction, sentBy } of [...messages].reverse()) {
+    if (direction === 'inbound') unreadCount += 1;
+    else if (sentBy !== 'auto' || lastDirection !== 'inbound') break;
   }
   return { unreadCount, awaitingReply: unreadCount > 0 };
 }
@@ -96,11 +99,10 @@ function mapPortalThread(row: {
   contactName: string | null;
   lastPreview: string | null;
   lastMessageAt: Date;
-  messages?: { direction: string }[];
+  lastDirection: string | null;
+  messages?: { direction: string; sentBy: string | null }[];
 }): PortalInboxThreadRow {
-  const { unreadCount, awaitingReply } = unreadFromDirections(
-    (row.messages ?? []).map((message) => message.direction)
-  );
+  const { unreadCount, awaitingReply } = unreadFromMessages(row.messages ?? [], row.lastDirection);
   return {
     id: row.id,
     platform: row.platform,
@@ -133,9 +135,10 @@ export const portalInboxService = {
         contactName: true,
         lastPreview: true,
         lastMessageAt: true,
+        lastDirection: true,
         messages: {
           orderBy: { createdAt: 'asc' },
-          select: { direction: true },
+          select: { direction: true, sentBy: true },
         },
       },
     });
@@ -164,11 +167,13 @@ export const portalInboxService = {
         contactName: true,
         lastPreview: true,
         lastMessageAt: true,
+        lastDirection: true,
         messages: {
           orderBy: { createdAt: 'asc' },
           select: {
             id: true,
             direction: true,
+            sentBy: true,
             body: true,
             createdAt: true,
           },

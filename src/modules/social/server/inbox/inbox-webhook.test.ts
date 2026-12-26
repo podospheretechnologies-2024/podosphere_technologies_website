@@ -171,6 +171,8 @@ describe('inboxService.ingestPageWebhook', () => {
         kind: 'dm',
         body: `[Image] ${url}`,
         externalId: 'mid-1',
+        // When the person sent it, not when Meta delivered it.
+        createdAt: new Date(payload.entry[0].messaging[0].timestamp),
       },
     });
     const { update, create } = threadUpsert.mock.calls[0][0];

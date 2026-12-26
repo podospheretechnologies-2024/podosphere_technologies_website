@@ -169,6 +169,19 @@ export const inboxAutoRepository = {
     }
   },
 
+  async actionStatus(
+    organizationId: string,
+    customerId: string,
+    inboundExternalId: string,
+    action: string
+  ): Promise<string | null> {
+    const row = await prisma.socialInboxAutoLog.findFirst({
+      where: { organizationId, customerId, inboundExternalId, action },
+      select: { status: true },
+    });
+    return row?.status ?? null;
+  },
+
   async finish(
     id: string,
     status: 'sent' | 'handover' | 'failed' | 'draft',

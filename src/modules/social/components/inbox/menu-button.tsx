@@ -75,7 +75,7 @@ export function MenuButton({
           aria-label={label}
           onClick={close}
           className={cn(
-            'border-border bg-surface absolute z-20 max-h-64 w-60 overflow-y-auto rounded-xl border p-1 shadow-xl',
+            'border-border bg-surface absolute z-20 max-h-64 w-60 max-w-[calc(100vw-3rem)] overflow-y-auto rounded-xl border p-1 shadow-xl',
             align === 'right' ? 'right-0' : 'left-0',
             side === 'bottom' ? 'top-full mt-1' : 'bottom-full mb-1'
           )}

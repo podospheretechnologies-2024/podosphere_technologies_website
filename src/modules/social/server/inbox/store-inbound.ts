@@ -21,6 +21,8 @@ export interface InboundMessage {
   /** The message or comment id, used to skip a repeated delivery. */
   messageExternalId: string | null;
   body: string;
+  /** When the person sent it, if the service says so. Defaults to now. */
+  sentAt?: Date | null;
   /** Short version for the list, when the body holds long links. */
   preview?: string;
   /** Name that came with the message. */
@@ -92,6 +94,8 @@ export async function storeInbound(input: InboundMessage): Promise<StoredInbound
     update: {
       ...latest,
       status: 'open',
+      // A hidden or deleted comment says nothing about what the person writes next.
+      ...(edited ? {} : { hiddenAt: null, closedAt: null }),
       ...(knownName ? { contactName: knownName } : {}),
       ...slaChangeForInbound(existing, input.needsReply, slaDueFromNow()),
     },
@@ -103,6 +107,7 @@ export async function storeInbound(input: InboundMessage): Promise<StoredInbound
       kind: input.kind,
       body: input.body,
       externalId: input.messageExternalId,
+      ...(input.sentAt && input.sentAt < now ? { createdAt: input.sentAt } : {}),
     },
   });
   return { threadId: thread.id, messageId: message.id, edited };
@@ -133,4 +138,11 @@ export async function forgetUnsent(
     where: { id: message.threadId, lastPreview: message.body.slice(0, 500) },
     data: { lastPreview: UNSENT_TEXT },
   });
+}
+
+/** Meta gives seconds in some webhooks and milliseconds in others. */
+export function metaTime(value: unknown): Date | null {
+  const time = Number(value);
+  if (!(time > 0)) return null;
+  return new Date(time > 1e12 ? time : time * 1000);
 }

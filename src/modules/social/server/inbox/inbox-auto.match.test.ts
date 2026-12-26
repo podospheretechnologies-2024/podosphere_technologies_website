@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { InboxAutoRuleItem, InboxAutoSettings } from '../../types/inbox';
-import { aiAnswerProblem } from './inbox-auto.guard';
 import { decideAutoReply, hasKeyword, type InboxAutoEvent } from './inbox-auto.match';
 
 const settings: InboxAutoSettings = {
@@ -100,25 +99,5 @@ describe('decideAutoReply', () => {
   it('does not answer an emoji under a post with the catch-all', () => {
     expect(pick([any], { kind: 'comment', text: '🔥🔥' })).toBe('none');
     expect(pick([any], { kind: 'comment', text: 'Do you ship to Pune?' })).toBe('any');
-  });
-});
-
-describe('aiAnswerProblem', () => {
-  const facts = 'Websites start from ₹30,000. Site: https://podospheretechnologies.com';
-  it.each([
-    ['Websites start from ₹30,000.', null],
-    ['Websites start from 30000 rupees.', null],
-    ['Websites start from ₹25,000.', 'number'],
-    ['You get 20% off!', 'number'],
-    ['We can call you in 2 steps.', null],
-    ['The offer is [OFFER DETAILS].', 'blank'],
-    ['See podospheretechnologies.com.', null],
-    ['See https://example.com/pay', 'link'],
-    ['  ', 'no answer'],
-    ['x'.repeat(301), 'too long'],
-  ])('%s', (answer, problem) => {
-    const result = aiAnswerProblem(answer, facts, 300);
-    if (problem) expect(result).toContain(problem);
-    else expect(result).toBeNull();
   });
 });

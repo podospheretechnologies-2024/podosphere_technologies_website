@@ -10,12 +10,30 @@ import {
 } from './inbox-auto.queue';
 import { inboxAutoService } from './inbox-auto.service';
 
+const CONCURRENCY = 5;
+
+/** The last job of each chat. One chat's messages are handled in order; other chats don't wait. */
+const chats = new Map<string, Promise<unknown>>();
+
+function inChatOrder<T>(chat: string, work: () => Promise<T>): Promise<T> {
+  const before = chats.get(chat) ?? Promise.resolve();
+  const result = before.then(work, work);
+  const settled = result.catch(() => undefined);
+  chats.set(chat, settled);
+  void settled.then(() => {
+    if (chats.get(chat) === settled) chats.delete(chat);
+  });
+  return result;
+}
+
 function processJob(job: Job) {
   switch (job.name) {
     case INBOX_JOB.autoReply:
-      return inboxAutoService.run(job.data as InboxAutoReplyJob, {
-        lastAttempt: job.attemptsMade + 1 >= (job.opts.attempts ?? 1),
-      });
+      return inChatOrder((job.data as InboxAutoReplyJob).threadId, () =>
+        inboxAutoService.run(job.data as InboxAutoReplyJob, {
+          lastAttempt: job.attemptsMade + 1 >= (job.opts.attempts ?? 1),
+        })
+      );
     case INBOX_JOB.echo:
       return inboxAutoService.recordEcho(job.data as InboxEchoJob);
     default:
@@ -26,8 +44,8 @@ function processJob(job: Job) {
 export async function startInboxWorker(): Promise<{ close(): Promise<void> }> {
   const worker = new Worker(INBOX_QUEUE_NAME, processJob, {
     connection: createQueueConnection(),
-    // One at a time keeps the order inside a chat; an AI answer takes a few seconds.
-    concurrency: 1,
+    // An AI answer can be slow and must not hold up the other clients.
+    concurrency: CONCURRENCY,
   });
   worker.on('completed', (job, result) =>
     console.log(`[inbox-worker] ${job.name} ${job.id}: ${String(result)}`)
