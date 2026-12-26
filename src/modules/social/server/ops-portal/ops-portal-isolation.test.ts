@@ -95,6 +95,7 @@ describe('ops endpoints tenant isolation', () => {
     expect(whereOf(db.socialPortalRequest.updateMany)).toEqual({
       id: 'req-of-org-b',
       organizationId: ORG,
+      status: { notIn: ['done', 'declined'] },
     });
   });
 });

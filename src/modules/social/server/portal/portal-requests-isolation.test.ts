@@ -4,6 +4,12 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/shared/server/audit.service', () => ({
   logAudit: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('../notifications/notification.service', () => ({
+  notificationService: { clientRequested: vi.fn() },
+}));
+vi.mock('../ops-portal/portal-events.service', () => ({
+  portalEvents: { portalRequestCreated: vi.fn() },
+}));
 vi.mock('@/shared/lib/prisma', () => {
   const model = () => ({
     findMany: vi.fn().mockResolvedValue([]),
