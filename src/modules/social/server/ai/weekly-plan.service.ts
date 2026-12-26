@@ -28,6 +28,15 @@ import {
   weekOccasionsFact,
   weekPostsFact,
 } from './weekly-plan.context';
+import { loadFeedback, loadResults, WEEKLY_PLAN_TAG } from './weekly-plan.history';
+import {
+  editsFact,
+  learnedFrom,
+  learningRules,
+  rejectionsFact,
+  resultsFact,
+  type PlanHistory,
+} from './weekly-plan.learning';
 import {
   AI_WEEKLY_PLAN_JOB,
   getWeeklyPlanQueue,
@@ -35,8 +44,6 @@ import {
 } from './weekly-plan.queue';
 import { nextPlanWeek, planSlot, type BestHour, type PlanWeek } from './weekly-plan.schedule';
 
-const WEEKLY_PLAN_TAG = 'Weekly plan';
-const TOP_POSTS_LIMIT = 8;
 const INSIGHT_LOOKBACK_DAYS = 28;
 const POSTS_PER_WEEK_MIN = 3;
 const POSTS_PER_WEEK_MAX = 7;
@@ -235,7 +242,7 @@ async function sendToClient(
   return sent;
 }
 
-async function loadContext(organizationId: string, customerId: string) {
+async function loadContext(organizationId: string, customerId: string, timeZone: string) {
   const scope: ClientScope = { organizationId, customerIds: [customerId] };
   const since = new Date();
   since.setUTCDate(since.getUTCDate() - INSIGHT_LOOKBACK_DAYS);
@@ -262,25 +269,8 @@ async function loadContext(organizationId: string, customerId: string) {
 
   const integrationIds = integrations.map((row) => row.id);
 
-  const [topPosts, insightRows] = await Promise.all([
-    prisma.socialExternalPost.findMany({
-      where: {
-        integrationId: { in: integrationIds },
-        publishedAt: { gte: since },
-      },
-      orderBy: [{ engagementRate: 'desc' }, { reach: 'desc' }, { likes: 'desc' }],
-      take: TOP_POSTS_LIMIT,
-      select: {
-        caption: true,
-        likes: true,
-        comments: true,
-        reach: true,
-        impressions: true,
-        engagementRate: true,
-        publishedAt: true,
-        type: true,
-      },
-    }),
+  const [results, insightRows] = await Promise.all([
+    loadResults(integrations),
     prisma.socialInsightDaily.groupBy({
       by: ['metric'],
       where: {
@@ -293,21 +283,11 @@ async function loadContext(organizationId: string, customerId: string) {
 
   const insights = insightRows.map((row) => `${row.metric}: ${row._sum.value ?? 0}`).join('\n');
 
-  const postsBlock = topPosts
-    .map((post, index) => {
-      const caption = (post.caption ?? '').trim().slice(0, 280) || '(no caption)';
-      return [
-        `${index + 1}. ${post.type} · ${post.publishedAt.toISOString().slice(0, 10)}`,
-        `   likes=${post.likes ?? 0} comments=${post.comments ?? 0} reach=${post.reach ?? 0} eng=${post.engagementRate ?? 'n/a'}`,
-        `   ${caption}`,
-      ].join('\n');
-    })
-    .join('\n\n');
-
   return {
     customer,
     brandKit,
     integrations,
+    results: results ?? { compared: 0, best: [], least: [] },
     facts: [
       `Client: ${customer.name}`,
       `Channels: ${integrations
@@ -318,7 +298,7 @@ async function loadContext(organizationId: string, customerId: string) {
         .join(', ')}`,
       `Brand kit:\n${brandKitSummary(brandKit) || '(empty)'}`,
       `Recent insight totals (${INSIGHT_LOOKBACK_DAYS}d):\n${insights || '(none)'}`,
-      `Top recent posts:\n${postsBlock || '(none)'}`,
+      `Top recent posts:\n${results ? resultsFact(results, timeZone) : '(none)'}`,
     ].join('\n\n'),
   };
 }
@@ -410,7 +390,14 @@ export const weeklyPlanService = {
     }
 
     const scope: ClientScope = { organizationId, customerIds: [customerId] };
-    const { customer, integrations, facts } = await loadContext(organizationId, customerId);
+    const { customer, integrations, facts, results } = await loadContext(
+      organizationId,
+      customerId,
+      timeZone
+    );
+    const history: PlanHistory = { results, ...(await loadFeedback(organizationId, customerId)) };
+    const edits = editsFact(history.edits);
+    const rejections = rejectionsFact(history.rejections);
 
     const planned = await loadWeekPosts(organizationId, customerId, week, timeZone);
     const published = await loadPublishedCaptions(
@@ -434,6 +421,7 @@ export const weeklyPlanService = {
           'Posts already in the calendar stay as they are. Never plan a post for a channel on a dayOffset where that channel already has one, and do not repeat the topics of those posts.',
           'Do not repeat the topics or the wording of the last published captions.',
           'Occasions are optional themes: use one only when it suits the brand, on its day or just before it. Never state the date of an occasion marked (approx.).',
+          ...learningRules(history),
           'Use only the facts in the input.',
         ].join('\n'),
         input: [
@@ -441,6 +429,8 @@ export const weeklyPlanService = {
           `Posts already in the calendar for that week:\n${weekPostsFact(week, planned) || '(none)'}`,
           `Occasions in that week:\n${weekOccasionsFact(week) || '(none)'}`,
           `Last published captions:\n${published.map((text, index) => `${index + 1}. ${text}`).join('\n') || '(none)'}`,
+          ...(edits ? [`Changes people made to earlier plan posts:\n${edits}`] : []),
+          ...(rejections ? [`Why earlier posts were rejected:\n${rejections}`] : []),
         ].join('\n\n'),
         effort: 'medium',
       });
@@ -544,12 +534,14 @@ export const weeklyPlanService = {
       ? await sendToClient(organizationId, customerId, ready)
       : 0;
     const needMedia = groups.length - ready.length;
+    const learned = learnedFrom(history);
     await notificationService
       .planReady(organizationId, {
         customerName: customer.name,
         created: groups.length,
         needMedia,
         sentToClient,
+        ...(learned ? { learned } : {}),
       })
       .catch((error) => console.error('[weekly-plan] plan_ready notify failed', error));
 
@@ -559,6 +551,7 @@ export const weeklyPlanService = {
       groups,
       needMedia,
       sentToClient,
+      learned,
       customerId,
       weekStart: week.start.toISOString(),
     };

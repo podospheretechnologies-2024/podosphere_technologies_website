@@ -2,6 +2,7 @@ import 'server-only';
 import { addLocalDays, localDayKey, toLocal } from '@/shared/lib/zoned-time';
 import { prisma } from '@/shared/lib/prisma';
 import { getUpcomingOccasions } from '../../config/festival-calendar';
+import { shorten } from './weekly-plan.learning';
 import type { PlanWeek } from './weekly-plan.schedule';
 
 const DAYS_IN_WEEK = 7;
@@ -19,11 +20,6 @@ export interface WeekPost {
   /** 0 = Monday … 6 = Sunday, in the workspace time zone. */
   dayOffset: number;
   text: string;
-}
-
-function shorten(text: string, maxLength: number): string {
-  const line = text.replace(/\s+/g, ' ').trim();
-  return line.length > maxLength ? `${line.slice(0, maxLength - 3).trimEnd()}...` : line;
 }
 
 function weekDayKeys(week: PlanWeek): string[] {

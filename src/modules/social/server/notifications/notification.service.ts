@@ -300,7 +300,14 @@ export const notificationService = {
   /** The AI weekly plan wrote new posts for a client. */
   async planReady(
     organizationId: string,
-    plan: { customerName: string; created: number; needMedia: number; sentToClient: number }
+    plan: {
+      customerName: string;
+      created: number;
+      needMedia: number;
+      sentToClient: number;
+      /** What the AI went by, e.g. "Learned from: 6 results, 3 edits". */
+      learned?: string;
+    }
   ): Promise<NotificationDto | null> {
     if (plan.created === 0) return null;
     const parts = [
@@ -310,6 +317,7 @@ export const notificationService = {
     if (plan.needMedia > 0) {
       parts.push(`${plan.needMedia} need${plan.needMedia === 1 ? 's' : ''} an image or video first.`);
     }
+    if (plan.learned) parts.push(`${plan.learned}.`);
     return this.create({
       organizationId,
       type: 'plan_ready',
