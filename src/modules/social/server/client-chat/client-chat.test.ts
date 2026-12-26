@@ -298,7 +298,7 @@ describe('agency chat', () => {
   it('needs the inbox permission', async () => {
     signIn('MEMBER', ['view', 'draft']);
     expect((await GET(get(), context('client-a'))).status).toBe(404);
-    expect(await (await LIST()).json()).toEqual([]);
+    expect((await LIST()).status).toBe(403);
   });
 
   it('keeps an owner out of the clients of another organization', async () => {
