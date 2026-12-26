@@ -13,11 +13,18 @@ export function contactEvents(events: readonly { name: string; count: number }[]
   const sum = (match: (name: string) => boolean) =>
     events.filter((event) => match(plain(event.name))).reduce((n, event) => n + event.count, 0);
   const seen = /view|impression|show/;
+  // A "call to action" button or a booked call is not a tap on the phone number.
+  const isPhone = (raw: string) => {
+    const name = raw.replace(/call_to_action/g, '');
+    if (/schedul/.test(name)) return false;
+    if (/(^|_)(phone|tel)(_|$)/.test(name)) return true;
+    return /(^|_)call(_|$)/.test(name) && !/book|request|calendar|demo|video|discovery|consult/.test(name);
+  };
   return {
     formLeads: sum((name) => name === 'generate_lead'),
     whatsappClicks: sum((name) => /whats_?app|(^|_)wa(_|$)/.test(name) && !seen.test(name)),
     phoneClicks: sum(
-      (name) => /(^|_)(phone|call|tel)(_|$)/.test(name) && !/whats_?app/.test(name) && !seen.test(name)
+      (name) => isPhone(name) && !/whats_?app/.test(name) && !seen.test(name)
     ),
   };
 }

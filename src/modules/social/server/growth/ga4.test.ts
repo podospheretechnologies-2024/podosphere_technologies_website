@@ -158,6 +158,10 @@ describe('GA4 website details', () => {
       ['page_view', 900],
     ].map(([name, count]) => ({ name: String(name), count: Number(count) }));
     expect(contactEvents(events)).toEqual({ formLeads: 6, whatsappClicks: 5, phoneClicks: 6 });
+    const other = ['call_to_action', 'CallToAction', 'call_to_action_click', 'schedule_call', 'book_a_call', 'request_call_back'];
+    expect(contactEvents(other.map((name) => ({ name, count: 9 }))).phoneClicks).toBe(0);
+    const phone = ['call_to_action_phone', 'phone_click_booking_page', 'call_now', 'tel_click'];
+    expect(contactEvents(phone.map((name) => ({ name, count: 1 }))).phoneClicks).toBe(4);
     expect(contactEvents([])).toEqual({ formLeads: 0, whatsappClicks: 0, phoneClicks: 0 });
   });
 
