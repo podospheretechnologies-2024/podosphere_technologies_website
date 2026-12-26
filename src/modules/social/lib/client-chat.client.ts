@@ -60,11 +60,14 @@ function inOrder(messages: ChatMessage[]): ChatMessage[] {
 /** Adds the newest page to what is on screen. */
 export function withNewestPage(shown: ChatPage | null, page: ChatPage): ChatPage {
   if (!shown || shown.messages.length === 0) return page;
+  // The portal's address is the same for every client: another login in this browser is another chat.
+  if (shown.chatId && shown.chatId !== page.chatId) return page;
   const pageIds = new Set(page.messages.map((message) => message.id));
   const overlaps = shown.messages.some((message) => pageIds.has(message.id));
   // More than one page arrived since the last look: start over instead of hiding a gap.
   if (!overlaps && page.hasMore) return page;
   return {
+    chatId: page.chatId,
     messages: inOrder([
       ...shown.messages.filter((message) => !pageIds.has(message.id)),
       ...page.messages,
@@ -77,6 +80,7 @@ export function withNewestPage(shown: ChatPage | null, page: ChatPage): ChatPage
 export function withOlderPage(shown: ChatPage, page: ChatPage): ChatPage {
   const known = new Set(shown.messages.map((message) => message.id));
   return {
+    ...shown,
     messages: [...page.messages.filter((message) => !known.has(message.id)), ...shown.messages],
     hasMore: page.hasMore,
   };

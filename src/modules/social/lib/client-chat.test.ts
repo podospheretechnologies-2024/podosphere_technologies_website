@@ -31,6 +31,15 @@ describe('chat pages', () => {
     expect(next.hasMore).toBe(true);
   });
 
+  it('never mixes two clients who use the same browser', () => {
+    const next = withNewestPage(
+      { ...page([1, 2]), chatId: 'client-a' },
+      { ...page([3]), chatId: 'client-b' }
+    );
+    expect(next).toMatchObject({ chatId: 'client-b', hasMore: false });
+    expect(ids(next)).toEqual([3]);
+  });
+
   it('keeps an own message last when an answer from before it comes in late', () => {
     const shown = withSentMessage(page([1, 2]), message(3));
     expect(ids(withNewestPage(shown, page([1, 2])))).toEqual([1, 2, 3]);

@@ -28,6 +28,8 @@ export interface ChatMessage {
 }
 
 export interface ChatPage {
+  /** Whose chat this is (the client's id), so two chats are never shown as one. */
+  chatId?: string;
   /** Oldest first. */
   messages: ChatMessage[];
   /** True when there are messages older than the first one here. */

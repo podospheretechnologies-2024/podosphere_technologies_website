@@ -191,6 +191,7 @@ beforeEach(() => {
 describe('portal chat', () => {
   it('reads only the chat of its own client', async () => {
     const page = await clientChatService.listForPortal(portal('a'));
+    expect(page.chatId).toBe('client-a');
     expect(page.messages.map((entry) => entry.id)).toEqual(['a1', 'a2']);
     expect(page.hasMore).toBe(false);
   });

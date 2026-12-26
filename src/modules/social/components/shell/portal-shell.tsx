@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { KeyRound, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { apiFetch } from '@/shared/lib/fetcher';
@@ -84,7 +84,6 @@ function ThemeSwitch({
  */
 export function PortalShell({ branding, nav, clientName, children }: Props) {
   const pathname = usePathname();
-  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [theme, setTheme] = useState<PortalTheme>('light');
@@ -105,8 +104,8 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
   async function logout() {
     setLoggingOut(true);
     await apiFetch('/api/portal/logout', { method: 'POST' }).catch(() => undefined);
-    router.replace('/login');
-    router.refresh();
+    // A full page load: the next login in this tab must not find this client's data in memory.
+    window.location.replace('/login');
   }
 
   function isActive(href: string) {

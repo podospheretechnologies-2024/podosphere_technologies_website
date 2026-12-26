@@ -141,7 +141,11 @@ async function listMessages(tenant: ChatTenant, before?: string | null): Promise
     select: messageSelect,
   });
   const page = rows.slice(0, CHAT_PAGE_SIZE).reverse();
-  return { messages: await toMessages(tenant, page), hasMore: rows.length > CHAT_PAGE_SIZE };
+  return {
+    chatId: tenant.customerId,
+    messages: await toMessages(tenant, page),
+    hasMore: rows.length > CHAT_PAGE_SIZE,
+  };
 }
 
 /** A post or request can only be mentioned in the chat of the client it belongs to. */
