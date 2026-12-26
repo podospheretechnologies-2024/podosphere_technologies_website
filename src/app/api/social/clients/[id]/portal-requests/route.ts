@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server';
+import { portalLinkService } from '@/modules/social/server/ops-portal/portal-link.service';
 import { updatePortalRequestSchema } from '@/modules/social/server/portal/portal-requests.schema';
 import { portalRequestsService } from '@/modules/social/server/portal/portal-requests.service';
 import { requireClient } from '@/shared/server/access';
@@ -11,7 +12,10 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ id: 
     const { id } = await props.params;
     const ctx = await requireClient(id, 'approve');
     const requests = await portalRequestsService.listForAgency(ctx.organization.id, id);
-    return Response.json({ requests });
+    // Only an OWNER or ADMIN manages the Operations portal link.
+    const unlinkedInOpsPortal =
+      ctx.role !== 'MEMBER' && (await portalLinkService.isClientUnlinked(ctx.organization.id, id));
+    return Response.json({ requests, unlinkedInOpsPortal });
   } catch (error) {
     return errorResponse(error);
   }

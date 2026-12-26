@@ -11,6 +11,7 @@ export const SOCIAL_NOTIFICATION_TYPES = [
   'client_decided',
   'client_message',
   'client_note',
+  /** Only shown to staff who may handle that client's requests. */
   'client_request',
   /** Legacy / uncategorised alerts from the hourly rules runner. */
   'alert',
@@ -33,3 +34,8 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
   client_request: 'Client request',
   alert: 'Alert',
 };
+
+/** Opens the client's requests. Also says which client a `client_request` notification is about. */
+export function clientRequestsLink(customerId: string): string {
+  return `/dashboard/social/clients?requests=${customerId}`;
+}

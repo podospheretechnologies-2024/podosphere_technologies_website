@@ -44,19 +44,21 @@ function mapRow(row: {
   };
 }
 
-/** Tells the agency about a new request. It must never break the request itself. */
-async function alertAgency(session: PortalSession): Promise<void> {
+/** Tell the agency in the app. The client's request is saved already, so this never throws. */
+async function notifyAgency(session: PortalSession, title: string): Promise<void> {
+  const { organizationId, customerId } = session;
   try {
     const customer = await prisma.socialCustomer.findFirst({
-      where: { id: session.customerId, organizationId: session.organizationId },
+      where: { id: customerId, organizationId },
       select: { name: true },
     });
-    await notificationService.clientRequest(session.organizationId, {
-      customerId: session.customerId,
-      customerName: customer?.name ?? 'Client',
+    await notificationService.clientRequested(organizationId, {
+      customerId,
+      customerName: customer?.name ?? 'A client',
+      title,
     });
   } catch (error) {
-    console.error('[portal-requests] agency alert failed', error);
+    console.error('[portal-requests] could not notify the agency', error);
   }
 }
 
@@ -106,7 +108,7 @@ export const portalRequestsService = {
       },
     });
     void portalEvents.portalRequestCreated(session.organizationId, row.id);
-    void alertAgency(session);
+    await notifyAgency(session, row.title);
     return mapRow(row);
   },
 
@@ -146,7 +148,7 @@ export const portalRequestsService = {
     });
 
     void portalEvents.portalRequestCreated(session.organizationId, row.id);
-    void alertAgency(session);
+    await notifyAgency(session, row.title);
 
     await logAudit({
       action: 'portal.request_post',

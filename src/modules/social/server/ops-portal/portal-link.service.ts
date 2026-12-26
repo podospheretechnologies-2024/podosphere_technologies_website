@@ -50,6 +50,16 @@ export const portalLinkService = {
     return (await this.find(organizationId))?.status === 'active';
   },
 
+  /** A portal is connected, but this client is not linked to a client there. */
+  async isClientUnlinked(organizationId: string, customerId: string): Promise<boolean> {
+    if (!(await this.isLinked(organizationId))) return false;
+    const customer = await prisma.socialCustomer.findFirst({
+      where: { id: customerId, organizationId, deletedAt: null },
+      select: { opsPortalClientId: true },
+    });
+    return customer !== null && !customer.opsPortalClientId;
+  },
+
   async status(organizationId: string): Promise<PortalLinkStatus> {
     const link = await this.find(organizationId);
     const key = link

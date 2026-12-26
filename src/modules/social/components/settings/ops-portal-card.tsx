@@ -102,8 +102,7 @@ export function OpsPortalCard() {
       {secrets ? (
         <div className="border-border space-y-3 rounded-lg border p-3">
           <p className="text-sm font-medium">
-            Paste these into the portal now (Admin → Integrations → Podo Social). They are not
-            shown again.
+            Paste these into the portal now (Setup &gt; Podo Social). They are not shown again.
           </p>
           <Secret label="Podo Social address" value={status.socialBaseUrl} />
           <Secret label="API key" value={secrets.apiKey} />

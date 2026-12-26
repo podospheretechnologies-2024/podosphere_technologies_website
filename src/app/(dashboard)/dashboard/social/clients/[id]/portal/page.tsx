@@ -9,8 +9,7 @@ export default async function ClientPortalControlPage(props: {
   return (
     <div className="space-y-6">
       <PortalControl clientId={id} />
-      {/* The bell for a new request links here. */}
-      <div id="requests" className="mx-auto max-w-5xl scroll-mt-20">
+      <div className="mx-auto max-w-5xl">
         <PortalRequestsAgency clientId={id} active />
       </div>
     </div>

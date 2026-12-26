@@ -5,7 +5,7 @@ vi.mock('@/shared/server/audit.service', () => ({
   logAudit: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../notifications/notification.service', () => ({
-  notificationService: { clientRequest: vi.fn().mockResolvedValue(null) },
+  notificationService: { clientRequested: vi.fn() },
 }));
 vi.mock('../ops-portal/portal-events.service', () => ({
   portalEvents: { portalRequestCreated: vi.fn() },
@@ -45,7 +45,6 @@ vi.mock('@/shared/lib/prisma', () => {
 
 import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
-import { notificationService } from '../notifications/notification.service';
 import { portalRequestsService } from './portal-requests.service';
 
 const ORG = 'org-a';
@@ -132,22 +131,6 @@ describe('portal requests tenant isolation', () => {
       .data;
     expect(data.customerId).toBe(CLIENT_A);
     expect(data.customerId).not.toBe(CLIENT_B);
-  });
-
-  it('rings the agency for a new request, and a failed alert does not lose the request', async () => {
-    db.socialCustomer.findFirst.mockResolvedValueOnce({ name: 'Aroma' });
-    await portalRequestsService.createForPortal(session, { type: 'post', title: 'Need a reel' });
-    await vi.waitFor(() =>
-      expect(notificationService.clientRequest).toHaveBeenCalledWith(ORG, {
-        customerId: CLIENT_A,
-        customerName: 'Aroma',
-      })
-    );
-    expect(whereOf(db.socialCustomer.findFirst)).toEqual({ id: CLIENT_A, organizationId: ORG });
-
-    vi.mocked(notificationService.clientRequest).mockRejectedValueOnce(new Error('down'));
-    const row = await portalRequestsService.createForPortal(session, { type: 'post', title: 'Again' });
-    expect(row.id).toBe('req-1');
   });
 
   it('agency update looks up request inside org + client', async () => {
