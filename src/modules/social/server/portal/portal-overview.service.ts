@@ -84,6 +84,14 @@ async function countInboxWaiting(
   });
 }
 
+/** Tiles that open a tab the agency has hidden are left out: the link would lead nowhere. */
+export function tilesOfOpenTabs(
+  stats: PortalOverviewStat[],
+  nav: readonly { href: string }[]
+): PortalOverviewStat[] {
+  return stats.filter((stat) => nav.some((tab) => tab.href === stat.href));
+}
+
 export const portalOverviewService = {
   async get(
     session: Pick<PortalSession, 'organizationId' | 'customerId'>

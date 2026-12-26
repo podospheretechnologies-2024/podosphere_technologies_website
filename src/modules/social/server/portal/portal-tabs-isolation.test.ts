@@ -100,7 +100,9 @@ describe('portal tabs tenant isolation', () => {
     });
     db.socialCustomer.updateMany.mockResolvedValueOnce({ count: 1 });
 
-    const result = await portalTabsService.copySettings(ORG, CLIENT_A, [CLIENT_A, CLIENT_B]);
+    const result = await portalTabsService.copySettings(ORG, CLIENT_A, [CLIENT_A, CLIENT_B], {
+      copyConnectNew: true,
+    });
 
     expect(result).toEqual({ updated: 1 });
     expect(db.socialCustomer.updateMany.mock.calls[0]?.[0]).toEqual({
@@ -205,7 +207,9 @@ describe('sharing leads with the Operations portal', () => {
     db.socialCustomer.findFirst.mockResolvedValue({ portalTabs: SHARING });
     db.socialCustomer.findMany.mockResolvedValue([{ id: 'client-c' }]);
     db.socialCustomer.updateMany.mockResolvedValue({ count: 1 });
-    await portalTabsService.copySettings(ORG, CLIENT_A, [CLIENT_B, 'client-c']);
+    await portalTabsService.copySettings(ORG, CLIENT_A, [CLIENT_B, 'client-c'], {
+      copyConnectNew: true,
+    });
     expect(
       db.socialCustomer.updateMany.mock.calls.map(([call]) => [call.where.id.in, call.data.portalTabs])
     ).toEqual([

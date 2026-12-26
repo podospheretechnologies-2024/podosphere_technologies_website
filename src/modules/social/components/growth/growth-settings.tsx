@@ -2,7 +2,8 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
-import { Input } from '@/shared/components/ui/input';
+import { Input, inputClass } from '@/shared/components/ui/input';
+import { NumberField } from '@/shared/components/ui/number-field';
 import { cn } from '@/shared/lib/cn';
 import { SHOPIFY_PASTE_SCOPES, SHOPIFY_SCOPE_STRING } from '@/modules/social/config/shopify-scopes';
 import { errorText, growthCall, useGrowth, type GrowthSettings, type ShopifyStore } from './growth-api';
@@ -515,7 +516,7 @@ function GoalsPanel({ canReview, onChange }: { canReview: boolean; onChange: () 
     <Panel title="Goals and desk settings">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Field label="Target ROAS (x)">
-          <Input type="number" step="0.5" min={0.1} value={form.targetRoas} disabled={!canReview} onChange={(e) => set('targetRoas', Number(e.target.value))} />
+          <NumberField className={inputClass} step="0.5" min={0.1} value={form.targetRoas} disabled={!canReview} onChange={(value) => set('targetRoas', value)} />
         </Field>
         <Field label="Target CPL (website)">
           <Input
@@ -534,10 +535,10 @@ function GoalsPanel({ canReview, onChange }: { canReview: boolean; onChange: () 
           <Input type="number" min={0} value={form.budgetCap ?? ''} disabled={!canReview} onChange={(e) => set('budgetCap', numOrNull(e.target.value))} />
         </Field>
         <Field label="Blogs per month">
-          <Input type="number" min={0} max={31} value={form.blogsPerMonth} disabled={!canReview} onChange={(e) => set('blogsPerMonth', Number(e.target.value))} />
+          <NumberField className={inputClass} min={0} max={31} value={form.blogsPerMonth} disabled={!canReview} onChange={(value) => set('blogsPerMonth', value)} />
         </Field>
         <Field label="Report every (days)">
-          <Input type="number" min={7} max={31} value={form.reportEveryDays} disabled={!canReview} onChange={(e) => set('reportEveryDays', Number(e.target.value))} />
+          <NumberField className={inputClass} min={7} max={31} value={form.reportEveryDays} disabled={!canReview} onChange={(value) => set('reportEveryDays', value)} />
         </Field>
         <label className="text-muted-foreground flex items-center gap-2 self-end pb-2 text-xs">
           <input type="checkbox" checked={form.insightsEnabled} disabled={!canReview} onChange={(e) => set('insightsEnabled', e.target.checked)} />

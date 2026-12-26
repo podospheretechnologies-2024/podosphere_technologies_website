@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import useSWR from 'swr';
 import { ArrowLeft, Check, Link as LinkIcon, Radio, Sparkles } from 'lucide-react';
-import { apiFetch } from '@/shared/lib/fetcher';
+import { apiFetch, ApiError } from '@/shared/lib/fetcher';
 import { useClientScope, useClientScopeKey } from '@/modules/social/hooks/use-client-scope';
 import {
   ONBOARDING_STEPS,
@@ -52,12 +52,13 @@ export default function ClientOnboardingPage({
   const router = useRouter();
   const scopeKey = useClientScopeKey();
   const { setSelectedClientId } = useClientScope();
-  const { data: client, mutate, isLoading } = useSWR<any>(
+  const { data: client, error: loadError, mutate, isLoading } = useSWR<any>(
     [`/api/social/clients/${id}/onboarding`, scopeKey],
     ([url]) => apiFetch(url)
   );
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const current = (client?.onboardingStep ?? 'created') as OnboardingStep;
   const currentIdx = stepIndex(current);
@@ -71,18 +72,25 @@ export default function ClientOnboardingPage({
     await mutate();
   }
 
-  async function setStep(step: OnboardingStep) {
+  /** Runs one of the buttons below and shows why it failed. */
+  async function run(action: () => Promise<void>) {
     setSaving(true);
+    setError(null);
     try {
-      await persistStep(step);
+      await action();
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : 'Could not save. Try again.');
     } finally {
       setSaving(false);
     }
   }
 
-  async function copyMagicLink() {
-    setSaving(true);
-    try {
+  function setStep(step: OnboardingStep) {
+    return run(() => persistStep(step));
+  }
+
+  function copyMagicLink() {
+    return run(async () => {
       const res = (await apiFetch(`/api/social/clients/${id}/magic-link`, {
         method: 'POST',
       })) as { magicLink: string };
@@ -92,30 +100,27 @@ export default function ClientOnboardingPage({
       if (currentIdx < stepIndex('connect_link')) {
         await persistStep('connect_link');
       }
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
-  async function markChannelsDone() {
-    await setStep('channels');
-  }
-
-  async function openBrandKit() {
-    setSaving(true);
-    try {
+  function openBrandKit() {
+    return run(async () => {
       await setSelectedClientId(id);
       if (currentIdx < stepIndex('brand_kit')) {
         await persistStep('brand_kit');
       }
       router.push('/dashboard/social/ai');
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
-  async function markDone() {
-    await setStep('done');
+  if (loadError && !client) {
+    return (
+      <div role="alert" className="text-danger mx-auto max-w-2xl p-8 text-center text-sm">
+        {loadError instanceof ApiError
+          ? loadError.message
+          : 'Could not load onboarding. Check your connection.'}
+      </div>
+    );
   }
 
   if (isLoading || !client) {
@@ -176,6 +181,11 @@ export default function ClientOnboardingPage({
 
       <div className="space-y-3 rounded-xl border bg-surface p-5">
         <h2 className="font-medium">Actions</h2>
+        {error ? (
+          <p role="alert" className="text-danger text-sm">
+            {error}
+          </p>
+        ) : null}
 
         <div className="flex flex-wrap gap-2">
           <button
@@ -197,7 +207,7 @@ export default function ClientOnboardingPage({
 
           <button
             type="button"
-            onClick={markChannelsDone}
+            onClick={() => void setStep('channels')}
             disabled={saving || (client.integrations?.length ?? 0) === 0}
             className="inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-2 text-sm font-medium shadow-sm hover:bg-surface-muted disabled:opacity-60"
             title={
@@ -225,7 +235,7 @@ export default function ClientOnboardingPage({
           {current !== 'done' ? (
             <button
               type="button"
-              onClick={markDone}
+              onClick={() => void setStep('done')}
               disabled={saving}
               className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
             >
