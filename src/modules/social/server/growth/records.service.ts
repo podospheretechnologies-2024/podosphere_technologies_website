@@ -489,17 +489,27 @@ export const contentService = {
         publishDate: true,
         title: true,
         content: true,
+        integrationId: true,
+        releaseId: true,
         releaseUrl: true,
         integration: { select: { name: true, providerIdentifier: true } },
       },
     });
     const ids = posts.map((p) => p.id);
+    // The insights sync stores what it finds on the platform under the id publishing got back.
+    const released = posts.flatMap(({ state, integrationId, releaseId }) =>
+      state === 'PUBLISHED' && releaseId ? [{ integrationId, externalId: releaseId }] : []
+    );
     const [boosts, metrics] = await Promise.all([
       prisma.socialPostBoost.findMany({ where: { organizationId, customerId, postId: { in: ids } } }),
       prisma.socialExternalPost.findMany({
-        where: { socialPostId: { in: ids } },
+        where: {
+          integrationId: { in: [...new Set(released.map((r) => r.integrationId))] },
+          externalId: { in: released.map((r) => r.externalId) },
+        },
         select: {
-          socialPostId: true,
+          integrationId: true,
+          externalId: true,
           type: true,
           reach: true,
           likes: true,
@@ -513,10 +523,11 @@ export const contentService = {
       }),
     ]);
     const boostBy = new Map(boosts.map((b) => [b.postId, b]));
-    const metricsBy = new Map(metrics.map((m) => [m.socialPostId, m]));
+    const metricsBy = new Map(metrics.map((m) => [`${m.integrationId}:${m.externalId}`, m]));
     return posts.map((p) => {
       const b = boostBy.get(p.id);
-      const m = metricsBy.get(p.id);
+      const m =
+        p.state === 'PUBLISHED' ? metricsBy.get(`${p.integrationId}:${p.releaseId}`) : undefined;
       return {
         id: p.id,
         group: p.group,

@@ -235,6 +235,24 @@ async function sendToClient(
   return sent;
 }
 
+/** Reactions per 100 people reached, from the saved numbers; "n/a" when the reach is not known. */
+function engagementText(post: {
+  engagementRate: unknown;
+  engagement: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  saves: number | null;
+  reach: number | null;
+}): string {
+  if (post.engagementRate != null) return `${Number(post.engagementRate)}%`;
+  if (!post.reach) return 'n/a';
+  const known = [post.likes, post.comments, post.shares, post.saves].filter((n) => n != null);
+  if (post.engagement == null && known.length === 0) return 'n/a';
+  const total = post.engagement ?? known.reduce((sum, n) => sum + n, 0);
+  return `${((total / post.reach) * 100).toFixed(1)}%`;
+}
+
 async function loadContext(organizationId: string, customerId: string) {
   const scope: ClientScope = { organizationId, customerIds: [customerId] };
   const since = new Date();
@@ -262,7 +280,7 @@ async function loadContext(organizationId: string, customerId: string) {
 
   const integrationIds = integrations.map((row) => row.id);
 
-  const [topPosts, insightRows] = await Promise.all([
+  const [topPosts, insightRows, followerRows] = await Promise.all([
     prisma.socialExternalPost.findMany({
       where: {
         integrationId: { in: integrationIds },
@@ -276,6 +294,9 @@ async function loadContext(organizationId: string, customerId: string) {
         comments: true,
         reach: true,
         impressions: true,
+        shares: true,
+        saves: true,
+        engagement: true,
         engagementRate: true,
         publishedAt: true,
         type: true,
@@ -285,20 +306,33 @@ async function loadContext(organizationId: string, customerId: string) {
       by: ['metric'],
       where: {
         integrationId: { in: integrationIds },
+        metric: { not: 'followers' },
         date: { gte: since },
       },
       _sum: { value: true },
     }),
+    // A follower count is a level, not a daily amount: the newest value of each channel counts.
+    prisma.socialInsightDaily.findMany({
+      where: { integrationId: { in: integrationIds }, metric: 'followers' },
+      orderBy: { date: 'desc' },
+      distinct: ['integrationId'],
+      select: { value: true },
+    }),
   ]);
 
-  const insights = insightRows.map((row) => `${row.metric}: ${row._sum.value ?? 0}`).join('\n');
+  const insights = [
+    ...(followerRows.length
+      ? [`followers now: ${followerRows.reduce((sum, row) => sum + Number(row.value), 0)}`]
+      : []),
+    ...insightRows.map((row) => `${row.metric}: ${row._sum.value ?? 0}`),
+  ].join('\n');
 
   const postsBlock = topPosts
     .map((post, index) => {
       const caption = (post.caption ?? '').trim().slice(0, 280) || '(no caption)';
       return [
         `${index + 1}. ${post.type} · ${post.publishedAt.toISOString().slice(0, 10)}`,
-        `   likes=${post.likes ?? 0} comments=${post.comments ?? 0} reach=${post.reach ?? 0} eng=${post.engagementRate ?? 'n/a'}`,
+        `   likes=${post.likes ?? 0} comments=${post.comments ?? 0} reach=${post.reach ?? 0} eng=${engagementText(post)}`,
         `   ${caption}`,
       ].join('\n');
     })
@@ -317,7 +351,7 @@ async function loadContext(organizationId: string, customerId: string) {
         })
         .join(', ')}`,
       `Brand kit:\n${brandKitSummary(brandKit) || '(empty)'}`,
-      `Recent insight totals (${INSIGHT_LOOKBACK_DAYS}d):\n${insights || '(none)'}`,
+      `Recent insights (totals of ${INSIGHT_LOOKBACK_DAYS} days):\n${insights || '(none)'}`,
       `Top recent posts:\n${postsBlock || '(none)'}`,
     ].join('\n\n'),
   };

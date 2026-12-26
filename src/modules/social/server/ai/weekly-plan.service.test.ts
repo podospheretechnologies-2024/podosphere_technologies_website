@@ -145,6 +145,29 @@ describe('weekly plan', () => {
     expect(getWeeklyPlanQueue).not.toHaveBeenCalled();
   });
 
+  it('tells the AI the newest follower count and an engagement from the saved numbers', async () => {
+    client();
+    const row = { caption: 'Hi', type: 'IMAGE', publishedAt: new Date('2026-12-20T00:00:00Z'), engagementRate: null };
+    db.socialExternalPost.findMany.mockResolvedValueOnce([
+      { ...row, likes: 30, comments: 10, shares: null, saves: 5, engagement: null, reach: 900 },
+      { ...row, likes: 3, comments: 0, shares: null, saves: null, engagement: null, reach: null },
+    ]);
+    db.socialInsightDaily.groupBy.mockResolvedValueOnce([{ metric: 'reach', _sum: { value: 4200 } }]);
+    db.socialInsightDaily.findMany.mockResolvedValueOnce([{ value: 1000 }, { value: 250 }]);
+    await weeklyPlanService.generateForClient(JOB);
+
+    expect(db.socialInsightDaily.groupBy.mock.calls[0][0].where.metric).toEqual({ not: 'followers' });
+    expect(db.socialInsightDaily.findMany.mock.calls[0][0]).toMatchObject({
+      orderBy: { date: 'desc' },
+      distinct: ['integrationId'],
+    });
+    const input = JSON.stringify(mocked(askClaude).mock.calls[0][0]);
+    expect(input).toContain('followers now: 1250');
+    expect(input).toContain('reach: 4200');
+    expect(input).toContain('eng=5.0%');
+    expect(input).toContain('eng=n/a');
+  });
+
   it('keeps everything in internal review by default', async () => {
     client();
     const result = await weeklyPlanService.generateForClient(JOB);
