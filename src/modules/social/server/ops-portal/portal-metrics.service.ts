@@ -1,6 +1,6 @@
 import 'server-only';
 import { getServerEnv } from '@/shared/lib/env';
-import { resolveTimeZone, zonedMidnight } from '@/shared/lib/metric-window';
+import { resolveTimeZone, zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 
@@ -159,12 +159,7 @@ export const portalMetricsService = {
 
     // DATE columns compare as UTC midnight; timestamps use the organization's calendar days.
     const days = { gte: new Date(`${from}T00:00:00.000Z`), lte: new Date(`${to}T00:00:00.000Z`) };
-    const zone = resolveTimeZone(customer.organization.timeZone);
-    const midnight = (date: string, plus = 0) => {
-      const [y, m, d] = date.split('-').map(Number);
-      return zonedMidnight(y, m, d + plus, zone);
-    };
-    const instants = { gte: midnight(from), lt: midnight(to, 1) };
+    const instants = zonedDayRange(from, to, resolveTimeZone(customer.organization.timeZone));
 
     const platforms = new Map<PortalPlatform, PlatformMetrics>();
     await organicMetrics(organizationId, customerId, days, instants, platforms);
