@@ -5,8 +5,9 @@ import { generateGrowthReport } from '@/modules/social/server/growth/growth-ai.s
 
 export async function GET() {
   try {
-    const { gc } = await growthRequest('reports');
-    return Response.json(await growthReportsService.list(gc.organizationId, gc.customerId));
+    const { gc, isAdmin } = await growthRequest('reports');
+    const reports = await growthReportsService.list(gc.organizationId, gc.customerId);
+    return Response.json({ reports, canSend: isAdmin });
   } catch (error) {
     return errorResponse(error);
   }

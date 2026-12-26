@@ -452,7 +452,7 @@ function ClientDesk({
       {tab === 'ideas' && <IdeasTab />}
       {tab === 'ask' && <IdeaBoxTab onChange={() => void mutate()} />}
       {tab === 'log' && <ChangeLogTab />}
-      {tab === 'reports' && <ReportsTab currency={currency} onChange={() => void mutate()} nextDue={c.nextReportDue} due={c.reportDue} />}
+      {tab === 'reports' && <ReportsTab clientName={data.client.name} currency={currency} onChange={() => void mutate()} nextDue={c.nextReportDue} due={c.reportDue} />}
       {tab === 'settings' && <SettingsTab canReview={data.canReview} onChange={() => void mutate()} />}
     </div>
   );

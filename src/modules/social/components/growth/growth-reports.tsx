@@ -18,6 +18,12 @@ interface Report {
   targets: string[];
   by: string;
   createdAt: string;
+  /** Null = waiting: the client cannot see it yet. */
+  sentAt: string | null;
+}
+
+function sentDay(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 function reportText(r: Report, currency: string): string {
@@ -44,22 +50,43 @@ function reportText(r: Report, currency: string): string {
   return lines.join('\n');
 }
 
-export function ReportsTab({ currency, onChange, nextDue, due }: { currency: string; onChange: () => void; nextDue: string | null; due: boolean }) {
-  const { data, error, mutate } = useGrowth<Report[]>('/reports');
+export function ReportsTab({ clientName, currency, onChange, nextDue, due }: { clientName: string; currency: string; onChange: () => void; nextDue: string | null; due: boolean }) {
+  const { data, error, mutate } = useGrowth<{ reports: Report[]; canSend: boolean }>('/reports');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const reports = data?.reports;
 
   async function generate() {
     setBusy(true);
     setMsg('Writing the report…');
     try {
       await growthCall('/reports', 'POST');
-      setMsg('Report saved.');
+      setMsg('Report saved. It waits here until an owner or admin sends it.');
       void mutate();
       onChange();
     } catch (e) {
       setMsg(errorText(e));
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function send(report: Report) {
+    if (
+      !window.confirm(
+        `Send this report to ${clientName}?\n\n${report.title}, ${report.periodStart} to ${report.periodEnd}\n\nIts title, dates and summary show in their client portal, under Growth > Reports. No email or WhatsApp goes out. This can't be undone.`
+      )
+    )
+      return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      await growthCall(`/reports/${report.id}/send`, 'POST');
+      setMsg(`Sent to ${clientName}'s client portal.`);
+    } catch (e) {
+      setMsg(errorText(e));
+    } finally {
+      void mutate();
       setBusy(false);
     }
   }
@@ -77,15 +104,16 @@ export function ReportsTab({ currency, onChange, nextDue, due }: { currency: str
         </div>
       }
     >
-      <p className="text-muted-foreground text-xs">Each report covers the last period (15 days by default): numbers, insights, what was done, and the plan for the next 30 days.</p>
+      <p className="text-muted-foreground text-xs">Each report covers the last period (15 days by default): numbers, insights, what was done, and the plan for the next 30 days. A client sees a report in their portal only after an owner or admin sends it.</p>
       {msg && <p className="text-muted-foreground text-sm">{msg}</p>}
       <ErrorLine error={error?.message ?? null} />
-      {!data?.length && <Empty>No reports yet.</Empty>}
-      {data?.map((r, i) => (
+      {!reports?.length && <Empty>No reports yet.</Empty>}
+      {reports?.map((r, i) => (
         <details key={r.id} open={i === 0} className="border-border bg-surface-muted/40 rounded-xl border">
           <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-4 py-3 font-semibold">
             {r.title}: {r.periodStart} to {r.periodEnd}
             {r.by === 'numbers' && <Pill>Numbers only</Pill>}
+            {r.sentAt ? <Pill>In client portal since {sentDay(r.sentAt)}</Pill> : <Pill tone="warn">Ready to send</Pill>}
           </summary>
           <div className="flex flex-col gap-3 px-4 pb-4 text-sm">
             <p>{r.summary}</p>
@@ -128,6 +156,11 @@ export function ReportsTab({ currency, onChange, nextDue, due }: { currency: str
             )}
             <Section title="Targets" items={r.targets} />
             <div className="flex gap-2">
+              {data?.canSend && !r.sentAt && (
+                <Button size="sm" disabled={busy} onClick={() => void send(r)}>
+                  Send to client
+                </Button>
+              )}
               <CopyButton label="Copy report" text={reportText(r, currency)} />
               <Button
                 size="sm"

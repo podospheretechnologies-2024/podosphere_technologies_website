@@ -457,6 +457,10 @@ model SocialGrowthReport {
   /// "ai" | "numbers"
   by             String   @default("ai") @db.VarChar(12)
   createdAt      DateTime @default(now())
+  /// When someone at the agency sent it to the client. Null = waiting, and hidden from the client portal.
+  sentAt         DateTime?
+  /// User who pressed send. Null on reports from before sending was a manual step.
+  sentById       String?
 
   @@index([organizationId, customerId, createdAt])
   @@map("social_growth_reports")

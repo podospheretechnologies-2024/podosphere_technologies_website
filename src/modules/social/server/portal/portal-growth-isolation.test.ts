@@ -159,11 +159,12 @@ describe('portal growth content isolation', () => {
 describe('portal growth reports isolation', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('lists growth reports only for session org + client', async () => {
+  it('lists only sent growth reports, for session org + client', async () => {
     await portalGrowthReportsService.list({ organizationId: ORG, customerId: CLIENT_A });
     expect(whereOf(db.socialGrowthReport.findMany)).toEqual({
       organizationId: ORG,
       customerId: CLIENT_A,
+      sentAt: { not: null },
     });
   });
 
@@ -175,10 +176,11 @@ describe('portal growth reports isolation', () => {
         'report-b'
       )
     ).rejects.toThrow(/not found/i);
-    expect(whereOf(db.socialGrowthReport.findFirst)).toMatchObject({
+    expect(whereOf(db.socialGrowthReport.findFirst)).toEqual({
       id: 'report-b',
       organizationId: ORG,
       customerId: CLIENT_A,
+      sentAt: { not: null },
     });
   });
 });
