@@ -54,6 +54,11 @@ export type PortalTabsConfig = {
   /** Ads tab: show spend amounts. Default true. */
   adSpendVisible?: boolean;
   /**
+   * The client may add new Facebook and Instagram accounts themselves. Default false; needs "Can act"
+   * on Integrations. Reconnecting an own account only needs "Can act".
+   */
+  connectNewChannels?: boolean;
+  /**
    * Portal WhatsApp "Can act": max outbound messages (replies + templates) per UTC day.
    * Default 50 when missing or invalid.
    */
@@ -179,7 +184,7 @@ export const portalTabs: PortalTabDefinition[] = [
     href: `${PORTAL_BASE_PATH}/channels`,
     icon: Puzzle,
     enabled: (client) => isPortalTabEnabled('channels', client),
-    actions: 'Connect and reconnect their own pages',
+    actions: 'Reconnect their own accounts, and connect new ones when switched on below',
   },
   {
     id: 'whatsapp',
@@ -279,6 +284,10 @@ export function canPortalAct(id: PortalTabId, client: PortalClientFlags): boolea
   return portalTabLevel(id, client) === 'act';
 }
 
+export function canPortalConnectNew(client: PortalClientFlags): boolean {
+  return canPortalAct('channels', client) && client.portalTabs?.connectNewChannels === true;
+}
+
 export function isPortalAdSpendVisible(client: PortalClientFlags): boolean {
   const value = client.portalTabs?.adSpendVisible;
   return typeof value === 'boolean' ? value : true;
@@ -350,6 +359,7 @@ export function parsePortalTabsConfig(value: unknown): PortalTabsConfig | null {
     ? [...new Set(raw.order.filter(isTabId))]
     : [];
   const adSpendVisible = typeof raw.adSpendVisible === 'boolean' ? raw.adSpendVisible : undefined;
+  const connectNewChannels = raw.connectNewChannels === true ? true : undefined;
   const whatsappDailyCap =
     typeof raw.whatsappDailyCap === 'number' &&
     Number.isFinite(raw.whatsappDailyCap) &&
@@ -364,6 +374,7 @@ export function parsePortalTabsConfig(value: unknown): PortalTabsConfig | null {
     Object.keys(tabs).length === 0 &&
     order.length === 0 &&
     adSpendVisible === undefined &&
+    connectNewChannels === undefined &&
     whatsappDailyCap === undefined &&
     whatsappBroadcastNeedsApproval === undefined
   ) {
@@ -373,6 +384,7 @@ export function parsePortalTabsConfig(value: unknown): PortalTabsConfig | null {
     ...(Object.keys(tabs).length > 0 ? { tabs } : {}),
     ...(order.length > 0 ? { order } : {}),
     ...(adSpendVisible !== undefined ? { adSpendVisible } : {}),
+    ...(connectNewChannels ? { connectNewChannels } : {}),
     ...(whatsappDailyCap !== undefined ? { whatsappDailyCap } : {}),
     ...(whatsappBroadcastNeedsApproval !== undefined ? { whatsappBroadcastNeedsApproval } : {}),
   };

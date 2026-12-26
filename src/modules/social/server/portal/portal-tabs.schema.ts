@@ -14,6 +14,7 @@ export const updatePortalTabsSchema = z.object({
   tabs: z.partialRecord(z.enum(PORTAL_TAB_IDS), levelSchema).optional(),
   order: z.array(z.enum(PORTAL_TAB_IDS)).max(PORTAL_TAB_IDS.length).optional(),
   adSpendVisible: z.boolean().optional(),
+  connectNewChannels: z.boolean().optional(),
   /** Portal WhatsApp act daily outbound cap. `null` clears override (back to default 50). */
   whatsappDailyCap: z.number().int().min(1).max(10_000).nullable().optional(),
   /** Client-prepared broadcasts need agency approval before send (default true). */
@@ -34,6 +35,7 @@ export const saveOrgPortalDefaultsSchema = z.object({
   tabs: z.partialRecord(z.enum(PORTAL_TAB_IDS), z.enum(PORTAL_ACCESS_LEVELS)).optional(),
   order: z.array(z.enum(PORTAL_TAB_IDS)).max(PORTAL_TAB_IDS.length).optional(),
   adSpendVisible: z.boolean().optional(),
+  connectNewChannels: z.boolean().optional(),
   whatsappDailyCap: z.number().int().min(1).max(10_000).nullable().optional(),
   whatsappBroadcastNeedsApproval: z.boolean().nullable().optional(),
 });

@@ -10,6 +10,7 @@ export const callbackQuerySchema = z.union([
   z.object({ code: z.string().min(1), state: z.string().min(1) }),
   z.object({
     error: z.string().min(1),
+    state: z.string().min(1).optional(),
     error_description: z.string().optional(),
   }),
 ]);

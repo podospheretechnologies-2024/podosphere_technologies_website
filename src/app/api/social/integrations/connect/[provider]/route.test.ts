@@ -18,7 +18,7 @@ vi.mock('@/shared/server/portal-session', () => ({
   requirePortalSessionReady: vi.fn(),
 }));
 vi.mock('@/modules/social/server/portal/portal-tabs.service', () => ({
-  portalTabsService: { requireLevel: vi.fn() },
+  portalTabsService: { requireLevel: vi.fn(), requireConnectNew: vi.fn() },
 }));
 const getConnectUrl = vi.fn();
 vi.mock('@/modules/social/server/integrations/integration.service', () => ({
@@ -83,7 +83,10 @@ describe('GET /api/social/integrations/connect/[provider]', () => {
     );
     expect(getConnectUrl).toHaveBeenCalledWith('org-a', 'facebook', 'channel-1', 'client-1', {
       fromPortal: true,
+      startedBy: 'portal:p1',
     });
+    // Reconnecting an own channel does not need the "new accounts" switch.
+    expect(portalTabsService.requireConnectNew).not.toHaveBeenCalled();
   });
 
   it('refuses a client whose Channels tab is hidden or view only', async () => {
@@ -91,6 +94,15 @@ describe('GET /api/social/integrations/connect/[provider]', () => {
     vi.mocked(portalTabsService.requireLevel).mockRejectedValue(new HttpError(403, 'only view'));
     expect((await call('?portal=1')).status).toBe(403);
     expect(getConnectUrl).not.toHaveBeenCalled();
+  });
+
+  it('adds a new account only when the agency switched that on', async () => {
+    openPortal();
+    vi.mocked(portalTabsService.requireConnectNew).mockRejectedValueOnce(new HttpError(403, 'ask'));
+    expect((await call('?portal=1')).status).toBe(403);
+    expect(portalTabsService.requireConnectNew).toHaveBeenCalledWith('org-a', 'client-1');
+    expect(getConnectUrl).not.toHaveBeenCalled();
+    expect((await call('?portal=1')).status).toBe(200);
   });
 
   it('refuses a visitor who is not signed in, and a team member', async () => {
@@ -103,14 +115,18 @@ describe('GET /api/social/integrations/connect/[provider]', () => {
   it('keeps working for a team admin', async () => {
     signIn('ADMIN');
     expect((await call()).status).toBe(200);
-    expect(getConnectUrl).toHaveBeenCalledWith('org-a', 'facebook', undefined, undefined);
+    expect(getConnectUrl).toHaveBeenCalledWith('org-a', 'facebook', undefined, undefined, {
+      startedBy: 'user:u1',
+    });
   });
 
   it('treats staff who preview a portal as the team, for that client', async () => {
     openPortal({ agencyPreview: true });
     signIn('ADMIN');
     expect((await call('?portal=1')).status).toBe(200);
-    expect(getConnectUrl).toHaveBeenCalledWith('org-a', 'facebook', undefined, 'client-1');
+    expect(getConnectUrl).toHaveBeenCalledWith('org-a', 'facebook', undefined, 'client-1', {
+      startedBy: 'user:u1',
+    });
     signIn('MEMBER');
     expect((await call('?portal=1')).status).toBe(403);
   });

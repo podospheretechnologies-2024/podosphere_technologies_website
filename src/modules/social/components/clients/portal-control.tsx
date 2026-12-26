@@ -23,6 +23,7 @@ type SettingsPayload = {
   config: { tabs?: Partial<Record<PortalTabId, PortalAccessLevel>> };
   levels: Record<PortalTabId, PortalAccessLevel>;
   order: PortalTabId[];
+  connectNewChannels: boolean;
   adSpendVisible: boolean;
 };
 
@@ -463,6 +464,27 @@ export function PortalControl({ clientId }: { clientId: string }) {
                   </li>
                 );
               })}
+              <li className="flex flex-wrap items-center justify-between gap-3 p-3">
+                <div>
+                  <p className="text-sm font-medium">Client may connect new accounts</p>
+                  <p className="text-muted-foreground text-xs">
+                    Adds Connect Facebook and Connect Instagram to their Integrations tab, when it is
+                    on &quot;Can act&quot;. Off: they only reconnect accounts they already have.
+                  </p>
+                </div>
+                <SegmentedControl
+                  label="Client may connect new accounts"
+                  options={[
+                    { value: 'off', label: 'Off' },
+                    { value: 'on', label: 'On' },
+                  ]}
+                  value={settings.connectNewChannels ? 'on' : 'off'}
+                  disabled={busy === 'connectNew'}
+                  onChange={(next) =>
+                    void saveTabs({ connectNewChannels: next === 'on' }, 'connectNew')
+                  }
+                />
+              </li>
               <li className="flex flex-wrap items-center justify-between gap-3 p-3">
                 <div>
                   <p className="text-sm font-medium">Show ad spend</p>

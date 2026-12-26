@@ -2,17 +2,19 @@ import type { NextRequest } from 'next/server';
 import { getCurrentUser } from '@/modules/auth/server/session';
 import { connectQuerySchema } from '@/modules/social/server/integrations/integration.schema';
 import { integrationService } from '@/modules/social/server/integrations/integration.service';
+import { startedByClient, startedByUser } from '@/modules/social/server/integrations/oauth-state';
 import { requirePortalTab } from '@/modules/social/server/portal/portal-guard';
+import { portalTabsService } from '@/modules/social/server/portal/portal-tabs.service';
 import { requireRole } from '@/shared/server/access';
 import { isUnassignedClientId, resolveSelectedClientId } from '@/shared/server/client-scope';
-import { getCurrentOrganization } from '@/shared/server/current-organization';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 import { getPortalSessionOrNull } from '@/shared/server/portal-session';
 import { prisma } from '@/shared/lib/prisma';
 
 // Returns the provider's OAuth URL; the browser then navigates to it.
 // For agency OWNER/ADMIN, or a logged-in client whose Channels tab is set to "Can act": a client
-// only connects or reconnects channels of their own record. Members cannot start connections.
+// only reconnects channels of their own record, and adds Facebook or Instagram accounts when the
+// agency switched that on for them. Members cannot start connections.
 export async function GET(
   request: NextRequest,
   ctx: RouteContext<'/api/social/integrations/connect/[provider]'>
@@ -22,22 +24,27 @@ export async function GET(
     const { refresh, portal } = connectQuerySchema.parse(
       Object.fromEntries(request.nextUrl.searchParams)
     );
-    const client = portal || !(await getCurrentUser()) ? await getPortalSessionOrNull() : null;
+    const user = await getCurrentUser();
+    const client = portal || !user ? await getPortalSessionOrNull() : null;
     if (client && !client.agencyPreview) {
       const session = await requirePortalTab('channels', 'act');
+      if (!refresh) {
+        await portalTabsService.requireConnectNew(session.organizationId, session.customerId);
+      }
       return Response.json(
         await integrationService.getConnectUrl(
           session.organizationId,
           provider,
           refresh,
           session.customerId,
-          { fromPortal: true }
+          { fromPortal: true, startedBy: startedByClient(session) }
         )
       );
     }
 
+    if (!user) throw new HttpError(401, 'Please log in');
     await requireRole('ADMIN');
-    const organization = await getCurrentOrganization();
+    const { organization } = user;
     // PS-01 / R4.1: connect under the client picked in the switcher. R5: with "All clients" or
     // "Unassigned" picked the channel is saved Unassigned (admin-only) — never block the connect.
     // Staff who look at a client's portal connect for that client, with the agency's Page picker.
@@ -51,7 +58,9 @@ export async function GET(
       if (!row) throw new HttpError(404, 'Client not found');
     }
     return Response.json(
-      await integrationService.getConnectUrl(organization.id, provider, refresh, targetClientId)
+      await integrationService.getConnectUrl(organization.id, provider, refresh, targetClientId, {
+        startedBy: startedByUser(user.id),
+      })
     );
   } catch (error) {
     return errorResponse(error);

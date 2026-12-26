@@ -1,4 +1,5 @@
 import { ConnectChannelButton } from '@/modules/social/components/channels/connect-channel-button';
+import { PortalPagePicker } from '@/modules/social/components/portal/portal-page-picker';
 import { prisma } from '@/shared/lib/prisma';
 
 const CONNECTABLE = [
@@ -11,28 +12,45 @@ export async function PortalChannelsPanel({
   customerId,
   connected,
   connectError,
+  pagesToPick = [],
   canAct = true,
+  canConnectNew = false,
+  connectWorksHere = true,
 }: {
   organizationId: string;
   customerId: string;
-  connected?: string;
-  connectError?: string;
-  /** False when the agency set this tab to "View only": no connect buttons. */
+  connected?: boolean;
+  connectError?: string | null;
+  /** Accounts waiting for the client's choice after Facebook sent more than one. */
+  pagesToPick?: { internalId: string; name: string; username: string | null }[];
+  /** False when the agency set this tab to "View only": no buttons at all. */
   canAct?: boolean;
+  /** The agency lets this client add new accounts (Portal control). */
+  canConnectNew?: boolean;
+  /** False on an agency's own address: a connection cannot be finished there. */
+  connectWorksHere?: boolean;
 }) {
   const integrations = await prisma.socialIntegration.findMany({
     where: { organizationId, customerId, deletedAt: null },
   });
   const hasChannels = integrations.length > 0;
-  const missing = CONNECTABLE.filter(
-    ({ provider }) => !integrations.some((row) => row.providerIdentifier === provider)
-  );
+  const canAdd = canAct && canConnectNew;
+  const canReconnect = canAct && connectWorksHere;
+  const missing =
+    canAdd && connectWorksHere
+      ? CONNECTABLE.filter(
+          ({ provider }) => !integrations.some((row) => row.providerIdentifier === provider)
+        )
+      : [];
+  const askAgency =
+    !connectWorksHere &&
+    (canAdd || (canAct && integrations.some((row) => row.refreshNeeded && !row.disabled)));
 
   return (
     <>
       {connected ? (
         <div className="mb-6 rounded-lg border border-green-200 bg-green-50 p-4 text-sm font-medium text-green-800">
-          Successfully connected: {connected}
+          Your account is connected.
         </div>
       ) : null}
       {connectError ? (
@@ -43,6 +61,7 @@ export async function PortalChannelsPanel({
           {connectError}
         </div>
       ) : null}
+      {pagesToPick.length > 0 ? <PortalPagePicker pages={pagesToPick} /> : null}
 
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="min-w-0">
@@ -50,12 +69,17 @@ export async function PortalChannelsPanel({
           <p className="mt-1 text-muted-foreground">
             {hasChannels
               ? 'These are the social accounts in your portal.'
-              : canAct
+              : missing.length > 0
                 ? 'Connect a social account to get started.'
                 : 'Your agency connects your social accounts.'}
           </p>
+          {askAgency ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Accounts cannot be connected from this address. Ask your agency to do it for you.
+            </p>
+          ) : null}
         </div>
-        {missing.length > 0 && canAct ? (
+        {missing.length > 0 ? (
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
             {missing.map(({ provider, label }) => (
               <ConnectChannelButton
@@ -73,7 +97,7 @@ export async function PortalChannelsPanel({
         <div className="rounded-xl border border-border bg-surface p-12 text-center">
           <h3 className="mb-1 text-lg font-medium text-foreground">No channels connected</h3>
           <p className="mb-4 text-muted-foreground">No social media accounts are connected yet.</p>
-          {canAct ? (
+          {missing.length > 0 ? (
             <ConnectChannelButton
               provider="facebook"
               label="Connect Account"
@@ -106,7 +130,7 @@ export async function PortalChannelsPanel({
                   </div>
                 </div>
               </div>
-              <PortalChannelStatus integration={integration} canAct={canAct} />
+              <PortalChannelStatus integration={integration} canReconnect={canReconnect} />
             </div>
           ))}
         </div>
@@ -117,7 +141,7 @@ export async function PortalChannelsPanel({
 
 function PortalChannelStatus({
   integration,
-  canAct,
+  canReconnect,
 }: {
   integration: {
     id: string;
@@ -125,7 +149,7 @@ function PortalChannelStatus({
     refreshNeeded: boolean;
     disabled: boolean;
   };
-  canAct: boolean;
+  canReconnect: boolean;
 }) {
   if (integration.disabled) {
     return (
@@ -146,7 +170,7 @@ function PortalChannelStatus({
       <span className="inline-flex w-fit items-center rounded-full bg-red-100 px-3 py-1 text-xs font-medium text-red-800">
         Needs reconnect
       </span>
-      {canAct ? (
+      {canReconnect ? (
         <ConnectChannelButton
           provider={integration.providerIdentifier}
           refreshId={integration.id}
