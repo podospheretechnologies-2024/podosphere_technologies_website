@@ -126,7 +126,7 @@ async function upsertEntity(input: {
   status: string;
   objective?: string | null;
   dailyBudget?: string | number | null;
-  /** Ad sets only; left out for campaigns and ads. */
+  /** Ad sets only; left out for campaigns and ads, and when Meta's answer could not be read. */
   learning?: LearningState;
 }) {
   const learning = input.learning ?? {};
@@ -170,22 +170,29 @@ function learningState(info: AdSetNode['learning_stage_info']): LearningState {
   const seconds = Number(info?.last_sig_edit_ts);
   return {
     learningStatus: LEARNING_STATUSES.has(status) ? status : null,
-    learningSince: Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000) : null,
+    // Upper limit: a value in milliseconds would be a year MySQL refuses, failing the whole sync.
+    learningSince: seconds > 0 && seconds < 1e11 ? new Date(seconds * 1000) : null,
   };
 }
 
 const AD_SET_FIELDS = 'id,name,effective_status,campaign_id';
 
-/** Ad sets with Meta's learning state; if Meta refuses that field, the plain ad sets. */
+/** Graph "invalid parameter": the field itself is refused, not a passing failure. */
+const INVALID_PARAMETER_CODE = 100;
+
+/**
+ * Ad sets with Meta's learning state; if that call fails, the plain ad sets. `keepLearning`: the
+ * failure was a passing one, so the stored state stays instead of a LEARNING ad set looking ready.
+ */
 async function fetchAdSets(config: GraphConfig, externalId: string, token: string) {
   const load = (fields: string) =>
     graphGetAll(config, `${externalId}/adsets`, token, { fields, limit: STRUCTURE_PAGE_LIMIT });
   try {
-    return await load(`${AD_SET_FIELDS},learning_stage_info`);
+    return { nodes: await load(`${AD_SET_FIELDS},learning_stage_info`), keepLearning: false };
   } catch (error) {
     if (!(error instanceof GraphApiError) || error.isAuthError || error.isRateLimitError) throw error;
     console.warn(`[ads-worker] No learning info for ${externalId}: ${error.message}`);
-    return load(AD_SET_FIELDS);
+    return { nodes: await load(AD_SET_FIELDS), keepLearning: error.code !== INVALID_PARAMETER_CODE };
   }
 }
 
@@ -228,9 +235,10 @@ export async function syncStructure() {
         });
       }
 
+      const { nodes: adSetNodes, keepLearning } = await fetchAdSets(config, account.externalId, token);
       const adSets = softParseGraphList(
         adSetNodeSchema,
-        await fetchAdSets(config, account.externalId, token),
+        adSetNodes,
         `ads.adsets:${account.externalId}`
       );
 
@@ -242,7 +250,7 @@ export async function syncStructure() {
           parentId: adset.campaign_id ?? null,
           name: adset.name ?? adset.id,
           status: adset.effective_status ?? 'UNKNOWN',
-          learning: learningState(adset.learning_stage_info),
+          learning: keepLearning ? undefined : learningState(adset.learning_stage_info),
         });
       }
 

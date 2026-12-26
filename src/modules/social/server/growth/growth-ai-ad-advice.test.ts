@@ -26,6 +26,9 @@ vi.mock('@/shared/lib/prisma', () => {
   return { prisma: new Proxy({}, { get: (_t, key) => (key === '$transaction' ? vi.fn() : model) }) };
 });
 
+import { prisma } from '@/shared/lib/prisma';
+import { getSettings } from './growth.service';
+import { insightsService } from './records.service';
 import { adAdviceContext } from '../ads/ad-advice.service';
 import { askAI } from '../ai/claude.client';
 import { generateAdPlan, generateBlogIdeas, generateGrowthReport, generateInsights } from './growth-ai.service';
@@ -59,5 +62,16 @@ describe('ad advice in the AI context', () => {
     await generate();
     expect(sent()).toContain('"client"');
     expect(sent()).not.toContain('ad_advice');
+  });
+
+  it('keeps desk tasks and insights that may repeat it out of the client report', async () => {
+    vi.mocked(getSettings).mockResolvedValue({ reportEveryDays: 15, targetRoas: 10, adAdviceEnabled: true } as never);
+    // One mock model stands in for every table, so the row carries the dates other tables need.
+    const row = { title: 'Move budget', area: 'ads', status: 'todo', createdAt: new Date(), publishedAt: new Date() };
+    vi.mocked(prisma.socialTask.findMany).mockResolvedValue([row] as never);
+    ask.mockRejectedValue(new Error('down'));
+    await generateGrowthReport(GC);
+    expect(JSON.parse(sent().split('CONTEXT:\n')[1]!).open_tasks).toEqual([]);
+    expect(insightsService.list).not.toHaveBeenCalled();
   });
 });

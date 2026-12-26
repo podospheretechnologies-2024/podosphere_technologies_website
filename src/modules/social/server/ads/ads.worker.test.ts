@@ -70,4 +70,21 @@ describe('ads structure sync: learning state', () => {
     expect(saved('s1').update).toMatchObject({ status: 'ACTIVE', learningStatus: null });
     expect(saved('ad1')).toBeTruthy();
   });
+
+  it('keeps the stored state when the call fails for a passing reason', async () => {
+    meta((fields) => {
+      if (fields.includes('learning_stage_info')) throw new GraphApiError('Please reduce the amount of data', 500, 1);
+      return [AD_SET];
+    });
+    await syncStructure();
+    expect(saved('s1').update).toMatchObject({ status: 'ACTIVE' });
+    expect(saved('s1').update).not.toHaveProperty('learningStatus');
+    expect(saved('ad1')).toBeTruthy();
+  });
+
+  it('drops an edit time the database could not store', async () => {
+    meta(() => [{ ...AD_SET, learning_stage_info: { status: 'SUCCESS', last_sig_edit_ts: 1766534400_000 } }]);
+    await syncStructure();
+    expect(saved('s1').update).toMatchObject({ learningStatus: 'SUCCESS', learningSince: null });
+  });
 });

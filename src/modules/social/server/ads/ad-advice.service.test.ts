@@ -134,6 +134,46 @@ describe('ad advice service', () => {
     expect((await getAdAdvice(GC, NOW)).accounts[0]).toMatchObject({ advice: null, fetchedAt: null });
   });
 
+  it('ends the period at the last full day that was fetched', async () => {
+    // Fetched midday on the 25th: the 25th is partial, so it stays out.
+    given({ ...three, fetchedAt: new Date('2026-12-25T06:30:00Z') });
+    const advice = (await getAdAdvice(GC, NOW)).accounts[0]!.advice!;
+    expect(advice.period).toEqual({ from: '2026-12-18', to: '2026-12-24' });
+    expect(advice.items.find((i) => i.id === 'a')!.reasons).toMatchObject({ spend: 1577, results: 15 });
+  });
+
+  it('does not advise on campaign states that stopped syncing', async () => {
+    const old = new Date('2026-12-22T06:00:00Z');
+    given({ ...three, entities: three.entities.map((e) => ({ ...e, updatedAt: old })) });
+    expect((await getAdAdvice(GC, NOW)).accounts[0]).toMatchObject({ advice: null, message: expect.stringContaining('22 Dec ke baad') });
+  });
+
+  it('keeps a learning state when only the ad sets stopped syncing', async () => {
+    const old = new Date(NOW.getTime() - 3 * 86_400_000);
+    given({ ...three, entities: [...three.entities, adSet('b1', 'b', 'LEARNING', { updatedAt: old })] });
+    expect((await getAdAdvice(GC, NOW)).accounts[0]!.advice!.items[1]!.verdict).toBe('wait');
+  });
+
+  it('does not use the rupee default target for another currency', async () => {
+    db.adAccount!.findMany!.mockResolvedValue([{ ...account(), currency: 'USD' }]);
+    given(three);
+    const result = await getAdAdvice(GC, NOW);
+    expect(result.accounts[0]!.advice!.items.map((i) => i.verdict)).toEqual([null, null, 'wait']);
+    expect(result.targetNote).toBeNull();
+  });
+
+  it('never moves budget from one ad account to another', async () => {
+    db.adAccount!.findMany!.mockResolvedValue([account(), account('acc2')]);
+    given({ ...three, entities: [entity('a'), entity('b', { adAccountId: 'acc2' })] });
+    db.adInsightDaily!.groupBy!.mockImplementation(async ({ by }: { by: string[] }) =>
+      by[0] === 'adAccountId' ? ['acc', 'acc2'].map((adAccountId) => ({ adAccountId, _max: { fetchedAt: NOW } })) : []
+    );
+    const [first, second] = (await getAdAdvice(GC, NOW)).accounts;
+    expect(first!.advice!.items.map((i) => i.verdict)).toEqual(['scale']);
+    expect(second!.advice!.items.map((i) => i.verdict)).toEqual(['fix']);
+    expect(JSON.stringify(second!.advice)).not.toContain('Campaign a');
+  });
+
   it('reads only this organization and client, never the agency account', async () => {
     given(three);
     await getAdAdvice(GC, NOW);

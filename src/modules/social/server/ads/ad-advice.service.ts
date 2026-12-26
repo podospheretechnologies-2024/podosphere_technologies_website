@@ -17,7 +17,8 @@ const DAY_MS = 86_400_000;
 const MAX_DATA_AGE_MS = 2 * DAY_MS;
 /**
  * One structure sync rewrites every campaign and ad set still in Meta. A row this much older than
- * the newest campaign of its account was deleted there and keeps its last status forever.
+ * the newest row of its own level in the account was deleted there and keeps its last status
+ * forever. Per level, so ad sets keep their learning state when only the ad set call fails.
  */
 const GONE_FROM_META_MS = DAY_MS;
 
@@ -80,13 +81,14 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
     }),
   ]);
 
-  const newestCampaign = new Map<string, number>();
+  const newest = new Map<string, number>();
+  const levelKey = (accountId: string, level: string) => `${accountId}:${level}`;
   for (const e of entities) {
-    if (e.level !== 'campaign') continue;
-    newestCampaign.set(e.adAccountId, Math.max(newestCampaign.get(e.adAccountId) ?? 0, e.updatedAt.getTime()));
+    const key = levelKey(e.adAccountId, e.level);
+    newest.set(key, Math.max(newest.get(key) ?? 0, e.updatedAt.getTime()));
   }
   const active = entities.filter(
-    (e) => e.status === 'ACTIVE' && (newestCampaign.get(e.adAccountId) ?? 0) - e.updatedAt.getTime() < GONE_FROM_META_MS
+    (e) => e.status === 'ACTIVE' && newest.get(levelKey(e.adAccountId, e.level))! - e.updatedAt.getTime() < GONE_FROM_META_MS
   );
   const campaigns = active.filter((e) => e.level === 'campaign');
   const campaignIds = campaigns.map((c) => c.externalId);
@@ -100,8 +102,8 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
           _min: { date: true },
         }),
         prisma.adInsightDaily.findMany({
-          // One day extra: "today" differs between account time zones.
-          where: { ...ofCampaigns, date: { gte: dayToDate(shiftDay(localDay(now, 'UTC'), -15)) } },
+          // 14 days, plus up to 2 days of data age and a day for account time zones.
+          where: { ...ofCampaigns, date: { gte: dayToDate(shiftDay(localDay(now, 'UTC'), -17)) } },
           select: {
             entityId: true,
             date: true,
@@ -148,18 +150,21 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
     if (!own.length) continue;
     const fetchedAt = fetchedBy.get(account.id) ?? null;
     const base = { id: account.id, name: account.name, currency: account.currency, fetchedAt: fetchedAt?.toISOString() ?? null };
-    if (!fetchedAt || now.getTime() - fetchedAt.getTime() > MAX_DATA_AGE_MS) {
-      const message = fetchedAt
-        ? `Ads ka data ${shortDay(localDay(fetchedAt, account.timezoneName))} ke baad update nahi hua, isliye abhi koi sujhav nahi. Ads page par ad account ka connection check karein.`
+    // Numbers and campaign states come from two syncs; either one being old makes the advice old.
+    const asOf = fetchedAt && new Date(Math.min(fetchedAt.getTime(), newest.get(levelKey(account.id, 'campaign'))!));
+    if (!asOf || now.getTime() - asOf.getTime() > MAX_DATA_AGE_MS) {
+      const message = asOf
+        ? `Ads ka data ${shortDay(localDay(asOf, account.timezoneName))} ke baad update nahi hua, isliye abhi koi sujhav nahi. Ads page par ad account ka connection check karein.`
         : 'Is ad account ka data abhi tak nahi aaya, isliye abhi koi sujhav nahi.';
       result.push({ ...base, message, advice: null });
       continue;
     }
-    const today = localDay(now, account.timezoneName);
+    // The day of the last fetch, not of the clock: that day is the partial one, later ones are missing.
+    const today = localDay(fetchedAt!, account.timezoneName);
     const advice = buildAdAdvice({
       today,
       currency: account.currency,
-      targetCpl: settings.targetCpl ?? DEFAULT_TARGET_CPL,
+      targetCpl: settings.targetCpl ?? defaultTargetCpl(account.currency),
       targetRoas: settings.targetRoas,
       campaigns: own.map((c) => ({
         id: c.externalId,
@@ -179,6 +184,9 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
   }
   return { enabled: true, targetNote: targetNote(settings, result), accounts: result };
 }
+
+/** The desk default is in rupees; 200 dollars per lead would make every campaign look good. */
+const defaultTargetCpl = (currency: string): number | null => (currency === 'INR' ? DEFAULT_TARGET_CPL : null);
 
 function targetNote(settings: GrowthSettingsDto, accounts: AdAdviceAccount[]): string | null {
   const first = accounts.find((a) => a.advice?.items.some((i) => i.reasons.targetCost === DEFAULT_TARGET_CPL));

@@ -193,7 +193,8 @@ async function buildContext(gc: GrowthClient, { clientFacing = false } = {}): Pr
       what: c.what,
       why: c.why,
     })),
-    open_tasks: openTasks,
+    // With ad suggestions on, desk tasks can repeat them.
+    open_tasks: clientFacing && settings.adAdviceEnabled ? [] : openTasks,
     ad_plan: adPlan,
     blogs,
     recent_posts: posts.map((p) => ({
@@ -600,9 +601,12 @@ export async function generateGrowthReport(gc: GrowthClient) {
     });
   } catch {
     by = 'numbers';
-    const insights = await insightsService.list(gc.organizationId, gc.customerId);
+    // The client can read this report, and with ad suggestions on the desk insights can repeat them.
+    const insights = settings.adAdviceEnabled ? [] : await insightsService.list(gc.organizationId, gc.customerId);
     out = {
-      summary: 'Numbers-only report: the AI writer was not available, so insights are copied from the desk.',
+      summary: settings.adAdviceEnabled
+        ? 'Numbers-only report: the AI writer was not available.'
+        : 'Numbers-only report: the AI writer was not available, so insights are copied from the desk.',
       insights: insights.slice(0, 8).map((i) => `${i.title}: ${i.body}`),
       poa: [],
       targets: [`Reach the ${settings.targetRoas}x ROAS target on Shopify sales ÷ Meta spend`],
