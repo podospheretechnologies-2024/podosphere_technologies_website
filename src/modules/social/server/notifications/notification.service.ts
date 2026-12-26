@@ -304,16 +304,32 @@ export const notificationService = {
     });
   },
 
-  /** A campaign reached 80% of its daily budget. In the app only, once a day per campaign. */
-  campaignBudget80(organizationId: string, subject: string, content: string) {
+  /**
+   * Campaigns of one ad account that reached 80% of their daily budget. In the app only. `subject`
+   * starts the text and names the account and its day, so a day gets one bell: a later call for the
+   * same day updates the text, also when the bell was already read.
+   */
+  async campaignBudgets80(
+    organizationId: string,
+    subject: string,
+    content: string
+  ): Promise<NotificationDto | null> {
+    const today = await prisma.socialNotification.findFirst({
+      where: { organizationId, type: 'budget_80', link: ADS_LINK, content: { startsWith: subject } },
+      select: { id: true, content: true },
+    });
+    if (today) {
+      if (today.content !== content) {
+        await prisma.socialNotification.update({ where: { id: today.id }, data: { content } });
+      }
+      return null;
+    }
     return this.create({
       organizationId,
       type: 'budget_80',
       content,
       link: ADS_LINK,
       email: false,
-      dedupeHours: DEDUPE_HOURS,
-      dedupePrefix: subject,
     });
   },
 
