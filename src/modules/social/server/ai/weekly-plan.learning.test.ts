@@ -6,6 +6,7 @@ vi.mock('@/shared/lib/prisma', () => ({
     socialPost: { findMany: vi.fn() },
     socialExternalPost: { findMany: vi.fn() },
     auditLog: { findMany: vi.fn() },
+    socialCampaignTheme: { findMany: vi.fn() },
   },
 }));
 
@@ -354,11 +355,16 @@ describe('loading', () => {
 
   it('keeps every query inside the workspace and the client', async () => {
     db.socialPost.findMany.mockResolvedValue([version()]);
+    db.socialCampaignTheme.findMany.mockResolvedValue([{ tagId: 'theme-tag' }]);
     await loadFeedback('org-a', 'client-a');
     expect(db.socialPost.findMany).toHaveBeenCalledTimes(3);
     for (const [query] of db.socialPost.findMany.mock.calls) {
       expect(query.where).toMatchObject({ organizationId: 'org-a', customerId: 'client-a' });
     }
+    const planQuery = db.socialPost.findMany.mock.calls.find(([query]) => query.where.tags);
+    expect(planQuery?.[0].where.tags).toEqual({
+      some: { OR: [{ tag: { name: 'Weekly plan' } }, { tagId: { in: ['theme-tag'] } }] },
+    });
     expect(db.auditLog.findMany.mock.calls[0][0].where).toMatchObject({
       organizationId: 'org-a',
       metadata: { path: '$.customerId', equals: 'client-a' },

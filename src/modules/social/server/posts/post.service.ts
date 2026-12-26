@@ -12,6 +12,7 @@ import type { ClientScope } from '@/shared/server/client-scope';
 import { organizationScope } from '@/shared/server/client-scope';
 import { CALENDAR_MAX_RANGE_DAYS } from '../../config/calendar';
 import { POST_CONTENT_MAX_LENGTH, POSTS_PAGE_SIZE } from '../../config/posts';
+import { hasHold, HOLD_MESSAGE, isOnHold } from '../../config/hold';
 import { threadPublishProblem } from '../../config/publish-rules';
 import { readClientNotes, type ClientNote } from '../../lib/client-notes';
 import type {
@@ -290,11 +291,17 @@ async function buildGroupData(
     return { integrationId: integration.id, firstComment, values };
   });
 
+  const onHold =
+    !isDraft && threads.some((thread) => hasHold(thread.values) || isOnHold(thread.firstComment));
+  if (onHold && checkRules)
+    throw new HttpError(400, `${HOLD_MESSAGE}. You can save it as a draft.`);
+
   return {
     data: {
       organizationId,
       group,
-      state: isDraft ? 'DRAFT' : 'QUEUE',
+      state: isDraft || onHold ? 'DRAFT' : 'QUEUE',
+      ...(onHold ? { approvalStep: 'INTERNAL' as const } : {}),
       publishDate,
       tagIds,
       creationMethod,
@@ -453,15 +460,17 @@ export const postService = {
     if (!isDraft && date.getTime() < Date.now() - PAST_DATE_TOLERANCE_MS) {
       throw new HttpError(400, 'Posts can only be moved to a future date');
     }
+    // Moving a failed post schedules it again.
+    if (!isDraft && hasHold(rows)) throw new HttpError(400, `${HOLD_MESSAGE}.`);
 
     await postRepository.reschedule(scope, group, date);
     await queueForPublishing(scope.organizationId, group);
-    
+
     await logAudit({
       action: 'post.reschedule',
       targetType: 'post_group',
       targetId: group,
-      metadata: { date: body.date }
+      metadata: { date: body.date },
     });
   },
 
@@ -505,6 +514,7 @@ export const postService = {
     if (failed.length === 0) {
       throw new HttpError(409, 'Nothing failed in this post');
     }
+    if (hasHold(failed)) throw new HttpError(400, `${HOLD_MESSAGE}.`);
 
     const integrations = await integrationRepository.findManyByIds(scope.organizationId, [
       ...new Set(failed.map((row) => row.integrationId)),

@@ -44,6 +44,32 @@ export const publishRepository = {
     return count;
   },
 
+  /** Every channel and comment of the group that is not deleted. */
+  findGroupTexts(post: Pick<SocialPost, 'organizationId' | 'group'>) {
+    return prisma.socialPost.findMany({
+      where: { organizationId: post.organizationId, group: post.group, deletedAt: null },
+      select: { state: true, content: true, firstComment: true },
+    });
+  },
+
+  // A post with an open [HOLD] goes back to the agency's review on all its channels, also when it
+  // was approved. Returns how many rows moved, like `returnToReview`.
+  async returnHeld(
+    post: Pick<SocialPost, 'organizationId' | 'group'>,
+    error: string
+  ): Promise<number> {
+    const { count } = await prisma.socialPost.updateMany({
+      where: {
+        organizationId: post.organizationId,
+        group: post.group,
+        deletedAt: null,
+        state: 'QUEUE',
+      },
+      data: { state: 'DRAFT', approvalStep: 'INTERNAL', error },
+    });
+    return count;
+  },
+
   findRoot(post: Pick<SocialPost, 'group' | 'integrationId'>) {
     return prisma.socialPost.findFirst({
       where: {
