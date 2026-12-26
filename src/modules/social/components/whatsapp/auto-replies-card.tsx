@@ -100,7 +100,8 @@ export function AutoRepliesCard() {
     void change(rule.id, () => assignWhatsAppAutoReply(rule.id, client.id), 'Could not save');
   }
 
-  if (!whatsapp.data?.configured) {
+  // When Meta does not answer (a dead token), the rules must still be there to switch off.
+  if (!whatsapp.data?.configured && !whatsapp.error) {
     return null;
   }
 
