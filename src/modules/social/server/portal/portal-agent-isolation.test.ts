@@ -171,6 +171,8 @@ describe('portal agent tenant isolation', () => {
     expect(whereOf(db.socialAiThread.findMany)).toEqual({
       organizationId: ORG,
       customerId: CLIENT_A,
+      // Not the agency's own chats about this client.
+      userId: null,
     });
   });
 
@@ -204,6 +206,27 @@ describe('portal agent tenant isolation', () => {
     await expect(portalAgentService.getThread(sessionA, 'thread-b')).rejects.toThrow(
       /Thread not found/
     );
+  });
+
+  it("refuses the agency's own AI chat about this client", async () => {
+    getThread.mockResolvedValue({
+      id: 'thread-staff',
+      organizationId: ORG,
+      customerId: CLIENT_A,
+      userId: 'user-1',
+      title: 'Why did three posts fail?',
+      createdAt: '2026-11-17T00:00:00.000Z',
+      updatedAt: '2026-11-17T00:00:00.000Z',
+      messages: [],
+      actions: [],
+    });
+    await expect(portalAgentService.getThread(sessionA, 'thread-staff')).rejects.toThrow(
+      /Thread not found/
+    );
+    await expect(
+      portalAgentService.sendMessage(sessionA, { threadId: 'thread-staff', message: 'Hi' })
+    ).rejects.toThrow(/Thread not found/);
+    expect(postMessage).not.toHaveBeenCalled();
   });
 
   it('sends messages under portal-agent feature with forced client scope', async () => {

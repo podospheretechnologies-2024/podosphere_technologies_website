@@ -38,12 +38,15 @@ describe('CSV import texts', () => {
     expect(csvImportButtonLabel('draft', null)).toBe('Save drafts');
     expect(csvImportButtonLabel('draft', 1)).toBe('Save 1 draft');
     expect(csvImportButtonLabel('schedule', 3)).toBe('Schedule 3 posts');
-    const result = { groups: [], mediaFailed: 0 };
+    const result = { groups: [], mediaFailed: 0, sentToClient: 0 };
     expect(csvImportSuccessText({ ...result, mode: 'draft', created: 2 })).toBe(
       'Saved 2 drafts from CSV for review'
     );
     expect(csvImportSuccessText({ ...result, mode: 'schedule', created: 1 })).toBe(
       'Scheduled 1 post from CSV'
+    );
+    expect(csvImportSuccessText({ ...result, mode: 'schedule', created: 3, sentToClient: 2 })).toBe(
+      'Scheduled 1 post from CSV. Sent 2 posts to the client for approval'
     );
     expect(
       csvImportSuccessText({ ...result, mode: 'draft', created: 2, mediaFailed: 1 })

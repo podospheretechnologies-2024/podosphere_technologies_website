@@ -286,6 +286,19 @@ export const notificationService = {
     });
   },
 
+  /** Someone sent the public data deletion form with a team member's email. */
+  dataDeletionRequested(organizationId: string, email: string) {
+    const content = `Data deletion request from ${email}. Nothing is deleted until an owner or admin confirms it in Settings.`;
+    return this.create({
+      organizationId,
+      type: 'alert',
+      content,
+      link: '/dashboard/social/settings?tab=deletion',
+      dedupeHours: DEDUPE_HOURS,
+      dedupePrefix: content,
+    });
+  },
+
   newLead(organizationId: string, source: string, leadId?: string) {
     return this.create({
       organizationId,
@@ -300,7 +313,16 @@ export const notificationService = {
   /** The AI weekly plan wrote new posts for a client. */
   async planReady(
     organizationId: string,
-    plan: { customerName: string; created: number; needMedia: number; sentToClient: number }
+    plan: {
+      customerName: string;
+      created: number;
+      needMedia: number;
+      sentToClient: number;
+      /** What the AI went by, e.g. "Learned from: 6 results, 3 edits". */
+      learned?: string;
+      /** Writing rules the AI suggested this week, waiting on the AI assistant page. */
+      newRules?: number;
+    }
   ): Promise<NotificationDto | null> {
     if (plan.created === 0) return null;
     const parts = [
@@ -310,11 +332,26 @@ export const notificationService = {
     if (plan.needMedia > 0) {
       parts.push(`${plan.needMedia} need${plan.needMedia === 1 ? 's' : ''} an image or video first.`);
     }
+    if (plan.learned) parts.push(`${plan.learned}.`);
+    if (plan.newRules) {
+      parts.push(`${plan.newRules} new writing rule${plan.newRules === 1 ? '' : 's'} to check.`);
+    }
     return this.create({
       organizationId,
       type: 'plan_ready',
       content: parts.join(' '),
       link: '/dashboard/social/calendar',
+    });
+  },
+
+  /** "Draft the month" is done. In the app only, no email. */
+  campaignDrafted(organizationId: string, customerName: string, title: string) {
+    return this.create({
+      organizationId,
+      type: 'plan_ready',
+      content: `${customerName}: the month is drafted on the theme "${title}". The drafts wait in the calendar to be checked.`,
+      link: '/dashboard/social/calendar',
+      email: false,
     });
   },
 
@@ -346,6 +383,37 @@ export const notificationService = {
       content:
         `${decision.customerName} ${decision.decision} a post (group ${decision.group.slice(0, 8)}…).` +
         (reason ? ` Reason: ${reason.slice(0, 280)}` : ''),
+      link: '/dashboard/social/calendar',
+    });
+  },
+
+  /** A client approved several posts at once: one message instead of one per post. */
+  clientApprovedMany(
+    organizationId: string,
+    decision: { customerName: string; approved: number }
+  ) {
+    const count = `${decision.approved} post${decision.approved === 1 ? '' : 's'}`;
+    return this.create({
+      organizationId,
+      type: 'client_decided',
+      content: `${decision.customerName} approved ${count}. The calendar shows when each one goes out.`,
+      link: '/dashboard/social/calendar',
+    });
+  },
+
+  /** A scheduled post was held back: not approved by the client, or not finished. */
+  publishHeld(
+    organizationId: string,
+    post: { customerName: string; group: string; reason: 'not_approved' | 'open_hold' }
+  ) {
+    const why =
+      post.reason === 'open_hold'
+        ? 'because its text still starts with [HOLD]. Finish that part first'
+        : 'because the client has not approved it';
+    return this.create({
+      organizationId,
+      type: 'approval_needed',
+      content: `A post for ${post.customerName} was not published, ${why} (group ${post.group.slice(0, 8)}…). It is back in internal review.`,
       link: '/dashboard/social/calendar',
     });
   },

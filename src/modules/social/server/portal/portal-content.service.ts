@@ -1,122 +1,240 @@
 import 'server-only';
+import type { Prisma } from '@/generated/prisma/client';
+import { resolveTimeZone, zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
-import { approvalService, type PortalSession } from '../approvals/approval.service';
+import { dayIn, isMonth, monthOf, monthWeeks } from '../../lib/portal-calendar';
+import { readPostMedia } from '../../lib/post-media';
+import { postLink } from '../../lib/safe-url';
+import type {
+  PortalContentDto,
+  PortalPostChannel,
+  PortalPostContent,
+  PortalPostItem,
+} from '../../types/portal-content';
+import type { PortalSession } from '../approvals/approval.service';
+import { postVersion } from '../approvals/post-version';
+import { CLIENT_VISIBLE_POSTS, clientView } from './portal-post-visibility';
 
-export type PortalCalendarItem = {
-  id: string;
-  date: string;
-  kind: 'planned' | 'published' | 'approval';
-  title: string;
-  channelName: string;
-  channelPicture: string | null;
-  stateLabel: string;
-  group?: string;
-  permalink?: string | null;
-};
+type Tenant = Pick<PortalSession, 'organizationId' | 'customerId'>;
 
-export type PortalContentDto = {
-  approvalQueue: Awaited<ReturnType<typeof approvalService.listPortalQueue>>;
-  calendar: PortalCalendarItem[];
-  month: string;
-};
+/** One row per channel and follow-up post, so well above what a client has in six weeks. */
+const MAX_ROWS = 1000;
+/** A post can go live a little before or after midnight of the day it was planned for. */
+const PUBLISH_DRIFT_MS = 2 * 24 * 60 * 60 * 1000;
 
-function monthBounds(monthIso?: string): { start: Date; end: Date; label: string } {
-  const base =
-    monthIso && /^\d{4}-\d{2}$/.test(monthIso) ? new Date(`${monthIso}-01T00:00:00`) : new Date();
-  const start = new Date(base.getFullYear(), base.getMonth(), 1);
-  const end = new Date(base.getFullYear(), base.getMonth() + 1, 0, 23, 59, 59, 999);
-  const label = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}`;
-  return { start, end, label };
+const postSelect = {
+  id: true,
+  group: true,
+  integrationId: true,
+  parentPostId: true,
+  state: true,
+  approvalStep: true,
+  publishDate: true,
+  content: true,
+  firstComment: true,
+  media: true,
+  settings: true,
+  error: true,
+  releaseUrl: true,
+  integration: {
+    select: { name: true, username: true, picture: true, providerIdentifier: true },
+  },
+} satisfies Prisma.SocialPostSelect;
+
+type PostRow = Prisma.SocialPostGetPayload<{ select: typeof postSelect }>;
+
+function contentOf(row: Pick<PostRow, 'content' | 'media'>): PortalPostContent {
+  return { text: row.content.trim(), media: readPostMedia(row.media) };
+}
+
+/** Every item of a thread points at the one before it. */
+function commentsOf(root: PostRow, nextOf: Map<string, PostRow>): PortalPostContent[] {
+  const comments: PortalPostContent[] = [];
+  if (root.firstComment?.trim()) comments.push({ text: root.firstComment.trim(), media: [] });
+  for (let next = nextOf.get(root.id); next; next = nextOf.get(next.id)) {
+    comments.push(contentOf(next));
+  }
+  return comments;
+}
+
+/** One item per post. Channels in different states (one live, one not yet) become separate items. */
+function toItems(rows: PostRow[]): PortalPostItem[] {
+  const nextOf = new Map(
+    rows.flatMap((row) => (row.parentPostId ? [[row.parentPostId, row]] : []))
+  );
+  // The same rows the client's yes is about.
+  const versionOf = (group: string) =>
+    postVersion(
+      rows.filter(
+        (row) => row.group === group && row.state === 'DRAFT' && row.approvalStep === 'CLIENT'
+      )
+    );
+  const items = new Map<string, PortalPostItem>();
+  for (const { post, state, notes, change, working } of clientView(rows)) {
+    if (post.parentPostId) continue;
+    const content = working ? { text: '', media: [] } : contentOf(post);
+    const permalink = state === 'published' ? postLink(post.releaseUrl) : null;
+    const channel: PortalPostChannel = {
+      ...content,
+      name: post.integration.name,
+      username: post.integration.username,
+      provider: post.integration.providerIdentifier,
+      picture: post.integration.picture,
+      comments: working ? [] : commentsOf(post, nextOf),
+      ...(permalink ? { permalink } : {}),
+    };
+    const id = `${post.group}:${state}`;
+    const item = items.get(id);
+    if (item) {
+      item.channels.push(channel);
+      continue;
+    }
+    items.set(id, {
+      id,
+      group: post.group,
+      date: post.publishDate.toISOString(),
+      state,
+      channels: [channel],
+      text: channel.text,
+      media: channel.media,
+      notes,
+      ...(change ? { reason: change.text, decidedAt: change.at } : {}),
+      ...(working ? { working } : {}),
+      ...(state === 'needs_you' ? { version: versionOf(post.group) } : {}),
+    });
+  }
+  return [...items.values()];
+}
+
+function loadPosts(tenant: Tenant, where: Prisma.SocialPostWhereInput): Promise<PostRow[]> {
+  return prisma.socialPost.findMany({
+    where: {
+      organizationId: tenant.organizationId,
+      customerId: tenant.customerId,
+      deletedAt: null,
+      ...where,
+    },
+    orderBy: [{ publishDate: 'asc' }, { createdAt: 'asc' }],
+    take: MAX_ROWS,
+    select: postSelect,
+  });
+}
+
+/** Posts the sync found on the client's channels, without those that were published from here. */
+async function loadExternal(
+  tenant: Tenant,
+  range: { gte: Date; lt: Date }
+): Promise<PortalPostItem[]> {
+  const channels = await prisma.socialIntegration.findMany({
+    where: {
+      organizationId: tenant.organizationId,
+      customerId: tenant.customerId,
+      deletedAt: null,
+    },
+    select: { id: true, name: true, username: true, picture: true, providerIdentifier: true },
+  });
+  if (channels.length === 0) return [];
+
+  const external = await prisma.socialExternalPost.findMany({
+    where: { integrationId: { in: channels.map((row) => row.id) }, publishedAt: range },
+    orderBy: { publishedAt: 'asc' },
+    take: MAX_ROWS,
+    select: {
+      id: true,
+      integrationId: true,
+      externalId: true,
+      caption: true,
+      permalink: true,
+      thumbnailUrl: true,
+      publishedAt: true,
+    },
+  });
+  if (external.length === 0) return [];
+
+  const own = await prisma.socialPost.findMany({
+    where: {
+      organizationId: tenant.organizationId,
+      customerId: tenant.customerId,
+      deletedAt: null,
+      state: 'PUBLISHED',
+      releaseId: { not: null },
+      OR: [
+        { releaseId: { in: external.map((row) => row.externalId) } },
+        {
+          publishDate: {
+            gte: new Date(range.gte.getTime() - PUBLISH_DRIFT_MS),
+            lt: new Date(range.lt.getTime() + PUBLISH_DRIFT_MS),
+          },
+        },
+      ],
+    },
+    select: { integrationId: true, releaseId: true },
+  });
+  const released = new Set(own.map((row) => `${row.integrationId}:${row.releaseId}`));
+  const channelById = new Map(channels.map((row) => [row.id, row]));
+
+  return external.flatMap((row): PortalPostItem[] => {
+    // Facebook gives a video's own id when we publish and the id of its post when we sync: there
+    // the video id is only in the link.
+    const ids = [row.externalId, ...(row.permalink?.split(/[/?&=]/) ?? [])];
+    const channel = channelById.get(row.integrationId);
+    if (!channel || ids.some((id) => released.has(`${row.integrationId}:${id}`))) return [];
+    const permalink = postLink(row.permalink);
+    const content: PortalPostContent = {
+      text: row.caption?.trim() ?? '',
+      media: readPostMedia([{ url: row.thumbnailUrl, type: 'image' }]),
+    };
+    return [
+      {
+        ...content,
+        id: `live:${row.id}`,
+        group: null,
+        date: row.publishedAt.toISOString(),
+        state: 'published',
+        notes: [],
+        channels: [
+          {
+            ...content,
+            name: channel.name,
+            username: channel.username,
+            provider: channel.providerIdentifier,
+            picture: channel.picture,
+            comments: [],
+            ...(permalink ? { permalink } : {}),
+          },
+        ],
+      },
+    ];
+  });
 }
 
 export const portalContentService = {
-  async get(session: PortalSession, monthIso?: string): Promise<PortalContentDto> {
-    const { start, end, label } = monthBounds(monthIso);
-    const { organizationId, customerId } = session;
-
-    const integrations = await prisma.socialIntegration.findMany({
-      where: { organizationId, customerId, deletedAt: null },
-      select: { id: true, name: true, picture: true },
+  /** The client's calendar for one month, cut in the workspace's time zone. */
+  async get(tenant: Tenant, monthInput?: string | null): Promise<PortalContentDto> {
+    const organization = await prisma.organization.findUnique({
+      where: { id: tenant.organizationId },
+      select: { timeZone: true },
     });
-    const integrationIds = integrations.map((row) => row.id);
-    const channelById = new Map(integrations.map((row) => [row.id, row]));
+    const timeZone = resolveTimeZone(organization?.timeZone);
+    const now = new Date().toISOString();
+    const today = dayIn(timeZone, now);
+    const month = isMonth(monthInput) ? monthInput : monthOf(today);
+    const days = monthWeeks(month).flat();
+    const range = zonedDayRange(days[0]!, days.at(-1)!, timeZone);
 
-    const [approvalQueue, planned, published] = await Promise.all([
-      approvalService.listPortalQueue(session),
-      prisma.socialPost.findMany({
-        where: {
-          organizationId,
-          customerId,
-          deletedAt: null,
-          parentPostId: null,
-          publishDate: { gte: start, lte: end },
-          state: { in: ['DRAFT', 'QUEUE'] },
-        },
-        include: {
-          integration: { select: { name: true, picture: true } },
-        },
-        orderBy: { publishDate: 'asc' },
-        take: 200,
-      }),
-      integrationIds.length
-        ? prisma.socialExternalPost.findMany({
-            where: {
-              integrationId: { in: integrationIds },
-              publishedAt: { gte: start, lte: end },
-            },
-            orderBy: { publishedAt: 'asc' },
-            take: 200,
-            select: {
-              id: true,
-              integrationId: true,
-              caption: true,
-              permalink: true,
-              publishedAt: true,
-            },
-          })
-        : Promise.resolve([]),
+    const [waiting, planned, external] = await Promise.all([
+      loadPosts(tenant, { state: 'DRAFT', approvalStep: 'CLIENT' }),
+      loadPosts(tenant, { ...CLIENT_VISIBLE_POSTS, publishDate: range }),
+      loadExternal(tenant, range),
     ]);
 
-    const calendar: PortalCalendarItem[] = [];
-
-    for (const post of planned) {
-      const awaitingClient = post.state === 'DRAFT' && post.approvalStep === 'CLIENT';
-      calendar.push({
-        id: post.id,
-        date: post.publishDate.toISOString(),
-        kind: awaitingClient ? 'approval' : 'planned',
-        title: (post.content || post.title || 'Post').slice(0, 120),
-        channelName: post.integration.name,
-        channelPicture: post.integration.picture,
-        stateLabel: awaitingClient
-          ? 'Needs your approval'
-          : post.state === 'QUEUE'
-            ? 'Scheduled'
-            : post.approvalStep === 'INTERNAL'
-              ? 'In review'
-              : post.approvalStep === 'REJECTED'
-                ? 'Changes requested'
-                : 'Draft',
-        group: post.group,
-      });
-    }
-
-    for (const post of published) {
-      const channel = channelById.get(post.integrationId);
-      calendar.push({
-        id: post.id,
-        date: post.publishedAt.toISOString(),
-        kind: 'published',
-        title: (post.caption || 'Published post').slice(0, 120),
-        channelName: channel?.name ?? 'Channel',
-        channelPicture: channel?.picture ?? null,
-        stateLabel: 'Published',
-        permalink: post.permalink,
-      });
-    }
-
-    calendar.sort((a, b) => a.date.localeCompare(b.date));
-
-    return { approvalQueue, calendar, month: label };
+    return {
+      month,
+      now,
+      today,
+      timeZone,
+      items: [...toItems(planned), ...external].sort((a, b) => a.date.localeCompare(b.date)),
+      needsYou: toItems(waiting),
+    };
   },
 };

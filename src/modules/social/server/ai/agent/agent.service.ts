@@ -21,6 +21,7 @@ function serializeThread(
     id: string;
     organizationId: string;
     customerId: string | null;
+    userId: string | null;
     title: string | null;
     createdAt: Date;
     updatedAt: Date;
@@ -40,6 +41,7 @@ function serializeThread(
     id: thread.id,
     organizationId: thread.organizationId,
     customerId: thread.customerId,
+    userId: thread.userId,
     title: thread.title,
     createdAt: thread.createdAt.toISOString(),
     updatedAt: thread.updatedAt.toISOString(),

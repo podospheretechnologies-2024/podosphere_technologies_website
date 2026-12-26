@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage, ChatPage } from '../types/client-chat';
 import { withNewestPage, withOlderPage, withSentMessage } from './client-chat.client';
-import { readClientNotes, withoutClientNotes } from './client-notes';
+import { readClientNotes, settingsForNextRun } from './client-notes';
 import { isSafeFileUrl, linkParts } from './safe-url';
 
 const message = (id: number): ChatMessage => ({
@@ -85,7 +85,7 @@ describe('client notes', () => {
   });
 
   it('are left out of the next run of a repeating post', () => {
-    expect(withoutClientNotes({ clientNotes: [{}], boardId: 'b' })).toEqual({ boardId: 'b' });
-    expect(withoutClientNotes(null)).toEqual({});
+    expect(settingsForNextRun({ clientNotes: [{}], seriesDate: 'x', boardId: 'b' })).toEqual({ boardId: 'b' });
+    expect(settingsForNextRun(null)).toEqual({});
   });
 });
