@@ -428,13 +428,13 @@ describe('agency screen', () => {
   it('needs the permission that saves the brand kit, for this very client', async () => {
     found();
     const otherClient = 'https://x.test/api?client=client-b';
-    for (const [permissions, url, status] of [
-      [['view'], URL_A, 403],
-      [['draft'], otherClient, 404],
+    for (const [permissions, url] of [
+      [['view'], URL_A],
+      [['draft'], otherClient],
     ] as const) {
       member([...permissions]);
-      expect((await get(url)).status).toBe(status);
-      expect((await patch({ action: 'use', rule: 'Write in Hinglish' }, url)).status).toBe(status);
+      expect((await get(url)).status).toBe(404);
+      expect((await patch({ action: 'use', rule: 'Write in Hinglish' }, url)).status).toBe(404);
     }
     expect(db.socialWritingRule.findMany).not.toHaveBeenCalled();
     expect(db.socialWritingRule.updateMany).not.toHaveBeenCalled();

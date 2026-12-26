@@ -72,7 +72,7 @@ function ClientRules({ clientId }: { clientId: string }) {
   }
 
   if (error && !data) {
-    const noAccess = error instanceof ApiError && [403, 404].includes(error.status);
+    const noAccess = error instanceof ApiError && error.status === 404;
     return (
       <p className={noAccess ? 'text-muted-foreground text-xs' : 'text-danger text-xs'}>
         {noAccess

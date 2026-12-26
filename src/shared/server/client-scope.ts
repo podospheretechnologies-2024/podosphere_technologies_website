@@ -68,8 +68,8 @@ export function clientRights(ctx: AccessContext, customerId: string): ClientRigh
 /**
  * Pure: builds the scope from an already-loaded access context.
  * `selectedClientId` is the client picked in the switcher (cookie or `?client=`). A MEMBER only gets the
- * clients where they hold `permission`. Asking for a client they cannot see gives 404, the same as
- * `requireClient()`; for a client they see without this right it is 403, so the screen can say why.
+ * clients where they hold `permission`; asking for any other client gives 404, the same as `requireClient()`.
+ * For a client they do see, the message says that the right is missing, so the screen can show it.
  * A MEMBER with no pick is pinned to their first assigned client so Instagram/Facebook lists never mix;
  * holding `permission` on no client at all gives 403 (`view` gives an empty scope, for empty lists).
  */
@@ -95,7 +95,7 @@ export function scopeFromAccess(
         const seesClient = ctx.clientIds !== 'all' && ctx.clientIds.includes(selectedClientId);
         if (seesClient && ctx.can('view', selectedClientId)) {
           throw new HttpError(
-            403,
+            404,
             'You do not have permission for this on this client. Ask a workspace admin.'
           );
         }
