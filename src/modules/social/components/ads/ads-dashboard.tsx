@@ -34,7 +34,6 @@ type PendingAccount = {
   name: string;
   currency: string;
   accountStatus: number;
-  businessName?: string | null;
 };
 
 function MetaAdsAccountPicker({
@@ -102,7 +101,8 @@ function MetaAdsAccountPicker({
                   </span>
                   <span className="block text-xs text-[#606770]">
                     {account.id}
-                    {account.businessName ? ` · ${account.businessName}` : ''} · {account.currency}
+                    {' · '}
+                    {account.currency}
                   </span>
                 </span>
               </label>
