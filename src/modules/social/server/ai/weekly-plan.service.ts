@@ -287,7 +287,7 @@ async function loadContext(organizationId: string, customerId: string, timeZone:
     customer,
     brandKit,
     integrations,
-    results: results ?? { compared: 0, best: [], least: [] },
+    results: results ?? [],
     facts: [
       `Client: ${customer.name}`,
       `Channels: ${integrations
@@ -397,7 +397,7 @@ export const weeklyPlanService = {
     );
     const history: PlanHistory = { results, ...(await loadFeedback(organizationId, customerId)) };
     const edits = editsFact(history.edits);
-    const rejections = rejectionsFact(history.rejections);
+    const rejections = rejectionsFact(history.rejections, timeZone);
 
     const planned = await loadWeekPosts(organizationId, customerId, week, timeZone);
     const published = await loadPublishedCaptions(

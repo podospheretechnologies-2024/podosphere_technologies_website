@@ -4,7 +4,7 @@ import { readClientNotes } from '../../lib/client-notes';
 import {
   findPlanEdits,
   mergeRejections,
-  rankResults,
+  rankByChannel,
   type PlanEdits,
   type PlanHistory,
   type Rejection,
@@ -20,18 +20,17 @@ const MAX_RESULT_ROWS = 300;
 const FEEDBACK_LOOKBACK_DAYS = 60;
 const MAX_PLAN_ROWS = 200;
 const MAX_REJECTED_ROWS = 100;
-/** Of the whole workspace: the log has no client column, so the client is picked afterwards. */
-const MAX_AUDIT_ROWS = 500;
+const MAX_AUDIT_ROWS = 100;
 const REJECT_ACTIONS = { 'approval.reject': 'agency', 'approval.client_reject': 'client' } as const;
 
 function daysAgo(days: number): Date {
   return new Date(Date.now() - days * DAY_MS);
 }
 
-/** Null when the client has no synced posts at all. Stories are left out: they have no likes. */
-export async function loadResults(
+/** `channels` must be those of the client. Stories are left out: they have no likes. */
+async function rankChannels(
   channels: readonly { id: string; name: string }[]
-): Promise<ResultRanking | null> {
+): Promise<ResultRanking[] | null> {
   const names = new Map(channels.map((channel) => [channel.id, channel.name]));
   const rows = await prisma.socialExternalPost.findMany({
     where: {
@@ -54,7 +53,7 @@ export async function loadResults(
     },
   });
   if (rows.length === 0) return null;
-  return rankResults(
+  return rankByChannel(
     rows.map((row) => ({ ...row, channelName: names.get(row.integrationId) ?? 'channel' }))
   );
 }
@@ -103,8 +102,8 @@ function auditReason(metadata: unknown, customerId: string): string | null {
 }
 
 /**
- * The audit log needs a signed-in agency user, so a rejection in the client portal is not in it.
- * That one is read from the post, where the reason also stays on versions that were edited since.
+ * From the audit log, plus the posts that are rejected now: a rejection in the client portal is
+ * not always in the log. `mergeRejections` counts one that is in both only once.
  */
 async function loadRejections(organizationId: string, customerId: string): Promise<Rejection[]> {
   const since = daysAgo(FEEDBACK_LOOKBACK_DAYS);
@@ -114,6 +113,7 @@ async function loadRejections(organizationId: string, customerId: string): Promi
         organizationId,
         createdAt: { gte: since },
         action: { in: Object.keys(REJECT_ACTIONS) },
+        metadata: { path: '$.customerId', equals: customerId },
       },
       select: { action: true, targetId: true, metadata: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
@@ -123,6 +123,7 @@ async function loadRejections(organizationId: string, customerId: string): Promi
       where: {
         organizationId,
         customerId,
+        deletedAt: null,
         parentPostId: null,
         approvalStep: 'REJECTED',
         error: { not: null },
@@ -164,6 +165,13 @@ async function orElse<T>(what: string, loading: Promise<T>, fallback: T): Promis
     console.error(`[weekly-plan] could not load ${what}`, error);
     return fallback;
   }
+}
+
+/** Null when the client has no synced posts at all, or when they cannot be read. */
+export function loadResults(
+  channels: readonly { id: string; name: string }[]
+): Promise<ResultRanking[] | null> {
+  return orElse('results', rankChannels(channels), null);
 }
 
 export async function loadFeedback(
