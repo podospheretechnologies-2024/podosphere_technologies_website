@@ -2,23 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { fromMetaMinorUnits, isAdsLearning, previousAdsRange } from './ads';
 
 describe('previousAdsRange', () => {
-  it('shifts a custom range back by the same number of days', () => {
-    expect(previousAdsRange({ mode: 'range', since: '2026-10-11', until: '2026-10-20' }, '2026-10-26')).toEqual({
+  it('is as long as the chosen range and ends the day before it', () => {
+    expect(previousAdsRange({ since: '2026-10-11', until: '2026-10-20' })).toEqual({
       since: '2026-10-01',
       until: '2026-10-10',
     });
-  });
-
-  it('ends the day before the first day of the Meta preset, without overlap', () => {
-    // On 26 Oct, last_7d is 19 to 25 Oct.
-    expect(previousAdsRange({ mode: 'preset', datePreset: 'last_7d' }, '2026-10-26')).toEqual({
-      since: '2026-10-12',
-      until: '2026-10-18',
-    });
-    // last_30d is 26 Sep to 25 Oct.
-    expect(previousAdsRange({ mode: 'preset', datePreset: 'last_30d' }, '2026-10-26')).toEqual({
-      since: '2026-08-27',
-      until: '2026-09-25',
+    expect(previousAdsRange({ since: '2026-10-26', until: '2026-10-26' })).toEqual({
+      since: '2026-10-25',
+      until: '2026-10-25',
     });
   });
 });

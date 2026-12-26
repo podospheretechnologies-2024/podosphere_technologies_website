@@ -40,8 +40,10 @@ import {
 } from 'lucide-react';
 import { startTransition, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { cn } from '@/shared/lib/cn';
+import { dayRangeLabel } from '@/shared/lib/day-label';
 import {
   ADS_DATE_PRESETS,
+  adsPresetDays,
   isAdsLearning,
   matchesAdsStatusFilter,
   type AdsDatePreset,
@@ -744,6 +746,7 @@ function ColumnsModal({
 }
 
 function DateRangeMenu({
+  shown,
   datePreset,
   since,
   until,
@@ -751,6 +754,8 @@ function DateRangeMenu({
   onSince,
   onUntil,
 }: {
+  /** First and last day of the numbers on the page. */
+  shown: { since: string; until: string };
   datePreset: AdsDatePreset;
   since: string;
   until: string;
@@ -760,10 +765,8 @@ function DateRangeMenu({
 }) {
   const [open, setOpen] = useState(false);
   const customReady = Boolean(since && until && since <= until);
-  const days = datePreset === 'last_7d' ? '7' : datePreset === 'last_90d' ? '90' : '30';
-  const label = customReady
-    ? `${since} – ${until}`
-    : `Last ${days} days`;
+  const dates = dayRangeLabel(shown.since, shown.until);
+  const label = customReady ? dates : `Last ${adsPresetDays(datePreset)} days: ${dates}`;
 
   return (
     <div className="relative">
@@ -2188,6 +2191,7 @@ export function AdsManager({
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex justify-end border-b border-[#DADDE1] px-4 py-2">
             <DateRangeMenu
+              shown={data}
               datePreset={datePreset}
               since={since}
               until={until}
@@ -2213,7 +2217,8 @@ export function AdsManager({
             <div>
               <h2 className="text-[17px] font-bold text-[#050505]">Account overview</h2>
               <p className="text-[13px] text-[#65676B]">
-                Live Meta Marketing API data for {data.account.name} ({actNumber(accountId)})
+                Live Meta Marketing API data for {data.account.name} ({actNumber(accountId)}),{' '}
+                {dayRangeLabel(data.since, data.until)}
               </p>
             </div>
             <div className="flex gap-2">
@@ -2345,6 +2350,7 @@ export function AdsManager({
         </div>
         <div className="pb-2 pr-1">
           <DateRangeMenu
+            shown={data}
             datePreset={datePreset}
             since={since}
             until={until}

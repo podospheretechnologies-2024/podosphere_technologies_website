@@ -5,7 +5,7 @@ import { HttpError } from '@/shared/server/http-error';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { prisma } from '@/shared/lib/prisma';
 import { redis } from '@/shared/lib/redis';
-import { lastDays, todayIn } from '@/shared/lib/metric-window';
+import { lastDays } from '@/shared/lib/metric-window';
 import { ADS_LEAD_ACTION_TYPES, fromMetaMinorUnits, previousAdsRange } from '../../config/ads';
 import {
   ADS_REPORT_BREAKDOWNS,
@@ -37,6 +37,7 @@ import {
   type GraphConfig,
   type GraphList,
 } from '../integrations/providers/meta/graph-client';
+import { adsRange } from './ads-range';
 import type { AdsOverviewDateQuery } from './ads.schema';
 import {
   metaAdsOAuthState,
@@ -520,11 +521,9 @@ function toAccount(account: GraphAdAccount): AdAccountItem {
   };
 }
 
-function insightDateParams(date: AdsOverviewDateQuery): Record<string, string> {
-  if (date.mode === 'range') {
-    return { time_range: JSON.stringify({ since: date.since, until: date.until }) };
-  }
-  return { date_preset: date.datePreset };
+/** Always exact days: Meta's own "last 30 days" leaves today out. */
+function insightDateParams({ since, until }: { since: string; until: string }): Record<string, string> {
+  return { time_range: JSON.stringify({ since, until }) };
 }
 
 function budgetFromCampaign(
@@ -1157,14 +1156,15 @@ export const adsService = {
   async overview(scope: ClientScope, accountId: string, date: AdsOverviewDateQuery): Promise<AdsOverview> {
     await this.requireAccount(scope, accountId);
     const version = (await redis.get(`ads:overview:ver:${accountId}`).catch(() => null)) ?? '0';
-    const key = `ads:overview:${accountId}:v${version}:${JSON.stringify(date)}`;
+    const range = await adsRange(scope.organizationId, date);
+    const key = `ads:overview:${accountId}:v${version}:${JSON.stringify({ ...date, ...range })}`;
     try {
       const cached = await redis.get(key);
       if (cached) return JSON.parse(cached) as AdsOverview;
     } catch {
       // Redis down: fall through to the live build.
     }
-    const result = await this.buildOverview(scope, accountId, date);
+    const result = await this.buildOverview(scope, accountId, date, range);
     try {
       await redis.set(key, JSON.stringify(result), 'EX', OVERVIEW_CACHE_SECONDS);
     } catch {
@@ -1173,11 +1173,16 @@ export const adsService = {
     return result;
   },
 
-  async buildOverview(scope: ClientScope, accountId: string, date: AdsOverviewDateQuery): Promise<AdsOverview> {
+  async buildOverview(
+    scope: ClientScope,
+    accountId: string,
+    date: AdsOverviewDateQuery,
+    range: { since: string; until: string }
+  ): Promise<AdsOverview> {
     const account = await this.requireAccount(scope, accountId);
     const token = await this.requireAccountToken(scope, accountId);
 
-    const dateParams = insightDateParams(date);
+    const dateParams = insightDateParams(range);
 
     const [
       totals,
@@ -1447,8 +1452,8 @@ export const adsService = {
     return {
       account,
       datePreset: date.mode === 'preset' ? date.datePreset : null,
-      since: date.mode === 'range' ? date.since : null,
-      until: date.mode === 'range' ? date.until : null,
+      since: range.since,
+      until: range.until,
       totals: toTotals(totals.data[0]),
       daily: dailyPoints,
       campaigns: campaignItems,
@@ -1568,7 +1573,7 @@ export const adsService = {
     await this.requireAccount(scope, accountId);
     const token = await this.requireAccountToken(scope, accountId);
 
-    const dateParams = insightDateParams(date);
+    const dateParams = insightDateParams(await adsRange(scope.organizationId, date));
     const fields = 'spend,impressions,reach,clicks,ctr,cpc,actions';
 
     const [totalsRaw, historyRaw] = await Promise.all([
@@ -1619,7 +1624,8 @@ export const adsService = {
   ): Promise<AdsReportResult> {
     await this.requireAccount(scope, accountId);
     const token = await this.requireAccountToken(scope, accountId);
-    const dateParams = insightDateParams(date);
+    const range = await adsRange(scope.organizationId, date);
+    const dateParams = insightDateParams(range);
     const dims = graphBreakdowns(breakdown);
     const fields =
       level === 'adset'
@@ -1644,16 +1650,7 @@ export const adsService = {
       );
 
     const current = await fetchRows(dateParams);
-    // Meta's presets follow the ad account's own day.
-    const account = compare
-      ? await prisma.adAccount.findFirst({
-          where: { externalId: accountId, ...scopeWhere(scope) },
-          select: { timezoneName: true },
-        })
-      : null;
-    const previousRange = account
-      ? previousAdsRange(date, todayIn(account.timezoneName))
-      : null;
+    const previousRange = compare ? previousAdsRange(range) : null;
     const previous = previousRange
       ? await fetchRows({
           time_range: JSON.stringify({ since: previousRange.since, until: previousRange.until }),
@@ -1704,8 +1701,8 @@ export const adsService = {
     return {
       level,
       breakdown,
-      since: date.mode === 'range' ? date.since : null,
-      until: date.mode === 'range' ? date.until : null,
+      since: range.since,
+      until: range.until,
       datePreset: date.mode === 'preset' ? date.datePreset : null,
       compareSince: previousRange?.since ?? null,
       compareUntil: previousRange?.until ?? null,

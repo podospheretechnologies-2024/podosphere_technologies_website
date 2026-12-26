@@ -1,7 +1,6 @@
 /**
  * Shared metric windows in an organization IANA timezone, so every page counts the same days:
  * "Last N days" is the last N calendar days INCLUDING today, "This month" is the 1st to today.
- * Only the Meta Ads page differs: Meta's own presets are complete days and leave today out.
  */
 
 export const DEFAULT_ORG_TIMEZONE = 'Asia/Kolkata';

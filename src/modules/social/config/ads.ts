@@ -1,13 +1,17 @@
-/** Date ranges offered on the Ads page (Meta Marketing API date_preset values). */
+/** Date ranges offered on the Ads page: the last N days with today, like every other page. */
 export const ADS_DATE_PRESETS = [
-  { value: 'last_7d', label: '7 days' },
-  { value: 'last_30d', label: '30 days' },
-  { value: 'last_90d', label: '90 days' },
+  { value: 'last_7d', label: '7 days', days: 7 },
+  { value: 'last_30d', label: '30 days', days: 30 },
+  { value: 'last_90d', label: '90 days', days: 90 },
 ] as const;
 
 export type AdsDatePreset = (typeof ADS_DATE_PRESETS)[number]['value'];
 
 export const ADS_DEFAULT_DATE_PRESET: AdsDatePreset = 'last_30d';
+
+export function adsPresetDays(preset: AdsDatePreset): number {
+  return ADS_DATE_PRESETS.find((item) => item.value === preset)?.days ?? 30;
+}
 
 /** Status filter on the Ads page (client-side; Meta effective_status). */
 export const ADS_STATUS_FILTERS = [
@@ -69,26 +73,14 @@ export function isPausedAdsStatus(status: string): boolean {
   return PAUSED_STATUSES.has(status);
 }
 
-/**
- * The period of the same length that ends the day before the chosen one starts.
- * Meta's presets are complete days (they end yesterday), so `today` is the current day of the workspace.
- */
-export function previousAdsRange(
-  date:
-    | { mode: 'preset'; datePreset: AdsDatePreset }
-    | { mode: 'range'; since: string; until: string },
-  today: string
-): { since: string; until: string } {
+/** The period of the same length that ends the day before `since`. */
+export function previousAdsRange(range: { since: string; until: string }): { since: string; until: string } {
   const shift = (day: string, days: number) => {
     const value = new Date(`${day}T00:00:00.000Z`);
     value.setUTCDate(value.getUTCDate() + days);
     return value.toISOString().slice(0, 10);
   };
-  if (date.mode === 'range') {
-    const length = (Date.parse(date.until) - Date.parse(date.since)) / 86_400_000 + 1;
-    const days = Math.max(1, Math.round(length));
-    return { since: shift(date.since, -days), until: shift(date.since, -1) };
-  }
-  const days = date.datePreset === 'last_7d' ? 7 : date.datePreset === 'last_90d' ? 90 : 30;
-  return { since: shift(today, -2 * days), until: shift(today, -(days + 1)) };
+  const length = (Date.parse(range.until) - Date.parse(range.since)) / 86_400_000 + 1;
+  const days = Math.max(1, Math.round(length));
+  return { since: shift(range.since, -days), until: shift(range.since, -1) };
 }

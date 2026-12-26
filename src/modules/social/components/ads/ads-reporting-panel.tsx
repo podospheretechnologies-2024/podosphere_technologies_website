@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { dayRangeLabel } from '@/shared/lib/day-label';
 import { ADS_REPORT_BREAKDOWNS, type AdsReportBreakdown, type AdsReportLevel } from '../../types/ads';
 import { downloadAdsCsv } from '../../lib/ads-csv';
 import { useAdsReport } from '../../hooks/use-ads';
@@ -138,6 +139,11 @@ export function AdsReportingPanel({
           />
           Compare previous period
         </label>
+        {report.data?.compareSince && report.data.compareUntil && (
+          <span className="text-[13px] text-[#65676B]">
+            {dayRangeLabel(report.data.compareSince, report.data.compareUntil)}
+          </span>
+        )}
       </div>
 
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
