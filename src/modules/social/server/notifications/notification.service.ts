@@ -320,6 +320,8 @@ export const notificationService = {
       sentToClient: number;
       /** What the AI went by, e.g. "Learned from: 6 results, 3 edits". */
       learned?: string;
+      /** Writing rules the AI suggested this week, waiting on the AI assistant page. */
+      newRules?: number;
     }
   ): Promise<NotificationDto | null> {
     if (plan.created === 0) return null;
@@ -331,6 +333,9 @@ export const notificationService = {
       parts.push(`${plan.needMedia} need${plan.needMedia === 1 ? 's' : ''} an image or video first.`);
     }
     if (plan.learned) parts.push(`${plan.learned}.`);
+    if (plan.newRules) {
+      parts.push(`${plan.newRules} new writing rule${plan.newRules === 1 ? '' : 's'} to check.`);
+    }
     return this.create({
       organizationId,
       type: 'plan_ready',

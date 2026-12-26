@@ -184,7 +184,7 @@ describe('edits', () => {
   it('compares the first version with the one in use', () => {
     expect(findPlanEdits(edited().reverse(), new Set(['v1']), since)).toEqual({
       finished: 1,
-      edits: [{ before: 'What the AI wrote', after: 'What we made of it' }],
+      edits: [{ group: 'g1', before: 'What the AI wrote', after: 'What we made of it' }],
     });
   });
 
@@ -224,7 +224,7 @@ describe('edits', () => {
     ];
     expect(findPlanEdits(rows, new Set(['v1', 'v3']), since)).toEqual({
       finished: 1,
-      edits: [{ before: 'What the AI wrote', after: 'What we made of it' }],
+      edits: [{ group: 'g1', before: 'What the AI wrote', after: 'What we made of it' }],
     });
   });
 

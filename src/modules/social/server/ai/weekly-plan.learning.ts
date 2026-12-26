@@ -192,11 +192,16 @@ export interface TextEdit {
   after: string;
 }
 
-export interface PlanEdits {
+/** An edit with its post, for rules that link back to what they were learned from. */
+export interface PlanEdit extends TextEdit {
+  group: string;
+}
+
+export interface PlanEdits<Edit extends TextEdit = TextEdit> {
   /** Plan posts that got as far as approved, queued or published. */
   finished: number;
   /** Those whose text is not what the AI wrote, latest first. */
-  edits: TextEdit[];
+  edits: Edit[];
 }
 
 function isFinal(version: PostVersion): boolean {
@@ -217,7 +222,7 @@ export function findPlanEdits(
   versions: readonly PostVersion[],
   planIds: ReadonlySet<string>,
   since: Date
-): PlanEdits {
+): PlanEdits<PlanEdit> {
   const byGroup = new Map<string, PostVersion[]>();
   for (const version of versions) {
     byGroup.set(version.group, [...(byGroup.get(version.group) ?? []), version]);
@@ -230,7 +235,7 @@ export function findPlanEdits(
   const textKey = (row: PostVersion) => `${row.integrationId}:${oneLine(row.content)}`;
 
   let finished = 0;
-  const edits: (TextEdit & { at: number })[] = [];
+  const edits: (PlanEdit & { at: number })[] = [];
   const earlierTexts = new Set<string>();
   for (const rows of posts) {
     const [first] = rows;
@@ -244,11 +249,13 @@ export function findPlanEdits(
     const before = first.content.trim();
     const after = final.content.trim();
     if (oneLine(before) === oneLine(after)) continue;
-    edits.push({ before, after, at: final.createdAt.getTime() });
+    edits.push({ group: first.group, before, after, at: final.createdAt.getTime() });
   }
   return {
     finished,
-    edits: edits.sort((a, b) => b.at - a.at).map(({ before, after }) => ({ before, after })),
+    edits: edits
+      .sort((a, b) => b.at - a.at)
+      .map(({ group, before, after }) => ({ group, before, after })),
   };
 }
 

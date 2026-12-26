@@ -142,6 +142,7 @@ model SocialCustomer {
   posts                 SocialPost[]
   media                 SocialMedia[]
   brandKits             SocialBrandKit[]
+  writingRules          SocialWritingRule[]
   aiSettings            SocialAiSettings[]
   inboxThreads          SocialInboxThread[]
   leads                 SocialLead[]
@@ -588,6 +589,38 @@ model SocialBrandKit {
 
   @@unique([organizationId, customerId])
   @@map("social_brand_kits")
+}
+
+enum SocialWritingRuleStatus {
+  SUGGESTED
+  APPROVED
+  DISMISSED
+}
+
+// Preference of a client that the AI noticed in edits and rejections (writing-rules.learn.ts).
+// Only APPROVED rules reach a prompt. DISMISSED ones are kept, so they are not suggested again.
+model SocialWritingRule {
+  id             String                  @id @default(uuid())
+  organizationId String
+  customerId     String
+  rule           String                  @db.VarChar(191)
+  /// Why the AI suggests it, in one line.
+  reason         String                  @db.VarChar(255)
+  /// Post groups the rule was learned from, at most 5.
+  sourceGroups   Json
+  status         SocialWritingRuleStatus @default(SUGGESTED)
+  /// User who approved or dismissed it. No relation, so removing a user keeps the rule.
+  decidedById    String?
+  decidedAt      DateTime?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, status])
+  @@index([organizationId])
+  @@map("social_writing_rules")
 }
 
 // Per-client (or workspace default when customerId is null) AI provider + encrypted key.
