@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { notificationService } from '@/modules/social/server/notifications/notification.service';
 import { getAccess } from '@/shared/server/access';
+import { listableClientIds } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
 
 export async function GET(request: NextRequest) {
@@ -11,7 +12,7 @@ export async function GET(request: NextRequest) {
     const limit = limitParam ? Number.parseInt(limitParam, 10) : undefined;
 
     return Response.json(
-      await notificationService.list(access.organization.id, {
+      await notificationService.list(access.organization.id, listableClientIds(access, 'approve'), {
         unreadOnly,
         limit: Number.isFinite(limit) ? limit : undefined,
       })
@@ -25,7 +26,12 @@ export async function GET(request: NextRequest) {
 export async function PATCH() {
   try {
     const access = await getAccess();
-    return Response.json(await notificationService.markAllRead(access.organization.id));
+    return Response.json(
+      await notificationService.markAllRead(
+        access.organization.id,
+        listableClientIds(access, 'approve')
+      )
+    );
   } catch (error) {
     return errorResponse(error);
   }

@@ -1,9 +1,11 @@
 import 'server-only';
+import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
 import { sendNotificationEmail } from '@/shared/server/mailer';
 import {
   NOTIFICATION_TYPE_LABELS,
+  clientRequestsLink,
   type SocialNotificationType,
 } from '../../config/notifications';
 
@@ -89,6 +91,20 @@ function toDto(row: {
   };
 }
 
+/**
+ * Notifications belong to the whole organization, except client requests: those are only for staff
+ * who may open that client's requests (`requestClientIds`).
+ */
+function visibleWhere(requestClientIds: 'all' | string[]): Prisma.SocialNotificationWhereInput {
+  if (requestClientIds === 'all') return {};
+  return {
+    OR: [
+      { type: { not: 'client_request' } },
+      { link: { in: requestClientIds.map(clientRequestsLink) } },
+    ],
+  };
+}
+
 /** The unchanging start of a budget alert (`Campaign "X"`, `AI spend`): the amounts after it move. */
 export function budgetSubject(content: string): string {
   return content.split(/ (?:has spent|is at) /)[0];
@@ -143,12 +159,14 @@ export const notificationService = {
 
   async list(
     organizationId: string,
+    requestClientIds: 'all' | string[],
     options?: { unreadOnly?: boolean; limit?: number }
   ): Promise<{ items: NotificationDto[]; unreadCount: number }> {
     const limit = Math.min(options?.limit ?? LIST_LIMIT, 50);
     const where = {
       organizationId,
       deletedAt: null,
+      ...visibleWhere(requestClientIds),
       ...(options?.unreadOnly ? { readAt: null } : {}),
     };
 
@@ -159,16 +177,25 @@ export const notificationService = {
         take: limit,
       }),
       prisma.socialNotification.count({
-        where: { organizationId, deletedAt: null, readAt: null },
+        where: {
+          organizationId,
+          deletedAt: null,
+          readAt: null,
+          ...visibleWhere(requestClientIds),
+        },
       }),
     ]);
 
     return { items: rows.map(toDto), unreadCount };
   },
 
-  async markRead(organizationId: string, id: string): Promise<NotificationDto | null> {
+  async markRead(
+    organizationId: string,
+    requestClientIds: 'all' | string[],
+    id: string
+  ): Promise<NotificationDto | null> {
     const existing = await prisma.socialNotification.findFirst({
-      where: { id, organizationId, deletedAt: null },
+      where: { id, organizationId, deletedAt: null, ...visibleWhere(requestClientIds) },
     });
     if (!existing) return null;
     if (existing.readAt) return toDto(existing);
@@ -180,9 +207,12 @@ export const notificationService = {
     return toDto(updated);
   },
 
-  async markAllRead(organizationId: string): Promise<{ updated: number }> {
+  async markAllRead(
+    organizationId: string,
+    requestClientIds: 'all' | string[]
+  ): Promise<{ updated: number }> {
     const result = await prisma.socialNotification.updateMany({
-      where: { organizationId, deletedAt: null, readAt: null },
+      where: { organizationId, deletedAt: null, readAt: null, ...visibleWhere(requestClientIds) },
       data: { readAt: new Date() },
     });
     return { updated: result.count };
@@ -300,6 +330,20 @@ export const notificationService = {
         `${decision.customerName} ${decision.decision} a post (group ${decision.group.slice(0, 8)}…).` +
         (reason ? ` Reason: ${reason.slice(0, 280)}` : ''),
       link: '/dashboard/social/calendar',
+    });
+  },
+
+  /** A client sent a request in the client portal. In-app only: nobody chose to get these by email. */
+  clientRequested(
+    organizationId: string,
+    request: { customerId: string; customerName: string; title: string }
+  ) {
+    return this.create({
+      organizationId,
+      type: 'client_request',
+      content: `${request.customerName} sent a request: ${request.title}`,
+      link: clientRequestsLink(request.customerId),
+      email: false,
     });
   },
 };

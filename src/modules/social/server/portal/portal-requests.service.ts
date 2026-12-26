@@ -3,6 +3,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import { HttpError } from '@/shared/server/http-error';
 import type { PortalSession } from '../approvals/approval.service';
+import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import type {
   CreatePortalPostRequestBody,
@@ -41,6 +42,24 @@ function mapRow(row: {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+/** Tell the agency in the app. The client's request is saved already, so this never throws. */
+async function notifyAgency(session: PortalSession, title: string): Promise<void> {
+  const { organizationId, customerId } = session;
+  try {
+    const customer = await prisma.socialCustomer.findFirst({
+      where: { id: customerId, organizationId },
+      select: { name: true },
+    });
+    await notificationService.clientRequested(organizationId, {
+      customerId,
+      customerName: customer?.name ?? 'A client',
+      title,
+    });
+  } catch (error) {
+    console.error('[portal-requests] could not notify the agency', error);
+  }
 }
 
 export const portalRequestsService = {
@@ -89,6 +108,7 @@ export const portalRequestsService = {
       },
     });
     void portalEvents.portalRequestCreated(session.organizationId, row.id);
+    await notifyAgency(session, row.title);
     return mapRow(row);
   },
 
@@ -128,6 +148,7 @@ export const portalRequestsService = {
     });
 
     void portalEvents.portalRequestCreated(session.organizationId, row.id);
+    await notifyAgency(session, row.title);
 
     await logAudit({
       action: 'portal.request_post',

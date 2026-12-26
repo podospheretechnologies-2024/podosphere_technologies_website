@@ -8,6 +8,8 @@ export const SOCIAL_NOTIFICATION_TYPES = [
   'new_lead',
   'plan_ready',
   'client_decided',
+  /** Only shown to staff who may handle that client's requests. */
+  'client_request',
   /** Legacy / uncategorised alerts from the hourly rules runner. */
   'alert',
 ] as const;
@@ -23,5 +25,11 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
   new_lead: 'New lead',
   plan_ready: 'Weekly plan ready',
   client_decided: 'Client decision',
+  client_request: 'Client request',
   alert: 'Alert',
 };
+
+/** Opens the client's requests. Also says which client a `client_request` notification is about. */
+export function clientRequestsLink(customerId: string): string {
+  return `/dashboard/social/clients?requests=${customerId}`;
+}

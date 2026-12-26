@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import useSWR from 'swr';
 import {
   Plus,
@@ -184,6 +185,24 @@ export default function ClientsPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [portalAccessClient, setPortalAccessClient] = useState<{ id: string; name: string } | null>(null);
+
+  // `?requests=<client id>` (from a notification) opens that client's requests. The client may be
+  // outside the list when another one is picked in the switcher.
+  const router = useRouter();
+  const requestsClientId = useSearchParams().get('requests');
+  const accessClient =
+    portalAccessClient ??
+    (requestsClientId
+      ? {
+          id: requestsClientId,
+          name: clients?.find((client) => client.id === requestsClientId)?.name ?? 'this client',
+        }
+      : null);
+
+  function closePortalAccess() {
+    setPortalAccessClient(null);
+    if (requestsClientId) router.replace('/dashboard/social/clients', { scroll: false });
+  }
 
   function openAdd() {
     setForm(EMPTY_FORM);
@@ -818,10 +837,11 @@ export default function ClientsPage() {
       </div>
 
       <PortalAccessModal
-        open={Boolean(portalAccessClient)}
-        clientId={portalAccessClient?.id ?? ''}
-        clientName={portalAccessClient?.name ?? ''}
-        onClose={() => setPortalAccessClient(null)}
+        open={Boolean(accessClient)}
+        clientId={accessClient?.id ?? ''}
+        clientName={accessClient?.name ?? ''}
+        requestsFirst={!portalAccessClient && Boolean(requestsClientId)}
+        onClose={closePortalAccess}
       />
     </div>
   );

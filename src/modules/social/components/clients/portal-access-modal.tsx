@@ -25,10 +25,18 @@ type Props = {
   open: boolean;
   clientId: string;
   clientName: string;
+  /** Opened from a request notification: show the requests above the logins. */
+  requestsFirst?: boolean;
   onClose: () => void;
 };
 
-export function PortalAccessModal({ open, clientId, clientName, onClose }: Props) {
+export function PortalAccessModal({
+  open,
+  clientId,
+  clientName,
+  requestsFirst = false,
+  onClose,
+}: Props) {
   const [approvers, setApprovers] = useState<ApproverRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -234,6 +242,8 @@ export function PortalAccessModal({ open, clientId, clientName, onClose }: Props
     setTimeout(() => setCopied(false), 2000);
   }
 
+  const requests = <PortalRequestsAgency clientId={clientId} active={open} />;
+
   return (
     <Modal
       open={open}
@@ -243,6 +253,7 @@ export function PortalAccessModal({ open, clientId, clientName, onClose }: Props
       size="lg"
     >
       <div className="space-y-5">
+        {requestsFirst ? requests : null}
         {error ? <p className="text-danger text-sm">{error}</p> : null}
         {linkNotice ? <p className="text-sm text-green-700">{linkNotice}</p> : null}
 
@@ -437,7 +448,7 @@ export function PortalAccessModal({ open, clientId, clientName, onClose }: Props
           </Link>
         </div>
         <PortalGoalsSettings clientId={clientId} active={open} />
-        <PortalRequestsAgency clientId={clientId} active={open} />
+        {requestsFirst ? null : requests}
       </div>
     </Modal>
   );
