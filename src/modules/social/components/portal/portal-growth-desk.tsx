@@ -5,6 +5,7 @@ import { apiFetch, ApiError } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
 import { PORTAL_POST_STATE_LABEL } from '@/modules/social/config/portal-post-states';
 import { formatDayTime } from '@/modules/social/lib/portal-calendar';
+import { formatMoneyParts } from '@/modules/social/lib/money-parts';
 import type { PortalGrowthOverview } from '@/modules/social/server/portal/portal-growth.service';
 import type { PortalGrowthContentSummary } from '@/modules/social/server/portal/portal-growth-content.service';
 import type { PortalGrowthDeskReport } from '@/modules/social/server/portal/portal-growth-reports.service';
@@ -37,7 +38,7 @@ type PresetId = (typeof PRESETS)[number]['id'];
 function money(value: number | null | undefined, currency: string) {
   if (value == null) return '—';
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat('en-IN', {
       style: 'currency',
       currency,
       maximumFractionDigits: 0,
@@ -49,7 +50,7 @@ function money(value: number | null | undefined, currency: string) {
 
 function count(value: number | null | undefined) {
   if (value == null) return '—';
-  return new Intl.NumberFormat().format(value);
+  return new Intl.NumberFormat('en-IN').format(value);
 }
 
 function times(value: number | null | undefined) {
@@ -199,7 +200,7 @@ export function PortalGrowthDesk({
 
       {tab === 'overview' ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <Stat label="Posts published" value={count(hero.kpis.posts)} />
+          <Stat label="Published from this calendar" value={count(hero.kpis.posts)} note="Posts" />
           <Stat
             label="Waiting on you"
             value={String(hero.kpis.pendingCampaigns + hero.kpis.draftBlogs)}
@@ -250,6 +251,7 @@ function OverviewHero({
 }) {
   const websiteMode = hero.websiteMode;
   const targetCpl = hero.targetCpl;
+  const adCurrency = hero.adCurrency ?? currency;
   const cpl = hero.cpl;
   const roasBar =
     hero.roas == null || hero.targetRoas <= 0
@@ -286,10 +288,10 @@ function OverviewHero({
         {websiteMode ? (
           <>
             <div className="text-xs font-semibold tracking-wider text-white/70 uppercase">
-              Cost per lead vs target ({money(targetCpl, currency)})
+              Cost per lead vs target ({money(targetCpl, adCurrency)})
             </div>
             <div className="mt-1 text-5xl font-bold tabular-nums">
-              {cpl != null ? money(cpl, currency) : '—'}
+              {cpl != null ? money(cpl, adCurrency) : '—'}
             </div>
             <div className="relative mt-3 mb-1 h-3 rounded-full bg-white/20">
               <i
@@ -301,7 +303,7 @@ function OverviewHero({
               {!hero.showSpend
                 ? 'Ad spend is hidden for this portal.'
                 : cpl != null
-                  ? `Website / lead desk · Meta spend ÷ leads.${hero.kpis.spend != null ? ` Spend ${money(hero.kpis.spend, currency)}.` : ''} ${
+                  ? `Website / lead desk · Meta spend ÷ leads.${hero.kpis.spend != null ? ` Spend ${money(hero.kpis.spend, adCurrency)}.` : ''} ${
                       cpl <= targetCpl
                         ? 'On or under target.'
                         : 'Above target — check ads and form quality.'
@@ -326,11 +328,13 @@ function OverviewHero({
             <div className="text-xs text-white/75">
               {!hero.showSpend
                 ? 'Ad spend is hidden for this portal.'
-                : hero.onTarget == null
-                  ? 'Waiting for sales and spend in this period.'
-                  : hero.onTarget
-                    ? 'On or above target.'
-                    : 'Below target — check ads and offers.'}
+                : hero.hasAds && hero.adCurrency !== currency
+                  ? 'Sales and ad spend are in different currencies, so there is no ROAS.'
+                  : hero.onTarget == null
+                    ? 'Waiting for sales and spend in this period.'
+                    : hero.onTarget
+                      ? 'On or above target. Sales ÷ Meta ad spend.'
+                      : 'Below target. Sales ÷ Meta ad spend.'}
             </div>
           </>
         )}
@@ -342,17 +346,13 @@ function OverviewHero({
             <HeroStat label="Leads" value={count(hero.kpis.leads)} note="From Meta ads" />
             <HeroStat
               label="CPL"
-              value={cpl != null ? money(cpl, currency) : '—'}
-              note={`Target ${money(targetCpl, currency)}`}
+              value={cpl != null ? money(cpl, adCurrency) : '—'}
+              note={`Target ${money(targetCpl, adCurrency)}`}
             />
             <HeroStat
               label="Ad spend"
-              value={hero.showSpend ? money(hero.kpis.spend, currency) : 'Hidden'}
-              note={
-                hero.showSpend && hero.kpis.metaSpend != null
-                  ? `Meta ${money(hero.kpis.metaSpend, currency)}`
-                  : undefined
-              }
+              value={hero.showSpend ? formatMoneyParts(hero.kpis.spendParts) || '—' : 'Hidden'}
+              note={hero.showSpend && hero.hasAds ? 'Meta ads' : undefined}
             />
             <HeroStat
               label="Form / pixel"
@@ -375,12 +375,8 @@ function OverviewHero({
             />
             <HeroStat
               label="Ad spend"
-              value={hero.showSpend ? money(hero.kpis.spend, currency) : 'Hidden'}
-              note={
-                hero.showSpend && hero.kpis.metaSpend != null
-                  ? `Meta ${money(hero.kpis.metaSpend, currency)}`
-                  : undefined
-              }
+              value={hero.showSpend ? formatMoneyParts(hero.kpis.spendParts) || '—' : 'Hidden'}
+              note={hero.showSpend && hero.hasAds ? 'Meta ads' : undefined}
             />
             <HeroStat
               label="Orders"
@@ -407,7 +403,7 @@ function OverviewHero({
               value={count(hero.kpis.leads)}
               note={
                 hero.kpis.leads && hero.kpis.metaSpend
-                  ? `CPL ${money(hero.kpis.metaSpend / hero.kpis.leads, currency)}`
+                  ? `CPL ${money(hero.kpis.metaSpend / hero.kpis.leads, adCurrency)}`
                   : 'From Meta ads'
               }
             />
@@ -524,7 +520,7 @@ function PerformancePanel({
             <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Stat
                 label="Spend"
-                value={data.showSpend ? money(ads.totals.spend, currency) : 'Hidden'}
+                value={data.showSpend ? formatMoneyParts(ads.totals.spendParts) || '—' : 'Hidden'}
               />
               <Stat label="Purchases" value={count(ads.totals.purchases)} />
               <Stat label="Leads" value={count(ads.totals.leads)} />
@@ -550,7 +546,7 @@ function PerformancePanel({
                     <div className="text-foreground text-sm tabular-nums">
                       {data.showSpend ? (
                         <>
-                          {money(c.spend, currency)}
+                          {money(c.spend, c.currency)}
                           {c.roas != null ? ` · ${times(c.roas)}` : ''}
                         </>
                       ) : (

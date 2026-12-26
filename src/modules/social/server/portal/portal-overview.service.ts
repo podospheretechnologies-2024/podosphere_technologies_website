@@ -8,6 +8,7 @@ import {
   isPortalAdSpendVisible,
   parsePortalTabsConfig,
 } from '../../config/portal-tabs';
+import { formatMoneyParts, moneyParts } from '../../lib/money-parts';
 import type { PortalSession } from '../approvals/approval.service';
 import { parsePortalGoals, type PortalGoalsConfig } from './portal-goals.schema';
 
@@ -132,11 +133,6 @@ export const portalOverviewService = {
     const channelById = new Map(integrations.map((row) => [row.id, row]));
     const metaIds = metaAccounts.map((row) => row.id);
     const currency = metaAccounts[0]?.currency ?? shopify?.currency ?? 'INR';
-    const money = new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency,
-      maximumFractionDigits: 0,
-    });
     const nf = new Intl.NumberFormat('en-IN');
 
     const [
@@ -145,8 +141,8 @@ export const portalOverviewService = {
       leadsTotal,
       inboxWaiting,
       followerRows,
-      spend30Agg,
-      spendMonthAgg,
+      spend30Rows,
+      spendMonthRows,
       posts,
       postsThisMonth,
       leadsMonth,
@@ -188,7 +184,8 @@ export const portalOverviewService = {
           })
         : Promise.resolve([]),
       metaIds.length
-        ? prisma.adInsightDaily.aggregate({
+        ? prisma.adInsightDaily.groupBy({
+            by: ['adAccountId'],
             where: {
               adAccountId: { in: metaIds },
               level: 'campaign',
@@ -196,9 +193,10 @@ export const portalOverviewService = {
             },
             _sum: { spend: true },
           })
-        : Promise.resolve({ _sum: { spend: null } }),
+        : Promise.resolve([]),
       metaIds.length
-        ? prisma.adInsightDaily.aggregate({
+        ? prisma.adInsightDaily.groupBy({
+            by: ['adAccountId'],
             where: {
               adAccountId: { in: metaIds },
               level: 'campaign',
@@ -206,7 +204,7 @@ export const portalOverviewService = {
             },
             _sum: { spend: true },
           })
-        : Promise.resolve({ _sum: { spend: null } }),
+        : Promise.resolve([]),
       integrationIds.length
         ? prisma.socialExternalPost.findMany({
             where: {
@@ -260,9 +258,15 @@ export const portalOverviewService = {
 
     const followersTotal = followerRows.reduce((sum, row) => sum + Number(row.value), 0);
     const followers = integrationIds.length ? followersTotal : null;
-    const spendThisMonth = Number(spendMonthAgg._sum.spend ?? 0);
-    const spend30d =
-      spend30Agg._sum.spend != null ? Number(spend30Agg._sum.spend) : metaIds.length ? 0 : null;
+    const spendParts = (rows: typeof spend30Rows) =>
+      moneyParts(
+        metaAccounts.map(({ id, currency }) => ({
+          currency,
+          amount: Number(rows.find((row) => row.adAccountId === id)?._sum.spend ?? 0),
+        }))
+      );
+    const spend30d = spendParts(spend30Rows);
+    const spendThisMonth = spendParts(spendMonthRows);
 
     const stats: PortalOverviewStat[] = [
       {
@@ -294,8 +298,8 @@ export const portalOverviewService = {
     if (showSpend) {
       stats.push({
         id: 'spend30d',
-        label: 'Ad spend (30d)',
-        value: spend30d == null ? '—' : money.format(spend30d),
+        label: 'Meta ad spend (30d)',
+        value: spend30d.length ? formatMoneyParts(spend30d) : '—',
         href: `${PORTAL_BASE_PATH}/ads`,
       });
     }
@@ -359,11 +363,11 @@ export const portalOverviewService = {
         value: nf.format(requestsMonth),
       });
     }
-    if (showSpend && spendThisMonth > 0) {
+    if (showSpend && spendThisMonth.some((part) => part.amount > 0)) {
       thisMonth.push({
         id: 'spend',
-        label: 'Ad spend this month',
-        value: money.format(spendThisMonth),
+        label: 'Meta ad spend this month',
+        value: formatMoneyParts(spendThisMonth),
       });
     }
 
@@ -388,13 +392,15 @@ export const portalOverviewService = {
     }
     if (
       showSpend &&
+      // One budget cannot be measured against two currencies.
+      spendThisMonth.length < 2 &&
       typeof goalsConfig.adBudgetPerMonth === 'number' &&
       goalsConfig.adBudgetPerMonth > 0
     ) {
       goals.push({
         id: 'budget',
         label: 'Ad budget this month',
-        current: Math.round(spendThisMonth * 100) / 100,
+        current: spendThisMonth[0]?.amount ?? 0,
         target: goalsConfig.adBudgetPerMonth,
         unit: 'money',
         currency,

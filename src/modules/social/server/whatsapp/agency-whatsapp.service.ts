@@ -7,6 +7,7 @@ import { getServerEnv } from '@/shared/lib/env';
 import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { mailer } from '@/shared/server/mailer';
+import { formatMoneyParts, type MoneyPart } from '../../lib/money-parts';
 import type { SendWhatsAppInput, WhatsAppTemplate } from '../../types/whatsapp';
 import type {
   WhatsAppAdChatRow,
@@ -376,24 +377,21 @@ export const agencyWhatsAppService = {
     title: string;
     periodLabel: string;
     pdfUrl: string | null;
-    leads?: number;
-    spend?: number;
-    costPerLead?: number | null;
+    leads: number;
+    /** One amount per currency; `costPerLead` is empty when there is none. */
+    spend: MoneyPart[];
+    costPerLead: MoneyPart[];
   }): Promise<string | null> {
     try {
       const target = await this.monthlyReportTarget(opts.organizationId, opts.customerId);
       if (!target || !opts.pdfUrl) return null;
 
-      const leads = opts.leads ?? 0;
-      const spend = opts.spend ?? 0;
-      const cpl =
-        opts.costPerLead != null
-          ? opts.costPerLead.toFixed(0)
-          : leads > 0
-            ? (spend / leads).toFixed(0)
-            : '-';
-      const spendText = `₹${Math.round(spend).toLocaleString('en-IN')}`;
-      const pool = [opts.clientName, String(leads), spendText, cpl === '-' ? '-' : `₹${cpl}`];
+      const pool = [
+        opts.clientName,
+        String(opts.leads),
+        formatMoneyParts(opts.spend) || '₹0',
+        formatMoneyParts(opts.costPerLead) || '-',
+      ];
       const { template, send } = await templateSender(
         opts.organizationId,
         opts.customerId,

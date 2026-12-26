@@ -55,6 +55,16 @@ export function listableClientIds(
     : ctx.clientIds.filter((id) => needs.some((need) => ctx.can(need, id)));
 }
 
+/** OWNER/ADMIN always; a MEMBER only with the "View ads" right on every client of the scope. */
+export function canViewAds(ctx: AccessContext, scope: ClientScope): boolean {
+  return (
+    ctx.role !== 'MEMBER' ||
+    (isConcreteCustomerIds(scope.customerIds) &&
+      scope.customerIds.length > 0 &&
+      scope.customerIds.every((id) => ctx.can('ads_view', id)))
+  );
+}
+
 /** What the signed-in user may do on one client, for the screens. The API checks it again. */
 export function clientRights(ctx: AccessContext, customerId: string): ClientRights {
   return {

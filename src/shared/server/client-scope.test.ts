@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  canViewAds,
   clientRights,
   concreteCustomerIds,
   customerIdAllowed,
@@ -200,6 +201,19 @@ describe('rights on a client', () => {
       adsView: true,
     });
     expect(Object.values(clientRights(ctx('all'), 'client-a'))).toEqual([true, true, true, true]);
+  });
+});
+
+describe('who sees ad numbers', () => {
+  const scope = (customerIds: 'all' | string[]) => ({ organizationId: 'org-1', customerIds });
+
+  it('owners and admins always, members with "View ads" on every client of the scope', () => {
+    expect(canViewAds(ctx('all'), scope('all'))).toBe(true);
+    const member = ctx(['client-a', 'client-b'], { 'client-a': ['view', 'ads_view'] });
+    expect(canViewAds(member, scope(['client-a']))).toBe(true);
+    expect(canViewAds(member, scope(['client-b']))).toBe(false);
+    expect(canViewAds(member, scope(['client-a', 'client-b']))).toBe(false);
+    expect(canViewAds(member, scope([]))).toBe(false);
   });
 });
 

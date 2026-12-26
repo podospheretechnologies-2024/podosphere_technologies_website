@@ -1,3 +1,4 @@
+import { dayRangeLabel, instantDayLabel } from '@/shared/lib/day-label';
 import { portalAnalyticsService } from '@/modules/social/server/portal/portal-analytics.service';
 
 export async function PortalAnalyticsPanel({
@@ -8,14 +9,14 @@ export async function PortalAnalyticsPanel({
   customerId: string;
 }) {
   const data = await portalAnalyticsService.get({ organizationId, customerId });
-  const nf = new Intl.NumberFormat();
+  const nf = new Intl.NumberFormat('en-IN');
 
   return (
     <>
       <div className="mb-8">
         <h2 className="text-2xl font-bold">Analytics</h2>
         <p className="mt-1 text-muted-foreground">
-          Per-channel growth and best posts ({data.since} → {data.until}).
+          Per-channel growth and best posts ({dayRangeLabel(data.since, data.until)}).
         </p>
       </div>
 
@@ -88,7 +89,7 @@ export async function PortalAnalyticsPanel({
                       <div className="mb-3 aspect-square w-full rounded-lg bg-surface-muted" />
                     )}
                     <div className="mb-1 text-xs text-muted-foreground">
-                      {post.channelName} · {new Date(post.publishedAt).toLocaleDateString()}
+                      {post.channelName} · {instantDayLabel(post.publishedAt)}
                     </div>
                     {post.caption ? (
                       <p className="mb-2 line-clamp-2 text-sm text-foreground">{post.caption}</p>

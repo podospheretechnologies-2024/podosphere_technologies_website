@@ -4,10 +4,10 @@ import { insightsQuerySchema } from '@/modules/social/server/insights/insights.s
 import { insightsSummary } from '@/modules/social/server/insights/insights.service';
 import { resolveTimeZone } from '@/shared/lib/metric-window';
 import { getAccess } from '@/shared/server/access';
-import { getClientScope } from '@/shared/server/client-scope';
+import { canViewAds, getClientScope } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
 
-/** Stored numbers of every source for the clients in scope. Ad numbers are left out for MEMBERs. */
+/** Stored numbers of every source for the clients in scope. Ad numbers need the "View ads" right. */
 export async function GET(request: NextRequest) {
   try {
     const access = await getAccess();
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
       timeZone
     );
     return Response.json(
-      await insightsSummary(scope, range, { includeAds: access.role !== 'MEMBER', timeZone })
+      await insightsSummary(scope, range, { includeAds: canViewAds(access, scope), timeZone })
     );
   } catch (error) {
     return errorResponse(error);

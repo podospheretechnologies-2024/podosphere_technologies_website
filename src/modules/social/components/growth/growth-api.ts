@@ -3,17 +3,22 @@
 import useSWR, { type SWRResponse } from 'swr';
 import { apiFetch, fetcher } from '@/shared/lib/fetcher';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
+import type { MoneyPart } from '../../lib/money-parts';
 
 export const GROWTH_API = '/api/social/growth';
 
 /** SWR keyed by the client switcher so data never leaks across clients. */
-export function useGrowth<T>(path: string | null): SWRResponse<T, Error> {
+export function useGrowth<T>(
+  path: string | null,
+  options: { keepPreviousData?: boolean } = {}
+): SWRResponse<T, Error> {
   const scopeKey = useClientScopeKey();
   return useSWR<T, Error>(
     path ? [`${GROWTH_API}${path}`, scopeKey] : null,
     ([url]: [string, string]) => fetcher<T>(url),
     {
       revalidateOnFocus: false,
+      ...options,
     }
   );
 }
@@ -107,6 +112,7 @@ export interface CampaignRow {
   costPerPurchase: number | null;
   ctr: number | null;
   atc: number;
+  currency: string;
 }
 
 export interface Overview {
@@ -114,6 +120,12 @@ export interface Overview {
   range: { from: string; to: string; label: string };
   store: ShopifyStore;
   settings: GrowthSettings;
+  /** False: no "View ads" right, so the answer holds nothing about ads. */
+  adsVisible: boolean;
+  /** The one currency of all ad money; null when the ad accounts differ. */
+  adCurrency: string | null;
+  metaCurrency: string | null;
+  googleCurrency: string | null;
   hasAds: boolean;
   hasMetaAds: boolean;
   hasGoogleAds: boolean;
@@ -124,6 +136,8 @@ export interface Overview {
     sessions: number | null;
     atc: number | null;
     spend: number | null;
+    /** All ad spend, one amount per currency. */
+    spendParts: MoneyPart[];
     metaSpend: number | null;
     googleSpend: number | null;
     metaPurchases: number | null;

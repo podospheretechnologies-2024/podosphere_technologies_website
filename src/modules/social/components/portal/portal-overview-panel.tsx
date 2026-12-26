@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { CalendarClock, Contact, FileCheck2, Inbox, IndianRupee, UserRound } from 'lucide-react';
-import { dayRangeLabel } from '@/shared/lib/day-label';
+import { dayRangeLabel, instantDayLabel } from '@/shared/lib/day-label';
 import {
   portalOverviewService,
   type PortalOverviewTileId,
@@ -8,7 +8,7 @@ import {
 
 function money(value: number, currency: string) {
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat('en-IN', {
       style: 'currency',
       currency,
       maximumFractionDigits: 0,
@@ -35,7 +35,7 @@ export async function PortalOverviewPanel({
   customerId: string;
 }) {
   const data = await portalOverviewService.get({ organizationId, customerId });
-  const nf = new Intl.NumberFormat();
+  const nf = new Intl.NumberFormat('en-IN');
 
   return (
     <>
@@ -88,7 +88,7 @@ export async function PortalOverviewPanel({
           <h3 className="text-foreground mb-4 text-lg font-semibold">Goals</h3>
           <ul className="space-y-4">
             {data.goals.map((goal) => {
-              const pct = Math.min(100, Math.round((goal.current / goal.target) * 100));
+              const pct = Math.round((goal.current / goal.target) * 100);
               const currentLabel =
                 goal.unit === 'money'
                   ? money(goal.current, goal.currency ?? 'INR')
@@ -111,7 +111,7 @@ export async function PortalOverviewPanel({
                   <div className="bg-surface-muted h-2 overflow-hidden rounded-full">
                     <div
                       className="bg-foreground h-full rounded-full"
-                      style={{ width: `${pct}%` }}
+                      style={{ width: `${Math.min(100, pct)}%` }}
                     />
                   </div>
                   {goal.id === 'budget' ? (
@@ -156,7 +156,7 @@ export async function PortalOverviewPanel({
                         <img src={post.channelPicture} alt="" className="h-5 w-5 rounded-full" />
                       ) : null}
                       <span className="text-muted-foreground text-xs">
-                        {post.channelName} · {new Date(post.publishedAt).toLocaleDateString()}
+                        {post.channelName} · {instantDayLabel(post.publishedAt)}
                       </span>
                     </div>
                     {post.caption ? (

@@ -4,12 +4,14 @@ import { prisma } from '@/shared/lib/prisma';
 import { organizationScope } from '@/shared/server/client-scope';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { isPortalAdSpendVisible, parsePortalTabsConfig } from '../../config/portal-tabs';
+import { moneyParts, type MoneyPart } from '../../lib/money-parts';
 import type { PortalSession } from '../approvals/approval.service';
 import { googleAdsService } from '../google-ads/google-ads.service';
 
 export type PortalAdsCampaign = {
   name: string;
   spend: number | null;
+  currency: string;
   impressions: number;
   clicks: number;
   leads: number;
@@ -21,7 +23,9 @@ export type PortalAdsSummary = {
   showSpend: boolean;
   meta: {
     accounts: { name: string; currency: string }[];
+    /** Null when hidden or in several currencies; `spendParts` has one amount per currency. */
     spend: number | null;
+    spendParts: MoneyPart[];
     impressions: number;
     clicks: number;
     leads: number;
@@ -62,6 +66,7 @@ export const portalAdsService = {
         where: {
           organizationId: session.organizationId,
           customerId: session.customerId,
+          isAgencyAccount: false,
         },
         select: { id: true, name: true, currency: true },
         orderBy: { name: 'asc' },
@@ -90,6 +95,7 @@ export const portalAdsService = {
 
     const accountIds = metaAccounts.map((row) => row.id);
     let spend: number | null = showSpend ? 0 : null;
+    let spendParts: MoneyPart[] = [];
     let impressions = 0;
     let clicks = 0;
     let leads = 0;
@@ -98,7 +104,8 @@ export const portalAdsService = {
 
     if (accountIds.length > 0) {
       const [totals, byCampaign] = await Promise.all([
-        prisma.adInsightDaily.aggregate({
+        prisma.adInsightDaily.groupBy({
+          by: ['adAccountId'],
           where: {
             adAccountId: { in: accountIds },
             level: 'campaign',
@@ -113,7 +120,7 @@ export const portalAdsService = {
           },
         }),
         prisma.adInsightDaily.groupBy({
-          by: ['entityId'],
+          by: ['adAccountId', 'entityId'],
           where: {
             adAccountId: { in: accountIds },
             level: 'campaign',
@@ -131,12 +138,21 @@ export const portalAdsService = {
       ]);
 
       if (showSpend) {
-        spend = totals._sum.spend != null ? Number(totals._sum.spend) : 0;
+        spendParts = moneyParts(
+          metaAccounts.map(({ id, currency }) => ({
+            currency,
+            amount: Number(totals.find((row) => row.adAccountId === id)?._sum.spend ?? 0),
+          }))
+        );
+        // Rupees are never added to dollars.
+        spend = spendParts.length === 1 ? spendParts[0].amount : null;
       }
-      impressions = Number(totals._sum.impressions ?? 0);
-      clicks = totals._sum.clicks ?? 0;
-      leads = totals._sum.leads ?? 0;
-      purchases = totals._sum.purchases ?? 0;
+      const add = (key: 'impressions' | 'clicks' | 'leads' | 'purchases') =>
+        totals.reduce((sum, row) => sum + Number(row._sum[key] ?? 0), 0);
+      impressions = add('impressions');
+      clicks = add('clicks');
+      leads = add('leads');
+      purchases = add('purchases');
 
       const entityIds = byCampaign.map((row) => row.entityId);
       const names = entityIds.length
@@ -155,6 +171,7 @@ export const portalAdsService = {
         campaigns.push({
           name: nameById.get(row.entityId) ?? 'Campaign',
           spend: showSpend ? Number(row._sum.spend ?? 0) : null,
+          currency: metaAccounts.find((a) => a.id === row.adAccountId)?.currency ?? 'INR',
           impressions: Number(row._sum.impressions ?? 0),
           clicks: row._sum.clicks ?? 0,
           leads: row._sum.leads ?? 0,
@@ -193,6 +210,7 @@ export const portalAdsService = {
           googleCampaigns.push({
             name: campaign.name,
             spend: showSpend ? campaign.spend : null,
+            currency: googleAccounts[0]!.currency,
             impressions: campaign.impressions,
             clicks: campaign.clicks,
             leads: campaign.leads,
@@ -212,6 +230,7 @@ export const portalAdsService = {
       meta: {
         accounts: metaAccounts.map((row) => ({ name: row.name, currency: row.currency })),
         spend,
+        spendParts,
         impressions,
         clicks,
         leads,

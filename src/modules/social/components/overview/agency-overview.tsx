@@ -15,20 +15,13 @@ import { dayRangeLabel } from '@/shared/lib/day-label';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useAgencyOverview } from '../../hooks/use-overview';
 import { useClientScope } from '../../hooks/use-client-scope';
+import { ADS_HIDDEN } from '../../lib/insights';
+import { formatMoneyParts } from '../../lib/money-parts';
 import { NeedsAttention } from '../insights/needs-attention';
 
 function formatCount(value: number | null | undefined): string {
   if (value == null) return '—';
   return value.toLocaleString('en-IN');
-}
-
-function formatSpend(value: number | null | undefined): string {
-  if (value == null) return '—';
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(value);
 }
 
 export function AgencyOverviewPanel() {
@@ -90,8 +83,8 @@ export function AgencyOverviewPanel() {
     {
       key: 'spend30d',
       label: 'Ad spend (30d)',
-      value: formatSpend(data?.spend30d),
-      note: range,
+      value: data?.spend30d ? formatMoneyParts(data.spend30d) : '—',
+      note: data?.adsHidden ? ADS_HIDDEN : range && `${range}, Meta ads`,
       href: `${SOCIAL_BASE_PATH}/ads`,
       icon: IndianRupee,
     },

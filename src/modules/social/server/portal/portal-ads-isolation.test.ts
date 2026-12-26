@@ -45,6 +45,7 @@ describe('portal ads tenant isolation', () => {
     expect(whereOf(db.adAccount.findMany)).toEqual({
       organizationId: ORG,
       customerId: CLIENT_A,
+      isAgencyAccount: false,
     });
     expect(whereOf(db.socialGoogleAdsAccount.findMany)).toEqual({
       organizationId: ORG,
@@ -63,16 +64,36 @@ describe('portal ads tenant isolation', () => {
     db.adAccount.findMany.mockResolvedValueOnce([
       { id: 'acc-a', name: 'Brand Meta', currency: 'INR' },
     ]);
-    db.adInsightDaily.aggregate.mockResolvedValueOnce({
-      _sum: { spend: 100, impressions: BigInt(1000), clicks: 50, leads: 5, purchases: 1 },
-    });
-    db.adInsightDaily.groupBy.mockResolvedValueOnce([]);
+    db.adInsightDaily.groupBy.mockResolvedValue([]);
 
     await portalAdsService.summary({ organizationId: ORG, customerId: CLIENT_A });
 
-    expect(whereOf(db.adInsightDaily.aggregate)).toMatchObject({
-      adAccountId: { in: ['acc-a'] },
-      level: 'campaign',
+    expect(db.adInsightDaily.groupBy.mock.calls).toHaveLength(2);
+    for (const [args] of db.adInsightDaily.groupBy.mock.calls) {
+      expect(args.where).toMatchObject({ adAccountId: { in: ['acc-a'] }, level: 'campaign' });
+    }
+  });
+
+  it('keeps one amount per currency instead of adding rupees to dollars', async () => {
+    db.adAccount.findMany.mockResolvedValueOnce([
+      { id: 'acc-a', name: 'India', currency: 'INR' },
+      { id: 'acc-us', name: 'US', currency: 'USD' },
+    ]);
+    const row = (adAccountId: string, entityId: string, spend: number) => ({
+      adAccountId,
+      entityId,
+      _sum: { spend, impressions: BigInt(10), clicks: 1, leads: 2, purchases: 0 },
     });
+    db.adInsightDaily.groupBy.mockResolvedValue([row('acc-a', 'c1', 1000), row('acc-us', 'c2', 30)]);
+    const { meta } = await portalAdsService.summary(
+      { organizationId: ORG, customerId: CLIENT_A },
+      { showSpend: true }
+    );
+    expect(meta).toMatchObject({ spend: null, costPerLead: null, leads: 4, impressions: 20 });
+    expect(meta.spendParts).toEqual([
+      { currency: 'INR', amount: 1000 },
+      { currency: 'USD', amount: 30 },
+    ]);
+    expect(meta.campaigns.map((c) => c.currency)).toEqual(['INR', 'USD']);
   });
 });

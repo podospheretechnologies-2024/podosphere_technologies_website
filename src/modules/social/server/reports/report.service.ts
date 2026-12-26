@@ -16,6 +16,7 @@ import { sendEmail, type SendEmailResult } from '@/shared/server/mailer';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { legal } from '@/modules/marketing/config/legal';
 import { planOrDefault } from '../../config/plans';
+import { formatMoneyParts, moneyParts } from '../../lib/money-parts';
 import { aiSettingsService } from '../ai/ai-settings.service';
 import { askClaude } from '../ai/claude.client';
 import { planService } from '../billing/plan.service';
@@ -193,23 +194,34 @@ function countLeads(where: ScopeWhere, period: ReportPeriod, timeZone: string): 
 }
 
 /** Campaign-level ad totals for the period; zeros when the client has no ad account. */
-async function adTotals(adAccountIds: string[], { periodStart, periodEnd }: ReportPeriod) {
-  const totals =
-    adAccountIds.length === 0
-      ? null
-      : await prisma.adInsightDaily.aggregate({
+async function adTotals(
+  accounts: { id: string; currency: string }[],
+  { periodStart, periodEnd }: ReportPeriod
+) {
+  const rows =
+    accounts.length === 0
+      ? []
+      : await prisma.adInsightDaily.groupBy({
+          by: ['adAccountId'],
           where: {
-            adAccountId: { in: adAccountIds },
+            adAccountId: { in: accounts.map((account) => account.id) },
             level: 'campaign',
             date: { gte: periodStart, lte: periodEnd },
           },
           _sum: { spend: true, impressions: true, clicks: true, leads: true },
         });
+  const total = (key: 'impressions' | 'clicks' | 'leads') =>
+    rows.reduce((sum, row) => sum + toNumber(row._sum[key]), 0);
   return {
-    spend: toNumber(totals?._sum.spend),
-    impressions: toNumber(totals?._sum.impressions),
-    clicks: toNumber(totals?._sum.clicks),
-    leads: toNumber(totals?._sum.leads),
+    spend: moneyParts(
+      accounts.map(({ id, currency }) => ({
+        currency,
+        amount: toNumber(rows.find((row) => row.adAccountId === id)?._sum.spend),
+      }))
+    ),
+    impressions: total('impressions'),
+    clicks: total('clicks'),
+    leads: total('leads'),
   };
 }
 
@@ -236,12 +248,12 @@ async function whatsAppReport(
     const where = scopeWhere({ organizationId, customerIds: [customerId] });
     const [formLeads, adAccounts] = await Promise.all([
       countLeads(where, report, await orgTimeZone(organizationId)),
-      prisma.adAccount.findMany({ where, select: { id: true } }),
+      prisma.adAccount.findMany({
+        where: { ...where, isAgencyAccount: false },
+        select: { id: true, currency: true },
+      }),
     ]);
-    const ads = await adTotals(
-      adAccounts.map((row) => row.id),
-      report
-    );
+    const ads = await adTotals(adAccounts, report);
     const leads = formLeads || ads.leads;
     return await agencyWhatsAppService.sendMonthlyReport({
       organizationId,
@@ -252,7 +264,10 @@ async function whatsAppReport(
       pdfUrl: report.pdfUrl,
       leads,
       spend: ads.spend,
-      costPerLead: leads > 0 ? ads.spend / leads : null,
+      costPerLead:
+        leads > 0 && ads.spend.length === 1
+          ? [{ currency: ads.spend[0].currency, amount: ads.spend[0].amount / leads }]
+          : [],
     });
   } catch (error) {
     console.error(`[reports] WhatsApp copy failed for customer ${customerId}`, error);
@@ -588,8 +603,8 @@ export const reportService = {
         select: { id: true },
       }),
       prisma.adAccount.findMany({
-        where,
-        select: { id: true },
+        where: { ...where, isAgencyAccount: false },
+        select: { id: true, currency: true },
       }),
     ]);
 
@@ -598,7 +613,6 @@ export const reportService = {
     }
 
     const integrationIds = integrations.map((row) => row.id);
-    const adAccountIds = adAccounts.map((row) => row.id);
 
     const [publishedPosts, leads, inboxThreads, insightRows, ads] = await Promise.all([
       prisma.socialPost.count({
@@ -624,7 +638,7 @@ export const reportService = {
             },
             _sum: { value: true },
           }),
-      adTotals(adAccountIds, period),
+      adTotals(adAccounts, period),
     ]);
 
     const insightMap = new Map(
@@ -649,6 +663,9 @@ export const reportService = {
       adLeads: ads.leads,
     };
 
+    // "Rs": this text goes into the PDF, whose font has no rupee sign.
+    const adSpendText =
+      formatMoneyParts(metrics.adSpend).replaceAll('₹', 'Rs ') || 'no ad account';
     const facts = [
       `Client: ${customer.name}`,
       `Period: ${periodStart.toISOString()} to ${periodEnd.toISOString()}`,
@@ -657,14 +674,14 @@ export const reportService = {
       `Inbox threads: ${metrics.inboxThreads}`,
       `Social reach: ${metrics.socialReach}`,
       `Social impressions: ${metrics.socialImpressions}`,
-      `Ad spend: ${metrics.adSpend}`,
+      `Ad spend: ${adSpendText}`,
       `Ad impressions: ${metrics.adImpressions}`,
       `Ad clicks: ${metrics.adClicks}`,
       `Ad leads: ${metrics.adLeads}`,
     ].join('\n');
 
     let title = `Monthly report — ${customer.name}`;
-    let body = `Published posts: ${metrics.publishedPosts}. Leads: ${metrics.leads}. Inbox threads: ${metrics.inboxThreads}. Ad spend: ${metrics.adSpend}.`;
+    let body = `Published posts: ${metrics.publishedPosts}. Leads: ${metrics.leads}. Inbox threads: ${metrics.inboxThreads}. Ad spend: ${adSpendText}.`;
     if (await isAiReady(scope)) {
       try {
         const written = await askClaude({

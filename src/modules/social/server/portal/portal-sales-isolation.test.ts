@@ -104,6 +104,7 @@ describe('portal sales / growth tenant isolation', () => {
     expect(whereOf(db.adAccount.findMany)).toEqual({
       organizationId: ORG,
       customerId: CLIENT_A,
+      isAgencyAccount: false,
     });
   });
 
@@ -224,7 +225,7 @@ describe('portal sales / growth tenant isolation', () => {
   });
 
   it("scopes ad spend aggregation to this client's account ids only", async () => {
-    db.adAccount.findMany.mockResolvedValueOnce([{ id: 'acc-a' }]);
+    db.adAccount.findMany.mockResolvedValueOnce([{ id: 'acc-a', currency: 'INR' }]);
     await portalSalesService.summary({ organizationId: ORG, customerId: CLIENT_A });
     expect(whereOf(db.adInsightDaily.groupBy)).toMatchObject({
       adAccountId: { in: ['acc-a'] },

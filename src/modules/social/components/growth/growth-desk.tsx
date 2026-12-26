@@ -14,6 +14,8 @@ import {
 } from '../../config/growth-tabs';
 import { useClientScope } from '../../hooks/use-client-scope';
 import { DEFAULT_TARGET_CPL } from '../../server/growth/growth-metrics';
+import { ADS_HIDDEN } from '../../lib/insights';
+import { formatMoneyParts, type MoneyPart } from '../../lib/money-parts';
 import { replaceQueryParam } from '../../lib/query-param.client';
 import { count, money, pct, times, useGrowth, type Overview } from './growth-api';
 import { Empty, ErrorLine, Pill } from './growth-ui';
@@ -64,13 +66,15 @@ interface SummaryRow {
   name: string;
   storeConnected: boolean;
   storeStatus: string | null;
+  storeCurrency: string | null;
   clientType: string | null;
   lastError: string | null;
   lastSyncedAt: string | null;
+  adsVisible: boolean;
   hasAds: boolean;
   sales7d: number | null;
   orders7d: number | null;
-  spend7d: number | null;
+  spend7d: MoneyPart[] | null;
   roas7d: number | null;
   metaRoas7d: number | null;
   targetRoas: number;
@@ -128,7 +132,7 @@ function ClientsSummary({
                   'Store',
                   'Sales 7d',
                   'Orders',
-                  'Ad spend 7d',
+                  'Meta spend 7d',
                   'ROAS',
                   'Meta ROAS',
                   'Target',
@@ -156,7 +160,7 @@ function ClientsSummary({
                     )}
                   </td>
                   <td className="px-3 py-2">
-                    {money(row.sales7d)}
+                    {money(row.sales7d, row.storeCurrency ?? 'INR')}
                     {row.storeConnected && (row.lastSyncedAt || row.lastError) ? (
                       <div
                         className={cn(
@@ -173,7 +177,13 @@ function ClientsSummary({
                   </td>
                   <td className="px-3 py-2">{count(row.orders7d)}</td>
                   <td className="px-3 py-2">
-                    {row.hasAds ? money(row.spend7d) : <Pill>No ad account linked</Pill>}
+                    {!row.adsVisible ? (
+                      <Pill>Needs “View ads”</Pill>
+                    ) : row.spend7d ? (
+                      formatMoneyParts(row.spend7d)
+                    ) : (
+                      <Pill>{row.hasAds ? 'Google only, open desk' : 'No ad account linked'}</Pill>
+                    )}
                   </td>
                   <td
                     className={cn(
@@ -245,12 +255,37 @@ function ClientDesk({
     preset === 'custom' && applied
       ? `?preset=custom&from=${applied.from}&to=${applied.to}`
       : `?preset=${preset === 'custom' ? '7d' : preset}`;
-  const { data, error, mutate } = useGrowth<Overview>(`/overview${query}`);
+  // The open tab stays on screen while other dates load; the dates printed are the data's own.
+  const { data, error, mutate } = useGrowth<Overview>(`/overview${query}`, {
+    keepPreviousData: true,
+  });
 
-  if (error) return <ErrorLine error={error.message} />;
-  if (!data) return <Empty>Loading the desk…</Empty>;
+  if (!data) return error ? <ErrorLine error={error.message} /> : <Empty>Loading the desk…</Empty>;
 
   const currency = data.store.currency ?? 'INR';
+  const ads = data.adsVisible;
+  const adCurrency = data.adCurrency ?? data.metaCurrency ?? currency;
+  const spendText = data.hasAds
+    ? data.totals.spendParts.length
+      ? formatMoneyParts(data.totals.spendParts)
+      : money(0, adCurrency)
+    : '–';
+  const spendNote = !data.hasAds
+    ? 'Assign on Ads page'
+    : data.hasMetaAds && data.metaCurrency == null
+      ? 'Different currencies, not added up'
+      : [
+          data.hasMetaAds
+            ? `Meta ${money(data.totals.metaSpend, data.metaCurrency ?? currency)}`
+            : null,
+          data.hasGoogleAds
+            ? data.googleError
+              ? 'Google could not be read'
+              : `Google ${money(data.totals.googleSpend, data.googleCurrency ?? currency)}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(' · ');
   const t = data.totals;
   const target = data.settings.targetRoas;
   const leadObjective = data.campaigns.some((c) =>
@@ -296,8 +331,9 @@ function ClientDesk({
     },
   ];
   if (c.reportDue) needs.push({ label: 'Report is due', hot: true, go: 'reports' });
-  if (!data.hasAds) needs.unshift({ label: 'Link ads on Ads page', hot: true, go: 'performance' });
-  else if (!data.store.connected && !websiteMode) {
+  if (ads && !data.hasAds)
+    needs.unshift({ label: 'Link ads on Ads page', hot: true, go: 'performance' });
+  else if (!data.store.connected && !websiteMode && data.hasAds) {
     needs.push({ label: 'Connect Shopify (optional)', hot: false, go: 'settings' });
   }
 
@@ -355,17 +391,20 @@ function ClientDesk({
         <span className="text-muted-foreground text-sm">
           {data.range.from} to {data.range.to}
         </span>
+        {error && <ErrorLine error={error.message} />}
       </div>
 
       <section className="grid gap-5 rounded-2xl bg-gradient-to-br from-[#3d2163] to-[#7a3f8f] p-5 text-white md:grid-cols-[1.1fr_1.4fr]">
         <div>
-          {websiteMode ? (
+          {!ads ? (
+            <p className="text-sm text-white/75">{ADS_HIDDEN}</p>
+          ) : websiteMode ? (
             <>
               <div className="text-xs font-semibold tracking-wider text-white/70 uppercase">
-                Cost per lead vs target ({money(targetCpl, currency)})
+                Cost per lead vs target ({money(targetCpl, adCurrency)})
               </div>
               <div className="mt-1 text-5xl font-bold tabular-nums">
-                {cpl != null ? money(cpl, currency) : '—'}
+                {cpl != null ? money(cpl, adCurrency) : '—'}
               </div>
               <div className="relative mt-3 mb-1 h-3 rounded-full bg-white/20">
                 <i
@@ -375,14 +414,16 @@ function ClientDesk({
               </div>
               <div className="text-xs text-white/75">
                 {cpl != null
-                  ? `Website / lead desk · Meta spend ÷ leads.${t.spend != null ? ` Spend ${money(t.spend, currency)}.` : ''} ${
+                  ? `Website / lead desk · Meta spend ÷ leads.${t.spend != null ? ` Spend ${spendText}.` : ''} ${
                       cpl <= targetCpl
                         ? 'On or under target.'
                         : 'Above target — check ads and form quality.'
                     }`
                   : !data.hasAds
                     ? 'Assign a Meta or Google ad account on the Ads page.'
-                    : 'Waiting for Meta leads in this date range. Open Performance after the next ads sync.'}
+                    : data.hasMetaAds && data.metaCurrency == null
+                      ? 'The ad accounts are in different currencies, so there is no single cost per lead.'
+                      : 'Waiting for Meta leads in this date range. Open Performance after the next ads sync.'}
               </div>
             </>
           ) : (
@@ -401,12 +442,15 @@ function ClientDesk({
                 {t.roas != null
                   ? usingShopifyRoas
                     ? `Shopify sales ÷ ad spend (Meta${data.hasGoogleAds ? ' + Google' : ''}).${t.metaRoas != null ? ` Meta-reported: ${times(t.metaRoas)}.` : ''}`
-                    : `Meta purchase value ÷ Meta spend.${t.spend != null ? ` Spend ${money(t.spend, currency)}.` : ''}`
+                    : `Meta purchase value ÷ Meta spend.${t.metaSpend != null ? ` Spend ${money(t.metaSpend, adCurrency)}.` : ''}`
                   : !data.hasAds
                     ? 'Assign a Meta or Google ad account on the Ads page — Growth works for every website client.'
-                    : t.spend != null && t.spend > 0
-                      ? 'Spend is in; Meta has no purchase value yet for these dates.'
-                      : 'No ad spend for these dates yet. Open Performance after the next ads sync.'}
+                    : data.adCurrency == null ||
+                        (data.store.connected && data.adCurrency !== currency)
+                      ? 'Sales and ad spend are in different currencies, so there is no ROAS.'
+                      : t.spend != null && t.spend > 0
+                        ? 'Spend is in; Meta has no purchase value yet for these dates.'
+                        : 'No ad spend for these dates yet. Open Performance after the next ads sync.'}
               </div>
             </>
           )}
@@ -414,39 +458,32 @@ function ClientDesk({
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {websiteMode ? (
             <>
-              <Stat
-                label="Leads"
-                value={count(t.metaLeads)}
-                note={
-                  t.googleConversions
-                    ? `Google conv. ${count(t.googleConversions)}`
-                    : 'From Meta ads'
-                }
-              />
-              <Stat
-                label="CPL"
-                value={cpl != null ? money(cpl, currency) : '—'}
-                note={`Target ${money(targetCpl, currency)}`}
-              />
-              <Stat
-                label="Ad spend"
-                value={money(t.spend, currency)}
-                note={
-                  !data.hasAds
-                    ? 'Assign on Ads page'
-                    : [
-                        data.hasMetaAds ? `Meta ${money(t.metaSpend, currency)}` : null,
-                        data.hasGoogleAds ? `Google ${money(t.googleSpend, currency)}` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')
-                }
-              />
-              <Stat
-                label="Form / pixel"
-                value={count(t.metaPurchases)}
-                note={t.metaPurchases ? 'Rare on lead ads' : 'Purchases N/A for lead ads'}
-              />
+              {ads && (
+                <Stat
+                  label="Leads"
+                  value={count(t.metaLeads)}
+                  note={
+                    t.googleConversions
+                      ? `Google conv. ${count(t.googleConversions)}`
+                      : 'From Meta ads'
+                  }
+                />
+              )}
+              {ads && (
+                <Stat
+                  label="CPL"
+                  value={cpl != null ? money(cpl, adCurrency) : '—'}
+                  note={`Target ${money(targetCpl, adCurrency)}`}
+                />
+              )}
+              {ads && <Stat label="Ad spend" value={spendText} note={spendNote} />}
+              {ads && (
+                <Stat
+                  label="Form / pixel"
+                  value={count(t.metaPurchases)}
+                  note={t.metaPurchases ? 'Rare on lead ads' : 'Purchases N/A for lead ads'}
+                />
+              )}
               <Stat
                 label="Sessions"
                 value={count(t.sessions)}
@@ -461,20 +498,7 @@ function ClientDesk({
                 value={money(t.sales, currency)}
                 note={data.store.connected ? 'Shopify' : 'Shopify optional'}
               />
-              <Stat
-                label="Ad spend"
-                value={money(t.spend, currency)}
-                note={
-                  !data.hasAds
-                    ? 'Assign on Ads page'
-                    : [
-                        data.hasMetaAds ? `Meta ${money(t.metaSpend, currency)}` : null,
-                        data.hasGoogleAds ? `Google ${money(t.googleSpend, currency)}` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')
-                }
-              />
+              {ads && <Stat label="Ad spend" value={spendText} note={spendNote} />}
               <Stat
                 label="Orders"
                 value={count(t.orders)}
@@ -497,28 +521,32 @@ function ClientDesk({
                       : 'Shopify / GA4 optional'
                 }
               />
-              <Stat
-                label="Leads"
-                value={count(t.metaLeads)}
-                note={
-                  t.metaLeads && t.metaSpend
-                    ? `CPL ${money(t.metaSpend / t.metaLeads, currency)}`
-                    : t.googleConversions
-                      ? `Google conv. ${count(t.googleConversions)}`
-                      : 'From Meta ads'
-                }
-              />
-              <Stat
-                label="Meta purchases"
-                value={count(t.metaPurchases)}
-                note={
-                  t.metaPurchases
-                    ? `CPP ${money((t.metaSpend ?? 0) / t.metaPurchases, currency)}`
-                    : t.metaRevenue
-                      ? `Revenue ${money(t.metaRevenue, currency)}`
-                      : 'Pixel purchases'
-                }
-              />
+              {ads && (
+                <Stat
+                  label="Leads"
+                  value={count(t.metaLeads)}
+                  note={
+                    t.metaLeads && t.metaSpend
+                      ? `CPL ${money(t.metaSpend / t.metaLeads, adCurrency)}`
+                      : t.googleConversions
+                        ? `Google conv. ${count(t.googleConversions)}`
+                        : 'From Meta ads'
+                  }
+                />
+              )}
+              {ads && (
+                <Stat
+                  label="Meta purchases"
+                  value={count(t.metaPurchases)}
+                  note={
+                    t.metaPurchases
+                      ? `CPP ${money(t.metaSpend == null ? null : t.metaSpend / t.metaPurchases, adCurrency)}`
+                      : t.metaRevenue
+                        ? `Revenue ${money(t.metaRevenue, adCurrency)}`
+                        : 'Pixel purchases'
+                  }
+                />
+              )}
             </>
           )}
         </div>
@@ -538,10 +566,12 @@ function ClientDesk({
               {n.label}
             </button>
           ))}
-          <span className="self-center text-xs text-white/70">
-            Daily budget {money(data.settings.dailyBudget, currency)} · cap{' '}
-            {money(data.settings.budgetCap, currency)}
-          </span>
+          {ads && (
+            <span className="self-center text-xs text-white/70">
+              Daily budget {money(data.settings.dailyBudget, adCurrency)} · cap{' '}
+              {money(data.settings.budgetCap, adCurrency)}
+            </span>
+          )}
         </div>
       </section>
 
@@ -573,7 +603,11 @@ function ClientDesk({
       </nav>
 
       {tab === 'today' && (
-        <TodayTab adAdvice={data.settings.adAdviceEnabled} onChange={() => void mutate()} />
+        <TodayTab
+          adsVisible={ads}
+          adAdvice={ads && data.settings.adAdviceEnabled}
+          onChange={() => void mutate()}
+        />
       )}
       {tab === 'review' && <ReviewTab onChange={() => void mutate()} />}
       {tab === 'performance' && <PerformanceTab data={data} />}
@@ -587,7 +621,8 @@ function ClientDesk({
       {tab === 'ideas' && <IdeasTab />}
       {tab === 'ask' && <IdeaBoxTab onChange={() => void mutate()} />}
       {tab === 'log' && <ChangeLogTab />}
-      {tab === 'reports' && (
+      {tab === 'reports' && !ads && <Empty>These reports hold ad numbers. {ADS_HIDDEN}</Empty>}
+      {tab === 'reports' && ads && (
         <ReportsTab
           clientName={data.client.name}
           currency={currency}

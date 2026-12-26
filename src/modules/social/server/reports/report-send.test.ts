@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
     organization: { findUnique: vi.fn() },
     socialIntegration: { findMany: vi.fn() },
     adAccount: { findMany: vi.fn() },
-    adInsightDaily: { aggregate: vi.fn() },
+    adInsightDaily: { groupBy: vi.fn() },
     socialPost: { count: vi.fn() },
     socialLead: { count: vi.fn() },
     socialInboxThread: { count: vi.fn() },
@@ -241,8 +241,10 @@ describe('sending a report', () => {
       mocks.monthlyReportTarget.mockResolvedValue({ to: '919999999999' });
       mocks.sendMonthlyReport.mockResolvedValue('919999999999');
       db.socialLead.count.mockResolvedValue(4);
-      db.adAccount.findMany.mockResolvedValue([{ id: 'ad-1' }]);
-      db.adInsightDaily.aggregate.mockResolvedValue({ _sum: { spend: 1000, leads: 9 } });
+      db.adAccount.findMany.mockResolvedValue([{ id: 'ad-1', currency: 'INR' }]);
+      db.adInsightDaily.groupBy.mockResolvedValue([
+        { adAccountId: 'ad-1', _sum: { spend: 1000, leads: 9 } },
+      ]);
     });
 
     it("states the numbers of the report's own month and client", async () => {
@@ -259,8 +261,8 @@ describe('sending a report', () => {
       });
       expect(mocks.sendMonthlyReport.mock.calls[0][0]).toMatchObject({
         leads: 4,
-        spend: 1000,
-        costPerLead: 250,
+        spend: [{ currency: 'INR', amount: 1000 }],
+        costPerLead: [{ currency: 'INR', amount: 250 }],
       });
     });
 
