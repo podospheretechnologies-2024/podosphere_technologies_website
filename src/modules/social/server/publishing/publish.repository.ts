@@ -15,8 +15,33 @@ export const publishRepository = {
       include: {
         integration: true,
         parentPost: { select: { state: true, releaseId: true } },
+        customer: { select: { name: true, clientApprovalSince: true } },
       },
     });
+  },
+
+  // Everything of this client in the group that is still queued without their yes goes back to
+  // the agency's review. Returns how many rows moved: 0 when another channel's job did it already.
+  async returnToReview(
+    post: Pick<SocialPost, 'organizationId' | 'customerId' | 'group'>
+  ): Promise<number> {
+    const { count } = await prisma.socialPost.updateMany({
+      where: {
+        organizationId: post.organizationId,
+        customerId: post.customerId,
+        group: post.group,
+        deletedAt: null,
+        state: 'QUEUE',
+        // `not` alone would skip rows without a step.
+        OR: [{ approvalStep: null }, { approvalStep: { not: 'APPROVED' } }],
+      },
+      data: {
+        state: 'DRAFT',
+        approvalStep: 'INTERNAL',
+        error: 'Not published: the client has to approve this post first.',
+      },
+    });
+    return count;
   },
 
   findRoot(post: Pick<SocialPost, 'group' | 'integrationId'>) {

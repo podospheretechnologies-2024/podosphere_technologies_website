@@ -32,6 +32,9 @@ interface FrameProps {
   caption?: string;
   /** Extra slides for Instagram carousel posts (composer preview). */
   gallery?: MediaItem[];
+  picture?: string | null;
+  /** Only what is really in the post: no example counts, dates or handles, and the full caption. */
+  plain?: boolean;
 }
 
 const ICON_STROKE = 1.75;
@@ -75,14 +78,24 @@ function useActiveVideo(active: boolean) {
 
 function Avatar({
   name,
+  picture,
   ring = false,
   size = 28,
 }: {
   name: string;
+  picture?: string | null;
   ring?: boolean;
   size?: number;
 }) {
-  const initial = (
+  const face = picture ? (
+    // eslint-disable-next-line @next/next/no-img-element -- channel picture
+    <img
+      src={picture}
+      alt=""
+      className="shrink-0 rounded-full object-cover"
+      style={{ width: size, height: size }}
+    />
+  ) : (
     <span
       className="flex items-center justify-center rounded-full bg-neutral-800 text-[11px] font-semibold text-white"
       style={{ width: size, height: size }}
@@ -92,11 +105,11 @@ function Avatar({
   );
 
   if (!ring) {
-    return initial;
+    return face;
   }
   return (
     <span className="shrink-0 rounded-full bg-gradient-to-tr from-amber-400 via-pink-500 to-purple-600 p-[2px]">
-      <span className="block rounded-full bg-white p-[2px]">{initial}</span>
+      <span className="block rounded-full bg-white p-[2px]">{face}</span>
     </span>
   );
 }
@@ -167,6 +180,8 @@ export function InstagramPostFrame({
   controls,
   caption,
   gallery,
+  picture,
+  plain,
 }: FrameProps) {
   const slides = gallery && gallery.length > 0 ? gallery : [media];
   const slideKey = slides.map((slide) => slide.id).join('|');
@@ -174,8 +189,8 @@ export function InstagramPostFrame({
   const current = slides[Math.min(index, slides.length - 1)] ?? media;
   const videoRef = useActiveVideo(active && current.type === 'video');
   const [muted, setMuted] = useState(true);
-  const handle = toHandle(accountName);
-  const body = caption?.trim() || toCaption(current.name);
+  const handle = plain ? accountName : toHandle(accountName);
+  const body = caption?.trim() || (plain ? '' : toCaption(current.name));
   const isCarousel = slides.length > 1;
 
   useEffect(() => {
@@ -193,7 +208,7 @@ export function InstagramPostFrame({
   return (
     <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-900">
       <div className="flex items-center gap-2.5 px-3 py-2.5">
-        <Avatar name={handle} ring />
+        <Avatar name={handle} picture={picture} ring />
         <span className="truncate text-[13px] font-semibold">{handle}</span>
         <Ellipsis className="ml-auto size-5 shrink-0" strokeWidth={ICON_STROKE} />
       </div>
@@ -258,23 +273,33 @@ export function InstagramPostFrame({
       </div>
 
       <div className="space-y-1 px-3 pt-2 pb-3 text-[13px]">
-        <p className="font-semibold">Be the first to like this</p>
-        <p className="line-clamp-2">
+        {!plain && <p className="font-semibold">Be the first to like this</p>}
+        <p className={plain ? 'break-words whitespace-pre-wrap' : 'line-clamp-2'}>
           <span className="font-semibold">{handle}</span> {body}
         </p>
-        <p className="text-[11px] tracking-wide text-neutral-500 uppercase">
-          {dayjs(current.createdAt).format('D MMMM')}
-        </p>
+        {!plain && (
+          <p className="text-[11px] tracking-wide text-neutral-500 uppercase">
+            {dayjs(current.createdAt).format('D MMMM')}
+          </p>
+        )}
       </div>
     </div>
   );
 }
 
-export function InstagramReelFrame({ media, accountName, active, controls, caption }: FrameProps) {
+export function InstagramReelFrame({
+  media,
+  accountName,
+  active,
+  controls,
+  caption,
+  picture,
+  plain,
+}: FrameProps) {
   const videoRef = useActiveVideo(active);
   const [muted, setMuted] = useState(true);
-  const handle = toHandle(accountName);
-  const body = caption?.trim() || toCaption(media.name);
+  const handle = plain ? accountName : toHandle(accountName);
+  const body = caption?.trim() || (plain ? '' : toCaption(media.name));
 
   return (
     <div className="relative aspect-[9/16] overflow-hidden rounded-xl bg-black text-white">
@@ -297,41 +322,53 @@ export function InstagramReelFrame({ media, accountName, active, controls, capti
       <div className="absolute right-2 bottom-4 flex flex-col items-center gap-4 text-[11px] font-medium">
         <span className="flex flex-col items-center gap-1">
           <Heart className="size-6" strokeWidth={ICON_STROKE} />
-          Like
+          {!plain && 'Like'}
         </span>
         <span className="flex flex-col items-center gap-1">
-          <MessageCircle className="size-6 -scale-x-100" strokeWidth={ICON_STROKE} />0
+          <MessageCircle className="size-6 -scale-x-100" strokeWidth={ICON_STROKE} />
+          {!plain && 0}
         </span>
         <Send className="size-6" strokeWidth={ICON_STROKE} />
         <Ellipsis className="size-6" strokeWidth={ICON_STROKE} />
         <span className="rounded-md border-2 border-white">
-          <Avatar name={handle} size={22} />
+          <Avatar name={handle} picture={picture} size={22} />
         </span>
       </div>
 
       <div className="absolute right-14 bottom-4 left-3 space-y-2">
         <div className="flex items-center gap-2">
-          <Avatar name={handle} />
+          <Avatar name={handle} picture={picture} />
           <span className="truncate text-[13px] font-semibold">{handle}</span>
-          <span className="shrink-0 rounded-lg border border-white/70 px-2 py-0.5 text-xs font-semibold">
-            Follow
-          </span>
+          {!plain && (
+            <span className="shrink-0 rounded-lg border border-white/70 px-2 py-0.5 text-xs font-semibold">
+              Follow
+            </span>
+          )}
         </div>
         <p className="truncate text-[13px]">{body}</p>
-        <p className="flex items-center gap-1.5 text-xs">
-          <Music className="size-3 shrink-0" />
-          <span className="truncate">{handle} · Original audio</span>
-        </p>
+        {!plain && (
+          <p className="flex items-center gap-1.5 text-xs">
+            <Music className="size-3 shrink-0" />
+            <span className="truncate">{handle} · Original audio</span>
+          </p>
+        )}
       </div>
     </div>
   );
 }
 
-export function InstagramStoryFrame({ media, accountName, active, controls }: FrameProps) {
+export function InstagramStoryFrame({
+  media,
+  accountName,
+  active,
+  controls,
+  picture,
+  plain,
+}: FrameProps) {
   const videoRef = useActiveVideo(active);
   const [muted, setMuted] = useState(true);
   const [progress, setProgress] = useState(0);
-  const handle = toHandle(accountName);
+  const handle = plain ? accountName : toHandle(accountName);
 
   useEffect(() => {
     if (!active) {
@@ -378,9 +415,11 @@ export function InstagramStoryFrame({ media, accountName, active, controls }: Fr
       </div>
 
       <div className="absolute inset-x-3 top-5 flex items-center gap-2">
-        <Avatar name={handle} />
+        <Avatar name={handle} picture={picture} />
         <span className="truncate text-[13px] font-semibold">{handle}</span>
-        <span className="shrink-0 text-[13px] text-white/70">{shortAge(media.createdAt)}</span>
+        {!plain && (
+          <span className="shrink-0 text-[13px] text-white/70">{shortAge(media.createdAt)}</span>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {media.type === 'video' && controls && (
             <SoundToggle muted={muted} onToggle={() => setMuted(!muted)} />
