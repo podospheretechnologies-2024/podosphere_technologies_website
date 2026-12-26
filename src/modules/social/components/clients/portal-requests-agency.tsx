@@ -179,7 +179,7 @@ export function PortalRequestsAgency({ clientId, active }: Props) {
                 href={`/dashboard/social/client-chat?chat=${clientId}&request=${request.id}`}
                 className="text-primary inline-block text-xs font-medium hover:underline"
               >
-                Talk about it in Client chat
+                Talk about it in Chat
               </Link>
             </li>
           ))}
