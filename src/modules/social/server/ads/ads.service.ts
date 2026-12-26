@@ -44,8 +44,12 @@ import {
   type MetaAdsPendingAccount,
 } from './meta-ads-oauth-state';
 
-/** Facebook Login scopes for “Connect ad account” (App Review ads_read / ads_management). */
-const ADS_OAUTH_SCOPES = ['ads_read', 'ads_management', 'business_management'] as const;
+/**
+ * Facebook Login scope for “Connect ad account”: reading only. Meta refuses the whole login when the
+ * app lacks any scope in the list, so ask for nothing the numbers don't need. Pausing an ad needs
+ * ads_management, which accounts on the system user token can have.
+ */
+const ADS_OAUTH_SCOPES = ['ads_read'] as const;
 
 type GraphPagedList<T> = GraphList<T> & {
   paging?: { cursors?: { after?: string }; next?: string };
@@ -400,7 +404,7 @@ async function post<T>(
         );
       }
       if (error.code === 10 || error.code === 200 || error.code === 294) {
-        throw new HttpError(403, 'This token cannot change ads (needs ads_management).');
+        throw new HttpError(403, 'This ad account is connected for reading only, so ads cannot be paused or resumed from here. Do it in Ads Manager.');
       }
       if (error.code === 17 || error.code === 80004) {
         throw new HttpError(429, 'Meta rate limit reached for this ad account. Try again in a few minutes.');
@@ -887,7 +891,7 @@ export const adsService = {
   },
 
   /**
-   * Starts Facebook Login for ads_read + ads_management (reuses Meta app credentials /
+   * Starts Facebook Login for ads_read (reuses Meta app credentials /
    * dialog/oauth pattern from the Facebook channel provider).
    */
   async getConnectUrl(
@@ -969,13 +973,12 @@ export const adsService = {
       currency?: string;
       account_status?: number;
       timezone_name?: string;
-      business?: { id?: string; name?: string };
     }>(
       config,
       'me/adaccounts',
       userToken,
       {
-        fields: 'id,account_id,name,currency,account_status,timezone_name,business{id,name}',
+        fields: 'id,account_id,name,currency,account_status,timezone_name',
         limit: 100,
       }
     );
@@ -986,7 +989,6 @@ export const adsService = {
       name: row.name ?? row.id,
       currency: row.currency ?? 'INR',
       accountStatus: row.account_status ?? 1,
-      businessName: row.business?.name ?? null,
       timezoneName: row.timezone_name,
     }));
 

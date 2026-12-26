@@ -5,7 +5,7 @@ import { requireRole } from '@/shared/server/access';
 import { getCurrentOrganization } from '@/shared/server/current-organization';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 
-/** Starts Facebook Login for ads_read + ads_management (ADMIN+). */
+/** Starts Facebook Login for ads_read (ADMIN+). */
 export async function GET() {
   try {
     const organization = await getCurrentOrganization();
