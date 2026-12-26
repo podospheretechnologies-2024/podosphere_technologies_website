@@ -51,7 +51,8 @@ export function WeeklyPlanButton() {
         <p className="text-muted-foreground text-xs">
           {selectedClientId
             ? "Draft next week's posts for the selected client from brand kit and recent performance."
-            : "Select a client (or run for all) to draft next week's posts."}
+            : "Select a client (or run for all) to draft next week's posts."}{' '}
+          Days that already have a post are left alone.
         </p>
       </div>
       <Button type="button" onClick={() => void generate()} disabled={busy}>

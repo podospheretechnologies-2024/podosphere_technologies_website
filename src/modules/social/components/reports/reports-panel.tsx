@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { cn } from '@/shared/lib/cn';
 import { useClientScope, useClientScopeKey } from '../../hooks/use-client-scope';
+import { SendReportDialog, type SentReport } from './send-report-dialog';
 
 interface Report {
   id: string;
@@ -13,9 +15,38 @@ interface Report {
   createdAt: string;
   periodStart?: string;
   periodEnd?: string;
+  customerId: string | null;
+  sentAt: string | null;
+  emailed: boolean;
 }
 
-export function ReportsPanel() {
+function SendStatus({ report }: { report: Report }) {
+  if (!report.sentAt && !(report.pdfUrl && report.customerId)) return null;
+  const date = report.sentAt
+    ? new Date(report.sentAt).toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      })
+    : null;
+  return (
+    <span
+      className={cn(
+        'rounded-full px-2 py-0.5 text-xs font-medium',
+        date ? 'bg-surface-muted text-muted-foreground' : 'bg-warning/15 text-warning'
+      )}
+    >
+      {!date
+        ? 'Ready to send'
+        : report.emailed
+          ? `Sent on ${date}`
+          : `In client portal since ${date}`}
+    </span>
+  );
+}
+
+/** `canSend`: OWNER/ADMIN. The API checks it again. */
+export function ReportsPanel({ canSend }: { canSend: boolean }) {
   const scopeKey = useClientScopeKey();
   const { clients } = useClientScope();
   const [customerId, setCustomerId] = useState('');
@@ -25,6 +56,8 @@ export function ReportsPanel() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [queuedHint, setQueuedHint] = useState<string | null>(null);
+  const [sending, setSending] = useState<Report | null>(null);
+  const [sentHint, setSentHint] = useState<string | null>(null);
 
   function load() {
     const query = new URLSearchParams();
@@ -87,8 +120,18 @@ export function ReportsPanel() {
     }
   }
 
+  function onSent(result: SentReport) {
+    setSending(null);
+    setSentHint(result.message);
+    load();
+  }
+
   return (
     <div className="space-y-4">
+      <p className="text-muted-foreground text-sm">
+        Last month&apos;s reports are made on the 1st and wait here. A client gets a report, by
+        email and in their portal, only after an owner or admin sends it.
+      </p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-xs">
           <span className="text-muted-foreground mb-1 block font-medium">Client</span>
@@ -126,35 +169,68 @@ export function ReportsPanel() {
         </p>
       )}
       {queuedHint && <p className="text-muted-foreground text-sm">{queuedHint}</p>}
+      {sentHint && (
+        <p className="text-foreground text-sm" role="status">
+          {sentHint}
+        </p>
+      )}
       {error && <p className="text-danger text-sm">{error}</p>}
       {reports.map((report) => (
         <article key={report.id} className="border-border rounded-2xl border p-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <h2 className="text-sm font-semibold">{report.title}</h2>
-            {report.pdfUrl ? (
-              <a
-                href={report.pdfUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="text-sm font-medium underline underline-offset-2"
-              >
-                Download PDF
-              </a>
-            ) : (
-              <span className="text-muted-foreground text-xs">No PDF yet</span>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold">{report.title}</h2>
+              <SendStatus report={report} />
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              {report.pdfUrl ? (
+                <a
+                  href={report.pdfUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sm font-medium underline underline-offset-2"
+                >
+                  Download PDF
+                </a>
+              ) : (
+                <span className="text-muted-foreground text-xs">No PDF yet</span>
+              )}
+              {canSend && report.pdfUrl && report.customerId && !report.sentAt && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setSentHint(null);
+                    setSending(report);
+                  }}
+                >
+                  Send to client
+                </Button>
+              )}
+            </div>
           </div>
           {report.narrative && (
             <div className="border-border mt-3 rounded-xl border border-dashed p-3">
               <p className="text-foreground mb-1 text-xs font-semibold tracking-wide uppercase">
                 AI narrative
               </p>
-              <pre className="text-muted-foreground text-sm whitespace-pre-wrap">{report.narrative}</pre>
+              <pre className="text-muted-foreground text-sm whitespace-pre-wrap">
+                {report.narrative}
+              </pre>
             </div>
           )}
-          <pre className="text-muted-foreground mt-2 text-sm whitespace-pre-wrap">{report.body}</pre>
+          <pre className="text-muted-foreground mt-2 text-sm whitespace-pre-wrap">
+            {report.body}
+          </pre>
         </article>
       ))}
+      {sending && (
+        <SendReportDialog
+          reportId={sending.id}
+          title={sending.title}
+          onClose={() => setSending(null)}
+          onSent={onSent}
+        />
+      )}
     </div>
   );
 }

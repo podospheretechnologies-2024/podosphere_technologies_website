@@ -13,7 +13,19 @@ export type IconRailItem = {
   label: string;
   href: string;
   icon: LucideIcon;
+  /** Unread count shown on the icon. */
+  badge?: number;
 };
+
+export function RailBadge({ count }: { count?: number }) {
+  if (!count) return null;
+  return (
+    <span className="bg-danger absolute -top-1.5 -right-2.5 rounded-full px-1 text-[10px] leading-4 font-semibold text-white">
+      {count > 99 ? '99+' : count}
+      <span className="sr-only"> unread</span>
+    </span>
+  );
+}
 
 // PS-28: Billing is already in the main list and Affiliate has no page, so only Settings stays here.
 const bottomItems: IconRailItem[] = [
@@ -78,7 +90,10 @@ export function IconRail({
         title={item.label}
         className={iconRailItemClass(active)}
       >
-        <Icon className="size-5" />
+        <span className="relative">
+          <Icon className="size-5" />
+          <RailBadge count={item.badge} />
+        </span>
         <span className="leading-tight">{item.label}</span>
       </Link>
     );

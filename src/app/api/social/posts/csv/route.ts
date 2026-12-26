@@ -6,8 +6,8 @@ import { errorResponse } from '@/shared/server/http-error';
 
 export async function POST(request: NextRequest) {
   try {
-    const scope = await getClientScope('publish');
     const body = csvImportCreateSchema.parse(await request.json());
+    const scope = await getClientScope(body.mode === 'draft' ? 'draft' : 'publish');
     return Response.json(await csvImportService.create(scope, body), { status: 201 });
   } catch (error) {
     return errorResponse(error);

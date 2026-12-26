@@ -287,6 +287,15 @@ export interface ContentSheet {
   undated: number;
   from: string;
   to: string;
+  brands: string[];
+  brand: string | null;
+  autoDrafts: boolean;
+}
+
+export interface SheetDraftsResult {
+  created: number;
+  skipped: { date: string; reason: string }[];
+  message: string | null;
 }
 
 export interface ContentSheetOption {

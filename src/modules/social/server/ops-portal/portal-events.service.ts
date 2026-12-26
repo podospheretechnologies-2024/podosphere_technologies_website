@@ -21,7 +21,10 @@ async function activeLink(organizationId: string): Promise<boolean> {
   return link?.status === 'active';
 }
 
-/** Build the envelope and queue it. Throws; event hooks go through `safely`. */
+/**
+ * Build the envelope and queue it. Throws; event hooks go through `safely`.
+ * Only clients linked in the portal are shared: events of any other client are not sent.
+ */
 export async function publishPortalEvent(
   organizationId: string,
   event: PortalEventName,
@@ -34,6 +37,7 @@ export async function publishPortalEvent(
         select: { opsPortalClientId: true },
       })
     : null;
+  if (event !== 'link.test' && !customer?.opsPortalClientId) return;
   const id = randomUUID();
   await opsPortalQueue.deliver({
     organizationId,

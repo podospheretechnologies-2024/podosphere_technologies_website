@@ -1,25 +1,36 @@
 import 'server-only';
-import { commentNeedsReply, slaChangeForInbound } from './inbox-sla';
-import type { SocialIntegration } from '@/generated/prisma/client';
+import { dmText, type DmMessage } from './dm-text';
+import type { Prisma } from '@/generated/prisma/client';
 import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
-import { customerIdFilter, organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { askClaude, isClaudeConfigured } from '../ai/claude.client';
 import { integrationService } from '../integrations/integration.service';
 import { notificationService } from '../notifications/notification.service';
-import {
-  GraphApiError,
-  graphDelete,
-  graphGet,
-  graphPost,
-  type GraphConfig,
-} from '../integrations/providers/meta/graph-client';
+import { graphDelete, graphGet, graphPost } from '../integrations/providers/meta/graph-client';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
 import { toWaId } from '../whatsapp/wa-id';
 import { podoCrmLeadSyncService } from '../podocrm/podocrm-lead-sync.service';
 import {
-  DEFAULT_INBOX_SLA_HOURS,
+  META_DM_WINDOW_MS,
+  META_PRIVATE_REPLY_WINDOW_MS,
+  type InboxKind,
+  type InboxStatus,
+  type InboxView,
+} from '../../config/inbox';
+import type {
+  InboxNoteItem,
+  InboxSummary,
+  InboxThreadDetail,
+  InboxThreadItem,
+} from '../../types/inbox';
+import { isAutoReplyOn, mayAnswerComment, queueAutoReply, queueEcho } from './inbox-auto.trigger';
+import { channelFor } from './inbox-channels';
+import { callGraph, graphConfig, resolveChannel } from './meta-channel';
+import { commentNeedsReply } from './inbox-sla';
+import { forgetUnsent, metaTime, storeInbound } from './store-inbound';
+import {
   LEAD_STAGES,
   triageResultSchema,
   type LeadStage,
@@ -30,18 +41,7 @@ import {
   scoreReasonsToJson,
 } from './lead-score';
 
-type ThreadKind = 'comment' | 'dm';
-
-const MESSAGING_WINDOW_SUBCODES = new Set([2018278, 2534022, 2534014]);
-
-function slaDueFromNow(hours = DEFAULT_INBOX_SLA_HOURS): Date {
-  return new Date(Date.now() + hours * 60 * 60 * 1000);
-}
-
-function graphConfig(): GraphConfig {
-  const env = getServerEnv();
-  return { version: env.META_GRAPH_VERSION, appSecret: env.META_APP_SECRET || undefined };
-}
+type ThreadKind = InboxKind;
 
 /** Legacy threads (pre-kind column): Messenger mids vs FB/IG comment ids. */
 function inferKind(externalId: string | null | undefined): ThreadKind {
@@ -51,88 +51,18 @@ function inferKind(externalId: string | null | undefined): ThreadKind {
   return 'comment';
 }
 
-function pageIdForIntegration(integration: SocialIntegration): string {
-  if (integration.providerIdentifier === 'facebook') {
-    return integration.internalId;
-  }
-  const settings = integration.additionalSettings as { facebookPageId?: string } | null;
-  const pageId = settings?.facebookPageId;
-  if (!pageId) {
-    throw new HttpError(
-      400,
-      'This Instagram channel has no linked Facebook Page. Reconnect the channel and try again.'
-    );
-  }
-  return pageId;
-}
-
-function mapGraphError(error: unknown): never {
-  if (error instanceof GraphApiError) {
-    if (error.isAuthError) {
-      throw new HttpError(503, 'The Page token expired. Reconnect the Facebook or Instagram channel.');
-    }
-    const msg = error.message.toLowerCase();
-    if (
-      MESSAGING_WINDOW_SUBCODES.has(error.subcode ?? -1) ||
-      msg.includes('24 hour') ||
-      msg.includes('24-hour') ||
-      msg.includes('messaging window')
-    ) {
-      throw new HttpError(
-        400,
-        'Outside the 24-hour messaging window. The contact must message you again before you can reply.'
-      );
-    }
-    if (error.code === 10 || error.code === 200 || error.code === 294) {
-      throw new HttpError(
-        403,
-        `Meta permission denied: ${error.message}. pages_manage_engagement / instagram_manage_comments / pages_messaging may need App Review.`
-      );
-    }
-    throw new HttpError(502, `Meta: ${error.message}`);
-  }
-  throw error;
-}
-
-async function callGraph<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    mapGraphError(error);
-  }
-}
-
-function findThreadForInbound(organizationId: string, platform: string, externalId: string) {
-  return prisma.socialInboxThread.findUnique({
-    where: { organizationId_platform_externalId: { organizationId, platform, externalId } },
-    select: { id: true, lastDirection: true, firstResponseAt: true, slaDueAt: true },
-  });
-}
-
-/**
- * Meta delivers a webhook again when our answer was slow or lost. `body` is given for comments:
- * an edited comment keeps its id, and the new text is still worth storing.
- */
-async function isStoredInbound(
-  threadId: string,
-  externalId: string | null | undefined,
-  body?: string
-): Promise<boolean> {
-  if (!externalId) return false;
-  const stored = await prisma.socialInboxMessage.findFirst({
-    where: { threadId, direction: 'inbound', externalId, ...(body === undefined ? {} : { body }) },
-    select: { id: true },
-  });
-  return Boolean(stored);
-}
-
 // Webhook -> Page/IG id -> channel -> organization + client (PODO_SOCIAL_CLIENT_PLAN.md 4.1, rule 3).
-async function ownerForPage(pageId: string): Promise<{ organizationId: string; customerId: string | null } | null> {
+async function ownerForPage(
+  pageId: string
+): Promise<{ organizationId: string; customerId: string | null; username: string | null } | null> {
   const integration = await prisma.socialIntegration.findFirst({
     where: { internalId: pageId, deletedAt: null },
-    select: { organizationId: true, customerId: true },
+    select: { organizationId: true, customerId: true, username: true },
   });
-  if (integration) return { organizationId: integration.organizationId, customerId: integration.customerId };
+  if (integration) {
+    const { organizationId, customerId, username } = integration;
+    return { organizationId, customerId, username };
+  }
   // PS-31: a Page that is not connected in any workspace has no owner. Never file it under another
   // tenant (the old fallback used the oldest organization); drop it and log for follow-up.
   console.warn(`[inbox] webhook for unconnected page/account ${pageId} dropped`);
@@ -228,6 +158,13 @@ function mapThread(row: {
   contactName: string | null;
   lastPreview: string | null;
   lastMessageAt: Date;
+  lastDirection?: string | null;
+  status?: string;
+  unread?: boolean;
+  autoPausedAt?: Date | null;
+  customerId?: string | null;
+  customer?: { name: string } | null;
+  labels?: { label: string }[];
   assigneeId: string | null;
   slaDueAt: Date | null;
   firstResponseAt: Date | null;
@@ -240,7 +177,7 @@ function mapThread(row: {
   aiDraft?: string | null;
   aiTriagedAt?: Date | null;
   assignee?: { id: string; name: string } | null;
-}) {
+}): InboxThreadItem {
   const slaDueAt = row.slaDueAt?.toISOString() ?? null;
   const firstResponseAt = row.firstResponseAt?.toISOString() ?? null;
   // Same criteria as alerts.slaSweep (minus one-shot slaBreachedAt stamp).
@@ -252,6 +189,13 @@ function mapThread(row: {
     contactName: row.contactName,
     lastPreview: row.lastPreview,
     lastMessageAt: row.lastMessageAt.toISOString(),
+    lastDirection: row.lastDirection ?? null,
+    status: row.status === 'closed' ? 'closed' : 'open',
+    unread: row.unread ?? false,
+    labels: (row.labels ?? []).map(({ label }) => label),
+    autoPausedAt: row.autoPausedAt?.toISOString() ?? null,
+    clientId: row.customerId ?? null,
+    clientName: row.customer?.name ?? null,
     assigneeId: row.assigneeId,
     assigneeName: row.assignee?.name ?? null,
     slaDueAt,
@@ -314,59 +258,23 @@ function mapLead(row: {
   };
 }
 
+/** What every chat in the list and the open chat needs besides its own columns. */
+const THREAD_INCLUDE = {
+  assignee: { select: { id: true, name: true } },
+  customer: { select: { name: true } },
+  labels: { select: { label: true }, orderBy: { label: 'asc' } },
+} satisfies Prisma.SocialInboxThreadInclude;
+
 async function loadThreadInScope(scope: ClientScope, id: string) {
   const thread = await prisma.socialInboxThread.findFirst({
     where: { id, ...scopeWhere(scope) },
     include: {
+      ...THREAD_INCLUDE,
       messages: { orderBy: { createdAt: 'asc' } },
-      assignee: { select: { id: true, name: true } },
     },
   });
   if (!thread) throw new HttpError(404, 'Thread not found');
   return thread;
-}
-
-async function resolveChannel(
-  scope: ClientScope,
-  thread: { organizationId: string; customerId: string | null; platform: string; channelInternalId: string | null }
-): Promise<SocialIntegration> {
-  const provider = thread.platform === 'instagram' ? 'instagram' : 'facebook';
-  if (thread.channelInternalId) {
-    const byChannel = await prisma.socialIntegration.findFirst({
-      where: {
-        organizationId: thread.organizationId,
-        providerIdentifier: provider,
-        internalId: thread.channelInternalId,
-        deletedAt: null,
-        disabled: false,
-        ...(scope.customerIds === 'all' ? {} : { customerId: customerIdFilter(scope.customerIds) }),
-      },
-    });
-    if (byChannel) return byChannel;
-  }
-
-  const matches = await prisma.socialIntegration.findMany({
-    where: {
-      organizationId: thread.organizationId,
-      providerIdentifier: provider,
-      deletedAt: null,
-      disabled: false,
-      ...(thread.customerId
-        ? { customerId: thread.customerId }
-        : scope.customerIds === 'all'
-          ? {}
-          : { customerId: customerIdFilter(scope.customerIds) }),
-    },
-    orderBy: { createdAt: 'asc' },
-    take: 5,
-  });
-  if (matches.length === 0) {
-    throw new HttpError(
-      400,
-      `Connect a ${provider === 'instagram' ? 'Instagram' : 'Facebook'} channel for this client before replying.`
-    );
-  }
-  return matches[0];
 }
 
 function resolveKind(
@@ -378,12 +286,131 @@ function resolveKind(
   return inferKind(lastInbound?.externalId);
 }
 
-function lastInboundCommentId(messages: { direction: string; externalId: string | null }[]): string {
-  const lastInbound = [...messages].reverse().find((message) => message.direction === 'inbound' && message.externalId);
-  if (!lastInbound?.externalId) {
-    throw new HttpError(400, 'No comment id on this thread. Wait for a new comment webhook, then try again.');
+type StoredMessage = {
+  direction: string;
+  kind: string | null;
+  externalId: string | null;
+  createdAt: Date;
+};
+type StoredThread = { kind: string | null; closedAt: Date | null; messages: StoredMessage[] };
+
+const messageKind = (thread: StoredThread, message: StoredMessage): ThreadKind =>
+  message.kind === 'comment' || message.kind === 'dm'
+    ? message.kind
+    : resolveKind(thread, [message]);
+
+function lastInboundOf(thread: StoredThread, kind: ThreadKind): StoredMessage | undefined {
+  return [...thread.messages]
+    .reverse()
+    .find((row) => row.direction === 'inbound' && messageKind(thread, row) === kind);
+}
+
+function lastInboundCommentId(thread: StoredThread): string {
+  const commentId = lastInboundOf(thread, 'comment')?.externalId;
+  if (!commentId) {
+    throw new HttpError(
+      400,
+      'No comment id on this thread. Wait for a new comment webhook, then try again.'
+    );
   }
-  return lastInbound.externalId;
+  return commentId;
+}
+
+/**
+ * The comment a direct message has to hang on, or null when the person has written to us directly
+ * and we can simply answer. Meta allows one private message per comment.
+ */
+function commentForPrivateReply(thread: StoredThread, now = Date.now()): string | null {
+  const direct = lastInboundOf(thread, 'dm');
+  if (direct && now - direct.createdAt.getTime() < META_DM_WINDOW_MS) return null;
+  const comment = lastInboundOf(thread, 'comment');
+  if (!comment?.externalId || now - comment.createdAt.getTime() > META_PRIVATE_REPLY_WINDOW_MS) {
+    return null;
+  }
+  const used = thread.messages.some(
+    (row) => row.direction === 'outbound' && row.kind === 'dm' && row.createdAt > comment.createdAt
+  );
+  return used ? null : comment.externalId;
+}
+
+/** How the team can answer now, and what stands in the way of a direct message. */
+function replyOptions(
+  thread: StoredThread,
+  now = Date.now()
+): Pick<InboxThreadDetail, 'canReplyAs' | 'dmBlockedReason' | 'dmWindowEndsAt'> {
+  const canReplyAs: ThreadKind[] = [];
+  if (lastInboundOf(thread, 'comment')?.externalId && !thread.closedAt) canReplyAs.push('comment');
+
+  const direct = lastInboundOf(thread, 'dm');
+  const directAge = direct ? now - direct.createdAt.getTime() : Infinity;
+  if (direct && directAge < META_DM_WINDOW_MS) {
+    const endsAt = new Date(direct.createdAt.getTime() + META_DM_WINDOW_MS).toISOString();
+    return { canReplyAs: [...canReplyAs, 'dm'], dmBlockedReason: null, dmWindowEndsAt: endsAt };
+  }
+  if (commentForPrivateReply(thread, now)) {
+    return { canReplyAs: [...canReplyAs, 'dm'], dmBlockedReason: null, dmWindowEndsAt: null };
+  }
+  if (!direct) {
+    return {
+      canReplyAs,
+      dmBlockedReason:
+        'Meta allows one private message per comment, within 7 days. The person has to write first.',
+      dmWindowEndsAt: null,
+    };
+  }
+  // Chats that began from an ad stay open for up to 7 days, and only Meta knows which ones.
+  return {
+    canReplyAs: directAge < META_PRIVATE_REPLY_WINDOW_MS ? [...canReplyAs, 'dm'] : canReplyAs,
+    dmBlockedReason:
+      'More than 24 hours since their last message, so Meta may refuse a direct reply until they write again.',
+    dmWindowEndsAt: null,
+  };
+}
+
+function viewWhere(view: InboxView, userId?: string): Prisma.SocialInboxThreadWhereInput {
+  switch (view) {
+    case 'open':
+      return { status: 'open' };
+    case 'closed':
+      return { status: 'closed' };
+    case 'unread':
+      return { status: 'open', unread: true };
+    case 'mine':
+      return { status: 'open', assigneeId: userId ?? '' };
+    case 'waiting':
+      return {
+        status: 'open',
+        lastDirection: 'inbound',
+        firstResponseAt: null,
+        slaDueAt: { not: null },
+        closedAt: null,
+        hiddenAt: null,
+      };
+  }
+}
+
+/** The database compares labels without case, so "VIP" and "vip" are one label. */
+function uniqueLabels(labels: string[]): string[] {
+  const byName = new Map<string, string>();
+  for (const label of labels.map((item) => item.trim()).filter(Boolean)) {
+    const name = label.toLowerCase();
+    if (!byName.has(name)) byName.set(name, label);
+  }
+  return [...byName.values()];
+}
+
+function mapNote(row: {
+  id: string;
+  body: string;
+  authorName: string | null;
+  createdAt: Date;
+}): InboxNoteItem {
+  return {
+    id: row.id,
+    body: row.body,
+    authorName: row.authorName,
+    createdAt: row.createdAt.toISOString(),
+  };
 }
 
 /**
@@ -460,6 +487,14 @@ export const inboxService = {
   async listThreads(
     scope: ClientScope,
     options?: {
+      view?: InboxView;
+      /** Whose chats "mine" means. */
+      userId?: string;
+      platform?: string;
+      kind?: InboxKind;
+      label?: string;
+      /** Part of the person's name or of their last message. */
+      search?: string;
       assigneeId?: string | null;
       aiLabel?: string;
       aiPriority?: string;
@@ -467,7 +502,8 @@ export const inboxService = {
       before?: Date;
       limit?: number;
     }
-  ) {
+  ): Promise<InboxThreadItem[]> {
+    const search = options?.search?.trim();
     const rows = await prisma.socialInboxThread.findMany({
       where: {
         ...scopeWhere(scope),
@@ -475,20 +511,28 @@ export const inboxService = {
         ...(options?.aiLabel ? { aiLabel: options.aiLabel } : {}),
         ...(options?.aiPriority ? { aiPriority: options.aiPriority } : {}),
         ...(options?.before ? { lastMessageAt: { lt: options.before } } : {}),
+        ...(options?.platform ? { platform: options.platform } : {}),
+        ...(options?.kind ? { kind: options.kind } : {}),
+        ...(options?.label ? { labels: { some: { label: options.label } } } : {}),
+        ...(search
+          ? { OR: [{ contactName: { contains: search } }, { lastPreview: { contains: search } }] }
+          : {}),
+        ...(options?.view ? viewWhere(options.view, options.userId) : {}),
       },
       orderBy: { lastMessageAt: 'desc' },
       take: Math.min(Math.max(options?.limit ?? 50, 1), 100),
-      include: { assignee: { select: { id: true, name: true } } },
+      include: THREAD_INCLUDE,
     });
     return rows.map(mapThread);
   },
 
-  async getThread(scope: ClientScope, id: string) {
+  async getThread(scope: ClientScope, id: string): Promise<InboxThreadDetail | null> {
     const thread = await prisma.socialInboxThread.findFirst({
       where: { id, ...scopeWhere(scope) },
       include: {
+        ...THREAD_INCLUDE,
         messages: { orderBy: { createdAt: 'asc' } },
-        assignee: { select: { id: true, name: true } },
+        notes: { orderBy: { createdAt: 'asc' } },
       },
     });
     if (!thread) return null;
@@ -498,16 +542,29 @@ export const inboxService = {
         id: message.id,
         direction: message.direction,
         body: message.body,
+        kind: message.kind === 'comment' || message.kind === 'dm' ? message.kind : null,
+        sentBy: message.sentBy,
+        senderName: message.senderName,
         hiddenAt: message.hiddenAt?.toISOString() ?? null,
         createdAt: message.createdAt.toISOString(),
       })),
+      notes: thread.notes.map(mapNote),
+      ...replyOptions(thread),
     };
   },
 
-  async assignThread(
+  /** Team changes to a chat: who handles it, its labels, open or closed, read or unread. */
+  async updateThread(
     scope: ClientScope,
     id: string,
-    input: { assigneeId?: string | null; slaDueAt?: string | null }
+    input: {
+      assigneeId?: string | null;
+      slaDueAt?: string | null;
+      status?: InboxStatus;
+      labels?: string[];
+      unread?: boolean;
+      autoPaused?: boolean;
+    }
   ) {
     const existing = await prisma.socialInboxThread.findFirst({
       where: { id, ...scopeWhere(scope) },
@@ -523,6 +580,7 @@ export const inboxService = {
       if (!member) throw new HttpError(400, 'Assignee is not a member of this organization');
     }
 
+    const labels = input.labels ? uniqueLabels(input.labels) : null;
     const updated = await prisma.socialInboxThread.update({
       where: { id },
       data: {
@@ -530,69 +588,112 @@ export const inboxService = {
         ...(input.slaDueAt !== undefined
           ? { slaDueAt: input.slaDueAt ? new Date(input.slaDueAt) : null }
           : {}),
+        ...(input.unread !== undefined ? { unread: input.unread } : {}),
+        ...(input.autoPaused !== undefined
+          ? { autoPausedAt: input.autoPaused ? new Date() : null }
+          : {}),
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        // Done with this chat: it counts as read, and auto replies may answer the next question.
+        ...(input.status === 'closed' ? { unread: false, autoPausedAt: null } : {}),
+        ...(labels
+          ? { labels: { deleteMany: {}, create: labels.map((label) => ({ label })) } }
+          : {}),
       },
-      include: { assignee: { select: { id: true, name: true } } },
+      include: THREAD_INCLUDE,
     });
     return mapThread(updated);
   },
 
-  async reply(scope: ClientScope, threadId: string, text: string) {
+  async addNote(
+    scope: ClientScope,
+    threadId: string,
+    text: string,
+    author: { id: string; name: string }
+  ): Promise<InboxNoteItem> {
+    const thread = await prisma.socialInboxThread.findFirst({
+      where: { id: threadId, ...scopeWhere(scope) },
+      select: { id: true },
+    });
+    if (!thread) throw new HttpError(404, 'Thread not found');
+    return mapNote(
+      await prisma.socialInboxNote.create({
+        data: { threadId, body: text, authorId: author.id, authorName: author.name.slice(0, 120) },
+      })
+    );
+  },
+
+  async summary(scope: ClientScope, userId: string): Promise<InboxSummary> {
+    const where = scopeWhere(scope);
+    const count = (view: InboxView) =>
+      prisma.socialInboxThread.count({ where: { ...where, ...viewWhere(view, userId) } });
+    const [open, unread, waiting, mine, labels] = await Promise.all([
+      count('open'),
+      count('unread'),
+      count('waiting'),
+      count('mine'),
+      prisma.socialInboxThreadLabel.findMany({
+        where: { thread: where },
+        distinct: ['label'],
+        select: { label: true },
+        orderBy: { label: 'asc' },
+        take: 100,
+      }),
+    ]);
+    return { open, unread, waiting, mine, labels: labels.map(({ label }) => label) };
+  },
+
+  /**
+   * A person's reply. `as` chooses between the public answer under the comment and a direct
+   * message; by default it goes the way the person wrote last.
+   */
+  async reply(
+    scope: ClientScope,
+    threadId: string,
+    text: string,
+    options?: { as?: InboxKind; sentBy?: 'team' | 'client'; senderName?: string | null }
+  ) {
     const body = text.trim();
     if (!body) throw new HttpError(400, 'Reply text is required');
 
     const thread = await loadThreadInScope(scope, threadId);
-    const kind = resolveKind(thread, thread.messages);
-    const integration = await resolveChannel(scope, thread);
-    const token = await integrationService.getAccessToken(integration);
-    const graph = graphConfig();
-
-    let externalId: string | null = null;
-
-    if (kind === 'comment') {
-      const commentId = lastInboundCommentId(thread.messages);
-      if (thread.platform === 'instagram') {
-        const created = await callGraph(() =>
-          graphPost<{ id?: string }>(graph, `${commentId}/replies`, token, { message: body })
-        );
-        externalId = created.id ?? null;
-      } else {
-        const created = await callGraph(() =>
-          graphPost<{ id?: string }>(graph, `${commentId}/comments`, token, { message: body })
-        );
-        externalId = created.id ?? null;
-      }
-    } else {
-      const pageId = pageIdForIntegration(integration);
-      const created = await callGraph(() =>
-        graphPost<{ message_id?: string }>(graph, `${pageId}/messages`, token, {
-          recipient: { id: thread.externalId },
-          messaging_type: 'RESPONSE',
-          message: { text: body },
-        })
-      );
-      externalId = created.message_id ?? null;
-    }
+    const kind = options?.as ?? resolveKind(thread, thread.messages);
+    const channel = channelFor(thread.platform);
+    // A direct message goes to the person; after a comment only, it hangs on that comment.
+    const privateReplyTo = kind === 'dm' ? commentForPrivateReply(thread) : null;
+    const sent =
+      kind === 'comment'
+        ? await channel.replyToComment(scope, thread, lastInboundCommentId(thread), body)
+        : privateReplyTo
+          ? await channel.sendPrivateReply(scope, thread, privateReplyTo, body)
+          : await channel.sendDirect(scope, thread, body);
 
     const message = await prisma.socialInboxMessage.create({
       data: {
         threadId: thread.id,
         direction: 'outbound',
+        kind,
+        sentBy: options?.sentBy ?? 'team',
+        senderName: options?.senderName?.slice(0, 120) ?? null,
         body,
-        externalId,
+        externalId: sent.externalId,
       },
     });
 
+    // A person answered, so auto replies stay out of this chat until it is closed or resumed.
+    const autoReplyOn = await isAutoReplyOn(thread.organizationId, thread.customerId);
     const updated = await prisma.socialInboxThread.update({
       where: { id: thread.id },
       data: {
         lastPreview: body.slice(0, 500),
         lastMessageAt: new Date(),
         lastDirection: 'outbound',
+        unread: false,
         firstResponseAt: thread.firstResponseAt ?? new Date(),
+        ...(autoReplyOn ? { autoPausedAt: new Date() } : {}),
         ...(thread.kind ? {} : { kind }),
-        ...(thread.channelInternalId ? {} : { channelInternalId: integration.internalId }),
+        ...(thread.channelInternalId ? {} : { channelInternalId: sent.integration.internalId }),
       },
-      include: { assignee: { select: { id: true, name: true } } },
+      include: THREAD_INCLUDE,
     });
 
     return {
@@ -601,6 +702,10 @@ export const inboxService = {
         id: message.id,
         direction: message.direction,
         body: message.body,
+        kind,
+        sentBy: message.sentBy,
+        senderName: message.senderName,
+        hiddenAt: null,
         createdAt: message.createdAt.toISOString(),
       },
     };
@@ -616,17 +721,19 @@ export const inboxService = {
       return {
         ...mapThread(thread),
         ok: true as const,
-        commentId: lastInboundCommentId(thread.messages),
+        commentId: lastInboundCommentId(thread),
         alreadyHidden: true as const,
       };
     }
 
-    const commentId = lastInboundCommentId(thread.messages);
+    const commentId = lastInboundCommentId(thread);
     const integration = await resolveChannel(scope, thread);
     const token = await integrationService.getAccessToken(integration);
     const graph = graphConfig();
 
-    await callGraph(() => graphPost<{ success?: boolean }>(graph, commentId, token, { is_hidden: true }));
+    // Same action, two names: Instagram comments take `hide`, Facebook comments `is_hidden`.
+    const change = thread.platform === 'instagram' ? { hide: true } : { is_hidden: true };
+    await callGraph(() => graphPost<{ success?: boolean }>(graph, commentId, token, change));
 
     const now = new Date();
     await prisma.socialInboxMessage.updateMany({
@@ -641,7 +748,7 @@ export const inboxService = {
         ...(thread.kind ? {} : { kind }),
         ...(thread.channelInternalId ? {} : { channelInternalId: integration.internalId }),
       },
-      include: { assignee: { select: { id: true, name: true } } },
+      include: THREAD_INCLUDE,
     });
 
     return {
@@ -663,12 +770,12 @@ export const inboxService = {
       return {
         ...mapThread(thread),
         ok: true as const,
-        commentId: lastInboundCommentId(thread.messages),
+        commentId: lastInboundCommentId(thread),
         alreadyClosed: true as const,
       };
     }
 
-    const commentId = lastInboundCommentId(thread.messages);
+    const commentId = lastInboundCommentId(thread);
     const integration = await resolveChannel(scope, thread);
     const token = await integrationService.getAccessToken(integration);
     const graph = graphConfig();
@@ -683,7 +790,7 @@ export const inboxService = {
         ...(thread.kind ? {} : { kind }),
         ...(thread.channelInternalId ? {} : { channelInternalId: integration.internalId }),
       },
-      include: { assignee: { select: { id: true, name: true } } },
+      include: THREAD_INCLUDE,
     });
 
     return {
@@ -746,7 +853,7 @@ export const inboxService = {
         aiDraft: includeDraft ? result.draftReply.trim() || null : thread.aiDraft,
         aiTriagedAt: new Date(),
       },
-      include: { assignee: { select: { id: true, name: true } } },
+      include: THREAD_INCLUDE,
     });
 
     return mapThread(updated);
@@ -957,9 +1064,12 @@ export const inboxService = {
     object?: string;
     entry?: {
       id: string;
+      time?: number;
       messaging?: {
         sender?: { id?: string };
-        message?: { mid?: string; text?: string; is_echo?: boolean };
+        recipient?: { id?: string };
+        timestamp?: number;
+        message?: DmMessage;
       }[];
       changes?: { field: string; value: Record<string, unknown> }[];
     }[];
@@ -975,55 +1085,48 @@ export const inboxService = {
       const platform = payload.object === 'instagram' ? 'instagram' : 'facebook';
 
       for (const event of entry.messaging ?? []) {
-        const text = event.message?.text?.trim();
-        const sender = event.sender?.id;
-        if (!text || !sender) continue;
-        // Echo of a message the Page itself sent (sender = the Page) is not a customer message.
-        if (sender === entry.id || event.message?.is_echo) continue;
-        const existingThread = await findThreadForInbound(organizationId, platform, sender);
-        if (existingThread && (await isStoredInbound(existingThread.id, event.message?.mid))) {
+        if (event.message?.is_deleted && event.message.mid) {
+          await forgetUnsent(organizationId, platform, event.message.mid);
           continue;
         }
-        const resolvedName = existingThread ? null : await resolveContactName(entry.id, platform, sender);
-        const thread = await prisma.socialInboxThread.upsert({
-          where: {
-            organizationId_platform_externalId: {
+        const content = dmText(event.message);
+        const sender = event.sender?.id;
+        if (!content || !sender) continue;
+        // Echo of a message the Page itself sent (sender = the Page) is not a customer message.
+        if (sender === entry.id || event.message?.is_echo) {
+          const contactExternalId = event.recipient?.id;
+          const messageExternalId = event.message?.mid;
+          if (contactExternalId && messageExternalId) {
+            void queueEcho({
               organizationId,
+              customerId,
               platform,
-              externalId: sender,
-            },
-          },
-          create: {
-            organizationId,
-            customerId,
-            platform,
-            kind: 'dm',
-            channelInternalId: entry.id,
-            externalId: sender,
-            contactName: resolvedName ?? sender,
-            lastPreview: text.slice(0, 500),
-            lastMessageAt: new Date(),
-            lastDirection: 'inbound',
-            slaDueAt: slaDueFromNow(),
-          },
-          update: {
-            lastPreview: text.slice(0, 500),
-            lastMessageAt: new Date(),
-            lastDirection: 'inbound',
-            kind: 'dm',
-            channelInternalId: entry.id,
-            ...slaChangeForInbound(existingThread, true, slaDueFromNow()),
-          },
+              contactExternalId,
+              messageExternalId,
+              body: content.body,
+              sentAt: event.timestamp ?? Date.now(),
+            });
+          }
+          continue;
+        }
+        const saved = await storeInbound({
+          organizationId,
+          customerId,
+          platform,
+          kind: 'dm',
+          channelInternalId: entry.id,
+          contactExternalId: sender,
+          messageExternalId: event.message?.mid ?? null,
+          body: content.body,
+          sentAt: metaTime(event.timestamp),
+          preview: content.preview,
+          lookUpName: () => resolveContactName(entry.id, platform, sender),
+          needsReply: true,
         });
-        await prisma.socialInboxMessage.create({
-          data: {
-            threadId: thread.id,
-            direction: 'inbound',
-            body: text,
-            externalId: event.message?.mid ?? null,
-          },
-        });
+        if (!saved) continue;
         stored += 1;
+        // Photos, stickers and shared posts are for a person to look at.
+        if (event.message?.text?.trim()) void queueAutoReply(owner, saved);
       }
 
       for (const change of entry.changes ?? []) {
@@ -1151,45 +1254,23 @@ export const inboxService = {
           if (!message || !commentId) continue;
           // The Page's own comments/replies are not customer messages; counting them made "waiting" wrong.
           if (from.id && from.id === entry.id) continue;
-          const externalId = from.id || commentId;
-          const existingThread = await findThreadForInbound(organizationId, platform, externalId);
-          if (existingThread && (await isStoredInbound(existingThread.id, commentId, message))) {
-            continue;
+          const saved = await storeInbound({
+            organizationId,
+            customerId,
+            platform,
+            kind: 'comment',
+            channelInternalId: entry.id,
+            contactExternalId: from.id || commentId,
+            messageExternalId: commentId,
+            body: message,
+            sentAt: metaTime(value.created_time ?? entry.time),
+            contactName: fromName,
+            needsReply: commentNeedsReply(message),
+          });
+          if (!saved) continue;
+          if (!saved.edited && mayAnswerComment(value, { id: entry.id, username: owner.username })) {
+            void queueAutoReply(owner, saved);
           }
-          const thread = await prisma.socialInboxThread.upsert({
-            where: {
-              organizationId_platform_externalId: {
-                organizationId,
-                platform,
-                externalId,
-              },
-            },
-            create: {
-              organizationId,
-              customerId,
-              platform,
-              kind: 'comment',
-              channelInternalId: entry.id,
-              externalId,
-              contactName: fromName ?? externalId,
-              lastPreview: message.slice(0, 500),
-              lastMessageAt: new Date(),
-              lastDirection: 'inbound',
-              slaDueAt: commentNeedsReply(message) ? slaDueFromNow() : null,
-            },
-            update: {
-              contactName: fromName ?? undefined,
-              lastPreview: message.slice(0, 500),
-              lastMessageAt: new Date(),
-              lastDirection: 'inbound',
-              kind: 'comment',
-              channelInternalId: entry.id,
-              ...slaChangeForInbound(existingThread, commentNeedsReply(message), slaDueFromNow()),
-            },
-          });
-          await prisma.socialInboxMessage.create({
-            data: { threadId: thread.id, direction: 'inbound', body: message, externalId: commentId },
-          });
           stored += 1;
         }
       }

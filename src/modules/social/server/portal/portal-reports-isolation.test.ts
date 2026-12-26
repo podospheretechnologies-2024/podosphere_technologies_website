@@ -22,11 +22,12 @@ function whereOf(fn: ReturnType<typeof vi.fn>) {
 describe('portal reports tenant isolation', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('lists reports only for session org + client', async () => {
+  it('lists only sent reports, for session org + client', async () => {
     await portalReportsService.list({ organizationId: 'org-a', customerId: 'client-a' });
     expect(whereOf(db.socialClientReport.findMany)).toEqual({
       organizationId: 'org-a',
       customerId: 'client-a',
+      sentAt: { not: null },
     });
   });
 
@@ -42,6 +43,30 @@ describe('portal reports tenant isolation', () => {
       id: 'report-of-client-b',
       organizationId: 'org-a',
       customerId: 'client-a',
+      sentAt: { not: null },
+    });
+  });
+
+  it('download refuses a report the agency has not sent yet', async () => {
+    const unsent = {
+      id: 'report-1',
+      title: 'Monthly report',
+      periodStart: new Date('2027-01-01'),
+      periodEnd: new Date('2027-01-31'),
+      pdfUrl: '/api/social/media/files/a.pdf',
+      createdAt: new Date('2027-02-01'),
+      sentAt: null as Date | null,
+    };
+    db.socialClientReport.findFirst.mockImplementation(async ({ where }) =>
+      where.sentAt?.not === null && unsent.sentAt === null ? null : unsent
+    );
+    const session = { organizationId: 'org-a', customerId: 'client-a' };
+    await expect(portalReportsService.getForDownload(session, 'report-1')).rejects.toMatchObject({
+      status: 404,
+    });
+    unsent.sentAt = new Date('2027-02-02');
+    await expect(portalReportsService.getForDownload(session, 'report-1')).resolves.toMatchObject({
+      id: 'report-1',
     });
   });
 });

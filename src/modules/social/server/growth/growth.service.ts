@@ -57,7 +57,8 @@ export async function updateSettings(
     budgetCap: next.budgetCap == null ? null : next.budgetCap.toFixed(2),
     blogsPerMonth: next.blogsPerMonth,
     reportEveryDays: next.reportEveryDays,
-    contentSheetUrl: next.contentSheetUrl || null,
+    // Left out means unchanged: the goals form does not send it and must not unlink the sheet.
+    contentSheetUrl: (input.contentSheetUrl === undefined ? current : next).contentSheetUrl || null,
     brandContext: next.brandContext || null,
     insightsEnabled: next.insightsEnabled,
   };

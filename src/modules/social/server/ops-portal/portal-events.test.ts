@@ -55,6 +55,12 @@ describe('portal events', () => {
     });
   });
 
+  it('sends nothing about a client that is not linked in the portal', async () => {
+    db.socialCustomer.findFirst.mockResolvedValue({ opsPortalClientId: null });
+    await inbound('919876543210');
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
   it('ignores other senders and messages received on any other number', async () => {
     await inbound('911111111111');
     db.socialWhatsAppConnection.findFirst.mockResolvedValue({ phoneNumberId: 'another-number' });

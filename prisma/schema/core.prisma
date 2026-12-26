@@ -71,6 +71,8 @@ model Organization {
   clientApprovers       ClientApprover[]
   apiClients            SocialApiClient[]
   inboxThreads          SocialInboxThread[]
+  inboxAutoSettings     SocialInboxAutoSettings[]
+  inboxAutoRules        SocialInboxAutoRule[]
   leads                 SocialLead[]
   clientReports         SocialClientReport[]
   subscription          SocialSubscription?
@@ -82,6 +84,8 @@ model Organization {
   whatsappAgencyNotify  SocialWhatsAppAgencyNotify?
   whatsappOrderFlows    SocialWhatsAppOrderFlow[]
   portalRequests        SocialPortalRequest[]
+  clientMessages        SocialClientMessage[]
+  clientMessageReads    SocialClientMessageRead[]
   opsClients            OpsClient[]
   opsClientServices     OpsClientService[]
   opsPayments           OpsPayment[]

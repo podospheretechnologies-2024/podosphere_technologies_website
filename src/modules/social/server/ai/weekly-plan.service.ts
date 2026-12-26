@@ -19,6 +19,16 @@ import { aiSettingsService } from './ai-settings.service';
 import { askClaude } from './claude.client';
 import { brandKitService } from './brand-kit.service';
 import {
+  busyWeekReason,
+  freeDays,
+  isDayTaken,
+  loadPublishedCaptions,
+  loadWeekPosts,
+  weekLabel,
+  weekOccasionsFact,
+  weekPostsFact,
+} from './weekly-plan.context';
+import {
   AI_WEEKLY_PLAN_JOB,
   getWeeklyPlanQueue,
   type WeeklyPlanJobData,
@@ -84,21 +94,16 @@ async function planExists(
 async function skipReason(
   organizationId: string,
   customerId: string,
-  week: PlanWeek
+  week: PlanWeek,
+  timeZone: string
 ): Promise<string | null> {
   if (!(await aiSettingsService.isTextConfigured({ organizationId, customerIds: [customerId] }))) {
     return 'AI is not set up. Add an AI provider key for this client on the AI assistant page.';
   }
   if (await planExists(organizationId, customerId, week)) {
-    const { year, month, day } = week.monday;
-    const label = new Date(Date.UTC(year, month - 1, day)).toLocaleDateString('en-IN', {
-      day: 'numeric',
-      month: 'short',
-      timeZone: 'UTC',
-    });
-    return `The week of ${label} already has a plan. Delete those posts first to make a new one.`;
+    return `The week of ${weekLabel(week)} already has a plan. Delete those posts first to make a new one.`;
   }
-  return null;
+  return busyWeekReason(week, await loadWeekPosts(organizationId, customerId, week, timeZone));
 }
 
 /** The job id is shared by the sweep and the button, so a client is never planned twice at once. */
@@ -321,7 +326,7 @@ async function loadContext(organizationId: string, customerId: string) {
 export const weeklyPlanService = {
   /**
    * Enqueue generate jobs for every client in the current dashboard scope.
-   * Soft-skips (no error) when AI is off or every client already has next week's plan.
+   * Soft-skips (no error) when AI is off or every client already has posts for next week.
    */
   async enqueueForScope(scope: ClientScope) {
     const { organizationId } = scope;
@@ -332,12 +337,12 @@ export const weeklyPlanService = {
       throw new HttpError(400, 'Select a client before generating a weekly plan');
     }
 
-    const { week } = await loadPlanWeek(organizationId);
+    const { week, timeZone } = await loadPlanWeek(organizationId);
     const jobs: Array<{ customerId: string; jobId: string | undefined }> = [];
     let reason: string | null = null;
 
     for (const customerId of customerIds) {
-      const skip = await skipReason(organizationId, customerId, week);
+      const skip = await skipReason(organizationId, customerId, week, timeZone);
       if (skip) {
         reason = skip;
         continue;
@@ -352,7 +357,7 @@ export const weeklyPlanService = {
         skipped: true as const,
         reason:
           customerIds.length > 1
-            ? 'Every client already has a plan for next week or has no AI set up.'
+            ? 'Every client already has a plan or enough posts for next week, or has no AI set up.'
             : (reason ?? 'Nothing to plan'),
         jobs,
       };
@@ -390,7 +395,8 @@ export const weeklyPlanService = {
   },
 
   /**
-   * Worker entry: AI writes next week's posts as drafts tagged "Weekly plan" at INTERNAL approval.
+   * Worker entry: AI writes posts for the gaps in next week as drafts tagged "Weekly plan" at
+   * INTERNAL approval. Days on which a channel already has a post are left alone.
    * With `autoSendToClient` on, the ones that can be published as they are go on to the client.
    */
   async generateForClient(data: WeeklyPlanJobData) {
@@ -398,13 +404,21 @@ export const weeklyPlanService = {
     await planService.assertFeature(organizationId, 'ai');
 
     const { week, timeZone } = await loadPlanWeek(organizationId);
-    const skip = await skipReason(organizationId, customerId, week);
+    const skip = await skipReason(organizationId, customerId, week, timeZone);
     if (skip) {
       return { created: 0, skipped: true as const, reason: skip };
     }
 
     const scope: ClientScope = { organizationId, customerIds: [customerId] };
     const { customer, integrations, facts } = await loadContext(organizationId, customerId);
+
+    const planned = await loadWeekPosts(organizationId, customerId, week, timeZone);
+    const published = await loadPublishedCaptions(
+      organizationId,
+      customerId,
+      integrations.map((row) => row.id)
+    );
+    const maxPosts = Math.min(POSTS_PER_WEEK_MAX, freeDays(planned));
 
     let plan: z.infer<typeof WeeklyPlanFormat>;
     try {
@@ -413,13 +427,21 @@ export const weeklyPlanService = {
         feature: 'weekly-plan',
         schema: WeeklyPlanFormat,
         task: [
-          `Write a ${POSTS_PER_WEEK_MIN}–${POSTS_PER_WEEK_MAX} post content calendar for the next week for this client.`,
+          `Write a ${POSTS_PER_WEEK_MIN}–${maxPosts} post content calendar for the next week for this client.`,
           'Each post needs dayOffset 0–6 (Mon–Sun), plain-text content (no markdown), and an optional platformHint (instagram, facebook, linkedin, x).',
           'For a channel that needs an image or video, also write mediaBrief: 1–3 sentences on what the picture shows, without text in the picture. Never mention the brief in the content.',
           'Vary themes: one awareness, one product/value, one engagement/community. Match brand kit tone. Do not invent offers or metrics.',
+          'Posts already in the calendar stay as they are. Never plan a post for a channel on a dayOffset where that channel already has one, and do not repeat the topics of those posts.',
+          'Do not repeat the topics or the wording of the last published captions.',
+          'Occasions are optional themes: use one only when it suits the brand, on its day or just before it. Never state the date of an occasion marked (approx.).',
           'Use only the facts in the input.',
         ].join('\n'),
-        input: facts,
+        input: [
+          facts,
+          `Posts already in the calendar for that week:\n${weekPostsFact(week, planned) || '(none)'}`,
+          `Occasions in that week:\n${weekOccasionsFact(week) || '(none)'}`,
+          `Last published captions:\n${published.map((text, index) => `${index + 1}. ${text}`).join('\n') || '(none)'}`,
+        ].join('\n\n'),
         effort: 'medium',
       });
     } catch (error) {
@@ -430,9 +452,24 @@ export const weeklyPlanService = {
       throw error; // Outage: let the queue try again, or the week has no plan and nobody knows.
     }
 
-    // The AI call takes a while; another run may have finished in the meantime.
+    // The AI call takes a while; another run or a person may have added posts in the meantime.
     if (await planExists(organizationId, customerId, week)) {
       return { created: 0, skipped: true as const, reason: 'This week already has a plan.' };
+    }
+    const taken = await loadWeekPosts(organizationId, customerId, week, timeZone);
+    const busy = busyWeekReason(week, taken);
+    if (busy) {
+      return { created: 0, skipped: true as const, reason: busy };
+    }
+    const items = plan.posts
+      .map((item) => ({ ...item, channel: pickIntegration(integrations, item.platformHint) }))
+      .filter((item) => !isDayTaken(taken, item.channel.id, item.dayOffset));
+    if (items.length === 0) {
+      return {
+        created: 0,
+        skipped: true as const,
+        reason: 'Every new post fell on a day that already has one, so nothing was added.',
+      };
     }
 
     const tagId = await ensureWeeklyPlanTag(organizationId, customerId);
@@ -442,10 +479,10 @@ export const weeklyPlanService = {
     const ready: string[] = [];
     let failure: unknown = null;
 
-    for (const item of plan.posts) {
+    for (const item of items) {
       // One bad post must not fail the job: a retry would find the others and stop there.
       try {
-        const channel = pickIntegration(integrations, item.platformHint);
+        const { channel } = item;
         const content = item.content.trim();
         const brief = item.mediaBrief?.trim() || null;
 

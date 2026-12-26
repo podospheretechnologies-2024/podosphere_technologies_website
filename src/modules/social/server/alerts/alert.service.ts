@@ -80,6 +80,7 @@ export const alertService = {
         slaDueAt: { lt: now },
         firstResponseAt: null,
         slaBreachedAt: null,
+        status: 'open',
       },
       select: {
         id: true,

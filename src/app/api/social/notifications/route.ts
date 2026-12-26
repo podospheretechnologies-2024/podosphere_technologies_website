@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server';
+import { bellClients } from '@/modules/social/server/notifications/bell-clients';
 import { notificationService } from '@/modules/social/server/notifications/notification.service';
 import { getAccess } from '@/shared/server/access';
 import { errorResponse } from '@/shared/server/http-error';
@@ -11,7 +12,7 @@ export async function GET(request: NextRequest) {
     const limit = limitParam ? Number.parseInt(limitParam, 10) : undefined;
 
     return Response.json(
-      await notificationService.list(access.organization.id, {
+      await notificationService.list(access.organization.id, bellClients(access), {
         unreadOnly,
         limit: Number.isFinite(limit) ? limit : undefined,
       })
@@ -25,7 +26,9 @@ export async function GET(request: NextRequest) {
 export async function PATCH() {
   try {
     const access = await getAccess();
-    return Response.json(await notificationService.markAllRead(access.organization.id));
+    return Response.json(
+      await notificationService.markAllRead(access.organization.id, bellClients(access))
+    );
   } catch (error) {
     return errorResponse(error);
   }

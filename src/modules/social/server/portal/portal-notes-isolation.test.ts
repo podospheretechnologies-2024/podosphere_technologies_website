@@ -11,7 +11,7 @@ vi.mock('@/shared/server/audit.service', () => ({
   logAudit: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../notifications/notification.service', () => ({
-  notificationService: { approvalNeeded: vi.fn() },
+  notificationService: { approvalNeeded: vi.fn(), clientNote: vi.fn().mockResolvedValue(null) },
 }));
 vi.mock('../publishing/publish.queue', () => ({
   publishQueue: { schedule: vi.fn() },
@@ -23,10 +23,12 @@ vi.mock('@/shared/lib/prisma', () => {
     update: vi.fn().mockResolvedValue({}),
     updateMany: vi.fn().mockResolvedValue({ count: 0 }),
   });
-  return { prisma: { socialPost: model(), clientApprover: model() } };
+  const socialCustomer = { findFirst: vi.fn().mockResolvedValue({ name: 'Aroma' }) };
+  return { prisma: { socialPost: model(), clientApprover: model(), socialCustomer } };
 });
 
 import { prisma } from '@/shared/lib/prisma';
+import { notificationService } from '../notifications/notification.service';
 import { approvalService } from '../approvals/approval.service';
 
 const ORG = 'org-a';
@@ -81,5 +83,11 @@ describe('portal client notes tenant isolation', () => {
         },
       },
     });
+    await vi.waitFor(() =>
+      expect(notificationService.clientNote).toHaveBeenCalledWith(ORG, {
+        customerName: 'Aroma',
+        group: 'group-a',
+      })
+    );
   });
 });

@@ -6,6 +6,7 @@ import { closeGrowthQueue, getGrowthQueue, GROWTH_JOB, GROWTH_QUEUE_NAME } from 
 import { shopifyService } from './shopify.service';
 import { ga4Service } from './ga4.service';
 import { contentService } from './records.service';
+import { contentSheetDraftsService } from './content-sheet-drafts.service';
 import { generateInsights } from './growth-ai.service';
 import { workerScope } from './growth-scope';
 import { localDay } from './growth-metrics';
@@ -15,6 +16,8 @@ const CONTENT_TASKS_EVERY_MS = 60 * 60 * 1000;
 const INSIGHTS_CHECK_EVERY_MS = 60 * 60 * 1000;
 /** Insights run once per client per day, after this hour in India (data from the night sync is in). */
 const INSIGHTS_AFTER_HOUR_IST = 8;
+/** 07:15 in India, every day. */
+const SHEET_DRAFTS_PATTERN = '15 7 * * *';
 
 async function syncAllStores() {
   const stores = await prisma.socialShopifyStore.findMany({ select: { id: true } });
@@ -90,6 +93,8 @@ function processJob(job: Job) {
       return contentTasks();
     case GROWTH_JOB.dailyInsights:
       return dailyInsights();
+    case GROWTH_JOB.sheetDrafts:
+      return contentSheetDraftsService.runDaily();
     default:
       throw new Error(`Unknown job "${job.name}"`);
   }
@@ -101,6 +106,11 @@ export async function startGrowthWorker(): Promise<{ close(): Promise<void> }> {
   await queue.upsertJobScheduler(GROWTH_JOB.syncAllGa4, { every: SYNC_STORES_EVERY_MS }, { name: GROWTH_JOB.syncAllGa4 });
   await queue.upsertJobScheduler(GROWTH_JOB.contentTasks, { every: CONTENT_TASKS_EVERY_MS }, { name: GROWTH_JOB.contentTasks });
   await queue.upsertJobScheduler(GROWTH_JOB.dailyInsights, { every: INSIGHTS_CHECK_EVERY_MS }, { name: GROWTH_JOB.dailyInsights });
+  await queue.upsertJobScheduler(
+    GROWTH_JOB.sheetDrafts,
+    { pattern: SHEET_DRAFTS_PATTERN, tz: 'Asia/Kolkata' },
+    { name: GROWTH_JOB.sheetDrafts }
+  );
 
   const worker = new Worker(GROWTH_QUEUE_NAME, processJob, {
     connection: createQueueConnection(),

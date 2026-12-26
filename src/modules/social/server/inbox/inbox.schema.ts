@@ -1,4 +1,13 @@
 import { z } from 'zod';
+import {
+  INBOX_KINDS,
+  INBOX_LABEL_MAX,
+  INBOX_LABELS_PER_THREAD,
+  INBOX_NOTE_MAX,
+  INBOX_PLATFORMS,
+  INBOX_STATUSES,
+  INBOX_VIEWS,
+} from '../../config/inbox';
 
 export const LEAD_STAGES = ['new', 'contacted', 'qualified', 'won', 'lost'] as const;
 export type LeadStage = (typeof LEAD_STAGES)[number];
@@ -21,13 +30,36 @@ export type InboxTriageSentiment = (typeof INBOX_TRIAGE_SENTIMENTS)[number];
 
 export const DEFAULT_INBOX_SLA_HOURS = 4;
 
-export const assignThreadSchema = z.object({
+/** Query of the chat list. `client` is read by the scope, not here. */
+export const listThreadsQuerySchema = z.object({
+  view: z.enum(INBOX_VIEWS).optional(),
+  platform: z.enum(INBOX_PLATFORMS).optional(),
+  kind: z.enum(INBOX_KINDS).optional(),
+  label: z.string().trim().min(1).max(INBOX_LABEL_MAX).optional(),
+  q: z.string().trim().max(120).optional(),
+});
+
+export const updateThreadSchema = z.object({
   assigneeId: z.string().uuid().nullable().optional(),
   slaDueAt: z.string().datetime().nullable().optional(),
+  status: z.enum(INBOX_STATUSES).optional(),
+  labels: z
+    .array(z.string().trim().min(1).max(INBOX_LABEL_MAX))
+    .max(INBOX_LABELS_PER_THREAD, `Up to ${INBOX_LABELS_PER_THREAD} labels per chat`)
+    .optional(),
+  unread: z.boolean().optional(),
+  /** False lets auto replies answer in this chat again. */
+  autoPaused: z.boolean().optional(),
+});
+
+export const addNoteSchema = z.object({
+  text: z.string().trim().min(1, 'Write the note').max(INBOX_NOTE_MAX),
 });
 
 export const replyThreadSchema = z.object({
   text: z.string().trim().min(1, 'Reply text is required').max(8000),
+  /** Public answer under the comment, or a direct message. Default: the way the person wrote. */
+  as: z.enum(INBOX_KINDS).optional(),
 });
 
 export const triageThreadSchema = z.object({

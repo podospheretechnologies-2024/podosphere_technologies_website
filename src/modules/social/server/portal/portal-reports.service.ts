@@ -13,7 +13,7 @@ export type PortalReportItem = {
 };
 
 /**
- * Client portal Reports — only this session's customer + org.
+ * Client portal Reports — only this session's customer + org, and only reports the agency has sent.
  * No report body / narrative (agency-facing copy stays internal).
  */
 export const portalReportsService = {
@@ -22,6 +22,7 @@ export const portalReportsService = {
       where: {
         organizationId: session.organizationId,
         customerId: session.customerId,
+        sentAt: { not: null },
       },
       orderBy: { createdAt: 'desc' },
       take: 36,
@@ -45,7 +46,7 @@ export const portalReportsService = {
     }));
   },
 
-  /** Resolve one downloadable report; 404 if it belongs to another client. */
+  /** Resolve one downloadable report; 404 if it belongs to another client or was not sent yet. */
   async getForDownload(
     session: Pick<PortalSession, 'organizationId' | 'customerId'>,
     reportId: string
@@ -55,6 +56,7 @@ export const portalReportsService = {
         id: reportId,
         organizationId: session.organizationId,
         customerId: session.customerId,
+        sentAt: { not: null },
       },
       select: {
         id: true,

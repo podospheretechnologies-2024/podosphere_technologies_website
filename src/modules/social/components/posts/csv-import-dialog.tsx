@@ -4,28 +4,51 @@ import { Download, FileSpreadsheet, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Modal } from '@/shared/components/ui/modal';
+import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { cn } from '@/shared/lib/cn';
-import { CSV_IMPORT_DEFAULT_TIMEZONE } from '../../config/csv-import';
+import { CSV_IMPORT_DEFAULT_TIMEZONE, type CsvImportMode } from '../../config/csv-import';
 import {
   browserTimeZone,
   createCsvImport,
-  CSV_TEMPLATE,
+  csvImportButtonLabel,
+  csvTemplate,
   previewCsvImport,
+  previewForMode,
 } from '../../lib/csv-import.client';
-import type { CsvImportPreviewResponse, CsvImportRowPreview } from '../../types/csv-import';
+import type {
+  CsvImportCreateResponse,
+  CsvImportPreviewResponse,
+  CsvImportRowPreview,
+} from '../../types/csv-import';
+
+const MODE_OPTIONS = [
+  { value: 'draft', label: 'Save as drafts for review' },
+  { value: 'schedule', label: 'Schedule to publish' },
+] as const;
+
+const MODE_TEXT: Record<CsvImportMode, { title: string; hint: string }> = {
+  draft: {
+    title: 'Import drafts from CSV',
+    hint: 'Every row becomes a draft in the Calendar. Nothing is published until you approve it.',
+  },
+  schedule: {
+    title: 'Schedule posts from CSV',
+    hint: 'Every row is published by itself at its date and time.',
+  },
+};
 
 interface CsvImportDialogProps {
   open: boolean;
   onClose: () => void;
-  onImported: (created: number) => void;
+  onImported: (result: CsvImportCreateResponse) => void;
 }
 
 function downloadTemplate() {
-  const blob = new Blob([CSV_TEMPLATE], { type: 'text/csv;charset=utf-8' });
+  const blob = new Blob([csvTemplate()], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = 'podo-social-bulk-schedule.csv';
+  anchor.download = 'podo-social-csv-template.csv';
   anchor.click();
   URL.revokeObjectURL(url);
 }
@@ -39,23 +62,27 @@ function toCreateRows(rows: CsvImportRowPreview[]) {
       channelIds: row.channelIds,
       text: row.text,
       mediaUrls: row.mediaUrls,
+      brief: row.brief,
     }));
 }
 
 export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [timeZone, setTimeZone] = useState(() => browserTimeZone());
-  const [preview, setPreview] = useState<CsvImportPreviewResponse | null>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
+  const [checked, setChecked] = useState<CsvImportPreviewResponse | null>(null);
+  const [mode, setMode] = useState<CsvImportMode>('draft');
+  const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Closing resets the mode, but a check that was still running fills in its rows afterwards.
+  const preview = previewForMode(checked, mode);
 
   function reset() {
-    setPreview(null);
-    setFileName(null);
+    setChecked(null);
+    setFile(null);
+    setMode('draft');
     setError(null);
     setBusy(false);
-    if (inputRef.current) inputRef.current.value = '';
   }
 
   function handleClose() {
@@ -63,20 +90,37 @@ export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogPr
     onClose();
   }
 
-  async function onFileChange(file: File | null) {
-    if (!file) return;
+  async function checkFile(nextFile: File, nextMode: CsvImportMode) {
     setBusy(true);
     setError(null);
-    setFileName(file.name);
+    setFile(nextFile);
     try {
-      const next = await previewCsvImport(file, timeZone || CSV_IMPORT_DEFAULT_TIMEZONE);
-      setPreview(next);
+      const next = await previewCsvImport(
+        nextFile,
+        nextMode,
+        timeZone || CSV_IMPORT_DEFAULT_TIMEZONE
+      );
+      setChecked(next);
     } catch (failure) {
-      setPreview(null);
+      setChecked(null);
       setError(failure instanceof Error ? failure.message : 'Could not parse CSV');
     } finally {
       setBusy(false);
     }
+  }
+
+  function onFileChange(input: HTMLInputElement) {
+    const nextFile = input.files?.[0];
+    // Cleared so the same file can be picked again after it was corrected.
+    input.value = '';
+    if (nextFile) void checkFile(nextFile, mode);
+  }
+
+  // The two modes have different rules, so the rows are checked again.
+  function onModeChange(nextMode: CsvImportMode) {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    if (file) void checkFile(file, nextMode);
   }
 
   async function importValid() {
@@ -89,8 +133,8 @@ export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogPr
     setBusy(true);
     setError(null);
     try {
-      const result = await createCsvImport(rows, preview.timeZone);
-      onImported(result.created);
+      const result = await createCsvImport(rows, preview.mode, preview.timeZone);
+      onImported(result);
       handleClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Import failed');
@@ -103,11 +147,22 @@ export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogPr
     <Modal
       open={open}
       size="lg"
-      title="Bulk schedule from CSV"
-      description="Upload a CSV with date, time, channels, text, and optional media URLs. Preview row errors, then create scheduled post groups."
+      title={MODE_TEXT[mode].title}
+      description="Upload a CSV with date, time, channels and text. Media links and a brief are optional. Check the rows, then import the valid ones."
       onClose={handleClose}
     >
       <div className="space-y-4">
+        <div className="space-y-1.5">
+          <SegmentedControl
+            label="What to do with the rows"
+            options={MODE_OPTIONS}
+            value={mode}
+            onChange={onModeChange}
+            disabled={busy}
+          />
+          <p className="text-muted-foreground text-xs">{MODE_TEXT[mode].hint}</p>
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={downloadTemplate}>
             <Download className="size-3.5" />
@@ -138,15 +193,17 @@ export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogPr
             <code className="text-foreground">time</code>,{' '}
             <code className="text-foreground">channels</code>,{' '}
             <code className="text-foreground">text</code>,{' '}
-            <code className="text-foreground">media_url</code> (optional). Channels may be
-            names, @usernames, provider ids, or channel ids (comma-separated).
+            <code className="text-foreground">media_url</code> (optional),{' '}
+            <code className="text-foreground">brief</code> (optional, notes for the picture or
+            video, never published). Channels may be names, @usernames, provider ids, or channel ids
+            (comma-separated).
           </p>
           <input
             ref={inputRef}
             type="file"
             accept=".csv,text/csv"
             className="hidden"
-            onChange={(event) => void onFileChange(event.target.files?.[0] ?? null)}
+            onChange={(event) => onFileChange(event.target)}
           />
           <Button
             type="button"
@@ -155,9 +212,9 @@ export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogPr
             onClick={() => inputRef.current?.click()}
           >
             <Upload className="size-3.5" />
-            {fileName ? 'Replace CSV' : 'Upload CSV'}
+            {file ? 'Replace CSV' : 'Upload CSV'}
           </Button>
-          {fileName && <p className="text-muted-foreground text-xs">{fileName}</p>}
+          {file && <p className="text-muted-foreground text-xs">{file.name}</p>}
         </div>
 
         {error && (
@@ -180,6 +237,7 @@ export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogPr
                   preview.mapped.channels && `channels→${preview.mapped.channels}`,
                   preview.mapped.text && `text→${preview.mapped.text}`,
                   preview.mapped.mediaUrl && `media→${preview.mapped.mediaUrl}`,
+                  preview.mapped.brief && `brief→${preview.mapped.brief}`,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -228,6 +286,11 @@ export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogPr
                             {row.mediaUrls.length === 1 ? '' : 's'}
                           </p>
                         )}
+                        {row.brief && (
+                          <p className="text-muted-foreground mt-0.5 line-clamp-2 max-w-xs text-xs">
+                            Brief: {row.brief}
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-2">
                         {row.valid ? (
@@ -236,6 +299,13 @@ export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogPr
                           <ul className="text-danger list-inside list-disc text-xs">
                             {row.errors.map((err) => (
                               <li key={err}>{err}</li>
+                            ))}
+                          </ul>
+                        )}
+                        {row.warnings.length > 0 && (
+                          <ul className="text-warning list-inside list-disc text-xs">
+                            {row.warnings.map((warning) => (
+                              <li key={warning}>{warning}</li>
                             ))}
                           </ul>
                         )}
@@ -257,11 +327,7 @@ export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogPr
             onClick={() => void importValid()}
             disabled={busy || !preview || preview.validCount === 0}
           >
-            {busy
-              ? 'Working…'
-              : preview
-                ? `Schedule ${preview.validCount} post${preview.validCount === 1 ? '' : 's'}`
-                : 'Schedule'}
+            {busy ? 'Working…' : csvImportButtonLabel(mode, preview?.validCount ?? null)}
           </Button>
         </div>
       </div>

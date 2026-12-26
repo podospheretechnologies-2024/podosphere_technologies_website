@@ -1,4 +1,5 @@
 import type { PostSaveType, RecurrenceRule } from '../config/posts';
+import type { ClientNote } from '../lib/client-notes';
 import type { MediaFormat, MediaKind } from './media';
 import type { TagItem } from './settings';
 
@@ -47,6 +48,8 @@ export interface PostListItem {
   error: string | null;
   channel: PostChannel;
   tags: TagItem[];
+  /** Notes the client left in the portal, for every channel of the post. */
+  clientNotes: ClientNote[];
 }
 
 export interface PostListPage {
@@ -68,6 +71,7 @@ export interface PostGroup {
   publishDate: string;
   tags: TagItem[];
   recurrence: PostRecurrence | null;
+  clientNotes: ClientNote[];
   posts: { channel: PostChannel; firstComment: string | null; values: PostThreadItem[] }[];
 }
 
