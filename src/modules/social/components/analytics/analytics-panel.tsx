@@ -23,6 +23,7 @@ import { BestTimesHeatmap } from './best-times-heatmap';
 import { ChannelBreakdown } from './channel-breakdown';
 import { PostPerformance } from './post-performance';
 import { PostTimeline } from './post-timeline';
+import { useWorkspaceRole } from '../shell/workspace-role-context';
 
 interface SparklineCardProps {
   label: string;
@@ -163,6 +164,7 @@ function filterSummary(data: AnalyticsSummary, channelId: string): AnalyticsSumm
 }
 
 export function AnalyticsPanel() {
+  const { canManageCampaigns: isAdmin } = useWorkspaceRole();
   const [rangeValue, setRangeValue] = useState<AnalyticsRange>(ANALYTICS_DEFAULT_RANGE);
   const [customStart, setCustomStart] = useState(() =>
     dayjs().subtract(29, 'day').format('YYYY-MM-DD')
@@ -276,6 +278,7 @@ export function AnalyticsPanel() {
         <div className="flex items-center gap-2">
           <Button
             variant="secondary"
+            hidden={!isAdmin}
             onClick={async () => {
               try {
                 const res = await fetch('/api/social/analytics/sync', { method: 'POST' });
