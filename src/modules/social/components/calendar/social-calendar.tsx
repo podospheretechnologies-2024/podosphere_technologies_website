@@ -1,12 +1,15 @@
 'use client';
 
 import dayjs, { type Dayjs } from 'dayjs';
-import { ChevronLeft, ChevronRight, FileSpreadsheet, Plus, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileSpreadsheet, Megaphone, Plus, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { UNASSIGNED_CLIENT_SCOPE } from '@/shared/config/client-scope';
 import { cn } from '@/shared/lib/cn';
 import { CALENDAR_VIEW_LABELS, CALENDAR_VIEWS, type CalendarView } from '../../config/calendar';
+import { useCampaignThemes } from '../../hooks/use-campaign-themes';
 import { useChannels } from '../../hooks/use-channels';
+import { useClientScope } from '../../hooks/use-client-scope';
 import { useCalendarPosts } from '../../hooks/use-posts';
 import {
   daysInRange,
@@ -17,8 +20,11 @@ import {
 } from '../../lib/calendar';
 import { csvImportSuccessText } from '../../lib/csv-import.client';
 import { reschedulePost, revalidatePosts, deletePostGroup, toDateTimeLocal } from '../../lib/posts.client';
+import type { CampaignThemeItem } from '../../types/campaign-theme';
 import type { PostListItem } from '../../types/post';
 import { UpcomingOccasions, type OccasionSeed } from '../ai/upcoming-occasions';
+import { CampaignThemeBar } from '../campaign/campaign-theme-bar';
+import { CampaignThemeDialog } from '../campaign/campaign-theme-dialog';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { ProviderMark } from '../channels/provider-mark';
 import { CsvImportDialog } from '../posts/csv-import-dialog';
@@ -53,6 +59,14 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   const [csvImportOpen, setCsvImportOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [campaign, setCampaign] = useState<{ month?: string } | null>(null);
+  /** With its client, because another client has other tags. */
+  const [tagPick, setTagPick] = useState<{ client: string | null; id: string; name: string }>();
+  const { selectedClientId, clients } = useClientScope();
+  const campaignClient =
+    canManageCampaigns && selectedClientId !== UNASSIGNED_CLIENT_SCOPE ? selectedClientId : null;
+  // Undefined without the permission to make drafts for this client; the button is hidden then.
+  const { data: campaigns, mutate: mutateCampaigns } = useCampaignThemes(campaignClient);
   const [channelFilter, setChannelFilter] = useState<string>('all');
   const [channelQuery, setChannelQuery] = useState('');
   const [channelMenuOpen, setChannelMenuOpen] = useState(false);
@@ -87,15 +101,33 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   const { data: channelsData } = useChannels();
   const channels = channelsData?.channels ?? [];
 
+  const tagFilter = tagPick?.client === selectedClientId ? tagPick : undefined;
+  const tagFilterId = tagFilter?.id ?? null;
+  const tagOptions = useMemo(() => {
+    const names = new Map(
+      (posts ?? []).flatMap((post) => post.tags.map((tag) => [tag.id, tag.name] as const))
+    );
+    if (tagFilter) names.set(tagFilter.id, tagFilter.name);
+    return [...names].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [posts, tagFilter]);
+
+  const taggedPosts = useMemo(
+    () =>
+      (posts ?? []).filter(
+        (post) => tagFilterId === null || post.tags.some((tag) => tag.id === tagFilterId)
+      ),
+    [posts, tagFilterId]
+  );
+
   const channelPostCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const post of posts ?? []) {
+    for (const post of taggedPosts) {
       counts.set(post.channel.id, (counts.get(post.channel.id) ?? 0) + 1);
     }
     return counts;
-  }, [posts]);
+  }, [taggedPosts]);
 
-  const totalPostsInRange = posts?.length ?? 0;
+  const totalPostsInRange = taggedPosts.length;
 
   const channelOptions = useMemo(() => {
     const q = channelQuery.trim().toLowerCase();
@@ -117,12 +149,23 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
     channelFilter === 'all' ? null : channels.find((channel) => channel.id === channelFilter);
 
   const visiblePosts = useMemo(() => {
-    const all = posts ?? [];
     if (channelFilter === 'all') {
-      return all;
+      return taggedPosts;
     }
-    return all.filter((post) => post.channel.id === channelFilter);
-  }, [posts, channelFilter]);
+    return taggedPosts.filter((post) => post.channel.id === channelFilter);
+  }, [taggedPosts, channelFilter]);
+
+  function pickTag(id: string, name: string) {
+    setTagPick(id ? { client: selectedClientId, id, name } : undefined);
+  }
+
+  function showTheme(theme: CampaignThemeItem) {
+    if (!theme.tagId) return;
+    pickTag(theme.tagId, theme.chosen?.title ?? '');
+    setChannelFilter('all');
+    setCursor(dayjs(`${theme.month}-01`));
+    setView('month');
+  }
 
   function pickChannel(id: string, label: string) {
     setChannelFilter(id);
@@ -422,6 +465,24 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
           </div>
         )}
 
+        {view !== 'list' && tagOptions.length > 0 && (
+          <select
+            aria-label="Filter calendar by tag"
+            value={tagFilterId ?? ''}
+            onChange={(event) =>
+              pickTag(event.target.value, event.target.selectedOptions[0]?.text ?? '')
+            }
+            className="border-border bg-surface h-11 max-w-52 rounded-xl border px-3 text-sm"
+          >
+            <option value="">All tags</option>
+            {tagOptions.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        )}
+
         <div className="ml-auto flex flex-wrap items-center gap-4">
           <div className="text-muted-foreground hidden items-center gap-3 text-xs lg:flex">
             {STATE_LEGEND.map((item) => (
@@ -433,6 +494,12 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
           </div>
           {canManageCampaigns ? (
             <>
+              {campaigns && (
+                <Button variant="secondary" onClick={() => setCampaign({})}>
+                  <Megaphone className="size-4" />
+                  Campaign theme
+                </Button>
+              )}
               <Button variant="secondary" onClick={() => setCsvImportOpen(true)}>
                 <FileSpreadsheet className="size-4" />
                 Import CSV
@@ -457,6 +524,15 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
         >
           {actionError ?? (error instanceof Error ? error.message : 'Could not load posts')}
         </div>
+      )}
+
+      {campaigns && (
+        <CampaignThemeBar
+          data={campaigns}
+          shownTagId={view === 'list' ? null : tagFilterId}
+          onOpen={(month) => setCampaign({ month })}
+          onShow={showTheme}
+        />
       )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_17.5rem]">
@@ -501,6 +577,18 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
               void revalidatePosts();
             }}
           />
+
+          {campaign && campaignClient && campaigns && (
+            <CampaignThemeDialog
+              open
+              clientId={campaignClient}
+              clientName={clients.find((client) => client.id === campaignClient)?.name ?? 'client'}
+              data={campaigns}
+              initialMonth={campaign.month}
+              onChanged={(next) => void mutateCampaigns(next, { revalidate: false })}
+              onClose={() => setCampaign(null)}
+            />
+          )}
 
           <CsvImportDialog
             open={csvImportOpen}
