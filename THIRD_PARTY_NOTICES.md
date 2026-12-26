@@ -1,5 +1,16 @@
 # Third-party notices
 
+## Meta Ads Analyzer
+
+- Project: https://github.com/mathiaschu/meta-ads-analyzer
+- Commit: 66b4bfedd50f1b8c7be5559de006aee84e1ef71b
+- License: MIT, Copyright (c) 2026 Mathias Chu
+- Used in: `src/modules/social/server/ads/ad-advice.ts` and `src/modules/social/server/ads/ad-advice.service.ts`. The rules for changes against the week before, learning limited and the breakdown effect follow the project's reference texts; the code and wording are our own.
+
+```text
+MIT License
+
+Copyright (c) 2026 Mathias Chu
 Parts of this project are adapted from the open-source projects below.
 
 ## social-media-agent

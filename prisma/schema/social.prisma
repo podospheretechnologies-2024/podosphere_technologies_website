@@ -1282,7 +1282,12 @@ model AdEntity {
   name        String
   status      String
   objective   String?
+  /// As Meta sends it: in the currency's smallest unit (paise for INR).
   dailyBudget Decimal? @db.Decimal(14, 2)
+  /// Ad sets only: Meta `learning_stage_info.status` (LEARNING | SUCCESS | FAIL), null = not known.
+  learningStatus String?
+  /// Ad sets only: last significant edit, when Meta last restarted learning.
+  learningSince  DateTime?
   updatedAt   DateTime @updatedAt
 
   @@unique([adAccountId, externalId])

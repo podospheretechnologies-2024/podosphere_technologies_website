@@ -37,6 +37,14 @@ describe('growth settings', () => {
     expect(upsert.mock.calls[1][0].update.contentSheetUrl).toBeNull();
   });
 
+  it('ad suggestions are off until switched on', async () => {
+    const upsert = prisma.socialGrowthSettings.upsert as unknown as ReturnType<typeof vi.fn>;
+    await updateSettings(GC, { targetRoas: 5 });
+    expect(upsert.mock.lastCall![0].create.adAdviceEnabled).toBe(false);
+    await updateSettings(GC, { adAdviceEnabled: true });
+    expect(upsert.mock.lastCall![0].update.adAdviceEnabled).toBe(true);
+  });
+
   it('accepts the brand or the switch without the link, and refuses an empty change', () => {
     expect(contentSheetLinkSchema.parse({ autoDrafts: true })).toEqual({ autoDrafts: true });
     expect(contentSheetLinkSchema.parse({ link: null })).toEqual({ link: null });

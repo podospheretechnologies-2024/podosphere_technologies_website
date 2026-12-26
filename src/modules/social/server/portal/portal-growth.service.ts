@@ -2,7 +2,7 @@ import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { isPortalAdSpendVisible } from '../../config/portal-tabs';
 import { getSettings } from '../growth/growth.service';
-import { localDay, reportDue, roas } from '../growth/growth-metrics';
+import { DEFAULT_TARGET_CPL, localDay, reportDue, roas } from '../growth/growth-metrics';
 import type { PortalSession } from '../approvals/approval.service';
 import { portalTabsService } from './portal-tabs.service';
 import {
@@ -251,7 +251,7 @@ export const portalGrowthService = {
         : roas(adsRevenue, adsSpend)
       : null;
     const targetRoas = settings.targetRoas;
-    const targetCpl = settings.targetCpl ?? 200;
+    const targetCpl = settings.targetCpl ?? DEFAULT_TARGET_CPL;
     const cpl =
       showSpend && adsLeads > 0 && metaSpend != null && metaSpend > 0
         ? Math.round((metaSpend / adsLeads) * 100) / 100
