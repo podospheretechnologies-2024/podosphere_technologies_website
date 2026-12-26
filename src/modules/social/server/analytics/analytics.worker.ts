@@ -26,11 +26,6 @@ import {
   type CompetitorMediaItem,
 } from './competitor-media';
 
-import {
-  syncFacebookDailyInsights,
-  upsertDailyMetric,
-  type DailyInsightMetric,
-} from './daily-insights';
 import { fetchPostMetrics } from './post-metrics';
 import { backfillInboxContactNames } from '../inbox/inbox.service';
 
@@ -738,6 +733,31 @@ async function runBackfill(data: BackfillJobData = {}): Promise<void> {
   }
 }
 
+/** Canonical SocialInsightDaily.metric keys written by syncDailyInsights. */
+const DAILY_INSIGHT_METRICS = [
+  'followers',
+  'reach',
+  'impressions',
+  'profile_views',
+  'website_clicks',
+] as const;
+
+type DailyInsightMetric = (typeof DAILY_INSIGHT_METRICS)[number];
+
+async function upsertDailyMetric(
+  integrationId: string,
+  date: Date,
+  metric: DailyInsightMetric,
+  value: number | null | undefined
+): Promise<void> {
+  if (value === null || value === undefined || !Number.isFinite(value)) return;
+  await prisma.socialInsightDaily.upsert({
+    where: { integrationId_date_metric: { integrationId, date, metric } },
+    update: { value },
+    create: { integrationId, date, metric, value },
+  });
+}
+
 /**
  * Try metric sets until one succeeds. Soft-fail when Meta omits / rejects a set
  * (deprecated metrics, missing permissions). Auth + rate-limit still propagate.
@@ -769,16 +789,29 @@ async function fetchAccountInsightRows(
   return [];
 }
 
-function mapInstagramInsights(
+function mapAccountInsights(
+  provider: string,
   rows: InsightRow[]
-): Partial<Record<DailyInsightMetric, number | null>> {
+): Partial<Record<Exclude<DailyInsightMetric, 'followers'>, number | null>> {
+  if (provider === 'instagram') {
+    return {
+      reach: insightValue(rows, 'reach'),
+      // `views` replaces deprecated `impressions` on newer Graph versions.
+      impressions: firstInsight(rows, ['impressions', 'views']),
+      profile_views: insightValue(rows, 'profile_views'),
+      // Soft-map profile link taps when website_clicks is omitted (v22+).
+      website_clicks: firstInsight(rows, ['website_clicks', 'profile_links_taps']),
+    };
+  }
   return {
-    reach: insightValue(rows, 'reach'),
-    // `views` replaces deprecated `impressions` on newer Graph versions.
-    impressions: firstInsight(rows, ['impressions', 'views']),
-    profile_views: insightValue(rows, 'profile_views'),
-    // Soft-map profile link taps when website_clicks is omitted (v22+).
-    website_clicks: firstInsight(rows, ['website_clicks', 'profile_links_taps']),
+    reach: firstInsight(rows, ['page_impressions_unique', 'reach']),
+    impressions: firstInsight(rows, ['page_impressions', 'impressions', 'views']),
+    profile_views: firstInsight(rows, ['page_views_total', 'page_views', 'profile_views']),
+    website_clicks: firstInsight(rows, [
+      'page_website_clicks',
+      'page_website_clicks_logged_in_unique',
+      'website_clicks',
+    ]),
   };
 }
 
@@ -823,25 +856,30 @@ async function syncDailyInsights() {
         );
       }
 
-      if (provider === 'facebook') {
-        await syncFacebookDailyInsights(config, { integrationId: integration.id, objectId, token });
-        continue;
-      }
+      const metricSets =
+        provider === 'instagram'
+          ? [
+              'reach,impressions,profile_views,website_clicks',
+              'reach,views,profile_views,website_clicks',
+              'reach,views,profile_links_taps',
+              'reach,views',
+              'reach',
+            ]
+          : [
+              'page_impressions_unique,page_impressions,page_views_total,page_website_clicks',
+              'page_impressions_unique,page_impressions,page_views_total,page_website_clicks_logged_in_unique',
+              'page_impressions_unique,page_impressions,page_views_total',
+              'page_impressions_unique,page_impressions',
+            ];
 
       const rows = await fetchAccountInsightRows(
         config,
         objectId,
         token,
-        [
-          'reach,impressions,profile_views,website_clicks',
-          'reach,views,profile_views,website_clicks',
-          'reach,views,profile_links_taps',
-          'reach,views',
-          'reach',
-        ],
+        metricSets,
         `${provider}:${objectId}`
       );
-      const mapped = mapInstagramInsights(rows);
+      const mapped = mapAccountInsights(provider, rows);
       await upsertDailyMetric(integration.id, today, 'reach', mapped.reach);
       await upsertDailyMetric(integration.id, today, 'impressions', mapped.impressions);
       await upsertDailyMetric(integration.id, today, 'profile_views', mapped.profile_views);
