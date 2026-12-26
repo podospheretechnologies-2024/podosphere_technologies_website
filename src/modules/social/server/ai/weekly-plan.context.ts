@@ -2,6 +2,7 @@ import 'server-only';
 import { addLocalDays, localDayKey, toLocal } from '@/shared/lib/zoned-time';
 import { prisma } from '@/shared/lib/prisma';
 import { getUpcomingOccasions } from '../../config/festival-calendar';
+import { quote } from './weekly-plan.learning';
 import type { PlanWeek } from './weekly-plan.schedule';
 
 const DAYS_IN_WEEK = 7;
@@ -19,11 +20,6 @@ export interface WeekPost {
   /** 0 = Monday … 6 = Sunday, in the workspace time zone. */
   dayOffset: number;
   text: string;
-}
-
-function shorten(text: string, maxLength: number): string {
-  const line = text.replace(/\s+/g, ' ').trim();
-  return line.length > maxLength ? `${line.slice(0, maxLength - 3).trimEnd()}...` : line;
 }
 
 function weekDayKeys(week: PlanWeek): string[] {
@@ -78,7 +74,7 @@ export async function loadWeekPosts(
     integrationId: row.integrationId,
     channelName: row.integration.name,
     dayOffset: dayKeys.indexOf(localDayKey(toLocal(row.publishDate, timeZone))),
-    text: shorten(row.content || row.description || '', WEEK_POST_TEXT_LENGTH) || '(media only)',
+    text: quote(row.content || row.description || '', WEEK_POST_TEXT_LENGTH) || '(media only)',
   }));
 }
 
@@ -172,7 +168,7 @@ export async function loadPublishedCaptions(
     ...synced.map((post) => ({ text: post.caption ?? '', at: post.publishedAt })),
   ]
     .sort((a, b) => b.at.getTime() - a.at.getTime())
-    .map(({ text }) => shorten(text, PUBLISHED_CAPTION_LENGTH))
+    .map(({ text }) => quote(text, PUBLISHED_CAPTION_LENGTH))
     .filter(Boolean);
   return [...new Set(captions)].slice(0, PUBLISHED_CAPTIONS);
 }
