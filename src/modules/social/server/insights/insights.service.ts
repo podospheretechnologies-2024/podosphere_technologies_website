@@ -1,5 +1,6 @@
 import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
+import { addLocalDays, fromLocal, type LocalDate } from '@/shared/lib/zoned-time';
 import {
   singleAssignedCustomerId,
   socialCustomerIdWhere,
@@ -17,13 +18,15 @@ import type {
   SocialInsight,
   WebsiteInsight,
 } from '../../types/insights';
-import { dayToDate, roas } from '../growth/growth-metrics';
+import { dayToDate, roas, shiftDay } from '../growth/growth-metrics';
 import { sourceState } from './source-state';
 
 const NO_ROWS = 'No numbers saved for these dates yet.';
 const ADS_HIDDEN = 'Ads are visible to admins only.';
 /** Channels the daily insights sync covers (see analytics.worker.ts). */
 const SOCIAL_PROVIDERS = ['facebook', 'instagram'];
+/** How far back to look for the newest saved rows, so old history is not read each time. */
+const RECENT_DAYS = 90;
 const SUMMED_METRICS = ['reach', 'impressions', 'profile_views', 'website_clicks'];
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -46,6 +49,18 @@ function latestIso(dates: (Date | null | undefined)[]): string | null {
   return known.length ? new Date(Math.max(...known.map((d) => d.getTime()))).toISOString() : null;
 }
 
+function localDate(day: string): LocalDate {
+  const [year, month, date] = day.split('-').map(Number);
+  return { year, month, day: date };
+}
+
+/** The first saved day when it is more than a day after the range starts, so a partial total says so. */
+function savedFrom(firstDays: (Date | null | undefined)[], from: string): string | null {
+  const days = firstDays.filter((d): d is Date => d != null).map((d) => d.toISOString().slice(0, 10));
+  const first = days.sort()[0];
+  return first && first > shiftDay(from, 1) ? first : null;
+}
+
 function byKey<T>(rows: T[], key: (row: T) => string | null): Map<string, T[]> {
   const map = new Map<string, T[]>();
   for (const row of rows) {
@@ -66,7 +81,7 @@ function byKey<T>(rows: T[], key: (row: T) => string | null): Map<string, T[]> {
 export async function insightsSummary(
   scope: ClientScope,
   range: { from: string; to: string; label: string },
-  opts: { includeAds: boolean }
+  opts: { includeAds: boolean; timeZone: string }
 ): Promise<InsightsResponse> {
   const { organizationId } = scope;
   const mode = singleAssignedCustomerId(scope) ? 'client' : 'all';
@@ -84,9 +99,10 @@ export async function insightsSummary(
   const owned = { organizationId, customerId: { in: ids } };
   const date = { gte: dayToDate(range.from), lte: dayToDate(range.to) };
   const publishedAt = {
-    gte: new Date(`${range.from}T00:00:00.000+05:30`),
-    lte: new Date(`${range.to}T23:59:59.999+05:30`),
+    gte: fromLocal(localDate(range.from), 0, opts.timeZone),
+    lt: fromLocal(addLocalDays(localDate(range.to), 1), 0, opts.timeZone),
   };
+  const recent = { gte: dayToDate(shiftDay(new Date().toISOString().slice(0, 10), -RECENT_DAYS)) };
 
   const [
     adAccounts,
@@ -148,6 +164,7 @@ export async function insightsSummary(
       by: ['customerId'],
       where: { ...owned, date },
       _sum: { sales: true, orders: true, sessions: true },
+      _min: { date: true },
     }),
     prisma.socialGa4Property.findMany({
       where: owned,
@@ -171,6 +188,7 @@ export async function insightsSummary(
         purchases: true,
         revenue: true,
       },
+      _min: { date: true },
     }),
     prisma.socialBlog.groupBy({ by: ['customerId', 'status'], where: owned, _count: { _all: true } }),
     prisma.socialBlog.groupBy({
@@ -188,7 +206,7 @@ export async function insightsSummary(
 
   const adAccountIds = adAccounts.map((a) => a.id);
   const channelIds = channels.map((c) => c.id);
-  const [adSums, followerRows, channelSums] = await Promise.all([
+  const [adSums, adSyncs, followerRows, channelSums] = await Promise.all([
     adAccountIds.length
       ? prisma.adInsightDaily.groupBy({
           by: ['adAccountId'],
@@ -201,12 +219,20 @@ export async function insightsSummary(
             purchases: true,
             purchaseValue: true,
           },
+          _min: { date: true },
+        })
+      : Promise.resolve([]),
+    // The last sync does not depend on the chosen dates.
+    adAccountIds.length
+      ? prisma.adInsightDaily.groupBy({
+          by: ['adAccountId'],
+          where: { adAccountId: { in: adAccountIds }, level: 'campaign', date: recent },
           _max: { fetchedAt: true },
         })
       : Promise.resolve([]),
     channelIds.length
       ? prisma.socialInsightDaily.findMany({
-          where: { integrationId: { in: channelIds }, metric: 'followers' },
+          where: { integrationId: { in: channelIds }, metric: 'followers', date: recent },
           orderBy: { date: 'desc' },
           distinct: ['integrationId'],
           select: { integrationId: true, value: true, fetchedAt: true },
@@ -217,6 +243,7 @@ export async function insightsSummary(
           by: ['integrationId', 'metric'],
           where: { integrationId: { in: channelIds }, metric: { in: SUMMED_METRICS }, date },
           _sum: { value: true },
+          _min: { date: true },
           _max: { fetchedAt: true },
         })
       : Promise.resolve([]),
@@ -224,6 +251,7 @@ export async function insightsSummary(
 
   const accountsByClient = byKey(adAccounts, (a) => a.customerId);
   const adSumByAccount = new Map(adSums.map((r) => [r.adAccountId, r]));
+  const adSyncByAccount = new Map(adSyncs.map((r) => [r.adAccountId, r._max.fetchedAt]));
   const channelsByClient = byKey(channels, (c) => c.customerId);
   const followersByChannel = new Map(followerRows.map((r) => [r.integrationId, r]));
   const sumsByChannel = byKey(channelSums, (r) => r.integrationId);
@@ -269,9 +297,8 @@ export async function insightsSummary(
     return {
       state,
       reason,
-      lastSyncedAt: latestIso(
-        accounts.map((a) => adSumByAccount.get(a.id)?._max.fetchedAt)
-      ),
+      lastSyncedAt: latestIso(accounts.map((a) => adSyncByAccount.get(a.id))),
+      savedFrom: savedFrom(accounts.map((a) => adSumByAccount.get(a.id)?._min.date), range.from),
       currency: oneCurrency ? (accounts[0]?.currency ?? null) : null,
       accounts,
       spend,
@@ -309,6 +336,7 @@ export async function insightsSummary(
       state,
       reason,
       lastSyncedAt: accounts > 0 ? (googleConnection?.lastSyncedAt?.toISOString() ?? null) : null,
+      savedFrom: null,
       accounts,
       currency: linked[0]?.currency ?? null,
     };
@@ -325,6 +353,7 @@ export async function insightsSummary(
         provider: c.providerIdentifier,
         needsReconnect: c.refreshNeeded,
         followers: toNum(followersByChannel.get(c.id)?.value),
+        savedFrom: savedFrom(sums.map((r) => r._min.date), range.from),
         reach: metric('reach'),
         impressions: metric('impressions'),
         profileViews: metric('profile_views'),
@@ -353,13 +382,18 @@ export async function insightsSummary(
           ...(sumsByChannel.get(c.id) ?? []).map((r) => r._max.fetchedAt),
         ])
       ),
+      savedFrom: savedFrom(
+        rows.flatMap((c) => (sumsByChannel.get(c.id) ?? []).map((r) => r._min.date)),
+        range.from
+      ),
       channels: list,
     };
   }
 
   function shopify(customerId: string, clientType: string | null): ShopifyInsight {
     const store = stores.find((s) => s.customerId === customerId);
-    const sum = store ? storeSums.find((s) => s.customerId === customerId)?._sum : undefined;
+    const row = store ? storeSums.find((s) => s.customerId === customerId) : undefined;
+    const sum = row?._sum;
     const sales = toNum(sum?.sales);
     const orders = toNum(sum?.orders);
     const state = sourceState({
@@ -383,6 +417,7 @@ export async function insightsSummary(
       state,
       reason,
       lastSyncedAt: store?.lastSyncedAt?.toISOString() ?? null,
+      savedFrom: savedFrom([row?._min.date], range.from),
       shopDomain: store?.shopDomain ?? null,
       currency: store?.currency ?? null,
       sales,
@@ -394,7 +429,8 @@ export async function insightsSummary(
 
   function website(customerId: string): WebsiteInsight {
     const property = properties.find((p) => p.customerId === customerId);
-    const sum = property ? websiteSums.find((s) => s.customerId === customerId)?._sum : undefined;
+    const row = property ? websiteSums.find((s) => s.customerId === customerId) : undefined;
+    const sum = row?._sum;
     const state = sourceState({
       connected: Boolean(property),
       error: property?.status === 'error',
@@ -413,6 +449,7 @@ export async function insightsSummary(
       state,
       reason,
       lastSyncedAt: property?.lastSyncedAt?.toISOString() ?? null,
+      savedFrom: savedFrom([row?._min.date], range.from),
       propertyName: property?.displayName ?? null,
       currency: property?.currency ?? null,
       sessions: toNum(sum?.sessions),
@@ -441,6 +478,7 @@ export async function insightsSummary(
       reason: any ? null : 'No blogs yet.',
       // Blogs are written in this app, so there is no outside sync to date.
       lastSyncedAt: null,
+      savedFrom: null,
       ...numbers,
       publishedInRange: blogsInRange.find((r) => r.customerId === customerId)?._count._all ?? 0,
       lastPublished: latest

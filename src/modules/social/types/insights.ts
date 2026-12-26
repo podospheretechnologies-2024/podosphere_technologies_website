@@ -9,6 +9,8 @@ export interface InsightSource {
   /** Plain sentence for the user when the state is not `ok`. */
   reason: string | null;
   lastSyncedAt: string | null;
+  /** First saved day (YYYY-MM-DD), only when it is later than the range's start: totals are partial then. */
+  savedFrom: string | null;
 }
 
 export interface MetaAdsNumbers {
@@ -48,6 +50,8 @@ export interface SocialChannelInsight {
   needsReconnect: boolean;
   /** Latest saved follower count. */
   followers: number | null;
+  /** Like the source's `savedFrom`, for this channel alone. */
+  savedFrom: string | null;
   /** Sums of the saved daily values in the range. */
   reach: number | null;
   impressions: number | null;

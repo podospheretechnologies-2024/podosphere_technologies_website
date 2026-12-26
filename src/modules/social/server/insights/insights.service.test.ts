@@ -47,7 +47,7 @@ const withClients = (...ids: string[]) =>
   db.socialCustomer.findMany.mockResolvedValueOnce(ids.map((id) => ({ id, name: `Client ${id}`, clientType: null })));
 
 const run = (customerIds: 'all' | 'unassigned' | string[] = ['a'], includeAds = true) =>
-  insightsSummary({ organizationId: ORG, customerIds }, RANGE, { includeAds });
+  insightsSummary({ organizationId: ORG, customerIds }, RANGE, { includeAds, timeZone: 'Asia/Kolkata' });
 
 describe('sourceState', () => {
   it('ranks hidden, not connected and broken above missing numbers', () => {
@@ -166,7 +166,7 @@ describe('insightsSummary', () => {
     const sums = ['x', 'y'].map((adAccountId) => ({
       adAccountId,
       _sum: { spend: '100.50', impressions: BigInt(1000), clicks: 10, leads: 2, purchases: 1, purchaseValue: '201' },
-      _max: { fetchedAt: new Date('2026-12-07T00:00:00Z') },
+      _min: { date: new Date('2026-12-01T00:00:00Z') },
     }));
 
     withClients('a');
@@ -192,11 +192,48 @@ describe('insightsSummary', () => {
       { integrationId: 'ig', value: '666', fetchedAt: new Date('2026-12-07T00:00:00Z') },
     ]);
     db.socialInsightDaily.groupBy.mockResolvedValueOnce([
-      { integrationId: 'ig', metric: 'reach', _sum: { value: '50' }, _max: { fetchedAt: null } },
+      { integrationId: 'ig', metric: 'reach', _sum: { value: '50' }, _min: { date: new Date('2026-12-02T00:00:00Z') }, _max: { fetchedAt: null } },
     ]);
     const { social } = (await run()).clients[0];
     expect(social.state).toBe('ok');
     expect(social.channels[0]).toMatchObject({ followers: 666, reach: 50, impressions: null, websiteClicks: null });
+  });
+
+  it('says from which day numbers are saved when the range starts earlier', async () => {
+    const store = { customerId: 'a', shopDomain: 's.myshopify.com', currency: 'INR', status: 'active', lastError: null, lastSyncedAt: null, trafficAvailable: null };
+    const firstDay = async (day: string) => {
+      withClients('a');
+      db.socialShopifyStore.findMany.mockResolvedValueOnce([store]);
+      db.shopifyDailyMetric.groupBy.mockResolvedValueOnce([
+        { customerId: 'a', _sum: { sales: '10', orders: 1, sessions: null }, _min: { date: new Date(`${day}T00:00:00Z`) } },
+      ]);
+      return (await run()).clients[0].shopify.savedFrom;
+    };
+    expect(await firstDay('2026-12-04')).toBe('2026-12-04');
+    expect(await firstDay('2026-12-02')).toBeNull();
+    expect(await firstDay('2026-12-01')).toBeNull();
+  });
+
+  it('takes the last ads sync from recent rows, not from the chosen dates', async () => {
+    withClients('a');
+    db.adAccount.findMany.mockResolvedValueOnce([
+      { id: 'acc', customerId: 'a', name: 'Main', currency: 'INR', refreshNeeded: false },
+    ]);
+    db.adInsightDaily.groupBy.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { adAccountId: 'acc', _max: { fetchedAt: new Date('2026-12-26T03:00:00Z') } },
+    ]);
+    const { metaAds } = (await run()).clients[0];
+    expect(metaAds).toMatchObject({ state: 'no_data', lastSyncedAt: '2026-12-26T03:00:00.000Z' });
+    expect(db.adInsightDaily.groupBy.mock.calls[1][0].where.date.lte).toBeUndefined();
+  });
+
+  it('counts published blogs by the days of the workspace time zone', async () => {
+    withClients('a');
+    await run();
+    expect(db.socialBlog.groupBy.mock.calls[1][0].where.publishedAt).toEqual({
+      gte: new Date('2026-11-30T18:30:00Z'),
+      lt: new Date('2026-12-07T18:30:00Z'),
+    });
   });
 
   it('counts blogs by status', async () => {

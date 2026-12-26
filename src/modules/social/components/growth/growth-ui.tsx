@@ -19,7 +19,7 @@ export function Panel({ title, action, children, className }: { title?: ReactNod
 
 const PILL_TONES: Record<string, string> = {
   good: 'bg-success/15 text-success',
-  warn: 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
+  warn: 'bg-warning/15 text-warning',
   bad: 'bg-danger/15 text-danger',
   info: 'bg-primary/10 text-primary',
   muted: 'bg-surface-muted text-muted-foreground',

@@ -33,6 +33,12 @@ export function syncedText(iso: string | null): string | null {
   })}`;
 }
 
+/** Says that the total does not cover the whole range, because nothing was saved before this day. */
+export function savedFromText(day: string): string {
+  const date = new Date(`${day}T00:00:00`);
+  return `Saved from ${date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+}
+
 export interface StatItem {
   label: string;
   value: string;
@@ -103,6 +109,7 @@ export function SourceSection({
           {sourceLabel(sourceKey)}
           <StatePill source={source} sourceKey={sourceKey} />
           {synced && <span className="text-muted-foreground text-xs font-normal">{synced}</span>}
+          {source.savedFrom && <span className="text-xs font-normal">{savedFromText(source.savedFrom)}</span>}
         </span>
       }
       action={

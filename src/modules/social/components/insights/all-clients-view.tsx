@@ -5,7 +5,7 @@ import { SOURCE_DETAILS, isSourceExpected, sourceFix, sourceLabel, INSIGHT_SOURC
 import { count, money, times } from '../growth/growth-api';
 import { Panel } from '../growth/growth-ui';
 import { SourceLinkButton } from './source-link-button';
-import { StatePill, syncedText } from './source-section';
+import { StatePill, savedFromText, syncedText } from './source-section';
 
 interface Column {
   label: string;
@@ -38,7 +38,7 @@ const COLUMNS: Record<InsightSourceKey, Column[]> = {
   googleAds: [{ label: 'Linked accounts', value: (c) => count(c.googleAds.accounts) }],
   social: [
     { label: 'Followers', value: (c) => channelSum(c, 'followers') },
-    { label: 'Reach', value: (c) => channelSum(c, 'reach') },
+    { label: 'Reach (daily, all pages added up)', value: (c) => channelSum(c, 'reach') },
     { label: 'Impressions', value: (c) => channelSum(c, 'impressions') },
     { label: 'Website clicks', value: (c) => channelSum(c, 'websiteClicks') },
   ],
@@ -96,6 +96,7 @@ function SourceTable({ sourceKey, clients }: { sourceKey: InsightSourceKey; clie
                       <p className="text-muted-foreground mt-1 text-xs">{source.reason}</p>
                     )}
                     {synced && <p className="text-muted-foreground mt-1 text-xs">{synced}</p>}
+                    {source.savedFrom && <p className="mt-1 text-xs">{savedFromText(source.savedFrom)}</p>}
                   </td>
                   {columns.map((column) => (
                     <td key={column.label} className="px-3 py-2">

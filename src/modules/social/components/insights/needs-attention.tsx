@@ -30,7 +30,7 @@ export function NeedsAttention() {
       ) : !data ? (
         <Empty>Checking your connections…</Empty>
       ) : items.length === 0 ? (
-        <Empty>Everything is connected and syncing.</Empty>
+        <Empty>No missing or expired connections found.</Empty>
       ) : (
         <ul className="divide-border divide-y">
           {items.slice(0, SHOWN).map((item) => (
