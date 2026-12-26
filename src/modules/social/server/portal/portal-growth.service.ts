@@ -1,7 +1,9 @@
 import 'server-only';
+import { dayWindow } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { isPortalAdSpendVisible } from '../../config/portal-tabs';
-import { getSettings } from '../growth/growth.service';
+import { getSettings, resolveRange } from '../growth/growth.service';
 import { localDay, reportDue, roas } from '../growth/growth-metrics';
 import type { PortalSession } from '../approvals/approval.service';
 import { portalTabsService } from './portal-tabs.service';
@@ -94,13 +96,8 @@ export type PortalGrowthOverview = {
   sales: PortalSalesSummary;
 };
 
-function period(daysBack = 30) {
-  const until = new Date();
-  until.setHours(0, 0, 0, 0);
-  const since = new Date(until);
-  since.setDate(since.getDate() - (daysBack - 1));
-  return { since, until, daysBack };
-}
+export const PORTAL_GROWTH_PRESETS = ['7d', '30d', 'month', 'life'] as const;
+export type PortalGrowthPreset = (typeof PORTAL_GROWTH_PRESETS)[number];
 
 /**
  * Client-portal Growth desk (tab id `sales`): hero KPIs + performance.
@@ -109,15 +106,19 @@ function period(daysBack = 30) {
 export const portalGrowthService = {
   async overview(
     session: Pick<PortalSession, 'organizationId' | 'customerId'>,
-    opts?: { days?: number }
+    opts?: { preset?: PortalGrowthPreset }
   ): Promise<PortalGrowthOverview> {
-    const { since, until, daysBack } = period(opts?.days ?? 30);
     const org = session.organizationId;
     const customerId = session.customerId;
+    const tz = await orgTimeZone(org);
+    // The same dates as the team's Growth desk for the same button.
+    const range = await resolveRange(org, customerId, opts?.preset ?? '30d', null, null, tz);
+    const window = dayWindow(range.from, range.to, tz);
+    const date = { gte: window.from, lte: window.to };
 
     const [sales, settings, flags, metaAccounts, postsCount, pendingAds, approvedAds, draftBlogs, lastReport] =
       await Promise.all([
-        portalSalesService.summary(session, { days: daysBack }),
+        portalSalesService.summary(session, range),
         getSettings(org, customerId),
         portalTabsService.getClientFlags(org, customerId),
         prisma.adAccount.findMany({
@@ -131,7 +132,7 @@ export const portalGrowthService = {
             deletedAt: null,
             parentPostId: null,
             state: 'PUBLISHED',
-            publishDate: { gte: since, lte: until },
+            publishDate: { gte: window.fromAt, lt: window.until },
           },
         }),
         prisma.socialAdPlanItem.count({
@@ -171,7 +172,7 @@ export const portalGrowthService = {
           where: {
             adAccountId: { in: accountIds },
             level: 'campaign',
-            date: { gte: since, lte: until },
+            date,
           },
           _sum: { spend: true, purchases: true, purchaseValue: true, leads: true },
         }),
@@ -180,7 +181,7 @@ export const portalGrowthService = {
           where: {
             adAccountId: { in: accountIds },
             level: 'campaign',
-            date: { gte: since, lte: until },
+            date,
           },
           _sum: { spend: true, purchases: true, purchaseValue: true, leads: true },
         }),
@@ -258,7 +259,6 @@ export const portalGrowthService = {
         : null;
     const websiteMode = !storeConnected && (adsLeads > 0 || hasAds);
     const usingShopifyRoas = storeConnected && sales.shopify.totals.roas != null;
-    const tz = 'Asia/Kolkata';
     const due = reportDue(
       lastReport ? localDay(lastReport.createdAt, tz) : null,
       localDay(new Date(), tz),

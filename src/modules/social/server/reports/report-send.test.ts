@@ -251,7 +251,11 @@ describe('sending a report', () => {
       expect(db.socialLead.count.mock.calls[0][0].where).toEqual({
         organizationId: 'org-a',
         customerId: { in: ['client-a'] },
-        createdAt: { gte: row.periodStart, lte: row.periodEnd },
+        // January 2027 from midnight to midnight in India.
+        createdAt: {
+          gte: new Date('2026-12-31T18:30:00.000Z'),
+          lt: new Date('2027-01-31T18:30:00.000Z'),
+        },
       });
       expect(mocks.sendMonthlyReport.mock.calls[0][0]).toMatchObject({
         leads: 4,

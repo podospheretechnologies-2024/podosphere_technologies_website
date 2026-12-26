@@ -40,6 +40,7 @@ vi.mock('./portal-tabs.service', () => ({
   },
 }));
 vi.mock('../growth/growth.service', () => ({
+  resolveRange: vi.fn().mockResolvedValue({ from: '2026-10-19', to: '2026-11-17', label: 'Last 30 days' }),
   getSettings: vi.fn().mockResolvedValue({
     targetRoas: 10,
     targetCpl: null,
@@ -64,6 +65,7 @@ vi.mock('@/shared/lib/prisma', () => {
   });
   return {
     prisma: {
+      organization: { findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }) },
       adAccount: model(),
       adInsightDaily: model(),
       adEntity: model(),

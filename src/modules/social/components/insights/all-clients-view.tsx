@@ -29,7 +29,7 @@ function metaMoney(client: ClientInsights): string {
 const COLUMNS: Record<InsightSourceKey, Column[]> = {
   metaAds: [
     { label: 'Spend', value: metaMoney },
-    { label: 'Leads', value: (c) => count(c.metaAds.leads) },
+    { label: 'Leads (Meta)', value: (c) => count(c.metaAds.leads) },
     { label: 'Purchases', value: (c) => count(c.metaAds.purchases) },
     { label: 'ROAS', value: (c) => times(c.metaAds.roas) },
     { label: 'Clicks', value: (c) => count(c.metaAds.clicks) },

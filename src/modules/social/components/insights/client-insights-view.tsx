@@ -51,7 +51,7 @@ export function ClientInsightsView({ client, range }: { client: ClientInsights; 
               value: money(metaAds.spend, currency),
               note: metaAds.accounts.length > 1 && !metaAds.currency ? 'Different currencies, see below' : null,
             },
-            { label: 'Leads', value: count(metaAds.leads) },
+            { label: 'Leads', value: count(metaAds.leads), note: 'Reported by Meta' },
             { label: 'Purchases', value: count(metaAds.purchases) },
             { label: 'ROAS', value: times(metaAds.roas), note: 'Purchase value ÷ spend' },
             { label: 'Clicks', value: count(metaAds.clicks), note: `CTR ${pct(metaAds.clicks, metaAds.impressions)}` },

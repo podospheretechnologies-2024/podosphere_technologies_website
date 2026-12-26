@@ -65,6 +65,7 @@ vi.mock('@/shared/lib/prisma', () => {
   });
   return {
     prisma: {
+      organization: { findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }) },
       shopifyDailyMetric: model(),
       adAccount: model(),
       adInsightDaily: model(),

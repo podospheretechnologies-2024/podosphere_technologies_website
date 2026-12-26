@@ -1,7 +1,9 @@
 import 'server-only';
+import { todayIn } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { organizationScope, socialCustomerIdWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import type { GrowthClient } from './growth-scope';
 import { dayToDate, daysBetween, localDay, reportDue, roas, shiftDay } from './growth-metrics';
 import { googleAdsService } from '../google-ads/google-ads.service';
@@ -182,7 +184,7 @@ export async function resolveRange(
   toRaw: string | null,
   timeZone: string
 ): Promise<{ from: string; to: string; label: string }> {
-  const today = localDay(new Date(), timeZone);
+  const today = todayIn(timeZone);
   const isDay = (v: string | null): v is string => Boolean(v && /^\d{4}-\d{2}-\d{2}$/.test(v));
   if (preset === 'custom' && isDay(fromRaw) && isDay(toRaw)) {
     const from = fromRaw <= toRaw ? fromRaw : toRaw;
@@ -225,7 +227,15 @@ export async function overview(
     prisma.socialCustomer.findUnique({ where: { id: customerId }, select: { clientType: true } }),
   ]);
   const timeZone = store.timeZone ?? 'Asia/Kolkata';
-  const range = await resolveRange(organizationId, customerId, params.preset, params.from, params.to, timeZone);
+  // The dates come from the workspace's own day, like Home and All insights, not from the store's.
+  const range = await resolveRange(
+    organizationId,
+    customerId,
+    params.preset,
+    params.from,
+    params.to,
+    await orgTimeZone(organizationId)
+  );
   const fromDate = dayToDate(range.from);
   const toDate = dayToDate(range.to);
   const accountIds = await customerAdAccountIds(organizationId, customerId);
@@ -419,7 +429,7 @@ export async function clientsSummary(scope: ClientScope) {
   });
   if (!customers.length) return [];
   const ids = customers.map((c) => c.id);
-  const today = localDay(new Date(), 'Asia/Kolkata');
+  const today = todayIn(await orgTimeZone(scope.organizationId));
   const from = dayToDate(shiftDay(today, -6));
   const to = dayToDate(today);
 

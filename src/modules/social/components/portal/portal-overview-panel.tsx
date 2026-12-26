@@ -7,6 +7,7 @@ import {
   IndianRupee,
   UserRound,
 } from 'lucide-react';
+import { dayRangeLabel } from '@/shared/lib/day-label';
 import {
   portalOverviewService,
   type PortalOverviewTileId,
@@ -48,7 +49,8 @@ export async function PortalOverviewPanel({
       <div className="mb-6">
         <p className="text-muted-foreground text-sm">Your performance</p>
         <p className="text-muted-foreground mt-1 text-xs">
-          A live snapshot of the channels and ads we manage for you.
+          A live snapshot of the channels and ads we manage for you. 30 days (30d) means{' '}
+          {dayRangeLabel(data.range.from, data.range.to)}.
         </p>
       </div>
 

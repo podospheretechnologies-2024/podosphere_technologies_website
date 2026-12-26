@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { Prisma } from '@/generated/prisma/client';
 import { getServerEnv } from '@/shared/lib/env';
+import { DEFAULT_ORG_TIMEZONE, todayIn, zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import {
   organizationScope,
@@ -12,6 +13,7 @@ import {
 } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { sendEmail, type SendEmailResult } from '@/shared/server/mailer';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { legal } from '@/modules/marketing/config/legal';
 import { planOrDefault } from '../../config/plans';
 import { aiSettingsService } from '../ai/ai-settings.service';
@@ -73,10 +75,13 @@ async function writeNarrative(scope: ClientScope, facts: string): Promise<string
   }
 }
 
-function previousCalendarMonth(now = new Date()): { periodStart: Date; periodEnd: Date } {
-  const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-  const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0, 23, 59, 59, 999));
-  return { periodStart, periodEnd };
+/** The month before the current one in `timeZone`, saved with UTC edges (see `periodInstants`). */
+function previousCalendarMonth(timeZone: string): { periodStart: Date; periodEnd: Date } {
+  const [year, month] = todayIn(timeZone).split('-').map(Number);
+  return {
+    periodStart: new Date(Date.UTC(year, month - 2, 1)),
+    periodEnd: new Date(Date.UTC(year, month - 1, 0, 23, 59, 59, 999)),
+  };
 }
 
 /** 'YYYY-MM' -> that calendar month in UTC; null when malformed or in the future. */
@@ -172,9 +177,18 @@ async function emailReportToApprovers(opts: {
 
 type ReportPeriod = { periodStart: Date; periodEnd: Date };
 
-function countLeads(where: ScopeWhere, { periodStart, periodEnd }: ReportPeriod): Promise<number> {
+/**
+ * A report is saved with the UTC edges of its month, which fit DATE columns. For anything with a
+ * clock time (leads, posts, chats) the month runs from midnight to midnight in the workspace's zone.
+ */
+function periodInstants({ periodStart, periodEnd }: ReportPeriod, timeZone: string) {
+  const day = (date: Date) => date.toISOString().slice(0, 10);
+  return zonedDayRange(day(periodStart), day(periodEnd), timeZone);
+}
+
+function countLeads(where: ScopeWhere, period: ReportPeriod, timeZone: string): Promise<number> {
   return prisma.socialLead.count({
-    where: { ...where, createdAt: { gte: periodStart, lte: periodEnd } },
+    where: { ...where, createdAt: periodInstants(period, timeZone) },
   });
 }
 
@@ -221,7 +235,7 @@ async function whatsAppReport(
 
     const where = scopeWhere({ organizationId, customerIds: [customerId] });
     const [formLeads, adAccounts] = await Promise.all([
-      countLeads(where, report),
+      countLeads(where, report, await orgTimeZone(organizationId)),
       prisma.adAccount.findMany({ where, select: { id: true } }),
     ]);
     const ads = await adTotals(
@@ -398,7 +412,8 @@ export const reportService = {
 
     const chosen = options.month ? calendarMonth(options.month) : null;
     if (options.month && !chosen) throw new HttpError(400, 'Pick a past month as YYYY-MM');
-    const { periodStart, periodEnd } = chosen ?? previousCalendarMonth();
+    const { periodStart, periodEnd } =
+      chosen ?? previousCalendarMonth(await orgTimeZone(scope.organizationId));
     const queue = getReportQueue();
     const jobs: Array<{ customerId: string; jobId: string | undefined }> = [];
 
@@ -427,7 +442,7 @@ export const reportService = {
    * client until someone at the agency decides to send it.
    */
   async enqueueScheduledMonthlyDeliveries() {
-    const { periodStart, periodEnd } = previousCalendarMonth();
+    const { periodStart, periodEnd } = previousCalendarMonth(DEFAULT_ORG_TIMEZONE);
     const customers = await prisma.socialCustomer.findMany({
       where: {
         deletedAt: null,
@@ -538,11 +553,13 @@ export const reportService = {
     const { organizationId, customerId } = data;
     await planService.assertFeature(organizationId, 'reports');
 
+    const timeZone = await orgTimeZone(organizationId);
     const period =
       data.periodStart && data.periodEnd
         ? { periodStart: new Date(data.periodStart), periodEnd: new Date(data.periodEnd) }
-        : previousCalendarMonth();
+        : previousCalendarMonth(timeZone);
     const { periodStart, periodEnd } = period;
+    const instants = periodInstants(period, timeZone);
     const scope: ClientScope = { organizationId, customerIds: [customerId] };
     const where = scopeWhere(scope);
 
@@ -579,12 +596,12 @@ export const reportService = {
           state: 'PUBLISHED',
           parentPostId: null,
           deletedAt: null,
-          publishDate: { gte: periodStart, lte: periodEnd },
+          publishDate: instants,
         },
       }),
-      countLeads(where, period),
+      countLeads(where, period, timeZone),
       prisma.socialInboxThread.count({
-        where: { ...where, lastMessageAt: { gte: periodStart, lte: periodEnd } },
+        where: { ...where, lastMessageAt: instants },
       }),
       integrationIds.length === 0
         ? Promise.resolve([])

@@ -1,6 +1,7 @@
 import 'server-only';
-import { last30Days, resolveTimeZone } from '@/shared/lib/metric-window';
+import { lastDays, monthToDate } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { PUBLISHED_POST_TYPE_VALUES } from '../../config/published-posts';
 import { PORTAL_BASE_PATH, isPortalAdSpendVisible, parsePortalTabsConfig } from '../../config/portal-tabs';
 import type { PortalSession } from '../approvals/approval.service';
@@ -52,6 +53,8 @@ export type PortalGoalProgress = {
 };
 
 export type PortalOverviewDto = {
+  /** First and last day (YYYY-MM-DD) of the 30-day tiles, today included. */
+  range: { from: string; to: string };
   hasChannels: boolean;
   stats: PortalOverviewStat[];
   recentPosts: PortalOverviewRecentPost[];
@@ -60,11 +63,6 @@ export type PortalOverviewDto = {
   goals: PortalGoalProgress[];
   goalsConfig: PortalGoalsConfig;
 };
-
-function monthStart(): Date {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1);
-}
 
 function formatCount(value: number | null): string {
   if (value == null) return '—';
@@ -94,13 +92,10 @@ export const portalOverviewService = {
     const { organizationId, customerId } = session;
     const now = new Date();
     const weekAhead = new Date(now.getTime() + 7 * DAY_MS);
-    const startOfMonth = monthStart();
-    const org = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { timeZone: true },
-    });
-    // PS-08/09: same 30 complete days (org timezone) as the agency Overview and the Ads page.
-    const window = last30Days(resolveTimeZone(org?.timeZone), now);
+    const timeZone = await orgTimeZone(organizationId);
+    // PS-08/09: same 30 days (org timezone, today included) as the agency Overview.
+    const window = lastDays(30, timeZone, now);
+    const month = monthToDate(timeZone, now);
 
     const [integrations, customer, metaAccounts, googleCount, shopify] = await Promise.all([
       prisma.socialIntegration.findMany({
@@ -205,7 +200,7 @@ export const portalOverviewService = {
             where: {
               adAccountId: { in: metaIds },
               level: 'campaign',
-              date: { gte: startOfMonth },
+              date: { gte: month.from, lte: month.to },
             },
             _sum: { spend: true },
           })
@@ -232,27 +227,27 @@ export const portalOverviewService = {
         ? prisma.socialExternalPost.count({
             where: {
               integrationId: { in: integrationIds },
-              publishedAt: { gte: startOfMonth },
+              publishedAt: { gte: month.fromAt },
             },
           })
         : Promise.resolve(0),
       prisma.socialLead.count({
-        where: { organizationId, customerId, createdAt: { gte: startOfMonth } },
+        where: { organizationId, customerId, createdAt: { gte: month.fromAt } },
       }),
       prisma.socialAdPlanItem.count({
         where: {
           organizationId,
           customerId,
           status: 'live',
-          updatedAt: { gte: startOfMonth },
+          updatedAt: { gte: month.fromAt },
         },
       }),
       prisma.socialPortalRequest.count({
-        where: { organizationId, customerId, createdAt: { gte: startOfMonth } },
+        where: { organizationId, customerId, createdAt: { gte: month.fromAt } },
       }),
       shopify
         ? prisma.shopifyDailyMetric.aggregate({
-            where: { organizationId, customerId, date: { gte: startOfMonth } },
+            where: { organizationId, customerId, date: { gte: month.from, lte: month.to } },
             _sum: { sales: true, orders: true },
           })
         : Promise.resolve(null),
@@ -283,7 +278,7 @@ export const portalOverviewService = {
       },
       {
         id: 'leads',
-        label: 'Leads captured (30d)',
+        label: 'Leads saved here (30d)',
         value: formatCount(leadsTotal),
         href: `${PORTAL_BASE_PATH}/leads`,
       },
@@ -406,6 +401,7 @@ export const portalOverviewService = {
     }
 
     return {
+      range: { from: window.fromDay, to: window.toDay },
       hasChannels: integrations.length > 0,
       stats,
       recentPosts,

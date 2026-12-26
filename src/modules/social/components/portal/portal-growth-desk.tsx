@@ -24,21 +24,13 @@ const TABS = [
 type TabId = (typeof TABS)[number]['id'];
 
 const PRESETS = [
-  { id: '7d', label: 'Last 7 days', days: 7 },
-  { id: '30d', label: 'Last 30 days', days: 30 },
-  { id: 'month', label: 'This month', days: 0 },
-  { id: 'life', label: 'Lifetime', days: 365 },
+  { id: '7d', label: 'Last 7 days' },
+  { id: '30d', label: 'Last 30 days' },
+  { id: 'month', label: 'This month' },
+  { id: 'life', label: 'All saved days (up to 400)' },
 ] as const;
 
 type PresetId = (typeof PRESETS)[number]['id'];
-
-function daysForPreset(id: PresetId) {
-  if (id === 'month') {
-    const now = new Date();
-    return Math.max(1, now.getDate());
-  }
-  return PRESETS.find((p) => p.id === id)?.days ?? 30;
-}
 
 function money(value: number | null | undefined, currency: string) {
   if (value == null) return '—';
@@ -110,10 +102,10 @@ export function PortalGrowthDesk({
   const hero = overview.hero;
   const currency = hero.currency;
 
-  const reloadOverview = useCallback(async (days: number) => {
+  const reloadOverview = useCallback(async (id: PresetId) => {
     setLoadingRange(true);
     try {
-      const data = await apiFetch<PortalGrowthOverview>(`/api/portal/growth?days=${days}`);
+      const data = await apiFetch<PortalGrowthOverview>(`/api/portal/growth?preset=${id}`);
       setOverview(data);
     } catch {
       /* keep current overview */
@@ -125,7 +117,7 @@ export function PortalGrowthDesk({
   function pickPreset(id: PresetId) {
     if (id === preset) return;
     setPreset(id);
-    void reloadOverview(daysForPreset(id));
+    void reloadOverview(id);
   }
 
   return (
@@ -232,7 +224,7 @@ export function PortalGrowthDesk({
         <CampaignsPanel
           canAct={canAct}
           onChanged={() => {
-            void reloadOverview(daysForPreset(preset));
+            void reloadOverview(preset);
           }}
         />
       ) : null}
@@ -240,7 +232,7 @@ export function PortalGrowthDesk({
         <BlogsPanel
           canAct={canAct}
           onChanged={() => {
-            void reloadOverview(daysForPreset(preset));
+            void reloadOverview(preset);
           }}
         />
       ) : null}

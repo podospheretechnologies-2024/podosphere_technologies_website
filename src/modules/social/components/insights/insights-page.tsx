@@ -5,6 +5,7 @@ import { Button } from '@/shared/components/ui/button';
 import { EmptyState } from '@/shared/components/ui/empty-state';
 import { Input } from '@/shared/components/ui/input';
 import { cn } from '@/shared/lib/cn';
+import { dayRangeLabel } from '@/shared/lib/day-label';
 import { useClientScope } from '../../hooks/use-client-scope';
 import { useInsights } from '../../hooks/use-insights';
 import type { InsightsPreset } from '../../types/insights';
@@ -18,10 +19,6 @@ const PRESETS: { id: InsightsPreset; label: string }[] = [
   { id: 'month', label: 'This month' },
   { id: 'custom', label: 'Custom' },
 ];
-
-function dayLabel(day: string): string {
-  return new Date(`${day}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-}
 
 export function InsightsPage() {
   const { selectedClientId } = useClientScope();
@@ -66,7 +63,7 @@ export function InsightsPage() {
         )}
         {data && (
           <span className="text-muted-foreground text-sm">
-            {dayLabel(data.range.from)} to {dayLabel(data.range.to)}
+            {dayRangeLabel(data.range.from, data.range.to)}
           </span>
         )}
       </div>

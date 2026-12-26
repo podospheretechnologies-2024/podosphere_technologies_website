@@ -11,6 +11,7 @@ import {
   Users,
   UserRound,
 } from 'lucide-react';
+import { dayRangeLabel } from '@/shared/lib/day-label';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useAgencyOverview } from '../../hooks/use-overview';
 import { useClientScope } from '../../hooks/use-client-scope';
@@ -40,7 +41,16 @@ export function AgencyOverviewPanel() {
         ? (clients.find((c) => c.id === selectedClientId)?.name ?? 'Selected client')
         : 'All clients';
 
-  const cards = [
+  const range = data ? dayRangeLabel(data.range.from, data.range.to) : null;
+  const cards: {
+    key: string;
+    label: string;
+    value: string;
+    /** What the number counts and for which days. */
+    note?: string | null;
+    href: string;
+    icon: typeof Users;
+  }[] = [
     {
       key: 'postsDue',
       label: 'Posts due (7d)',
@@ -57,8 +67,9 @@ export function AgencyOverviewPanel() {
     },
     {
       key: 'leads',
-      label: 'Leads captured (30d)',
+      label: 'Leads saved here (30d)',
       value: formatCount(data?.leads),
+      note: range && `${range}, from all sources`,
       href: `${SOCIAL_BASE_PATH}/leads`,
       icon: Contact,
     },
@@ -80,6 +91,7 @@ export function AgencyOverviewPanel() {
       key: 'spend30d',
       label: 'Ad spend (30d)',
       value: formatSpend(data?.spend30d),
+      note: range,
       href: `${SOCIAL_BASE_PATH}/ads`,
       icon: IndianRupee,
     },
@@ -97,7 +109,7 @@ export function AgencyOverviewPanel() {
       href: `${SOCIAL_BASE_PATH}/clients`,
       icon: Users,
     },
-  ] as const;
+  ];
 
   return (
     <div className="space-y-6">
@@ -152,6 +164,7 @@ export function AgencyOverviewPanel() {
               <p className="text-2xl font-semibold tabular-nums">
                 {isLoading && !data ? '…' : card.value}
               </p>
+              {card.note && <p className="text-muted-foreground text-xs">{card.note}</p>}
             </Link>
           );
         })}
