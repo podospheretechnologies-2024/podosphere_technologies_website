@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 vi.mock('../billing/plan.service', () => ({ planService: { assertFeature: vi.fn() } }));
@@ -57,6 +57,7 @@ import { portalApprovalAlertService } from '../portal/portal-approval-alert.serv
 import { postService } from '../posts/post.service';
 import { aiService } from './ai.service';
 import { askClaude } from './claude.client';
+import { loadPublishedCaptions } from './weekly-plan.context';
 import { getWeeklyPlanQueue } from './weekly-plan.queue';
 import { weeklyPlanService } from './weekly-plan.service';
 
@@ -87,9 +88,35 @@ function client(switches: { autoSendToClient?: boolean; autoPlanImages?: boolean
   });
 }
 
+/** A post in the week of 4 January 2027, at 11:00 in India. */
+function weekPost(dayOffset: number, fields: Record<string, unknown> = {}) {
+  return {
+    group: 'g1',
+    integrationId: 'fb',
+    publishDate: new Date(Date.UTC(2027, 0, 4 + dayOffset, 5, 30)),
+    content: 'Already there',
+    description: null,
+    integration: { name: 'Page' },
+    ...fields,
+  };
+}
+
+/** The week is read several times and the published captions once, so answer by query. */
+function weekPosts(inWeek: unknown[], published: unknown[] = []) {
+  db.socialPost.findMany.mockImplementation(async (query: { where: { state?: string } }) =>
+    query.where.state === 'PUBLISHED' ? published : inWeek
+  );
+}
+
 describe('weekly plan', () => {
+  afterEach(() => vi.useRealTimers());
+
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-01T05:00:00Z'));
+    db.organization.findUnique.mockResolvedValue({ timeZone: 'Asia/Kolkata' });
+    weekPosts([]);
     let created = 0;
     mocked(postService.create).mockImplementation(async () => ({
       group: `group-${(created += 1)}`,
@@ -160,5 +187,119 @@ describe('weekly plan', () => {
     mocked(aiService.generateImage).mockRejectedValueOnce(new Error('budget'));
     const result = await weeklyPlanService.generateForClient(JOB);
     expect(result).toMatchObject({ created: 3, needMedia: 1 });
+  });
+
+  it('tells the button when the week is already full of other posts', async () => {
+    db.socialPost.findMany.mockResolvedValueOnce(
+      [0, 1, 2, 3, 4].map((day) => weekPost(day, { group: `g${day}` }))
+    );
+    const result = await weeklyPlanService.enqueueForScope({
+      organizationId: 'org-a',
+      customerIds: ['client-a'],
+    });
+    expect(result).toMatchObject({
+      queued: 0,
+      skipped: true,
+      reason: 'The week of 4 Jan already has posts on 5 days.',
+    });
+    expect(getWeeklyPlanQueue).not.toHaveBeenCalled();
+    const { where } = db.socialPost.findMany.mock.calls[0]?.[0] as { where: object };
+    expect(where).toMatchObject({
+      organizationId: 'org-a',
+      customerId: 'client-a',
+      deletedAt: null,
+    });
+    expect(where).not.toHaveProperty('tags');
+    expect(where).not.toHaveProperty('state');
+  });
+
+  it('does not call the AI for a week with posts on 3 days', async () => {
+    db.socialPost.findMany.mockResolvedValueOnce([weekPost(0), weekPost(3), weekPost(6)]);
+    const result = await weeklyPlanService.generateForClient(JOB);
+    expect(result).toMatchObject({ created: 0, skipped: true });
+    expect(askClaude).not.toHaveBeenCalled();
+  });
+
+  it('counts days, not posts', async () => {
+    client();
+    weekPosts([weekPost(4), weekPost(4, { group: 'b' }), weekPost(4, { group: 'c' })]);
+    expect(await weeklyPlanService.generateForClient(JOB)).toMatchObject({ created: 3 });
+  });
+
+  it('leaves a day alone only for the channel that already has a post on it', async () => {
+    client();
+    // The AI wants Facebook on day 0 and 2, Instagram on day 1.
+    weekPosts([weekPost(0, { integrationId: 'fb' }), weekPost(1, { integrationId: 'fb' })]);
+    expect(await weeklyPlanService.generateForClient(JOB)).toMatchObject({ created: 2 });
+    const channels = mocked(postService.create).mock.calls.map(
+      (call) => call[1].posts[0].integrationId
+    );
+    expect(channels).toEqual(['ig', 'fb']);
+  });
+
+  it('adds nothing, and does not fail the job, when every idea lands on a taken day', async () => {
+    db.socialCustomer.findFirst.mockResolvedValueOnce({ id: 'client-a', name: 'Client A' });
+    db.socialIntegration.findMany.mockResolvedValueOnce([
+      { id: 'fb', name: 'Page', providerIdentifier: 'facebook' },
+    ]);
+    mocked(askClaude).mockResolvedValueOnce({ posts: [{ dayOffset: 0, content: 'One' }] });
+    weekPosts([weekPost(0)]);
+    const result = await weeklyPlanService.generateForClient(JOB);
+    expect(result).toMatchObject({ created: 0, skipped: true });
+    expect(postService.create).not.toHaveBeenCalled();
+    expect(notificationService.planReady).not.toHaveBeenCalled();
+  });
+
+  it('stops when the week was filled while the AI was writing', async () => {
+    client();
+    db.socialPost.findMany.mockImplementation(async () =>
+      mocked(askClaude).mock.calls.length > 0 ? [weekPost(0), weekPost(1), weekPost(2)] : []
+    );
+    const result = await weeklyPlanService.generateForClient(JOB);
+    expect(result).toMatchObject({ created: 0, skipped: true });
+    expect(postService.create).not.toHaveBeenCalled();
+  });
+
+  it('gives the AI the taken days, the occasions and the last captions', async () => {
+    vi.setSystemTime(new Date('2027-01-08T05:00:00Z')); // plans 11 to 17 January
+    client();
+    const monday = new Date('2027-01-11T05:30:00Z');
+    weekPosts(
+      [
+        weekPost(0, { publishDate: monday, content: 'New\n mug launch' }),
+        weekPost(0, { publishDate: monday, integrationId: 'ig', integration: { name: 'Insta' } }),
+      ],
+      [{ content: 'Old caption', publishDate: new Date('2027-01-05T05:30:00Z') }]
+    );
+    await weeklyPlanService.generateForClient(JOB);
+    const { input, task } = mocked(askClaude).mock.calls[0]?.[0] as Record<string, string>;
+    expect(input).toContain('dayOffset 0 (Mon, 11 Jan) on Page, Insta: New mug launch');
+    expect(input).toContain('dayOffset 2 (Wed, 13 Jan): Lohri');
+    expect(input).toContain('dayOffset 3 (Thu, 14 Jan): Makar Sankranti / Pongal');
+    expect(input).not.toContain('Republic Day');
+    expect(input).toContain('1. Old caption');
+    expect(task).toContain('3–6 post');
+    expect(task).toContain('Use only the facts in the input.');
+  });
+});
+
+describe('published captions', () => {
+  it('merges app and synced posts, newest first, without repeats, 10 at most', async () => {
+    const at = (day: number) => new Date(Date.UTC(2026, 10, day));
+    db.socialPost.findMany.mockResolvedValueOnce([
+      { content: 'Same  caption', publishDate: at(20) },
+      ...Array.from({ length: 12 }, (_, i) => ({ content: `App ${i}`, publishDate: at(12 - i) })),
+    ]);
+    db.socialExternalPost.findMany.mockResolvedValueOnce([
+      { caption: 'Posted by hand', publishedAt: at(25) },
+      { caption: 'Same caption', publishedAt: at(20) },
+      { caption: '  ', publishedAt: at(24) },
+    ]);
+    const captions = await loadPublishedCaptions('org-a', 'client-a', ['ig']);
+    expect(captions).toHaveLength(10);
+    expect(captions.slice(0, 3)).toEqual(['Posted by hand', 'Same caption', 'App 0']);
+    expect(db.socialPost.findMany.mock.calls.at(-1)?.[0]).toMatchObject({
+      where: { organizationId: 'org-a', customerId: 'client-a', state: 'PUBLISHED' },
+    });
   });
 });

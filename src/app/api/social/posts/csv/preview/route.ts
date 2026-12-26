@@ -5,7 +5,13 @@ import { csvImportService } from '@/modules/social/server/posts/csv-import.servi
 import { getClientScope } from '@/shared/server/client-scope';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 
-async function readCsvFromRequest(request: NextRequest): Promise<{ csv: string; timeZone?: string }> {
+interface RawCsvRequest {
+  csv: string;
+  timeZone?: string;
+  mode?: unknown;
+}
+
+async function readCsvFromRequest(request: NextRequest): Promise<RawCsvRequest> {
   const contentType = request.headers.get('content-type') ?? '';
 
   if (contentType.includes('multipart/form-data')) {
@@ -20,23 +26,23 @@ async function readCsvFromRequest(request: NextRequest): Promise<{ csv: string; 
     }
     return {
       csv: await file.text(),
-      timeZone:
-        typeof timeZone === 'string' && timeZone.trim() ? timeZone.trim() : undefined,
+      timeZone: typeof timeZone === 'string' && timeZone.trim() ? timeZone.trim() : undefined,
+      mode: form.get('mode') ?? undefined,
     };
   }
 
-  const body = (await request.json()) as { csv?: string; timeZone?: string };
+  const body = (await request.json()) as Partial<RawCsvRequest>;
   return {
     csv: body.csv ?? '',
     timeZone: body.timeZone?.trim() || undefined,
+    mode: body.mode,
   };
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const scope = await getClientScope('publish');
-    const raw = await readCsvFromRequest(request);
-    const body = csvImportPreviewSchema.parse(raw);
+    const body = csvImportPreviewSchema.parse(await readCsvFromRequest(request));
+    const scope = await getClientScope(body.mode === 'draft' ? 'draft' : 'publish');
     return Response.json(await csvImportService.preview(scope, body));
   } catch (error) {
     return errorResponse(error);
