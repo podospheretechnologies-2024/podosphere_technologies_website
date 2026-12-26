@@ -1,15 +1,23 @@
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const cookie = vi.hoisted(() => ({ podo_impersonate: undefined as string | undefined }));
+
 vi.mock('server-only', () => ({}));
 vi.mock('next/headers', () => ({
-  cookies: async () => ({ get: () => undefined }),
+  cookies: async () => ({
+    get: (name: string) =>
+      name === 'podo_impersonate' && cookie.podo_impersonate
+        ? { value: cookie.podo_impersonate }
+        : undefined,
+  }),
   headers: async () => new Headers(),
 }));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialClientMember: { findMany: async () => [] },
     socialCustomer: { findFirst: vi.fn() },
+    user: { findUnique: vi.fn() },
   },
 }));
 vi.mock('@/modules/auth/server/session', () => ({ getCurrentUser: vi.fn() }));
@@ -117,6 +125,30 @@ describe('GET /api/social/integrations/connect/[provider]', () => {
     expect((await call()).status).toBe(200);
     expect(getConnectUrl).toHaveBeenCalledWith('org-a', 'facebook', undefined, undefined, {
       startedBy: 'user:u1',
+    });
+  });
+
+  it('connects into the workspace on screen during "login as owner"', async () => {
+    vi.mocked(getCurrentUser).mockResolvedValue({
+      id: 'operator',
+      role: 'OWNER',
+      isPlatformAdmin: true,
+      organization: { id: 'org-operator' },
+    } as never);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      id: 'owner-b',
+      role: 'OWNER',
+      isPlatformAdmin: false,
+      organization: { id: 'org-b' },
+    } as never);
+    cookie.podo_impersonate = 'owner-b';
+    try {
+      expect((await call()).status).toBe(200);
+    } finally {
+      cookie.podo_impersonate = undefined;
+    }
+    expect(getConnectUrl).toHaveBeenCalledWith('org-b', 'facebook', undefined, undefined, {
+      startedBy: 'user:owner-b',
     });
   });
 

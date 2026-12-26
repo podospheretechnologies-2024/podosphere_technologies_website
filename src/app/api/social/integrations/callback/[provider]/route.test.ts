@@ -6,6 +6,7 @@ vi.mock('@/shared/lib/env', () => ({
   getServerEnv: () => ({ APP_URL: 'https://social.example.com' }),
 }));
 vi.mock('@/modules/auth/server/session', () => ({ getCurrentUser: vi.fn() }));
+vi.mock('@/shared/server/access', () => ({ getAccess: vi.fn() }));
 vi.mock('@/shared/server/portal-session', () => ({
   getPortalSessionOrNull: vi.fn(),
   requirePortalSessionReady: vi.fn(),
@@ -26,6 +27,7 @@ import { NoAccountsError } from '@/modules/social/server/integrations/core/provi
 import { integrationService } from '@/modules/social/server/integrations/integration.service';
 import { PortalConnectError } from '@/modules/social/server/integrations/portal-connect-error';
 import { portalTabsService } from '@/modules/social/server/portal/portal-tabs.service';
+import { getAccess } from '@/shared/server/access';
 import { getPortalSessionOrNull, requirePortalSessionReady } from '@/shared/server/portal-session';
 import { GET } from './route';
 
@@ -49,7 +51,11 @@ const startedInPortal = (value: object | null) =>
 beforeEach(() => {
   vi.resetAllMocks();
   // One browser that is signed in as the team and as a client.
-  vi.mocked(getCurrentUser).mockResolvedValue({ id: 'u1', organization: { id: 'org-a' } } as never);
+  vi.mocked(getCurrentUser).mockResolvedValue({ id: 'u1' } as never);
+  vi.mocked(getAccess).mockResolvedValue({
+    user: { id: 'u1' },
+    organization: { id: 'org-a' },
+  } as never);
   vi.mocked(getPortalSessionOrNull).mockResolvedValue(session as never);
   vi.mocked(requirePortalSessionReady).mockResolvedValue(session as never);
   vi.mocked(integrationService.completeConnect).mockResolvedValue({
@@ -77,6 +83,19 @@ describe('coming back from the provider', () => {
       startedBy: 'user:u1',
     });
     expect(requirePortalSessionReady).not.toHaveBeenCalled();
+  });
+
+  it('finishes in the workspace on screen during "login as owner"', async () => {
+    startedInPortal({});
+    vi.mocked(getAccess).mockResolvedValue({
+      user: { id: 'owner-b' },
+      organization: { id: 'org-b' },
+    } as never);
+    await comeBack();
+    expect(vi.mocked(integrationService.completeConnect).mock.calls[0]![2]).toEqual({
+      organizationId: 'org-b',
+      startedBy: 'user:owner-b',
+    });
   });
 
   it('checks again that the client may add an account, but not for a reconnect', async () => {

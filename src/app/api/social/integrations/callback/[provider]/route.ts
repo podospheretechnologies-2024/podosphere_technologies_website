@@ -17,6 +17,7 @@ import { PortalConnectError } from '@/modules/social/server/integrations/portal-
 import { requirePortalTab } from '@/modules/social/server/portal/portal-guard';
 import { portalTabsService } from '@/modules/social/server/portal/portal-tabs.service';
 import { getServerEnv } from '@/shared/lib/env';
+import { getAccess } from '@/shared/server/access';
 import { HttpError } from '@/shared/server/http-error';
 import { getPortalSessionOrNull } from '@/shared/server/portal-session';
 
@@ -38,9 +39,9 @@ function toPortalErrorCode(error: unknown): PortalConnectErrorCode {
 }
 
 async function signedInUser(): Promise<ConnectStarter> {
-  const user = await getCurrentUser();
-  if (!user) throw new HttpError(401, 'Please log in');
-  return { organizationId: user.organization.id, startedBy: startedByUser(user.id) };
+  // The workspace on screen, also with "login as owner", like the connect route.
+  const { user, organization } = await getAccess();
+  return { organizationId: organization.id, startedBy: startedByUser(user.id) };
 }
 
 /** The agency may have changed what this client can do since they pressed Connect. */

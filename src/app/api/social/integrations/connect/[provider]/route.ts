@@ -42,9 +42,8 @@ export async function GET(
       );
     }
 
-    if (!user) throw new HttpError(401, 'Please log in');
-    await requireRole('ADMIN');
-    const { organization } = user;
+    // Not `user`: with "login as owner" the channel belongs in the workspace on screen.
+    const { user: viewer, organization } = await requireRole('ADMIN');
     // PS-01 / R4.1: connect under the client picked in the switcher. R5: with "All clients" or
     // "Unassigned" picked the channel is saved Unassigned (admin-only) — never block the connect.
     // Staff who look at a client's portal connect for that client, with the agency's Page picker.
@@ -59,7 +58,7 @@ export async function GET(
     }
     return Response.json(
       await integrationService.getConnectUrl(organization.id, provider, refresh, targetClientId, {
-        startedBy: startedByUser(user.id),
+        startedBy: startedByUser(viewer.id),
       })
     );
   } catch (error) {
