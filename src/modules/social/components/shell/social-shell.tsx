@@ -8,6 +8,7 @@ import { apiFetch } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
 import { findActiveNavItem, socialAppHome } from '../../config/app-nav';
 import type { ClientScopeState } from '../../hooks/use-client-scope';
+import { useChatUnread } from '../../hooks/use-team-chat';
 import { revalidatePosts } from '../../lib/posts.client';
 import { PostComposer } from '../posts/composer/post-composer';
 import { AppSidebar } from './app-sidebar';
@@ -44,6 +45,7 @@ function SocialShellBody({
   const pathname = usePathname();
   const router = useRouter();
   const navItem = findActiveNavItem(pathname, useSearchParams());
+  const chatUnread = useChatUnread();
   const [composerOpen, setComposerOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -100,9 +102,14 @@ function SocialShellBody({
               aria-haspopup="dialog"
               aria-expanded={menuOpen}
               aria-label="Open menu"
-              className="text-muted-foreground hover:bg-surface-muted hover:text-foreground rounded-lg p-2 transition lg:hidden"
+              className="text-muted-foreground hover:bg-surface-muted hover:text-foreground relative rounded-lg p-2 transition lg:hidden"
             >
               <Menu className="size-5" />
+              {chatUnread > 0 && (
+                <span className="bg-danger absolute top-1 right-1 size-2 rounded-full">
+                  <span className="sr-only">{chatUnread} unread chat messages</span>
+                </span>
+              )}
             </button>
             <Link
               href={socialAppHome}

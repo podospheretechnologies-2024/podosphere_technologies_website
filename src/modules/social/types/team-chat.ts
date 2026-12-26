@@ -74,6 +74,11 @@ export interface AgencyChatPageWithNotes extends AgencyChatPage {
   notes: TeamMessage[];
   /** People who may read these notes, for @. The reader is left out. */
   notePeople: { id: string; name: string }[];
+  /**
+   * Set when `hasMore`: the `?before=` of the next older page. Usually the first message, but a
+   * note when this page holds the most notes allowed, so older notes are always reachable.
+   */
+  olderFrom?: string | null;
 }
 
 export interface SendTeamMessageInput {

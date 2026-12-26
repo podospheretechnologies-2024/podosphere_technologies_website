@@ -108,6 +108,8 @@ const { store, prisma } = vi.hoisted(() => {
     'clientApprover',
     'socialPost',
     'socialPortalRequest',
+    'socialTeamChat',
+    'user',
   ];
   return { store, prisma: Object.fromEntries(names.map((name) => [name, model(name)])) };
 });

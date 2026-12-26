@@ -12,6 +12,8 @@ import {
   type SocialNavGroup,
   type SocialNavItem,
 } from '../../config/app-nav';
+import { useChatUnread } from '../../hooks/use-team-chat';
+import { RailBadge } from './icon-rail';
 import { SectionBackendPanel } from './section-backend-panel';
 import { useWorkspaceRole } from './workspace-role-context';
 
@@ -60,6 +62,7 @@ interface AppSidebarProps {
 export function AppSidebar({ mobileOpen, onCloseMobile }: AppSidebarProps) {
   const { role } = useWorkspaceRole();
   const active = findActiveNavItem(usePathname(), useSearchParams());
+  const chatUnread = useChatUnread();
   const [state, setState] = useState<NavState>(DEFAULT_STATE);
   const groups = visibleNavGroups(role);
   const activeKey = active?.key;
@@ -99,6 +102,7 @@ export function AppSidebar({ mobileOpen, onCloseMobile }: AppSidebarProps) {
     active,
     closedGroups: state.closedGroups,
     onToggleGroup: toggleGroup,
+    badges: { 'client-chat': chatUnread },
     showDeveloperData: role !== 'MEMBER',
   };
 
@@ -186,6 +190,8 @@ interface SidebarContentProps {
   active: SocialNavItem | undefined;
   closedGroups: string[];
   onToggleGroup: (key: string) => void;
+  /** Unread numbers by menu key. */
+  badges: Record<string, number>;
   showDeveloperData: boolean;
   idPrefix: string;
   collapsed: boolean;
@@ -202,6 +208,7 @@ function SidebarContent({
   active,
   closedGroups,
   onToggleGroup,
+  badges,
   showDeveloperData,
   idPrefix,
   collapsed,
@@ -293,6 +300,7 @@ function SidebarContent({
                       item={item}
                       active={item.key === active?.key}
                       collapsed={collapsed}
+                      badge={badges[item.key]}
                       onNavigate={onNavigate}
                     />
                   </li>
@@ -318,11 +326,13 @@ function SidebarLink({
   item,
   active,
   collapsed,
+  badge = 0,
   onNavigate,
 }: {
   item: SocialNavItem;
   active: boolean;
   collapsed: boolean;
+  badge?: number;
   onNavigate?: () => void;
 }) {
   const Icon = item.icon;
@@ -341,8 +351,17 @@ function SidebarLink({
           : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
       )}
     >
-      <Icon aria-hidden="true" className={cn('shrink-0', collapsed ? 'size-5' : 'size-4')} />
+      <span className="relative shrink-0">
+        <Icon aria-hidden="true" className={collapsed ? 'size-5' : 'size-4'} />
+        {collapsed && <RailBadge count={badge} />}
+      </span>
       <span className={cn('truncate', collapsed && 'sr-only')}>{item.label}</span>
+      {!collapsed && badge > 0 && (
+        <span className="bg-danger ml-auto shrink-0 rounded-full px-1.5 text-[11px] leading-5 font-semibold text-white">
+          {badge > 99 ? '99+' : badge}
+          <span className="sr-only"> unread</span>
+        </span>
+      )}
     </Link>
   );
 }

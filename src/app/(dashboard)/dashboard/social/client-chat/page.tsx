@@ -1,25 +1,29 @@
 import type { Metadata } from 'next';
-import { AgencyChatPanel } from '@/modules/social/components/client-chat/agency-chat-panel';
+import { ChatPanel } from '@/modules/social/components/team-chat/chat-panel';
 import { PageHeader } from '@/shared/components/ui/page-header';
 
-export const metadata: Metadata = { title: 'Client chat' };
+export const metadata: Metadata = { title: 'Chat' };
 
-type Params = { chat?: string | string[]; post?: string | string[]; request?: string | string[] };
+type Param = string | string[] | undefined;
+type Params = { chat?: Param; team?: Param; post?: Param; request?: Param };
 
-const single = (value: string | string[] | undefined) =>
-  (Array.isArray(value) ? value[0] : value)?.trim() || undefined;
+const single = (value: Param) => (Array.isArray(value) ? value[0] : value)?.trim() || undefined;
 
-/** `?chat=` opens one client. `?post=` or `?request=` says what the next message is about. */
-export default async function ClientChatPage(props: { searchParams: Promise<Params> }) {
+/**
+ * `?chat=` opens one client and `?team=` a chat inside the team. `?post=` or `?request=` says what
+ * the next message to the client is about.
+ */
+export default async function ChatPage(props: { searchParams: Promise<Params> }) {
   const params = await props.searchParams;
   return (
-    <div className="space-y-5">
+    <div>
       <PageHeader
-        title="Client chat"
-        description="Messages between your team and your clients in their portal."
+        title="Chat"
+        description="Clients, teammates and groups in one place. Clients never see team notes or team chats."
       />
-      <AgencyChatPanel
+      <ChatPanel
         clientId={single(params.chat)}
+        teamChatId={single(params.team)}
         postGroup={single(params.post)}
         requestId={single(params.request)}
       />
