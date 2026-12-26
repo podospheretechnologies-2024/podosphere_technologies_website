@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { deletionRequestService } from '@/modules/social/server/integrations/deletion-request.service';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
+import { clientIp } from '@/shared/server/client-ip';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 import { assertRateLimit, emailRateKey } from '@/shared/server/rate-limit';
 
@@ -25,7 +26,7 @@ export async function POST(request: Request) {
 
     const tooMany = 'Too many requests. Try again in a few minutes.';
     await assertRateLimit(`data-deletion:${emailRateKey(body.email)}`, tooMany);
-    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+    const ip = clientIp(request.headers);
     if (ip) await assertRateLimit(`data-deletion:ip:${ip}`, tooMany);
 
     const confirmationCode = await deletionRequestService.receive(body);
