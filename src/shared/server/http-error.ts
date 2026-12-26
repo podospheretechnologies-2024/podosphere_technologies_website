@@ -4,7 +4,9 @@ import { ZodError } from 'zod';
 export class HttpError extends Error {
   constructor(
     public readonly status: number,
-    message: string
+    message: string,
+    /** Extra JSON fields for the response body, e.g. what a confirm dialog must name. */
+    public readonly details?: Record<string, unknown>
   ) {
     super(message);
     this.name = 'HttpError';
@@ -20,7 +22,7 @@ export function methodNotAllowed(allow: string): Response {
 
 export function errorResponse(error: unknown): Response {
   if (error instanceof HttpError) {
-    return Response.json({ error: error.message }, { status: error.status });
+    return Response.json({ ...error.details, error: error.message }, { status: error.status });
   }
 
   if (error instanceof ZodError) {

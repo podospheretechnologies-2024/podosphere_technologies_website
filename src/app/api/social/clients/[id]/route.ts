@@ -21,6 +21,7 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
         channels: body.integrationIds?.length ?? 0,
         metaAds: body.adAccountIds?.length ?? 0,
         googleAds: body.googleAdAccountIds?.length ?? 0,
+        confirmedMove: body.force,
         weeklyPlanEnabled: body.weeklyPlanEnabled,
         autoSendToClient: body.autoSendToClient,
         autoPlanImages: body.autoPlanImages,
