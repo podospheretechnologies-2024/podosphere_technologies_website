@@ -6,6 +6,7 @@ vi.mock('@/shared/lib/prisma', () => ({
     socialPost: { findMany: vi.fn() },
     socialExternalPost: { findMany: vi.fn() },
     auditLog: { findMany: vi.fn() },
+    socialCampaignTheme: { findMany: vi.fn() },
   },
 }));
 
@@ -342,6 +343,7 @@ describe('together', () => {
 describe('loading', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    db.socialCampaignTheme.findMany.mockResolvedValue([{ tagId: 'theme-tag' }]);
     for (const model of Object.values(db)) model.findMany.mockResolvedValue([]);
   });
 
@@ -359,6 +361,9 @@ describe('loading', () => {
     for (const [query] of db.socialPost.findMany.mock.calls) {
       expect(query.where).toMatchObject({ organizationId: 'org-a', customerId: 'client-a' });
     }
+    expect(db.socialPost.findMany.mock.calls[0][0].where.tags).toEqual({
+      some: { OR: [{ tag: { name: 'Weekly plan' } }, { tagId: { in: ['theme-tag'] } }] },
+    });
     expect(db.auditLog.findMany.mock.calls[0][0].where).toMatchObject({
       organizationId: 'org-a',
       metadata: { path: '$.customerId', equals: 'client-a' },

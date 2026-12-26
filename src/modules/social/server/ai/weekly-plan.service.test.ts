@@ -31,6 +31,7 @@ vi.mock('./writing-rules.service', () => ({
 vi.mock('./weekly-plan.queue', () => ({
   AI_WEEKLY_PLAN_JOB: { generate: 'generate', sweep: 'sweep' },
   getWeeklyPlanQueue: vi.fn(),
+  enqueueCampaignWeek: vi.fn(),
 }));
 vi.mock('@/shared/lib/prisma', () => {
   const model = () => ({
@@ -51,6 +52,8 @@ vi.mock('@/shared/lib/prisma', () => {
       socialExternalPost: model(),
       socialInsightDaily: model(),
       auditLog: model(),
+      socialCampaignTheme: model(),
+      socialTag: model(),
     },
   };
 });

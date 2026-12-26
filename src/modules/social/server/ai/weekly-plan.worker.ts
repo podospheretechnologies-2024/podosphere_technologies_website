@@ -1,11 +1,13 @@
 import 'server-only';
 import { Worker, type Job } from 'bullmq';
 import { createQueueConnection } from '@/shared/lib/queue';
+import { campaignDraftService } from './campaign-theme.drafts';
 import {
   AI_WEEKLY_PLAN_JOB,
   AI_WEEKLY_PLAN_QUEUE_NAME,
   closeWeeklyPlanQueue,
   getWeeklyPlanQueue,
+  type CampaignWeekJobData,
   type WeeklyPlanJobData,
 } from './weekly-plan.queue';
 import { weeklyPlanService } from './weekly-plan.service';
@@ -22,6 +24,11 @@ function processJob(job: Job) {
       return weeklyPlanService.generateForClient(job.data as WeeklyPlanJobData);
     case AI_WEEKLY_PLAN_JOB.sweep:
       return weeklyPlanService.sweep();
+    case AI_WEEKLY_PLAN_JOB.campaignWeek:
+      return campaignDraftService.draftWeek(
+        job.data as CampaignWeekJobData,
+        job.attemptsMade + 1 >= (job.opts.attempts ?? 1)
+      );
     default:
       throw new Error(`Unknown job "${job.name}"`);
   }

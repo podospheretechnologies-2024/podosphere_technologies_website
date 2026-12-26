@@ -172,3 +172,56 @@ export async function loadPublishedCaptions(
     .filter(Boolean);
   return [...new Set(captions)].slice(0, PUBLISHED_CAPTIONS);
 }
+
+const RECENT_TOPIC_DAYS = 30;
+const RECENT_TOPICS = 60;
+const RECENT_TOPIC_LENGTH = 120;
+const RECENT_TOPIC_ROWS = 200;
+
+/**
+ * What the client's posts of the last 30 days and of `month` are about, newest first: drafts and
+ * scheduled posts too, and those made outside this app. Not the week `except`, whose posts are
+ * given to the AI on their own.
+ */
+export async function loadUsedTopics(
+  organizationId: string,
+  customerId: string,
+  integrationIds: string[],
+  month: { start: Date; end: Date },
+  except?: PlanWeek
+): Promise<string[]> {
+  const recent = new Date(Date.now() - RECENT_TOPIC_DAYS * 24 * 60 * 60 * 1000);
+  const [own, synced] = await Promise.all([
+    prisma.socialPost.findMany({
+      where: {
+        organizationId,
+        customerId,
+        deletedAt: null,
+        parentPostId: null,
+        publishDate: { gte: recent < month.start ? recent : month.start, lt: month.end },
+        ...(except ? { NOT: { publishDate: { gte: except.start, lt: except.end } } } : {}),
+      },
+      select: { content: true, description: true, publishDate: true },
+      orderBy: { publishDate: 'desc' },
+      take: RECENT_TOPIC_ROWS,
+    }),
+    prisma.socialExternalPost.findMany({
+      where: {
+        integrationId: { in: integrationIds },
+        caption: { not: null },
+        publishedAt: { gte: recent },
+      },
+      select: { caption: true, publishedAt: true },
+      orderBy: { publishedAt: 'desc' },
+      take: RECENT_TOPIC_ROWS,
+    }),
+  ]);
+  const topics = [
+    ...own.map((post) => ({ text: post.content || post.description || '', at: post.publishDate })),
+    ...synced.map((post) => ({ text: post.caption ?? '', at: post.publishedAt })),
+  ]
+    .sort((a, b) => b.at.getTime() - a.at.getTime())
+    .map(({ text }) => quote(text, RECENT_TOPIC_LENGTH))
+    .filter(Boolean);
+  return [...new Set(topics)].slice(0, RECENT_TOPICS);
+}

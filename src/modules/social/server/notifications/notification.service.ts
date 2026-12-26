@@ -344,6 +344,17 @@ export const notificationService = {
     });
   },
 
+  /** "Draft the month" is done. In the app only, no email. */
+  campaignDrafted(organizationId: string, customerName: string, title: string) {
+    return this.create({
+      organizationId,
+      type: 'plan_ready',
+      content: `${customerName}: the month is drafted on the theme "${title}". The drafts wait in the calendar to be checked.`,
+      link: '/dashboard/social/calendar',
+      email: false,
+    });
+  },
+
   /** The daily run made drafts from a client's content sheet. In the app only, no email. */
   sheetDraftsReady(organizationId: string, customerName: string, created: number) {
     return this.create({
