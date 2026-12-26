@@ -22,6 +22,7 @@ import {
 } from '../../config/ai';
 import type { ContentTemplate } from '../../config/content-templates';
 import { useAiStatus } from '../../hooks/use-ai-status';
+import { usePostRights } from '../../hooks/use-client-rights';
 import {
   generateFromCompetitor,
   generatePosts,
@@ -31,7 +32,6 @@ import { revalidatePosts } from '../../lib/posts.client';
 import type { CaptionTonePresetId } from '../../server/ai/presets';
 import type { AiReelScript } from '../../types/ai';
 import { PostComposer, type ComposerInitialItem } from '../posts/composer/post-composer';
-import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { AiReelCard } from './ai-reel-card';
 import { AiVariationCard } from './ai-variation-card';
 import { CaptionTonePicker } from './caption-tone-picker';
@@ -64,7 +64,7 @@ const IDEA_PLACEHOLDER: Record<AiContentFormat, string> = {
 };
 
 export function ContentStudio() {
-  const { canManageCampaigns } = useWorkspaceRole();
+  const { canDraft } = usePostRights();
   const { data: status } = useAiStatus();
   const configured = status?.configured ?? false;
 
@@ -164,7 +164,7 @@ export function ContentStudio() {
   }
 
   function openComposer(items: ComposerInitialItem[]) {
-    if (!canManageCampaigns) {
+    if (!canDraft) {
       return;
     }
     setComposer({ open: true, items });
@@ -316,7 +316,7 @@ export function ContentStudio() {
           {reel && (
             <AiReelCard
               reel={reel}
-              onUseCaption={canManageCampaigns ? () => insertReelCaption(reel) : undefined}
+              onUseCaption={canDraft ? () => insertReelCaption(reel) : undefined}
             />
           )}
 
@@ -335,9 +335,10 @@ export function ContentStudio() {
             </div>
           )}
 
-          {!canManageCampaigns && (reel || (variations && variations.length > 0)) && (
+          {!canDraft && (reel || (variations && variations.length > 0)) && (
             <p className="text-muted-foreground text-xs">
-              Only workspace admins can open this in Create Post. You can still copy it.
+              You need the “Draft posts” right on this client to open this in Create Post. You can
+              still copy it.
             </p>
           )}
         </div>
@@ -345,7 +346,7 @@ export function ContentStudio() {
         <UpcomingOccasions className="h-fit" compact onSelect={pickOccasion} />
       </div>
 
-      {canManageCampaigns && (
+      {canDraft && (
         <PostComposer
           open={composer.open}
           group={null}

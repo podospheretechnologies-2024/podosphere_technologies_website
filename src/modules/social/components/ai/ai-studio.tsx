@@ -19,6 +19,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { useAiStatus } from '../../hooks/use-ai-status';
+import { usePostRights } from '../../hooks/use-client-rights';
 import { generateImage, generatePosts } from '../../lib/ai.client';
 import { revalidateMediaLibrary } from '../../lib/media.client';
 import { revalidatePosts } from '../../lib/posts.client';
@@ -26,7 +27,6 @@ import type { CaptionTonePresetId } from '../../server/ai/presets';
 import type { PostMedia } from '../../types/post';
 import { MediaPicker } from '../posts/composer/media-picker';
 import { PostComposer, type ComposerInitialItem } from '../posts/composer/post-composer';
-import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { CaptionTonePicker } from './caption-tone-picker';
 
 type ComposerState = { open: false } | { open: true; items: ComposerInitialItem[] };
@@ -110,7 +110,7 @@ function MessageActions({ onCopy, onRetry }: { onCopy: () => void; onRetry?: () 
 }
 
 export function AiStudio() {
-  const { canManageCampaigns } = useWorkspaceRole();
+  const { canDraft } = usePostRights();
   const { data: status, error: statusError } = useAiStatus();
   const configured = status?.configured ?? false;
   const [input, setInput] = useState('');
@@ -132,7 +132,7 @@ export function AiStudio() {
   }
 
   function openComposer(items: ComposerInitialItem[]) {
-    if (!canManageCampaigns) {
+    if (!canDraft) {
       return;
     }
     setComposer({ open: true, items });
@@ -394,7 +394,7 @@ export function AiStudio() {
                       {post}
                     </div>
                   ))}
-                  {canManageCampaigns ? (
+                  {canDraft ? (
                     <Button
                       size="sm"
                       className="mt-1"
@@ -411,7 +411,7 @@ export function AiStudio() {
                     </Button>
                   ) : (
                     <p className="text-muted-foreground mt-1 text-xs">
-                      Only workspace admins can open this in Create Post.
+                      You need the “Draft posts” right on this client to open this in Create Post.
                     </p>
                   )}
                 </div>
@@ -542,7 +542,7 @@ export function AiStudio() {
         }
       />
 
-      {canManageCampaigns ? (
+      {canDraft ? (
         <PostComposer
           open={composer.open}
           group={null}

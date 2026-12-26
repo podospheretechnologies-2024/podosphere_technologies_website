@@ -33,7 +33,9 @@ interface PostListItemProps {
   onEdit?: (group: string) => void;
   onDelete?: (post: PostListItemData) => void;
   onRetry?: (post: PostListItemData) => void;
-  onApprovalAction?: (
+  /** Review buttons this user may press on this post. */
+  approval: { sendInternal: boolean; sendClient: boolean; decide: boolean };
+  onApprovalAction: (
     post: PostListItemData,
     action: 'submit_internal' | 'submit_client' | 'approve' | 'reject'
   ) => void;
@@ -45,6 +47,7 @@ export function PostListItem({
   onEdit,
   onDelete,
   onRetry,
+  approval: buttons,
   onApprovalAction,
 }: PostListItemProps) {
   const state = stateStyles[post.state];
@@ -53,18 +56,6 @@ export function PostListItem({
     post.media.length > 0 && `${post.media.length} media`,
     post.commentsCount > 0 && `${post.commentsCount} comment${post.commentsCount === 1 ? '' : 's'}`,
   ].filter(Boolean);
-
-  const canSendInternal =
-    post.state === 'draft' &&
-    post.customerId &&
-    (!post.approvalStep || post.approvalStep === 'REJECTED');
-  const canSendClient =
-    post.state === 'draft' &&
-    post.customerId &&
-    (!post.approvalStep ||
-      post.approvalStep === 'INTERNAL' ||
-      post.approvalStep === 'REJECTED');
-  const canInternalDecide = post.state === 'draft' && post.approvalStep === 'INTERNAL';
 
   return (
     <li className="border-border bg-surface flex gap-4 rounded-xl border p-4">
@@ -122,9 +113,9 @@ export function PostListItem({
             View published post
           </a>
         )}
-        {onApprovalAction && (canSendInternal || canSendClient || canInternalDecide) && (
+        {(buttons.sendInternal || buttons.sendClient || buttons.decide) && (
           <div className="flex flex-wrap gap-1 pt-1">
-            {canSendInternal && (
+            {buttons.sendInternal && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -134,7 +125,7 @@ export function PostListItem({
                 Send for internal review
               </Button>
             )}
-            {canSendClient && (
+            {buttons.sendClient && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -144,7 +135,7 @@ export function PostListItem({
                 Send to client
               </Button>
             )}
-            {canInternalDecide && (
+            {buttons.decide && (
               <>
                 <Button
                   size="sm"

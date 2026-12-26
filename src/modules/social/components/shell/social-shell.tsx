@@ -7,6 +7,7 @@ import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { apiFetch } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
 import { findActiveNavItem, socialAppHome } from '../../config/app-nav';
+import { usePostRights } from '../../hooks/use-client-rights';
 import type { ClientScopeState } from '../../hooks/use-client-scope';
 import { revalidatePosts } from '../../lib/posts.client';
 import { PostComposer } from '../posts/composer/post-composer';
@@ -18,7 +19,6 @@ import { NotificationsBell } from './notifications-bell';
 import { SuccessToast } from './success-toast';
 import {
   WorkspaceRoleProvider,
-  useWorkspaceRole,
   type WorkspaceRole,
 } from './workspace-role-context';
 
@@ -40,7 +40,7 @@ function SocialShellBody({
   userName,
   organizationName,
 }: SocialShellProps) {
-  const { canManageCampaigns } = useWorkspaceRole();
+  const { canDraft } = usePostRights();
   const pathname = usePathname();
   const router = useRouter();
   const navItem = findActiveNavItem(pathname, useSearchParams());
@@ -175,7 +175,7 @@ function SocialShellBody({
             {navItem?.showChannelsPanel && (
               <ChannelsPanel
                 onCreatePost={
-                  canManageCampaigns ? () => setComposerOpen(true) : undefined
+                  canDraft ? () => setComposerOpen(true) : undefined
                 }
               />
             )}
@@ -186,7 +186,7 @@ function SocialShellBody({
 
       {toast && <SuccessToast message={toast} />}
 
-      {canManageCampaigns ? (
+      {canDraft ? (
         <PostComposer
           open={composerOpen}
           group={null}

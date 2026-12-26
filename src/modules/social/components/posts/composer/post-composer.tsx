@@ -16,6 +16,7 @@ import {
 import { useAiStatus } from '../../../hooks/use-ai-status';
 import { useBestTimes } from '../../../hooks/use-best-times';
 import { useChannels } from '../../../hooks/use-channels';
+import { usePostRights } from '../../../hooks/use-client-rights';
 import { usePostGroup } from '../../../hooks/use-posts';
 import { useHashtagGroups, useSignatures } from '../../../hooks/use-settings';
 import { generatePosts, splitIntoThread } from '../../../lib/ai.client';
@@ -157,6 +158,7 @@ function ComposerForm({
   onCancel,
   onSaved,
 }: ComposerFormProps) {
+  const { canPublish } = usePostRights();
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
     (initial?.posts ?? [])
       .map((post) => post.channel.id)
@@ -757,15 +759,23 @@ function ComposerForm({
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={saving !== null}>
             Cancel
           </Button>
-          <Button variant="secondary" onClick={() => submit('draft')} disabled={busy}>
+          <Button
+            variant={canPublish ? 'secondary' : 'primary'}
+            onClick={() => submit('draft')}
+            disabled={busy}
+          >
             {saving === 'draft' ? 'Saving…' : 'Save as draft'}
           </Button>
-          <Button variant="ai" onClick={() => submit('now')} disabled={busy}>
-            {saving === 'now' ? 'Queuing…' : 'Post now'}
-          </Button>
-          <Button onClick={() => submit('schedule')} disabled={busy}>
-            {saving === 'schedule' ? 'Scheduling…' : group ? 'Update' : 'Add to Calendar'}
-          </Button>
+          {canPublish && (
+            <>
+              <Button variant="ai" onClick={() => submit('now')} disabled={busy}>
+                {saving === 'now' ? 'Queuing…' : 'Post now'}
+              </Button>
+              <Button onClick={() => submit('schedule')} disabled={busy}>
+                {saving === 'schedule' ? 'Scheduling…' : group ? 'Update' : 'Add to Calendar'}
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </div>
