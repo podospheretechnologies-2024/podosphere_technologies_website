@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Button } from '@/shared/components/ui/button';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
 
 type RequestRow = {
@@ -19,6 +21,48 @@ const STATUSES = [
   { id: 'done', label: 'Done' },
   { id: 'declined', label: 'Declined' },
 ] as const;
+
+const REPLY_MAX_LENGTH = 2000;
+
+function ReplyBox({
+  request,
+  busy,
+  onSave,
+}: {
+  request: RequestRow;
+  busy: boolean;
+  onSave: (reply: string | null) => void;
+}) {
+  const [reply, setReply] = useState(request.reply ?? '');
+  const next = reply.trim();
+  return (
+    <div className="space-y-2">
+      <label
+        htmlFor={`request-reply-${request.id}`}
+        className="text-muted-foreground block text-xs font-medium"
+      >
+        Your reply (the client sees it in Requests)
+      </label>
+      <textarea
+        id={`request-reply-${request.id}`}
+        rows={2}
+        maxLength={REPLY_MAX_LENGTH}
+        value={reply}
+        disabled={busy}
+        onChange={(event) => setReply(event.target.value)}
+        className="border-border bg-background w-full rounded-lg border px-3 py-2 text-sm"
+      />
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={busy || next === (request.reply ?? '')}
+        onClick={() => onSave(next || null)}
+      >
+        {request.reply ? 'Update reply' : 'Send reply'}
+      </Button>
+    </div>
+  );
+}
 
 type Props = {
   clientId: string;
@@ -51,7 +95,7 @@ export function PortalRequestsAgency({ clientId, active }: Props) {
     void load();
   }, [active, load]);
 
-  async function setStatus(requestId: string, status: string) {
+  async function save(requestId: string, change: { status?: string; reply?: string | null }) {
     setBusyId(requestId);
     setError(null);
     try {
@@ -60,7 +104,7 @@ export function PortalRequestsAgency({ clientId, active }: Props) {
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status }),
+          body: JSON.stringify(change),
         }
       );
       setRequests((rows) => rows.map((row) => (row.id === requestId ? res.request : row)));
@@ -78,7 +122,7 @@ export function PortalRequestsAgency({ clientId, active }: Props) {
       <div>
         <p className="text-sm font-medium">Client requests</p>
         <p className="text-muted-foreground text-xs">
-          Update status when you pick up or finish a portal request.
+          Update the status and write a reply. The client sees both in their portal.
         </p>
       </div>
       {error ? <p className="text-danger text-sm">{error}</p> : null}
@@ -106,7 +150,7 @@ export function PortalRequestsAgency({ clientId, active }: Props) {
                   className="border-border rounded-md border px-2 py-1 text-xs"
                   value={request.status}
                   disabled={busyId === request.id}
-                  onChange={(event) => void setStatus(request.id, event.target.value)}
+                  onChange={(event) => void save(request.id, { status: event.target.value })}
                 >
                   {STATUSES.map((status) => (
                     <option key={status.id} value={status.id}>
@@ -115,6 +159,17 @@ export function PortalRequestsAgency({ clientId, active }: Props) {
                   ))}
                 </select>
               </div>
+              <ReplyBox
+                request={request}
+                busy={busyId === request.id}
+                onSave={(reply) => void save(request.id, { reply })}
+              />
+              <Link
+                href={`/dashboard/social/client-chat?chat=${clientId}&request=${request.id}`}
+                className="text-primary inline-block text-xs font-medium hover:underline"
+              >
+                Talk about it in Client chat
+              </Link>
             </li>
           ))}
         </ul>

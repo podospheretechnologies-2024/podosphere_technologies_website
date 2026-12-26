@@ -8,6 +8,9 @@ export const SOCIAL_NOTIFICATION_TYPES = [
   'new_lead',
   'plan_ready',
   'client_decided',
+  'client_message',
+  'client_note',
+  'client_request',
   /** Legacy / uncategorised alerts from the hourly rules runner. */
   'alert',
 ] as const;
@@ -23,5 +26,8 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
   new_lead: 'New lead',
   plan_ready: 'Weekly plan ready',
   client_decided: 'Client decision',
+  client_message: 'Client message',
+  client_note: 'Client note',
+  client_request: 'Client request',
   alert: 'Alert',
 };

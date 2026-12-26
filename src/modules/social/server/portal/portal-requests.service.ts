@@ -3,6 +3,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import { HttpError } from '@/shared/server/http-error';
 import type { PortalSession } from '../approvals/approval.service';
+import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import type {
   CreatePortalPostRequestBody,
@@ -41,6 +42,22 @@ function mapRow(row: {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+/** Tells the agency about a new request. It must never break the request itself. */
+async function alertAgency(session: PortalSession): Promise<void> {
+  try {
+    const customer = await prisma.socialCustomer.findFirst({
+      where: { id: session.customerId, organizationId: session.organizationId },
+      select: { name: true },
+    });
+    await notificationService.clientRequest(session.organizationId, {
+      customerId: session.customerId,
+      customerName: customer?.name ?? 'Client',
+    });
+  } catch (error) {
+    console.error('[portal-requests] agency alert failed', error);
+  }
 }
 
 export const portalRequestsService = {
@@ -89,6 +106,7 @@ export const portalRequestsService = {
       },
     });
     void portalEvents.portalRequestCreated(session.organizationId, row.id);
+    void alertAgency(session);
     return mapRow(row);
   },
 
@@ -128,6 +146,7 @@ export const portalRequestsService = {
     });
 
     void portalEvents.portalRequestCreated(session.organizationId, row.id);
+    void alertAgency(session);
 
     await logAudit({
       action: 'portal.request_post',

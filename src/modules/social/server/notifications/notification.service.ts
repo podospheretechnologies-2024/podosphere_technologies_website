@@ -2,6 +2,7 @@ import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
 import { sendNotificationEmail } from '@/shared/server/mailer';
+import { CHAT_ALERT_MINUTES } from '../../config/client-chat';
 import {
   NOTIFICATION_TYPE_LABELS,
   type SocialNotificationType,
@@ -9,6 +10,12 @@ import {
 
 const LIST_LIMIT = 30;
 const DEDUPE_HOURS = 24;
+
+/** Client alerts name the client but not the text: the bell is shared by the whole workspace. */
+export const clientChatLink = (customerId: string) =>
+  `/dashboard/social/client-chat?chat=${customerId}`;
+const clientRequestsLink = (customerId: string) =>
+  `/dashboard/social/clients/${customerId}/portal#requests`;
 
 export type CreateNotificationInput = {
   organizationId: string;
@@ -300,6 +307,56 @@ export const notificationService = {
         `${decision.customerName} ${decision.decision} a post (group ${decision.group.slice(0, 8)}…).` +
         (reason ? ` Reason: ${reason.slice(0, 280)}` : ''),
       link: '/dashboard/social/calendar',
+    });
+  },
+
+  /**
+   * A client wrote in the chat. One bell and one email per client in 15 minutes: a new bell in
+   * that time only when the last one was already read, and then without an email.
+   */
+  async clientMessage(
+    organizationId: string,
+    client: { customerId: string; customerName: string }
+  ): Promise<NotificationDto | null> {
+    const link = clientChatLink(client.customerId);
+    const last = await prisma.socialNotification.findFirst({
+      where: {
+        organizationId,
+        type: 'client_message',
+        link,
+        deletedAt: null,
+        createdAt: { gte: new Date(Date.now() - CHAT_ALERT_MINUTES * 60_000) },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { readAt: true },
+    });
+    if (last && !last.readAt) return null;
+    return this.create({
+      organizationId,
+      type: 'client_message',
+      content: `${client.customerName} wrote in Client chat.`,
+      link,
+      email: !last,
+    });
+  },
+
+  /** A client left a note on a post that waits for their approval. */
+  clientNote(organizationId: string, note: { customerName: string; group: string }) {
+    return this.create({
+      organizationId,
+      type: 'client_note',
+      content: `${note.customerName} left a note on a post (group ${note.group.slice(0, 8)}…). Open it in the Calendar.`,
+      link: '/dashboard/social/calendar',
+    });
+  },
+
+  /** A client sent a request from the portal. */
+  clientRequest(organizationId: string, client: { customerId: string; customerName: string }) {
+    return this.create({
+      organizationId,
+      type: 'client_request',
+      content: `${client.customerName} sent a new request.`,
+      link: clientRequestsLink(client.customerId),
     });
   },
 };

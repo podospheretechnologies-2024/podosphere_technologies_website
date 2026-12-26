@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { formatPostDate } from '../../lib/posts.client';
@@ -10,6 +11,7 @@ import type {
 } from '../../types/post';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { TagChip } from '../settings/tag-chip';
+import { ClientNotesList } from './client-notes-list';
 
 const stateStyles: Record<PostState, { label: string; className: string }> = {
   draft: { label: 'Draft', className: 'bg-surface-muted text-muted-foreground' },
@@ -101,6 +103,15 @@ export function PostListItem({
           </p>
         )}
         {post.error && <p className="text-danger text-xs">{post.error}</p>}
+        <ClientNotesList notes={post.clientNotes} />
+        {post.clientNotes.length > 0 && post.customerId && (
+          <Link
+            href={`/dashboard/social/client-chat?chat=${post.customerId}&post=${post.group}`}
+            className="text-primary mr-3 text-xs font-medium hover:underline"
+          >
+            Answer in Client chat
+          </Link>
+        )}
         {post.releaseUrl && (
           <a
             href={post.releaseUrl}
