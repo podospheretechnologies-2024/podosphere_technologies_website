@@ -75,7 +75,7 @@ export function NotificationsBell() {
   }
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="sm:relative">
       <button
         type="button"
         aria-label={unreadCount > 0 ? `${unreadCount} unread notifications` : 'Notifications'}
@@ -98,7 +98,7 @@ export function NotificationsBell() {
       {open && (
         <div
           role="menu"
-          className="border-border bg-surface absolute top-full right-0 z-40 mt-2 w-[min(100vw-2rem,22rem)] overflow-hidden rounded-xl border shadow-xl"
+          className="border-border bg-surface absolute inset-x-3 top-full z-40 mt-2 overflow-hidden sm:right-0 sm:left-auto sm:w-88 rounded-xl border shadow-xl"
         >
           <div className="border-border flex items-center justify-between gap-2 border-b px-3 py-2">
             <p className="text-sm font-semibold">Notifications</p>

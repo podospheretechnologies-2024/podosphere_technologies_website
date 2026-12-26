@@ -92,7 +92,7 @@ function SocialShellBody({
       <div className="flex min-h-0 flex-1 gap-2">
         <AppSidebar mobileOpen={menuOpen} onCloseMobile={closeMenu} />
         <div className="bg-border flex min-w-0 flex-1 flex-col gap-px overflow-hidden rounded-xl">
-          <header className="bg-surface flex min-h-16 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 md:flex-nowrap md:px-5">
+          <header className="bg-surface relative flex min-h-16 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 md:flex-nowrap md:px-5">
             <button
               ref={menuButtonRef}
               type="button"
@@ -100,14 +100,14 @@ function SocialShellBody({
               aria-haspopup="dialog"
               aria-expanded={menuOpen}
               aria-label="Open menu"
-              className="text-muted-foreground hover:bg-surface-muted hover:text-foreground rounded-lg p-2 transition md:hidden"
+              className="text-muted-foreground hover:bg-surface-muted hover:text-foreground rounded-lg p-2 transition lg:hidden"
             >
               <Menu className="size-5" />
             </button>
             <Link
               href={socialAppHome}
               prefetch={false}
-              className="flex shrink-0 items-center md:hidden"
+              className="flex shrink-0 items-center lg:hidden"
               title="Podosphere"
             >
               <span className="bg-primary text-primary-foreground flex size-8 items-center justify-center rounded-lg text-sm font-bold">

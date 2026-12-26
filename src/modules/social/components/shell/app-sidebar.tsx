@@ -54,7 +54,7 @@ interface AppSidebarProps {
 }
 
 /**
- * Left menu of the agency app: grouped, foldable, and collapsible to icons. Below `md` it is a
+ * Left menu of the agency app: grouped, foldable, and collapsible to icons. Below `lg` it is a
  * drawer opened from the header. The client portal keeps its own `IconRail`.
  */
 export function AppSidebar({ mobileOpen, onCloseMobile }: AppSidebarProps) {
@@ -106,7 +106,7 @@ export function AppSidebar({ mobileOpen, onCloseMobile }: AppSidebarProps) {
     <>
       <aside
         className={cn(
-          'bg-surface sticky top-3 z-45 hidden h-[calc(100vh-1.5rem)] shrink-0 flex-col self-start rounded-xl md:flex',
+          'bg-surface sticky top-3 z-45 hidden h-[calc(100vh-1.5rem)] shrink-0 flex-col self-start rounded-xl lg:flex',
           state.collapsed ? 'w-16' : 'w-60'
         )}
       >
@@ -146,9 +146,10 @@ function MobileDrawer({ children, onClose }: { children: ReactNode; onClose: () 
     }
     if (event.key !== 'Tab' || !panelRef.current) return;
     // Keep the focus inside the open drawer.
-    const focusable = panelRef.current.querySelectorAll<HTMLElement>(
-      'a[href], button:not(:disabled)'
-    );
+    // Links of a folded group are in the page but not visible, so they can't take it.
+    const focusable = [
+      ...panelRef.current.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)'),
+    ].filter((element) => element.getClientRects().length > 0);
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     if (!first || !last) return;
@@ -163,7 +164,7 @@ function MobileDrawer({ children, onClose }: { children: ReactNode; onClose: () 
   }
 
   return (
-    <div className="fixed inset-0 z-50 md:hidden">
+    <div className="fixed inset-0 z-50 lg:hidden">
       <div aria-hidden="true" className="absolute inset-0 bg-black/50" onClick={onClose} />
       <div
         ref={panelRef}
