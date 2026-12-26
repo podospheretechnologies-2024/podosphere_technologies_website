@@ -13,6 +13,7 @@ import { organizationScope } from '@/shared/server/client-scope';
 import { CALENDAR_MAX_RANGE_DAYS } from '../../config/calendar';
 import { POST_CONTENT_MAX_LENGTH, POSTS_PAGE_SIZE } from '../../config/posts';
 import { threadPublishProblem } from '../../config/publish-rules';
+import { readClientNotes, type ClientNote } from '../../lib/client-notes';
 import type {
   PostChannel,
   PostGroup,
@@ -81,6 +82,24 @@ export function readMedia(value: Prisma.JsonValue): PostMedia[] {
   return Array.isArray(value) ? (value as unknown as PostMedia[]) : [];
 }
 
+/** A note is stored on one row, but it is about the whole post. Pass rows of one client. */
+function groupClientNotes(rows: { settings: Prisma.JsonValue }[]): ClientNote[] {
+  return rows
+    .flatMap((row) => readClientNotes(row.settings))
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** The stored notes per client, with who wrote them, so that an edit does not lose them. */
+function keepClientNotes(rows: PostRow[]): Map<string, Prisma.InputJsonValue[]> {
+  const kept = new Map<string, Prisma.InputJsonValue[]>();
+  for (const { customerId, settings } of rows) {
+    const notes = (settings as { clientNotes?: unknown } | null)?.clientNotes;
+    if (!customerId || !Array.isArray(notes) || notes.length === 0) continue;
+    kept.set(customerId, [...(kept.get(customerId) ?? []), ...(notes as Prisma.InputJsonValue[])]);
+  }
+  return kept;
+}
+
 function toThreadItem(row: PostRow): PostThreadItem {
   return { content: row.content, media: readMedia(row.media), delay: row.delay };
 }
@@ -102,6 +121,7 @@ function toPostGroup(
     publishDate: roots[0].publishDate.toISOString(),
     tags: toTags(roots[0]),
     recurrence,
+    clientNotes: groupClientNotes(rows),
     posts: roots.map((root) => {
       const values: PostThreadItem[] = [];
       for (let row: PostRow | undefined = root; row; row = childByParent.get(row.id)) {
@@ -287,8 +307,10 @@ async function queueForPublishing(organizationId: string, group: string, onlyIds
 }
 
 async function toListItems(organizationId: string, posts: PostRow[]): Promise<PostListItem[]> {
-  const comments = await postRepository.countComments(organizationId, [
-    ...new Set(posts.map((post) => post.group)),
+  const groups = [...new Set(posts.map((post) => post.group))];
+  const [comments, noteRows] = await Promise.all([
+    postRepository.countComments(organizationId, groups),
+    postRepository.listRootSettings(organizationId, groups),
   ]);
 
   return posts.map((post) => ({
@@ -306,6 +328,9 @@ async function toListItems(organizationId: string, posts: PostRow[]): Promise<Po
     error: post.error,
     channel: toChannel(post.integration),
     tags: toTags(post),
+    clientNotes: groupClientNotes(
+      noteRows.filter((row) => row.group === post.group && row.customerId === post.customerId)
+    ),
   }));
 }
 
@@ -488,7 +513,12 @@ export const postService = {
         : null;
     // The composer does not send the media brief, so it is carried over to the new rows.
     const description = rows.find((row) => row.description)?.description ?? null;
-    await postRepository.replaceGroup({ ...data, approvalStep, description });
+    await postRepository.replaceGroup({
+      ...data,
+      approvalStep,
+      description,
+      clientNotes: keepClientNotes(rows),
+    });
     await recurrenceService.saveForGroup(scope.organizationId, group, body.recurrence);
     await queueForPublishing(scope.organizationId, group);
 

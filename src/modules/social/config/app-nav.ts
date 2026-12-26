@@ -16,6 +16,7 @@ import {
   Link2,
   Megaphone,
   MessageCircle,
+  MessagesSquare,
   PenLine,
   Plug,
   Puzzle,
@@ -135,6 +136,7 @@ export const socialNavGroups: SocialNavGroup[] = [
         showChannelsPanel: true,
       }),
       navItem('inbox', { key: 'inbox', label: 'Inbox', icon: Inbox }),
+      navItem('client-chat', { key: 'client-chat', label: 'Client chat', icon: MessagesSquare }),
       navItem('media', { key: 'media', label: 'Media', icon: ImageIcon }),
       navItem('ai', {
         key: 'ai',

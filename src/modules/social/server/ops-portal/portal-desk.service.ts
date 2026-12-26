@@ -36,15 +36,8 @@ async function holdLock(organizationId: string, syncId: string): Promise<Date> {
 
 const dateOnly = (value: string | null) => (value ? new Date(`${value}T00:00:00.000Z`) : null);
 
-/** The Social client a desk row points at, only when it belongs to this organization. */
-async function resolveCustomerId(organizationId: string, client: DeskClient): Promise<string | null> {
-  const given = client.socialCustomerId
-    ? await prisma.socialCustomer.findFirst({
-        where: { id: client.socialCustomerId, organizationId, deletedAt: null },
-        select: { id: true },
-      })
-    : null;
-  if (given) return given.id;
+/** The client a desk row is linked to. Null means nobody picked it, so it is not stored. */
+async function linkedCustomerId(organizationId: string, client: DeskClient): Promise<string | null> {
   const linked = await prisma.socialCustomer.findFirst({
     where: { organizationId, opsPortalClientId: client.opsPortalClientId, deletedAt: null },
     select: { id: true },
@@ -52,9 +45,14 @@ async function resolveCustomerId(organizationId: string, client: DeskClient): Pr
   return linked?.id ?? null;
 }
 
-async function upsertClient(organizationId: string, client: DeskClient, syncId: string | null) {
+async function upsertClient(
+  organizationId: string,
+  client: DeskClient,
+  socialCustomerId: string,
+  syncId: string | null
+) {
   const data = {
-    socialCustomerId: await resolveCustomerId(organizationId, client),
+    socialCustomerId,
     name: client.name,
     status: client.status,
     engagementType: client.engagementType,
@@ -165,8 +163,12 @@ export const portalDeskService = {
       throw new HttpError(400, 'X-Podo-Sync-Id header is required when fullSync is true');
     }
     const startedAt = syncId ? await holdLock(organizationId, syncId) : null;
+    let upserted = 0;
     for (const client of body.clients) {
-      await upsertClient(organizationId, client, syncId);
+      const customerId = await linkedCustomerId(organizationId, client);
+      if (!customerId) continue;
+      await upsertClient(organizationId, client, customerId, syncId);
+      upserted += 1;
     }
     let removed = 0;
     if (syncId) {
@@ -177,6 +179,6 @@ export const portalDeskService = {
         await redis.expire(lockKey(organizationId), LOCK_TTL_SECONDS);
       }
     }
-    return { upserted: body.clients.length, removed };
+    return { upserted, removed };
   },
 };

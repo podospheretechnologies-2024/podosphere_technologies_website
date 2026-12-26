@@ -32,7 +32,7 @@ vi.mock('@/shared/lib/prisma', () => {
 
 import { prisma } from '@/shared/lib/prisma';
 import { sendNotificationEmail } from '@/shared/server/mailer';
-import { clientRequestsLink } from '../../config/notifications';
+import { clientChatLink, clientRequestsLink } from '../../config/notifications';
 import { notificationService } from '../notifications/notification.service';
 import { portalRequestsService } from './portal-requests.service';
 
@@ -81,17 +81,23 @@ describe('a client request notifies the agency', () => {
   });
 });
 
-describe('who sees a client request notification', () => {
+describe('who sees a client request or chat notification', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  const onlyClientB = {
-    OR: [{ type: { not: 'client_request' } }, { link: { in: [clientRequestsLink('client-b')] } }],
+  // May answer requests of client B, and chat with client C.
+  const member = { requests: ['client-b'], chats: ['client-c'] };
+  const onlyTheirs = {
+    OR: [
+      { type: { notIn: ['client_request', 'client_message'] } },
+      { type: 'client_request', link: { in: [clientRequestsLink('client-b')] } },
+      { type: 'client_message', link: { in: [clientChatLink('client-c')] } },
+    ],
   };
 
   it('limits a member to their own clients when reading and marking as read', async () => {
-    await notificationService.list('org-a', ['client-b']);
-    await notificationService.markRead('org-a', ['client-b'], 'n-1');
-    await notificationService.markAllRead('org-a', ['client-b']);
+    await notificationService.list('org-a', member);
+    await notificationService.markRead('org-a', member, 'n-1');
+    await notificationService.markAllRead('org-a', member);
     for (const call of [
       db.socialNotification.findMany,
       db.socialNotification.count,
@@ -100,13 +106,13 @@ describe('who sees a client request notification', () => {
     ]) {
       expect(call.mock.calls[0]?.[0].where).toMatchObject({
         organizationId: 'org-a',
-        ...onlyClientB,
+        ...onlyTheirs,
       });
     }
   });
 
   it('shows every client to owners and admins', async () => {
-    await notificationService.list('org-a', 'all');
+    await notificationService.list('org-a', { requests: 'all', chats: 'all' });
     expect(db.socialNotification.findMany.mock.calls[0]?.[0].where).toEqual({
       organizationId: 'org-a',
       deletedAt: null,

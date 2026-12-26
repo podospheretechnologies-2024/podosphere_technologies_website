@@ -44,6 +44,8 @@ export interface CreateGroupData {
   creationMethod: SocialCreationMethod;
   /** Review step to keep when a draft is edited; new posts have none. */
   approvalStep?: SocialApprovalStep | null;
+  /** Client notes to keep when a post is edited, by the client who wrote them. */
+  clientNotes?: Map<string, Prisma.InputJsonValue[]>;
   /** Notes for the picture or video, on the first post of every channel. Never published. */
   description?: string | null;
   threads: CreateThreadData[];
@@ -77,15 +79,20 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
   });
   const customerByIntegration = new Map(channels.map((c) => [c.id, c.customerId]));
 
+  // Each client's notes go back on the first post of that same client, never on another's.
+  const clientNotes = new Map(data.clientNotes);
+
   for (const thread of data.threads) {
+    const customerId = customerByIntegration.get(thread.integrationId) ?? null;
     let parentPostId: string | null = null;
     for (const value of thread.values) {
       const isRoot = parentPostId === null;
+      const notes = customerId ? clientNotes.get(customerId) : undefined;
       const created: { id: string } = await tx.socialPost.create({
         data: {
           organizationId: data.organizationId,
           integrationId: thread.integrationId,
-          customerId: customerByIntegration.get(thread.integrationId) ?? null,
+          customerId,
           group: data.group,
           state: data.state,
           approvalStep: data.approvalStep ?? null,
@@ -96,6 +103,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
           media: value.media as unknown as Prisma.InputJsonValue,
           delay: value.delay,
           creationMethod: data.creationMethod,
+          ...(notes ? { settings: { clientNotes: notes } } : {}),
           parentPostId,
           tags:
             isRoot && data.tagIds.length > 0
@@ -105,6 +113,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
         select: { id: true },
       });
       parentPostId = created.id;
+      if (customerId) clientNotes.delete(customerId);
     }
   }
 }
@@ -191,6 +200,14 @@ export const postRepository = {
     return new Map(
       counts.map((count) => [`${count.group}:${count.integrationId}`, count._count._all])
     );
+  },
+
+  // Settings of the first posts of these groups: client notes are kept there.
+  listRootSettings(organizationId: string, groups: string[]) {
+    return prisma.socialPost.findMany({
+      where: { organizationId, group: { in: groups }, deletedAt: null, parentPostId: null },
+      select: { group: true, customerId: true, settings: true },
+    });
   },
 
   async findTakenDates(

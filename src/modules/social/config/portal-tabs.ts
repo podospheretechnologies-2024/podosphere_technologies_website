@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Megaphone,
   MessageCircle,
+  MessagesSquare,
   Plug,
   Puzzle,
   TrendingUp,
@@ -32,6 +33,7 @@ export const PORTAL_TAB_IDS = [
   'whatsapp',
   'sales',
   'requests',
+  'chat',
   'ads',
   'inbox',
   'leads',
@@ -113,8 +115,10 @@ function defaultEnabled(id: PortalTabId, client: PortalClientFlags): boolean {
     case 'inbox':
       return client.hasChannels;
     // Optional / costly tabs — agency must switch on.
+    // Chat too: a new tab must not appear in a client's portal by itself.
     case 'plugs':
     case 'agent':
+    case 'chat':
       return false;
     default:
       return false;
@@ -202,6 +206,15 @@ export const portalTabs: PortalTabDefinition[] = [
     icon: Briefcase,
     enabled: (client) => isPortalTabEnabled('requests', client),
     actions: 'Send a new request to the agency',
+  },
+  {
+    id: 'chat',
+    label: 'Chat',
+    href: `${PORTAL_BASE_PATH}/chat`,
+    icon: MessagesSquare,
+    enabled: (client) => isPortalTabEnabled('chat', client),
+    actions: 'Write to your team and send files',
+    defaultHint: 'Off by default. Your side is in Client chat',
   },
   {
     id: 'ads',

@@ -92,6 +92,7 @@ describe('desk mirror', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     store.clear();
+    db.socialCustomer.findFirst.mockResolvedValue({ id: 'linked-1' });
   });
 
   it('upserts by (org, ops_portal, portal id), replaces services and upserts payments', async () => {
@@ -123,13 +124,24 @@ describe('desk mirror', () => {
     });
   });
 
-  it('never stores a Social customer id from outside the organization', async () => {
+  it('stores the client linked here, whatever customer id the portal sends', async () => {
     await portalDeskService.sync(ORG, body(false), SYNC);
-    expect(arg(db.socialCustomer.findFirst).where).toMatchObject({
-      id: 'customer-of-another-org',
+    expect(arg(db.socialCustomer.findFirst).where).toEqual({
       organizationId: ORG,
+      opsPortalClientId: '123',
+      deletedAt: null,
     });
-    expect(arg(db.opsClient.upsert).create).toMatchObject({ socialCustomerId: null });
+    expect(arg(db.opsClient.upsert).create).toMatchObject({ socialCustomerId: 'linked-1' });
+  });
+
+  it('stores nothing about a client that is not linked here', async () => {
+    db.socialCustomer.findFirst.mockResolvedValue(null);
+    await expect(portalDeskService.sync(ORG, body(true), SYNC)).resolves.toEqual({
+      upserted: 0,
+      removed: 0,
+    });
+    expect(db.opsClient.upsert).not.toHaveBeenCalled();
+    expect(db.opsPayment.upsert).not.toHaveBeenCalled();
   });
 
   it('on a full sync removes only mirrored rows from other runs, with their payments', async () => {
