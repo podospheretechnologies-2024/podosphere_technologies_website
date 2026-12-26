@@ -2,6 +2,7 @@ import 'server-only';
 import { organizationScope, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { resolveOrgBranding } from '@/shared/server/org-branding';
+import { fetchPublicUrl, readBytesLimited } from '@/shared/server/public-fetch';
 import {
   BRANDED_TEMPLATES,
   getBrandedTemplate,
@@ -40,34 +41,23 @@ async function resolveBrandKit(scope: ClientScope): Promise<BrandKit> {
 async function fetchLogoDataUri(url: string | null | undefined): Promise<string | null> {
   const trimmed = url?.trim();
   if (!trimmed) return null;
-  let parsed: URL;
   try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return null;
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), LOGO_FETCH_TIMEOUT_MS);
-  try {
-    const response = await fetch(parsed.toString(), {
-      signal: controller.signal,
-      redirect: 'follow',
+    // Anyone who can edit a brand kit chooses this address, so it must not reach our own network.
+    const { response } = await fetchPublicUrl(trimmed, {
       headers: { Accept: 'image/*' },
+      timeoutMs: LOGO_FETCH_TIMEOUT_MS,
+      allowPrivate: true, // local uploads in development; ignored in production
     });
-    if (!response.ok) return null;
     const mime = response.headers.get('content-type')?.split(';')[0]?.trim() || 'image/png';
-    if (!mime.startsWith('image/')) return null;
-    const buffer = Buffer.from(await response.arrayBuffer());
+    if (!response.ok || !/^image\/[\w.+-]+$/.test(mime)) {
+      await response.body?.cancel();
+      return null;
+    }
+    const buffer = await readBytesLimited(response, LOGO_MAX_BYTES + 1);
     if (buffer.byteLength === 0 || buffer.byteLength > LOGO_MAX_BYTES) return null;
     return `data:${mime};base64,${buffer.toString('base64')}`;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
