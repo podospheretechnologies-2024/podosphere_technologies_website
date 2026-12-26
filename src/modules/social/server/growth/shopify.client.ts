@@ -32,6 +32,21 @@ export class ShopifyApiError extends Error {
   }
 }
 
+/**
+ * What a 403 from the Admin API means, in words for the Setup screen. Besides a missing scope,
+ * Shopify answers 403 for a non-expiring token of an app made since 1 Dec 2026, and for a request
+ * from an address that is not on the app's IP allowlist.
+ */
+export function describeForbidden(body: string): string {
+  if (/non-expiring access tokens/i.test(body)) {
+    return 'Shopify no longer accepts this kind of token for the app. Press Connect with Shopify again in Growth → Setup.';
+  }
+  if (/\bIP\b|allowlist|network polic|blocks all admin api/i.test(body)) {
+    return 'Shopify refused the address of our server. In the app\'s Settings → IP allowlist, add the server\'s address, then try again.';
+  }
+  return 'The token is missing a permission (scope) this needs.';
+}
+
 const SHOP_DOMAIN_RE = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 
 /** Accepts "my-store", "my-store.myshopify.com" or "https://my-store.myshopify.com/admin". */
@@ -68,7 +83,7 @@ export async function shopifyGraphql<T>(
     throw new ShopifyApiError(
       response.status === 401
         ? 'Shopify rejected the access token. Create a new token and connect again.'
-        : 'The token is missing a permission (scope) this needs.',
+        : describeForbidden(await response.text().catch(() => '')),
       response.status,
       true
     );
@@ -86,6 +101,9 @@ export async function shopifyGraphql<T>(
   };
   if (payload.errors) {
     const errors = Array.isArray(payload.errors) ? payload.errors : [{ message: String(payload.errors) }];
+    if (errors.some((e) => e.extensions?.code === 'THROTTLED')) {
+      throw new ShopifyApiError('Shopify rate limit reached. Try again in a minute.', 429);
+    }
     const denied = errors.some((e) => e.extensions?.code === 'ACCESS_DENIED');
     throw new ShopifyApiError(errors.map((e) => e.message).join('; ').slice(0, 500), denied ? 403 : 400, denied);
   }
@@ -188,17 +206,53 @@ export function verifyShopifyOAuthHmac(params: URLSearchParams, clientSecret: st
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-/** Swaps the one-time `code` from the redirect for an offline Admin API token. */
+export interface OfflineToken {
+  accessToken: string;
+  scope: string | null;
+  expiresAt: Date | null;
+  /** Null when Shopify answered with an old-style token that does not expire. */
+  refreshToken: string | null;
+  refreshExpiresAt: Date | null;
+}
+
+/** Renew a token this long before Shopify ends it. */
+const EXPIRY_MARGIN_SECONDS = 300;
+
+function parseOfflineToken(body: {
+  access_token?: string;
+  scope?: string;
+  expires_in?: number;
+  refresh_token?: string;
+  refresh_token_expires_in?: number;
+}): OfflineToken {
+  if (!body.access_token) throw new ShopifyApiError('Shopify returned no access token', 502, true);
+  const endsIn = (seconds: number | undefined, margin = 0) =>
+    seconds ? new Date(Date.now() + (seconds - margin) * 1000) : null;
+  return {
+    accessToken: body.access_token,
+    scope: body.scope ?? null,
+    expiresAt: endsIn(body.expires_in, EXPIRY_MARGIN_SECONDS),
+    refreshToken: body.refresh_token ?? null,
+    refreshExpiresAt: body.refresh_token ? endsIn(body.refresh_token_expires_in) : null,
+  };
+}
+
+/**
+ * Swaps the one-time `code` from the redirect for an offline Admin API token.
+ *
+ * `expiring=1` asks for a one-hour token plus a refresh token. Apps made since 1 Dec 2026 must use
+ * these: https://shopify.dev/docs/apps/build/authentication-authorization/access-tokens
+ */
 export async function exchangeAuthorizationCode(
   shopDomain: string,
   clientId: string,
   clientSecret: string,
   code: string
-): Promise<{ accessToken: string; scope: string | null; expiresAt: Date | null }> {
+): Promise<OfflineToken> {
   const response = await safePublicFetch(`https://${shopDomain}/admin/oauth/access_token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-    body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, code }).toString(),
+    body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, code, expiring: '1' }).toString(),
   });
   if (!response.ok) {
     throw new ShopifyApiError(
@@ -207,15 +261,40 @@ export async function exchangeAuthorizationCode(
       true
     );
   }
-  const body = (await response.json()) as { access_token?: string; scope?: string; expires_in?: number };
-  if (!body.access_token) throw new ShopifyApiError('Shopify returned no access token', 502, true);
-  return {
-    accessToken: body.access_token,
-    scope: body.scope ?? null,
-    // A custom app gets a token that does not expire. If Shopify ever sends an expiry, keep it
-    // so the store shows "connect again" instead of failing silently.
-    expiresAt: body.expires_in ? new Date(Date.now() + (body.expires_in - 300) * 1000) : null,
-  };
+  return parseOfflineToken((await response.json()) as Parameters<typeof parseOfflineToken>[0]);
+}
+
+/**
+ * Buys the next token pair with the refresh token. Shopify returns a new refresh token every time;
+ * the one we sent keeps working until the new pair is used, so a lost answer can be retried.
+ */
+export async function refreshOfflineToken(
+  shopDomain: string,
+  clientId: string,
+  clientSecret: string,
+  refreshToken: string
+): Promise<OfflineToken> {
+  const response = await safePublicFetch(`https://${shopDomain}/admin/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    }).toString(),
+  });
+  if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+    throw new ShopifyApiError(
+      'Shopify access for this store has ended. Press Connect with Shopify again in Growth → Setup.',
+      response.status,
+      true
+    );
+  }
+  if (!response.ok) {
+    throw new ShopifyApiError(`Shopify could not renew the access just now (HTTP ${response.status}).`, response.status);
+  }
+  return parseOfflineToken((await response.json()) as Parameters<typeof parseOfflineToken>[0]);
 }
 
 // ---------- queries ----------

@@ -5,7 +5,10 @@
  * Groups:
  *  - core:   live order events + WhatsApp order flows. Missing one blocks "Turn on live events".
  *  - growth: Growth desk numbers and blogs.
- *  - extra:  marketing data ticked now so the app is not reinstalled later. Never blocks anything.
+ *  - extra:  not read by the dashboard. Not asked for; shown only when a store granted it earlier.
+ *
+ * Only what is read is asked for (Shopify: "enable only what your app needs"). Best sellers, coupon
+ * codes, returns and regions come from Store analytics, low stock from Products.
  */
 export type ShopifyAccessGroup = 'core' | 'growth' | 'extra';
 
@@ -39,15 +42,10 @@ const scopesOf = (group: ShopifyAccessGroup): string[] =>
 
 export const SHOPIFY_LIVE_EVENT_SCOPES: readonly string[] = scopesOf('core');
 export const SHOPIFY_GROWTH_SCOPES: readonly string[] = scopesOf('growth');
-/** Every permission to tick on the app. */
+/** Every permission the access check knows. */
 export const SHOPIFY_ALL_SCOPES: readonly string[] = SHOPIFY_ACCESS_CHECKS.flatMap((row) => [...row.scopes]);
-/**
- * Shopify's app form rejects these as "invalid scopes" until Shopify has approved them for the
- * app (Dev Dashboard access request). They are checked, but kept out of the paste list.
- */
-export const SHOPIFY_APPROVAL_SCOPES: readonly string[] = ['read_all_orders'];
-/** Scopes that can be pasted in the app's access list straight away. */
-export const SHOPIFY_PASTE_SCOPES: readonly string[] = SHOPIFY_ALL_SCOPES.filter((s) => !SHOPIFY_APPROVAL_SCOPES.includes(s));
+/** The access list of a new app: what the dashboard reads today, nothing more. */
+export const SHOPIFY_PASTE_SCOPES: readonly string[] = SHOPIFY_ACCESS_CHECKS.filter((row) => row.inUse).flatMap((row) => [...row.scopes]);
 /** Comma-separated list, ready to paste in the app's access list. */
 export const SHOPIFY_SCOPE_STRING = SHOPIFY_PASTE_SCOPES.join(',');
 

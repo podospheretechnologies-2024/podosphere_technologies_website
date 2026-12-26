@@ -1,5 +1,6 @@
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 import { growthRequest } from '@/modules/social/server/growth/growth-http';
+import { ShopifyApiError } from '@/modules/social/server/growth/shopify.client';
 import { shopifyService } from '@/modules/social/server/growth/shopify.service';
 import { prisma } from '@/shared/lib/prisma';
 
@@ -12,7 +13,12 @@ export async function POST() {
       select: { id: true },
     });
     if (!store) throw new HttpError(400, 'Connect the Shopify store first.');
-    await shopifyService.syncStore(store.id);
+    try {
+      await shopifyService.syncStore(store.id, { forceInsights: true });
+    } catch (error) {
+      if (error instanceof ShopifyApiError) throw new HttpError(error.status === 429 ? 429 : 502, error.message);
+      throw error;
+    }
     return Response.json(await shopifyService.get(gc.organizationId, gc.customerId));
   } catch (error) {
     return errorResponse(error);
