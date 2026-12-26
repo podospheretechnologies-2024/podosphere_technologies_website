@@ -35,8 +35,8 @@ async function autoReply(job: Job<InboxAutoReplyJob>, token?: string) {
       lastAttempt: job.attemptsMade + 1 >= (job.opts.attempts ?? 1),
     })
   );
-  if (result !== 'waiting') return result;
-  await job.updateData({ ...job.data, held: true });
+  if (typeof result === 'string') return result;
+  await job.updateData({ ...job.data, heldForRule: result.waitingForRule });
   const wait = HOLD_MS + Math.round(Math.random() * HOLD_SPREAD_MS);
   await job.moveToDelayed(Date.now() + wait, token);
   throw new DelayedError();

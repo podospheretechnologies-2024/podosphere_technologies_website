@@ -17,8 +17,8 @@ export interface InboxAutoReplyJob {
   customerId: string;
   threadId: string;
   messageId: string;
-  /** Set once the hourly limit made this comment wait: it may then be answered after a day too. */
-  held?: boolean;
+  /** Set once a limit made this comment wait: only this rule may still answer it, for up to a week. */
+  heldForRule?: string;
 }
 
 export interface InboxEchoJob {

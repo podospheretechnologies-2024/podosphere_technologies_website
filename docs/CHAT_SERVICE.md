@@ -41,7 +41,7 @@ Example: "Comment DEMO and we'll message you". The rule answers comments, has th
 | 200 an hour for one client                   | The message is left to the team                            |
 | 150 an hour, comments with a private message | The comment waits in the queue, 15 to 20 minutes each time |
 
-A comment waits too when Meta still says "too fast" after three tries. It can wait until one hour before Meta's 7 days end. Comments that did not wait get no automatic answer after 24 hours. After each wait everything is checked again: the switch, the rules, a person's answer, a hidden or deleted comment, and the one-action-per-comment key. The working hours of the moment the person wrote decide.
+A comment waits too when Meta still says "too fast" after three tries. For ten minutes no other comment of that account asks Meta then. It can wait until one hour before Meta's 7 days end. Comments that did not wait get no automatic answer after 24 hours. After each wait everything is checked again: the switch, a person's answer, a hidden, deleted or edited comment, a chat the team closed, and the one-action-per-comment key. Only the rule that made it wait may still answer, and a person who commented twice meanwhile gets the same private message once. The working hours of the moment the person wrote decide.
 
 Each public answer and each private message counts, so 150 is about 75 comments an hour. Meta documents 750 private messages an hour for one Instagram account, but OpenReply saw accounts blocked at about 85 to 134.
 

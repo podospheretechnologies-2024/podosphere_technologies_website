@@ -122,7 +122,7 @@ function MessageBubble({ message, startsRun }: { message: InboxMessageItem; star
           {message.body}
         </p>
         <p className="text-right text-[10px] tabular-nums opacity-80">
-          {message.hiddenAt && 'Hidden · '}
+          {message.hiddenAt && 'Hidden or deleted · '}
           {formatTime(message.createdAt)}
         </p>
       </div>

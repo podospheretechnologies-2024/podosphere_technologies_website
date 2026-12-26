@@ -299,7 +299,8 @@ describe('inboxAutoService.run', () => {
     });
 
     describe('that wait for a limit', () => {
-      const held = { ...job, held: true };
+      const held = { ...job, heldForRule: 'rule-1' };
+      const waiting = { waitingForRule: 'rule-1' };
       const daysAgo = (days: number, over: Row = {}, thread: Row = {}, earlier: Row[] = []) =>
         db.message.mockResolvedValue(
           incoming(
@@ -316,7 +317,7 @@ describe('inboxAutoService.run', () => {
 
       it('keep the private message for later, and leave room for direct messages', async () => {
         db.logCount.mockResolvedValue(150);
-        expect(await inboxAutoService.run(job)).toBe('waiting');
+        expect(await inboxAutoService.run(job)).toEqual(waiting);
         nothingSent();
         db.message.mockResolvedValue(incoming());
         expect(await inboxAutoService.run(job)).toBe('sent');
@@ -369,6 +370,35 @@ describe('inboxAutoService.run', () => {
               },
             ]),
         ],
+        ['the team closed the chat', () => daysAgo(2, {}, { status: 'closed' })],
+        [
+          'the comment was edited',
+          () =>
+            daysAgo(2, {}, {}, [
+              {
+                id: 'm2',
+                direction: 'inbound',
+                kind: 'comment',
+                externalId: 'comment-1',
+                body: 'never mind',
+                createdAt: new Date(),
+              },
+            ]),
+        ],
+        [
+          'its rule was removed and another one fits',
+          () => {
+            daysAgo(2);
+            db.rules.mockResolvedValue([rule({ id: 'rule-2', trigger: 'any', keywords: [] })]);
+          },
+        ],
+        [
+          'the private message was taken out of the rule',
+          () => {
+            daysAgo(2);
+            db.rules.mockResolvedValue([rule({ source: 'comment', dmText: null })]);
+          },
+        ],
       ])('get nothing when %s meanwhile', async (_name, meanwhile) => {
         meanwhile();
         expect(await inboxAutoService.run(held)).toBe('skipped');
@@ -389,14 +419,61 @@ describe('inboxAutoService.run', () => {
         }
       });
 
-      it('wait too when Meta slows us down for longer than a few tries', async () => {
-        sendPrivateReply.mockRejectedValueOnce(new HttpError(429, 'slow down'));
-        expect(await inboxAutoService.run(job, { lastAttempt: true })).toBe('waiting');
-        expect(replyToComment).not.toHaveBeenCalled();
-        expect(claimed.size).toBe(0);
-        expect(await inboxAutoService.run(held, { lastAttempt: true })).toBe('sent');
-        expect(sendPrivateReply).toHaveBeenCalledTimes(2);
+      it('wait too when Meta slows us down, and the others stop asking Meta', async () => {
+        const slowed = { ...held, customerId: 'client-slow' };
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+          sendPrivateReply.mockRejectedValueOnce(new HttpError(429, 'slow down'));
+          expect(await inboxAutoService.run(slowed, { lastAttempt: false })).toEqual(waiting);
+          expect(replyToComment).not.toHaveBeenCalled();
+          expect(claimed.size).toBe(0);
+          const other = { kind: 'comment', externalId: 'comment-2' };
+          db.message.mockResolvedValue(incoming(other));
+          expect(await inboxAutoService.run({ ...slowed, heldForRule: undefined })).toEqual(
+            waiting
+          );
+          expect(sendPrivateReply).toHaveBeenCalledTimes(1);
+          vi.advanceTimersByTime(15 * 60_000);
+          expect(await inboxAutoService.run(slowed)).toBe('sent');
+          expect(sendPrivateReply).toHaveBeenCalledTimes(2);
+          expect(replyToComment).toHaveBeenCalledTimes(1);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('send one private message to a person who commented twice meanwhile', async () => {
+        const told = {
+          id: 'a1',
+          direction: 'outbound',
+          kind: 'dm',
+          sentBy: 'auto',
+          body: 'Websites start from ₹30,000.\n\nAutomatic reply.',
+          createdAt: new Date(Date.now() - 300_000),
+        };
+        daysAgo(2, {}, {}, [told]);
+        expect(await inboxAutoService.run(held)).toBe('skipped');
+        nothingSent();
+        // The same message from an earlier try for this comment: the public answer still goes out.
+        claimed.set('client-1|comment-1|dm', {});
+        db.logFind.mockResolvedValue({ status: 'sent' });
+        expect(await inboxAutoService.run(held)).toBe('sent');
+        expect(sendPrivateReply).not.toHaveBeenCalled();
         expect(replyToComment).toHaveBeenCalledTimes(1);
+      });
+
+      it('leave the chat waiting when the person wrote something else since', async () => {
+        const question = {
+          id: 'm2',
+          direction: 'inbound',
+          kind: 'dm',
+          externalId: 'mid-2',
+          body: 'Can I visit?',
+          createdAt: new Date(),
+        };
+        daysAgo(2, {}, {}, [question]);
+        expect(await inboxAutoService.run(held)).toBe('sent');
+        expect(db.threadUpdateMany).not.toHaveBeenCalled();
       });
     });
 
@@ -425,11 +502,25 @@ describe('inboxAutoService.run', () => {
           .mockResolvedValueOnce(settings())
           .mockResolvedValue(settings({ enabled: false })),
     ],
+    [
+      'the comment was hidden',
+      () => db.thread.mockResolvedValue({ autoPausedAt: null, messages: [{ id: 'message-1' }] }),
+    ],
   ])('keeps the answer as a draft when %s while it was written', async (_name, meanwhile) => {
     meanwhile();
     expect(await inboxAutoService.run(job)).toBe('skipped');
     expect(sendDirect).not.toHaveBeenCalled();
     expect(lastStatus()).toMatchObject({ status: 'draft' });
+  });
+
+  it('looks for a hidden comment right before sending', async () => {
+    db.thread.mockResolvedValue({ autoPausedAt: null, messages: [{ id: 'message-1' }] });
+    await inboxAutoService.run(job);
+    expect(db.thread.mock.calls[0][0].select.messages.where.OR[0]).toEqual({
+      id: 'message-1',
+      hiddenAt: { not: null },
+    });
+    expect(lastStatus()).toMatchObject({ error: 'The comment was hidden or deleted.' });
   });
 
   it('leaves a chat alone that the team was handling before the switch', async () => {

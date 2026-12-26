@@ -31,6 +31,9 @@ export const AUTO_CLIENT_MAX_PER_HOUR = 200;
 export const AUTO_COMMENT_MAX_PER_HOUR = 150;
 /** A comment that waited for the limit: until shortly before Meta's window closes. */
 const HELD_COMMENT_MAX_AGE_MS = META_PRIVATE_REPLY_WINDOW_MS - 60 * 60 * 1000;
+/** Meta keeps an account slowed down that goes on sending, so its other comments wait as well. */
+const META_PAUSE_MS = 10 * 60 * 1000;
+const metaPausedUntil = new Map<string, number>();
 /** After a stall, an automatic answer to an old message would only confuse. */
 const DM_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 /** "We are closed" once per evening is enough, however much the person writes. */
@@ -234,7 +237,7 @@ function claim(run: AutoRun, action: InboxKind, body: string, ruleId: string | n
   });
 }
 
-/** Asked right before each send: writing an AI answer takes time, and a person may have stepped in. */
+/** Asked right before each send: writing an AI answer takes time, and much can happen meanwhile. */
 async function stopReason({ owner, thread, message }: AutoRun): Promise<string | null> {
   if (!(await inboxAutoRepository.isEnabled(owner.organizationId, owner.customerId))) {
     return 'Auto replies were switched off.';
@@ -245,15 +248,23 @@ async function stopReason({ owner, thread, message }: AutoRun): Promise<string |
       autoPausedAt: true,
       messages: {
         where: {
-          direction: 'outbound',
-          createdAt: { gt: message.createdAt },
-          OR: [{ sentBy: null }, { sentBy: { not: 'auto' } }],
+          OR: [
+            { id: message.id, hiddenAt: { not: null } },
+            {
+              direction: 'outbound',
+              createdAt: { gt: message.createdAt },
+              OR: [{ sentBy: null }, { sentBy: { not: 'auto' } }],
+            },
+          ],
         },
         select: { id: true },
-        take: 1,
+        take: 2,
       },
     },
   });
+  if (now?.messages.some((row) => row.id === message.id)) {
+    return 'The comment was hidden or deleted.';
+  }
   return !now || now.autoPausedAt || now.messages.length > 0
     ? 'A person took over this chat.'
     : null;
@@ -321,20 +332,35 @@ function mayWait(kind: InboxKind, rule: InboxAutoRuleItem): boolean {
   return kind === 'comment' && rule.dmText !== null && rule.replyWith !== 'ai_draft';
 }
 
-/** A fixed text for "any other message" says the same each time, so a chat gets it once. */
-function repeatsCatchAll(run: AutoRun, rule: InboxAutoRuleItem): boolean {
+/**
+ * A fixed text for "any other message" says the same each time, so a chat gets it once. After a
+ * wait this goes for every rule: someone who commented twice meanwhile gets one private message.
+ */
+async function alreadyTold(run: AutoRun, rule: InboxAutoRuleItem, held: boolean): Promise<boolean> {
+  const { message, owner } = run;
   const { dmText } = rule;
-  if (rule.trigger !== 'any' || rule.replyWith !== 'text' || !dmText) return false;
-  const since = Date.now() - CATCH_ALL_REPEAT_MS;
-  return run.thread.messages.some(
-    (row) =>
-      row.sentBy === 'auto' &&
-      row.kind === 'dm' &&
-      row.createdAt.getTime() > since &&
-      // Newer ones came from an earlier try for this same message.
-      row.createdAt < run.message.createdAt &&
-      row.body.startsWith(dmText)
+  if (!dmText) return false;
+  const same = run.thread.messages.filter(
+    (row) => row.sentBy === 'auto' && row.kind === 'dm' && row.body.startsWith(dmText)
   );
+  const since = Date.now() - CATCH_ALL_REPEAT_MS;
+  if (
+    rule.trigger === 'any' &&
+    rule.replyWith === 'text' &&
+    same.some((row) => row.createdAt.getTime() > since && row.createdAt < message.createdAt)
+  ) {
+    return true;
+  }
+  if (!held || !same.some((row) => row.createdAt >= message.createdAt)) return false;
+  // Unless it came from an earlier try for this same comment.
+  const { organizationId, customerId } = owner;
+  const own = await inboxAutoRepository.actionStatus(
+    organizationId,
+    customerId,
+    message.externalId ?? '',
+    'dm'
+  );
+  return own !== 'sent';
 }
 
 /**
@@ -441,7 +467,11 @@ async function answerByRule(
 
 /** The chat is answered, unless the person wrote again meanwhile. */
 async function markAnswered(run: AutoRun): Promise<void> {
-  const { thread } = run;
+  const { thread, message } = run;
+  const wroteAgain = thread.messages.some(
+    (row) => row.direction === 'inbound' && row.createdAt > message.createdAt
+  );
+  if (wroteAgain) return;
   const now = new Date();
   await prisma.socialInboxThread.updateMany({
     where: { id: thread.id, lastMessageAt: thread.lastMessageAt },
@@ -457,23 +487,32 @@ async function markAnswered(run: AutoRun): Promise<void> {
 export const inboxAutoService = {
   /**
    * One incoming message, from the queue. Says what happened, for the log and the tests.
-   * 'waiting' = a limit is reached. The worker runs the same job again later, and everything is
-   * checked again then.
+   * `waitingForRule` = a limit is reached. The worker runs the same job again later, everything is
+   * checked again then, and only this rule may still answer.
    */
   async run(
     job: InboxAutoReplyJob,
     options?: { lastAttempt?: boolean }
-  ): Promise<'sent' | 'handover' | 'skipped' | 'waiting'> {
-    const { organizationId, customerId } = job;
+  ): Promise<'sent' | 'handover' | 'skipped' | { waitingForRule: string }> {
+    const { organizationId, customerId, heldForRule } = job;
     const settingsRow = await inboxAutoRepository.findSettings(organizationId, customerId);
     if (!settingsRow?.enabled) return 'skipped';
     const message = await loadInbound(job);
     if (!message?.externalId || !message.kind) return 'skipped';
     const { thread } = message;
     if (thread.autoPausedAt || thread.closedAt || thread.hiddenAt) return 'skipped';
+    // Closed by the team after this message: done with it. The person's next message opens it again.
+    if (thread.status === 'closed') return 'skipped';
     if (message.hiddenAt || message.body === UNSENT_TEXT) return 'skipped';
+    const edited = thread.messages.some(
+      (row) =>
+        row.direction === 'inbound' &&
+        row.externalId === message.externalId &&
+        row.body !== message.body
+    );
+    if (edited) return 'skipped';
     const age = Date.now() - message.createdAt.getTime();
-    const commentMaxAge = job.held ? HELD_COMMENT_MAX_AGE_MS : DAY_MS;
+    const commentMaxAge = heldForRule ? HELD_COMMENT_MAX_AGE_MS : DAY_MS;
     if (age > (message.kind === 'comment' ? commentMaxAge : DM_MAX_AGE_MS)) return 'skipped';
     // Replies from before the switch did not pause the chat, so they are looked up here.
     const { enabledAt } = settingsRow;
@@ -500,9 +539,13 @@ export const inboxAutoService = {
       postExternalId: message.postExternalId,
     };
     // After a wait, the working hours of the moment the person wrote still count.
-    const at = job.held ? message.createdAt : new Date();
+    const at = heldForRule ? message.createdAt : new Date();
     const decision = decideAutoReply(settings, rules, event, at);
     if (decision.type === 'none') return 'skipped';
+    const waitsFor =
+      decision.type === 'rule' && mayWait(kind, decision.rule) ? decision.rule.id : null;
+    // The rule that made it wait is gone or changed. Another one must not answer days later.
+    if (heldForRule && waitsFor !== heldForRule) return 'skipped';
     // Someone who writes "Hi" and "are you there?" gets one greeting or AI answer, to the last one.
     // A keyword answer stays, since the later message may be about something else.
     const wroteAgain =
@@ -522,10 +565,13 @@ export const inboxAutoService = {
       customerId,
       hourAgo
     );
-    const canWait = decision.type === 'rule' && mayWait(kind, decision.rule);
-    if (sentLately >= (canWait ? AUTO_COMMENT_MAX_PER_HOUR : AUTO_CLIENT_MAX_PER_HOUR)) {
+    if (sentLately >= (waitsFor ? AUTO_COMMENT_MAX_PER_HOUR : AUTO_CLIENT_MAX_PER_HOUR)) {
       console.warn(`[inbox] hourly auto reply limit reached for client ${customerId}`);
-      return canWait ? 'waiting' : 'skipped';
+      return waitsFor ? { waitingForRule: waitsFor } : 'skipped';
+    }
+    const account = `${customerId}|${thread.platform}`;
+    if (waitsFor && Date.now() < (metaPausedUntil.get(account) ?? 0)) {
+      return { waitingForRule: waitsFor };
     }
 
     const run: AutoRun = {
@@ -547,12 +593,15 @@ export const inboxAutoService = {
     }
 
     const { rule } = decision;
-    if (repeatsCatchAll(run, rule)) return 'skipped';
+    if (await alreadyTold(run, rule, Boolean(heldForRule))) return 'skipped';
     try {
       return await answerByRule(run, rule);
     } catch (error) {
       // Meta slows us down for longer than the few quick tries of a job.
-      if (run.lastAttempt && isRateLimit(error)) return 'waiting';
+      if (waitsFor && (run.lastAttempt || heldForRule) && isRateLimit(error)) {
+        metaPausedUntil.set(account, Date.now() + META_PAUSE_MS);
+        return { waitingForRule: waitsFor };
+      }
       throw error;
     }
   },

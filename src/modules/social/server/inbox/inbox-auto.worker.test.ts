@@ -38,11 +38,11 @@ beforeEach(async () => {
 });
 
 describe('inbox worker', () => {
-  it('puts a comment that waits for a limit back in the queue, marked as held', async () => {
-    run.mockResolvedValue('waiting');
+  it('puts a comment that waits for a limit back in the queue, with the rule it waits for', async () => {
+    run.mockResolvedValue({ waitingForRule: 'rule-1' });
     const before = Date.now();
     await expect(process(job, 'token')).rejects.toBeInstanceOf(DelayedError);
-    expect(job.updateData).toHaveBeenCalledWith({ ...data, held: true });
+    expect(job.updateData).toHaveBeenCalledWith({ ...data, heldForRule: 'rule-1' });
     const [until, token] = job.moveToDelayed.mock.calls[0];
     expect(until - before).toBeGreaterThanOrEqual(15 * 60_000);
     expect(until - before).toBeLessThanOrEqual(21 * 60_000);
