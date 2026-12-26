@@ -19,6 +19,8 @@ export function getSectionBackendEndpoints(
   const analyticsStart = endExclusive.subtract(30, 'day');
 
   switch (sectionKey) {
+    case 'insights':
+      return [{ label: 'Insights (7 days)', url: '/api/social/insights?preset=7d' }];
     case 'calendar':
       return [
         {

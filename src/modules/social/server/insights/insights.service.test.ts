@@ -1,0 +1,213 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/shared/server/client-scope', () => ({
+  singleAssignedCustomerId: (scope: { customerIds: 'all' | 'unassigned' | string[] }) =>
+    Array.isArray(scope.customerIds) && scope.customerIds.length === 1 ? scope.customerIds[0] : null,
+  socialCustomerIdWhere: (scope: { customerIds: 'all' | 'unassigned' | string[] }) =>
+    scope.customerIds === 'all'
+      ? {}
+      : { id: { in: scope.customerIds === 'unassigned' ? [] : scope.customerIds } },
+}));
+vi.mock('@/shared/lib/prisma', () => {
+  const model = () => ({
+    findMany: vi.fn().mockResolvedValue([]),
+    findUnique: vi.fn().mockResolvedValue(null),
+    groupBy: vi.fn().mockResolvedValue([]),
+  });
+  return {
+    prisma: {
+      socialCustomer: model(),
+      adAccount: model(),
+      adInsightDaily: model(),
+      socialGoogleAdsConnection: model(),
+      socialGoogleAdsAccount: model(),
+      socialIntegration: model(),
+      socialInsightDaily: model(),
+      socialShopifyStore: model(),
+      shopifyDailyMetric: model(),
+      socialGa4Property: model(),
+      ga4DailyMetric: model(),
+      socialBlog: model(),
+    },
+  };
+});
+
+import { prisma } from '@/shared/lib/prisma';
+import { insightsQuerySchema } from './insights.schema';
+import { insightsSummary } from './insights.service';
+import { sourceState } from './source-state';
+
+const ORG = 'org-a';
+const RANGE = { from: '2026-12-01', to: '2026-12-07', label: 'Custom' };
+type Mocked = Record<string, Record<string, ReturnType<typeof vi.fn>>>;
+const db = prisma as unknown as Mocked;
+
+const withClients = (...ids: string[]) =>
+  db.socialCustomer.findMany.mockResolvedValueOnce(ids.map((id) => ({ id, name: `Client ${id}`, clientType: null })));
+
+const run = (customerIds: 'all' | 'unassigned' | string[] = ['a'], includeAds = true) =>
+  insightsSummary({ organizationId: ORG, customerIds }, RANGE, { includeAds });
+
+describe('sourceState', () => {
+  it('ranks hidden, not connected and broken above missing numbers', () => {
+    expect(sourceState({ hidden: true, connected: true, error: true, hasRows: true })).toBe('hidden');
+    expect(sourceState({ connected: false, error: true, hasRows: true })).toBe('not_connected');
+    expect(sourceState({ connected: true, error: true, hasRows: false })).toBe('error');
+    expect(sourceState({ connected: true, error: false, hasRows: false })).toBe('no_data');
+    expect(sourceState({ connected: true, error: false, hasRows: true })).toBe('ok');
+  });
+});
+
+describe('insights query', () => {
+  it('refuses lifetime and a custom range without dates', () => {
+    expect(insightsQuerySchema.safeParse({ preset: 'life' }).success).toBe(false);
+    expect(insightsQuerySchema.safeParse({ preset: 'custom', from: '2026-12-01' }).success).toBe(false);
+    expect(insightsQuerySchema.parse({ client: 'ignored' })).toEqual({ preset: '7d' });
+  });
+});
+
+describe('insightsSummary', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('limits every owned query to the organization and the clients in scope', async () => {
+    withClients('a', 'b');
+    await run('all');
+    expect(db.socialCustomer.findMany.mock.calls[0][0].where).toEqual({ organizationId: ORG, deletedAt: null });
+    const owned = [
+      db.adAccount.findMany,
+      db.socialGoogleAdsAccount.findMany,
+      db.socialIntegration.findMany,
+      db.socialShopifyStore.findMany,
+      db.shopifyDailyMetric.groupBy,
+      db.socialGa4Property.findMany,
+      db.ga4DailyMetric.groupBy,
+      db.socialBlog.groupBy,
+      db.socialBlog.findMany,
+    ];
+    for (const fn of owned) {
+      expect(fn).toHaveBeenCalled();
+      for (const [args] of fn.mock.calls) {
+        expect(args.where).toMatchObject({ organizationId: ORG, customerId: { in: ['a', 'b'] } });
+      }
+    }
+    // Without an account or a channel in scope their numbers are not queried at all.
+    expect(db.adInsightDaily.groupBy).not.toHaveBeenCalled();
+    expect(db.socialInsightDaily.groupBy).not.toHaveBeenCalled();
+  });
+
+  it('a one-client scope never asks for another client, and unassigned asks for none', async () => {
+    withClients('a');
+    const one = await run(['a']);
+    expect(one.mode).toBe('client');
+    expect(db.socialCustomer.findMany.mock.calls[0][0].where.id).toEqual({ in: ['a'] });
+    expect(db.socialShopifyStore.findMany.mock.calls[0][0].where.customerId).toEqual({ in: ['a'] });
+
+    vi.clearAllMocks();
+    const none = await run('unassigned');
+    expect(none.clients).toEqual([]);
+    expect(db.socialShopifyStore.findMany).not.toHaveBeenCalled();
+  });
+
+  it('hides ads and does not even query them for members', async () => {
+    withClients('a');
+    const { clients, googleAdsConnected } = await run(['a'], false);
+    expect(clients[0].metaAds).toMatchObject({ state: 'hidden', spend: null, accounts: [] });
+    expect(clients[0].googleAds.state).toBe('hidden');
+    expect(googleAdsConnected).toBeNull();
+    expect(db.adAccount.findMany).not.toHaveBeenCalled();
+    expect(db.socialGoogleAdsConnection.findUnique).not.toHaveBeenCalled();
+    expect(db.socialGoogleAdsAccount.findMany).not.toHaveBeenCalled();
+  });
+
+  it('says what is not connected and leaves every number empty', async () => {
+    withClients('a');
+    const { clients, googleAdsConnected } = await run();
+    const [client] = clients;
+    expect(googleAdsConnected).toBe(false);
+    for (const key of ['metaAds', 'googleAds', 'social', 'shopify', 'website'] as const) {
+      expect(client[key].state).toBe('not_connected');
+      expect(client[key].reason).toBeTruthy();
+    }
+    expect(client.shopify.sales).toBeNull();
+    expect(client.website.sessions).toBeNull();
+    expect(client.blogs).toMatchObject({ state: 'no_data', reason: 'No blogs yet.' });
+  });
+
+  it('a connected source without rows has no numbers, not zeros', async () => {
+    withClients('a');
+    db.adAccount.findMany.mockResolvedValueOnce([
+      { id: 'acc', customerId: 'a', name: 'Main', currency: 'INR', refreshNeeded: false },
+    ]);
+    db.socialShopifyStore.findMany.mockResolvedValueOnce([
+      { customerId: 'a', shopDomain: 's.myshopify.com', currency: 'INR', status: 'active', lastError: null, lastSyncedAt: null, trafficAvailable: null },
+    ]);
+    const [client] = (await run()).clients;
+    expect(client.metaAds).toMatchObject({ state: 'no_data', spend: null, roas: null });
+    expect(client.shopify).toMatchObject({ state: 'no_data', sales: null, orders: null, aov: null });
+    expect(client.shopify.reason).toMatch(/No numbers saved/);
+  });
+
+  it('reports a rejected store with its reason', async () => {
+    withClients('a');
+    db.socialShopifyStore.findMany.mockResolvedValueOnce([
+      { customerId: 'a', shopDomain: 's.myshopify.com', currency: 'INR', status: 'error', lastError: 'Token rejected', lastSyncedAt: new Date('2026-11-19T00:00:00Z'), trafficAvailable: null },
+    ]);
+    const [client] = (await run()).clients;
+    expect(client.shopify).toMatchObject({ state: 'error', sales: null, lastSyncedAt: '2026-11-19T00:00:00.000Z' });
+    expect(client.shopify.reason).toContain('Token rejected');
+  });
+
+  it('adds up accounts in one currency and never mixes currencies', async () => {
+    const accounts = (second: string) => [
+      { id: 'x', customerId: 'a', name: 'X', currency: 'INR', refreshNeeded: false },
+      { id: 'y', customerId: 'a', name: 'Y', currency: second, refreshNeeded: false },
+    ];
+    const sums = ['x', 'y'].map((adAccountId) => ({
+      adAccountId,
+      _sum: { spend: '100.50', impressions: BigInt(1000), clicks: 10, leads: 2, purchases: 1, purchaseValue: '201' },
+      _max: { fetchedAt: new Date('2026-12-07T00:00:00Z') },
+    }));
+
+    withClients('a');
+    db.adAccount.findMany.mockResolvedValueOnce(accounts('INR'));
+    db.adInsightDaily.groupBy.mockResolvedValueOnce(sums);
+    const same = (await run()).clients[0].metaAds;
+    expect(same).toMatchObject({ state: 'ok', currency: 'INR', spend: 201, impressions: 2000, leads: 4, roas: 2 });
+
+    withClients('a');
+    db.adAccount.findMany.mockResolvedValueOnce(accounts('USD'));
+    db.adInsightDaily.groupBy.mockResolvedValueOnce(sums);
+    const mixed = (await run()).clients[0].metaAds;
+    expect(mixed).toMatchObject({ currency: null, spend: null, roas: null, leads: 4 });
+    expect(mixed.accounts.map((a) => a.spend)).toEqual([100.5, 100.5]);
+  });
+
+  it('keeps a metric that Meta did not send empty', async () => {
+    withClients('a');
+    db.socialIntegration.findMany.mockResolvedValueOnce([
+      { id: 'ig', customerId: 'a', name: 'page', providerIdentifier: 'instagram', refreshNeeded: false },
+    ]);
+    db.socialInsightDaily.findMany.mockResolvedValueOnce([
+      { integrationId: 'ig', value: '666', fetchedAt: new Date('2026-12-07T00:00:00Z') },
+    ]);
+    db.socialInsightDaily.groupBy.mockResolvedValueOnce([
+      { integrationId: 'ig', metric: 'reach', _sum: { value: '50' }, _max: { fetchedAt: null } },
+    ]);
+    const { social } = (await run()).clients[0];
+    expect(social.state).toBe('ok');
+    expect(social.channels[0]).toMatchObject({ followers: 666, reach: 50, impressions: null, websiteClicks: null });
+  });
+
+  it('counts blogs by status', async () => {
+    withClients('a');
+    db.socialBlog.groupBy.mockResolvedValueOnce([
+      { customerId: 'a', status: 'draft', _count: { _all: 2 } },
+      { customerId: 'a', status: 'changes', _count: { _all: 1 } },
+      { customerId: 'a', status: 'published', _count: { _all: 4 } },
+      { customerId: 'a', status: 'rejected', _count: { _all: 9 } },
+    ]);
+    const { blogs } = (await run()).clients[0];
+    expect(blogs).toMatchObject({ state: 'ok', drafts: 3, published: 4, approved: 0, publishedInRange: 0 });
+  });
+});

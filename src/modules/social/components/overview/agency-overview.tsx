@@ -14,6 +14,7 @@ import {
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useAgencyOverview } from '../../hooks/use-overview';
 import { useClientScope } from '../../hooks/use-client-scope';
+import { NeedsAttention } from '../insights/needs-attention';
 
 function formatCount(value: number | null | undefined): string {
   if (value == null) return '—';
@@ -103,7 +104,7 @@ export function AgencyOverviewPanel() {
       <div>
         <p className="text-muted-foreground text-sm">Agency overview · {label}</p>
         <p className="text-muted-foreground mt-1 text-xs">
-          Counts from stored MySQL data only — no live Meta calls.
+          Saved numbers from the regular sync, not live.
         </p>
       </div>
 
@@ -155,6 +156,8 @@ export function AgencyOverviewPanel() {
           );
         })}
       </div>
+
+      <NeedsAttention />
     </div>
   );
 }
