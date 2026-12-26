@@ -286,6 +286,19 @@ export const notificationService = {
     });
   },
 
+  /** Someone sent the public data deletion form with a team member's email. */
+  dataDeletionRequested(organizationId: string, email: string) {
+    const content = `Data deletion request from ${email}. Nothing is deleted until an owner or admin confirms it in Settings.`;
+    return this.create({
+      organizationId,
+      type: 'alert',
+      content,
+      link: '/dashboard/social/settings?tab=deletion',
+      dedupeHours: DEDUPE_HOURS,
+      dedupePrefix: content,
+    });
+  },
+
   newLead(organizationId: string, source: string, leadId?: string) {
     return this.create({
       organizationId,

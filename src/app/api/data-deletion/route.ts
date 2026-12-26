@@ -1,48 +1,41 @@
-import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { deletionRequestService } from '@/modules/social/server/integrations/deletion-request.service';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
-import { getIntegrationQueue, INTEGRATION_JOB } from '@/modules/social/server/integrations/integration.queue';
+import { assertRateLimit, emailRateKey } from '@/shared/server/rate-limit';
 
 const bodySchema = z.object({
-  email: z.string().email().max(200),
-  workspaceName: z.string().trim().min(1).max(200).optional(),
+  email: z
+    .email('Enter a valid email')
+    .max(191)
+    .transform((value) => value.toLowerCase()),
+  workspaceName: z.string().trim().min(1).max(191).optional(),
 });
 
 /**
- * Public form on /data-deletion: records a request and queues cleanup.
+ * Public form on /data-deletion: records the request only. An owner or admin of the workspace
+ * confirms or declines it in Settings. Every visitor gets the same answer.
  * Meta's signed callback remains POST /api/meta/data-deletion.
  */
 export async function POST(request: Request) {
   try {
     const json = await request.json().catch(() => null);
     const body = bodySchema.parse(json);
-    const confirmationCode = createHash('sha256')
-      .update(`${body.email}:${randomBytes(8).toString('hex')}`)
-      .digest('hex')
-      .slice(0, 16);
 
-    await prisma.dataDeletionRequest.create({
-      data: {
-        confirmationCode,
-        email: body.email,
-        workspaceName: body.workspaceName ?? null,
-        status: 'processing',
-        source: 'web_form',
-      },
-    });
+    const tooMany = 'Too many requests. Try again in a few minutes.';
+    await assertRateLimit(`data-deletion:${emailRateKey(body.email)}`, tooMany);
+    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+    if (ip) await assertRateLimit(`data-deletion:ip:${ip}`, tooMany);
 
-    await getIntegrationQueue().add(INTEGRATION_JOB.processDeletionRequest, {
-      confirmationCode,
-    });
+    const confirmationCode = await deletionRequestService.receive(body);
 
     const { APP_URL } = getServerEnv();
     return Response.json(
       {
         confirmation_code: confirmationCode,
         url: `${APP_URL}/data-deletion?code=${confirmationCode}`,
-        status: 'processing',
+        status: 'received',
       },
       { status: 201 }
     );
