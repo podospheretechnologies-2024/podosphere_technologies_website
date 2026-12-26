@@ -27,7 +27,9 @@ vi.mock('../tags/tag.service', () => ({ toTagItem: vi.fn() }));
 vi.mock('./post.repository', () => ({
   postRepository: { findGroup: vi.fn(), replaceGroup: vi.fn(), createGroup: vi.fn() },
 }));
-vi.mock('./recurrence.service', () => ({ recurrenceService: { saveForGroup: vi.fn() } }));
+vi.mock('./recurrence.service', () => ({
+  recurrenceService: { saveForGroup: vi.fn(), getForGroup: vi.fn().mockResolvedValue(null) },
+}));
 
 import { prisma } from '@/shared/lib/prisma';
 import { integrationRepository } from '../integrations/integration.repository';
@@ -59,6 +61,8 @@ describe('editing a draft', () => {
         delay: 0,
         tags: [],
         creationMethod: 'WEB',
+        createdAt: new Date('2026-12-20T05:30:00Z'),
+        customer: null,
         integration,
       },
     ] as never);
@@ -99,7 +103,10 @@ describe('scheduling for a client who approves posts', () => {
     tagIds: [],
     posts: [{ integrationId: 'li', values: [{ content, mediaIds: [], delay: 0 }] }],
   });
-  const existing = (state: string, approvalStep: string | null) =>
+  const SINCE = new Date('2026-12-26T10:00:00Z');
+  const BEFORE = new Date('2026-12-26T09:00:00Z');
+  const AFTER = new Date('2026-12-26T11:00:00Z');
+  const existing = (state: string, approvalStep: string | null, createdAt = AFTER) =>
     vi.mocked(postRepository.findGroup).mockResolvedValue([
       {
         id: 'post-1',
@@ -117,6 +124,8 @@ describe('scheduling for a client who approves posts', () => {
         delay: 0,
         tags: [],
         creationMethod: 'WEB',
+        createdAt,
+        customer: { clientApprovalSince: SINCE },
         integration: LI,
       },
     ] as never);
@@ -214,9 +223,41 @@ describe('scheduling for a client who approves posts', () => {
     expect(alert).not.toHaveBeenCalled();
   });
 
-  it('sends a post the client never saw to them, also when it was scheduled before', async () => {
-    existing('QUEUE', null);
+  it.each(['QUEUE', 'ERROR'])(
+    'keeps the plan of a %s post from before the switch when only the date changes, like a drag',
+    async (state) => {
+      existing(state, null, BEFORE);
+      const { agreed } = await postService.getGroup(scope, 'group-1');
+      expect(agreed).toBe(true);
+      await postService.update(scope, 'group-1', body('schedule', 'Hello', '2099-02-01'));
+      // The new rows keep the old date, so the last check before publishing lets them go too.
+      expect(replaced()).toMatchObject({ state: 'QUEUE', approvalStep: null, createdAt: [BEFORE] });
+      expect(alert).not.toHaveBeenCalled();
+    }
+  );
+
+  it('asks the client about a post from before the switch when its text changes', async () => {
+    existing('QUEUE', null, BEFORE);
+    await postService.update(scope, 'group-1', body('schedule', 'New text'));
+    expect(replaced()).toMatchObject({ state: 'DRAFT', approvalStep: 'CLIENT' });
+    expect(replaced()?.createdAt).toBeUndefined();
+  });
+
+  it.each([
+    ['a draft from before the switch', 'DRAFT', null, BEFORE],
+    ['a post that got into the queue without a yes', 'QUEUE', null, AFTER],
+  ])('sends %s to the client', async (_name, state, step, createdAt) => {
+    existing(state, step, createdAt);
+    expect((await postService.getGroup(scope, 'group-1')).agreed).toBe(false);
     await postService.update(scope, 'group-1', body('schedule'));
     expect(replaced()).toMatchObject({ state: 'DRAFT', approvalStep: 'CLIENT' });
+  });
+
+  it('edits as before when the switch is off', async () => {
+    vi.mocked(prisma.socialCustomer.findMany).mockResolvedValue([]);
+    existing('QUEUE', null, BEFORE);
+    await postService.update(scope, 'group-1', body('schedule', 'New text'));
+    expect(replaced()).toMatchObject({ state: 'QUEUE', approvalStep: null });
+    expect(replaced()?.createdAt).toBeUndefined();
   });
 });

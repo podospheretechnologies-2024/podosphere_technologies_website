@@ -236,11 +236,11 @@ function ComposerForm({
     return channel && FIRST_COMMENT_PROVIDERS.has(channel.providerIdentifier) ? firstComment : '';
   }
 
-  // The server decides the same way: an approved post keeps its yes until the client would see
-  // something else, e.g. when only the date changes.
+  // The server decides the same way: what is agreed stays agreed until the client would see
+  // something else, so not when only the date changes.
   const approvingChannel = selectedChannels.find((channel) => channel.clientApproval);
   const keepsApproval =
-    initial?.approvalStep === 'APPROVED' &&
+    initial?.agreed &&
     contentKey(
       initial.posts.map((post) => ({
         integrationId: post.channel.id,

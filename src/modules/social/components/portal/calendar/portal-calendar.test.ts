@@ -43,7 +43,14 @@ const calendar = (posts: PortalPostItem[], canAct = true) =>
   renderToStaticMarkup(createElement(PortalCalendar, { initial: page(posts), canAct }));
 const sheet = (post: PortalPostItem, canAct = true) =>
   renderToStaticMarkup(
-    createElement(PostSheet, { item: post, now: NOW, timeZone, canAct, onChanged: () => {} })
+    createElement(PostSheet, {
+      item: post,
+      now: NOW,
+      timeZone,
+      canAct,
+      onChanged: () => {},
+      onStale: () => {},
+    })
   );
 
 describe('PortalCalendar', () => {
@@ -79,6 +86,24 @@ describe('PostSheet', () => {
     const out = sheet(item('Failed', { state: 'approved', date: '2026-12-24T05:00:00.000Z' }));
     expect(out).toContain('Planned for Thu 24 Dec, 10:30 am. It is not out yet.');
     expect(out).not.toContain('>Approve<');
+  });
+
+  it('shows no preview while the team works on the change', () => {
+    const post = item('', {
+      state: 'changes_asked',
+      working: true,
+      reason: 'Five brands',
+      decidedAt: '2026-12-25T05:00:00.000Z',
+    });
+    const out = sheet(post);
+    expect(out).toContain('Your team is working on your change.');
+    expect(out).toContain('Five brands');
+    expect(out).not.toMatch(/Preview on|>Approve</);
+    expect(calendar([post])).toMatch(/Change asked, [^"]*Your team is working on your change/);
+  });
+
+  it('keeps the buttons in view on phones', () => {
+    expect(sheet(item('New year'))).toMatch(/max-md:sticky[^>]*>.*>Approve</);
   });
 
   it('shows the change the client asked for once', () => {

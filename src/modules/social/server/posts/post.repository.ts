@@ -45,6 +45,11 @@ export interface CreateGroupData {
   creationMethod: SocialCreationMethod;
   /** Review step to keep when a draft is edited; new posts have none. */
   approvalStep?: SocialApprovalStep | null;
+  /**
+   * When the rows this edit replaces were made, oldest first. Only for a post that keeps its plan:
+   * a post is older than the client approval switch by this date.
+   */
+  createdAt?: Date[];
   /** Client notes to keep when a post is edited, by the client who wrote them. */
   clientNotes?: Map<string, Prisma.InputJsonValue[]>;
   /** Notes for the picture or video, on the first post of every channel. Never published. */
@@ -83,6 +88,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
   // Each client's notes go back on the first post of that same client, never on another's.
   const clientNotes = new Map(data.clientNotes);
 
+  const createdAt = [...(data.createdAt ?? [])];
   for (const thread of data.threads) {
     const customerId = customerByIntegration.get(thread.integrationId) ?? null;
     let parentPostId: string | null = null;
@@ -104,6 +110,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
           media: value.media as unknown as Prisma.InputJsonValue,
           delay: value.delay,
           creationMethod: data.creationMethod,
+          createdAt: createdAt.shift(),
           ...(notes ? { settings: { clientNotes: notes } } : {}),
           parentPostId,
           tags:

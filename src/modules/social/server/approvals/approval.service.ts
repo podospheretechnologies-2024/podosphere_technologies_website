@@ -25,6 +25,7 @@ import {
 } from './approval-transitions';
 import { alertClient, assertActiveLogin } from './client-approval';
 import { isLateApproval, lateApprovalSlot } from './late-approval';
+import { postVersion } from './post-version';
 import { groupPublishProblem, storedMedia } from './publishable';
 
 /**
@@ -139,13 +140,15 @@ async function setGroupStep(
   group: string,
   data: { approvalStep: SocialApprovalStep; error?: string | null }
 ) {
-  await prisma.socialPost.updateMany({
-    where: { organizationId, group, deletedAt: null },
+  const { count } = await prisma.socialPost.updateMany({
+    // Only drafts: the client may have approved it since it was read.
+    where: { organizationId, group, deletedAt: null, state: 'DRAFT' },
     data: {
       approvalStep: data.approvalStep,
       ...(data.error !== undefined ? { error: data.error } : {}),
     },
   });
+  if (count === 0) throw new HttpError(409, 'This post was already decided');
 }
 
 type DraftGroup = Awaited<ReturnType<typeof loadDraftGroup>>;
@@ -244,6 +247,36 @@ async function keepSeriesDate(
   }
 }
 
+/** Once a post is approved, the changes the client asked for before are done. */
+async function settleChangeRequests(rows: { id: string; settings: unknown }[]) {
+  for (const row of rows) {
+    if (!lastChangeRequest(readClientNotes(row.settings))) continue;
+    const settings = settingsObject(row.settings);
+    settings.clientNotes = (settings.clientNotes as { kind?: string }[]).map((note) =>
+      note?.kind === 'change' ? { ...note, kind: 'answered' } : note
+    );
+    row.settings = settings;
+    await prisma.socialPost.update({
+      where: { id: row.id },
+      data: { settings: settings as Prisma.InputJsonValue },
+    });
+  }
+}
+
+/**
+ * "Login as client" is for looking. While the client approves posts, their yes has to be their own.
+ */
+async function assertOwnYes(session: PortalSession): Promise<void> {
+  if (!session.agencyPreview) return;
+  const customer = await prisma.socialCustomer.findFirst({
+    where: { id: session.customerId, organizationId: session.organizationId },
+    select: { clientApprovalSince: true },
+  });
+  if (customer?.clientApprovalSince) {
+    throw new HttpError(403, 'You are viewing the portal as the client. Only they can approve.');
+  }
+}
+
 /** The agency's own yes when the client does not approve posts: schedules the draft. */
 async function scheduleReviewed(
   organizationId: string,
@@ -260,9 +293,11 @@ async function scheduleReviewed(
   }
   await assertPublishable(organizationId, rows, refusal);
   const moved = await rescheduleIfLate(organizationId, group, rows);
-  // Only while it is still in review, so it cannot be queued twice or after a decision.
+  // Only the rows that were read, and only while they are still in review: it cannot be queued
+  // twice, after a decision, or with a text somebody saved in the meantime.
   const decided = await prisma.socialPost.updateMany({
     where: {
+      id: { in: rows.map((row) => row.id) },
       organizationId,
       customerId,
       group,
@@ -279,6 +314,7 @@ async function scheduleReviewed(
   });
   if (decided.count === 0) throw new HttpError(409, 'This post was already decided');
   if (moved?.repeats) await keepSeriesDate(rows);
+  await settleChangeRequests(rows);
   await queueApprovedGroup(organizationId, group);
   return { publishDate: moved?.publishDate ?? rows[0].publishDate, label: moved?.label ?? null };
 }
@@ -463,7 +499,7 @@ export const approvalService = {
     reason?: string
   ): Promise<{ approvalStep: SocialApprovalStep; publishDate?: string; movedTo?: string }> {
     const { rows, customerId } = await loadDraftGroup(scope, group);
-    await requireClient(customerId, 'approve');
+    const access = await requireClient(customerId, 'approve');
 
     const customer = await prisma.socialCustomer.findFirst({
       where: { id: customerId, organizationId: scope.organizationId },
@@ -475,6 +511,13 @@ export const approvalService = {
     const next = resolveAgencyApprovalTransition(step, action, reason, {
       clientApproves: customer.clientApprovalSince !== null,
     });
+    // This yes puts the post in the queue, so it needs the same permission as the composer.
+    if (next.state === 'QUEUE' && !access.can('publish', customerId)) {
+      throw new HttpError(
+        403,
+        `You can review posts of ${customer.name}, but not schedule them. Ask someone who may publish for this client to approve it.`
+      );
+    }
     const changeRequest = lastChangeRequest(rows.flatMap((row) => readClientNotes(row.settings)));
 
     let scheduled: Awaited<ReturnType<typeof scheduleReviewed>> | null = null;
@@ -530,15 +573,23 @@ export const approvalService = {
 
   /**
    * Client portal decide. Only posts at CLIENT step for this customer are visible / mutable.
+   * A yes needs `version`, the fingerprint of what the client was looking at.
    */
   async portalDecide(
     session: PortalSession,
     group: string,
     action: 'approve' | 'reject',
     reason?: string,
-    /** Off when the caller tells the team once for a whole batch. */
-    { notifyTeam = true }: { notifyTeam?: boolean } = {}
+    {
+      version,
+      notifyTeam = true,
+    }: {
+      version?: string;
+      /** Off when the caller tells the team once for a whole batch. */
+      notifyTeam?: boolean;
+    } = {}
   ): Promise<{ approvalStep: SocialApprovalStep; publishDate?: string; movedTo?: string }> {
+    if (action === 'approve') await assertOwnYes(session);
     const rows = await prisma.socialPost.findMany({
       where: {
         organizationId: session.organizationId,
@@ -554,10 +605,16 @@ export const approvalService = {
         publishDate: true,
         settings: true,
         integrationId: true,
+        content: true,
+        firstComment: true,
+        media: true,
       },
     });
     if (rows.length === 0) {
       throw new HttpError(404, 'Post not found or not waiting for client approval');
+    }
+    if (action === 'approve' && version !== postVersion(rows)) {
+      throw new HttpError(412, 'This post was changed, please look again');
     }
 
     const next = resolvePortalApprovalTransition(action, reason);
@@ -565,9 +622,11 @@ export const approvalService = {
       next.approvalStep === 'APPROVED'
         ? await rescheduleIfLate(session.organizationId, group, rows)
         : null;
-    // Only from CLIENT, so a second click cannot queue a post again that is already going out.
+    // Only from CLIENT, so a second click cannot queue a post again that is already going out, and
+    // only the rows that were read: an edit makes new rows, which this yes is not about.
     const decided = await prisma.socialPost.updateMany({
       where: {
+        id: { in: rows.map((row) => row.id) },
         organizationId: session.organizationId,
         customerId: session.customerId,
         group,
@@ -587,6 +646,7 @@ export const approvalService = {
     }
 
     if (moved?.repeats) await keepSeriesDate(rows);
+    if (next.approvalStep === 'APPROVED') await settleChangeRequests(rows);
     if (reason?.trim()) {
       await appendClientNoteOnRoot(
         rows,
@@ -645,13 +705,14 @@ export const approvalService = {
    */
   async portalApproveMany(
     session: PortalSession,
-    groups: readonly string[]
+    posts: readonly { group: string; version: string }[]
   ): Promise<{ results: ApproveManyResult[] }> {
-    const unique = [...new Set(groups)];
+    const unique = [...new Map(posts.map((post) => [post.group, post])).values()];
     const results: ApproveManyResult[] = [];
-    for (const group of unique) {
+    for (const { group, version } of unique) {
       try {
         const { publishDate } = await this.portalDecide(session, group, 'approve', undefined, {
+          version,
           notifyTeam: unique.length === 1,
         });
         results.push({ group, ok: true, publishDate });

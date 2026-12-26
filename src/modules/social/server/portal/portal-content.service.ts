@@ -12,6 +12,7 @@ import type {
   PortalPostItem,
 } from '../../types/portal-content';
 import type { PortalSession } from '../approvals/approval.service';
+import { postVersion } from '../approvals/post-version';
 import { CLIENT_VISIBLE_POSTS, clientView } from './portal-post-visibility';
 
 type Tenant = Pick<PortalSession, 'organizationId' | 'customerId'>;
@@ -61,17 +62,25 @@ function toItems(rows: PostRow[]): PortalPostItem[] {
   const nextOf = new Map(
     rows.flatMap((row) => (row.parentPostId ? [[row.parentPostId, row]] : []))
   );
+  // The same rows the client's yes is about.
+  const versionOf = (group: string) =>
+    postVersion(
+      rows.filter(
+        (row) => row.group === group && row.state === 'DRAFT' && row.approvalStep === 'CLIENT'
+      )
+    );
   const items = new Map<string, PortalPostItem>();
-  for (const { post, state, notes, change } of clientView(rows)) {
+  for (const { post, state, notes, change, working } of clientView(rows)) {
     if (post.parentPostId) continue;
+    const content = working ? { text: '', media: [] } : contentOf(post);
     const permalink = state === 'published' ? postLink(post.releaseUrl) : null;
     const channel: PortalPostChannel = {
-      ...contentOf(post),
+      ...content,
       name: post.integration.name,
       username: post.integration.username,
       provider: post.integration.providerIdentifier,
       picture: post.integration.picture,
-      comments: commentsOf(post, nextOf),
+      comments: working ? [] : commentsOf(post, nextOf),
       ...(permalink ? { permalink } : {}),
     };
     const id = `${post.group}:${state}`;
@@ -90,6 +99,8 @@ function toItems(rows: PostRow[]): PortalPostItem[] {
       media: channel.media,
       notes,
       ...(change ? { reason: change.text, decidedAt: change.at } : {}),
+      ...(working ? { working } : {}),
+      ...(state === 'needs_you' ? { version: versionOf(post.group) } : {}),
     });
   }
   return [...items.values()];

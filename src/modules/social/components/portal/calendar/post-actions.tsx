@@ -2,12 +2,14 @@
 
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { cn } from '@/shared/lib/cn';
 import type { ClientNote } from '../../../lib/client-notes';
 import {
   approvedText,
   approvePost,
   askForChange,
   decisionError,
+  isChanged,
   leaveNote,
 } from '../../../lib/portal-content.client';
 import type { PortalPostItem, PortalPostState } from '../../../types/portal-content';
@@ -23,44 +25,55 @@ interface PostActionsProps {
   item: PortalPostItem & { group: string };
   now: string;
   timeZone: string;
+  /** Shown from the start: why the client is asked again. */
+  notice?: string;
   onNotes: (notes: ClientNote[]) => void;
   onDecided: (decision: Decision) => void;
   /** Something changed on the server. */
   onChanged: () => void;
+  /** The agency changed the post after it was opened here: show the new version. */
+  onStale: (notice: string) => void;
 }
 
 export function PostActions({
   item,
   now,
   timeZone,
+  notice,
   onNotes,
   onDecided,
   onChanged,
+  onStale,
 }: PostActionsProps) {
   const [writing, setWriting] = useState<'change' | 'note' | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(notice ?? null);
   const [noted, setNoted] = useState(false);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError(null);
     setNoted(false);
+    let stale = false;
     try {
       await action();
     } catch (caught) {
-      setError(decisionError(caught));
+      const message = decisionError(caught);
+      setError(message);
+      stale = isChanged(caught);
+      if (stale) onStale(message);
     } finally {
       setBusy(false);
-      // After a refusal as well: the post was probably decided somewhere else.
-      onChanged();
+      // After a refusal as well: the post was probably decided somewhere else. `onStale` loads the
+      // page itself, and a second load at the same time would make it read the old one.
+      if (!stale) onChanged();
     }
   }
 
   const approve = () =>
     run(async () => {
-      const result = await approvePost(item.group);
+      const result = await approvePost(item);
       onDecided({ state: 'approved', text: approvedText(item, result, { now, timeZone }) });
     });
 
@@ -76,7 +89,7 @@ export function PostActions({
         await askForChange(item.group, value);
         onDecided({
           state: 'changes_asked',
-          text: 'We told the team. The post will not go out until you approve the new version.',
+          text: 'We told the team. The post is on hold while they work on your change.',
         });
         return;
       }
@@ -89,7 +102,14 @@ export function PostActions({
   }
 
   return (
-    <div className="space-y-3">
+    // On phones the buttons stay in view under a long preview, except while writing.
+    <div
+      className={cn(
+        'space-y-3',
+        !writing &&
+          'max-md:border-border max-md:bg-surface max-md:sticky max-md:bottom-0 max-md:z-10 max-md:-mx-6 max-md:-mb-6 max-md:border-t max-md:px-6 max-md:pt-3 max-md:pb-4'
+      )}
+    >
       {writing ? (
         <form onSubmit={send} className="space-y-3">
           <label className="block text-sm font-medium">
@@ -122,14 +142,24 @@ export function PostActions({
           </div>
         </form>
       ) : (
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Button className="sm:col-span-2" disabled={busy} onClick={() => void approve()}>
+        <div className="grid grid-cols-2 gap-2">
+          <Button className="col-span-2" disabled={busy} onClick={() => void approve()}>
             {busy ? 'Approving…' : 'Approve'}
           </Button>
-          <Button variant="secondary" disabled={busy} onClick={() => setWriting('change')}>
+          <Button
+            variant="secondary"
+            className="max-md:px-2"
+            disabled={busy}
+            onClick={() => setWriting('change')}
+          >
             Ask for a change
           </Button>
-          <Button variant="secondary" disabled={busy} onClick={() => setWriting('note')}>
+          <Button
+            variant="secondary"
+            className="max-md:px-2"
+            disabled={busy}
+            onClick={() => setWriting('note')}
+          >
             Leave a note
           </Button>
         </div>

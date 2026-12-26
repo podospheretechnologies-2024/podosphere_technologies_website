@@ -2,6 +2,7 @@ import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { resolveTimeZone } from '@/shared/lib/metric-window';
 import { dayIn } from '../../lib/portal-calendar';
+import { WORKING_ON_CHANGE } from '../../config/portal-post-states';
 import type { PortalPostState } from '../../types/portal-content';
 import type { PortalSession } from '../approvals/approval.service';
 import { CLIENT_VISIBLE_POSTS, clientView } from './portal-post-visibility';
@@ -81,11 +82,11 @@ export const portalGrowthContentService = {
     const timeZone = resolveTimeZone(organization?.timeZone);
 
     const counts = { needs_you: 0, changes_asked: 0, approved: 0, published: 0 };
-    const items = clientView(posts).map(({ post, state }): PortalGrowthContentItem => {
+    const items = clientView(posts).map(({ post, state, working }): PortalGrowthContentItem => {
       counts[state] += 1;
       return {
         id: post.id,
-        title: postTitle(post),
+        title: working ? WORKING_ON_CHANGE : postTitle(post),
         stage: state,
         publishDate: post.publishDate.toISOString(),
         channel: post.integration.name,

@@ -1,8 +1,11 @@
 export interface ClientNote {
   at: string;
   text: string;
-  /** 'change': the client sent the post back with this text. Without it, just a note. */
-  kind?: 'change';
+  /**
+   * 'change': the client sent the post back with this text; 'answered' once they or the agency
+   * approved it after that. Without it, just a note.
+   */
+  kind?: 'change' | 'answered';
 }
 
 /** Notes a client left on a post in the portal, oldest first. Stored in `SocialPost.settings`. */
@@ -21,7 +24,7 @@ export function readClientNotes(settings: unknown): ClientNote[] {
     .map((item) => ({
       at: item.at,
       text: item.text,
-      ...(item.kind === 'change' ? { kind: 'change' as const } : {}),
+      ...(item.kind === 'change' || item.kind === 'answered' ? { kind: item.kind } : {}),
     }));
 }
 

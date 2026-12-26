@@ -13,6 +13,13 @@ const { store, prisma } = vi.hoisted(() => {
       const value = plain(row[key]) as number;
       if (want === null || typeof want !== 'object') return value === want;
       return Object.entries(want).every(([op, operand]) => {
+        // The JSON filter of MySQL, as far as the notes of a client need it.
+        if (op === 'path') return true;
+        if (op === 'array_contains') {
+          const key = (want as { path: string }).path.replace('$.', '');
+          const list = (row.settings as Row | undefined)?.[key];
+          return Array.isArray(list) && list.some((entry) => matches(entry, operand as Row));
+        }
         if (op === 'in') return (operand as unknown[]).includes(value);
         if (op === 'not') return value !== operand;
         if (op === 'gte') return value >= (plain(operand) as number);
@@ -33,6 +40,7 @@ const { store, prisma } = vi.hoisted(() => {
 });
 vi.mock('@/shared/lib/prisma', () => ({ prisma }));
 
+import { postVersion, type VersionRow } from '../approvals/post-version';
 import { portalContentService } from './portal-content.service';
 import { portalGrowthContentService } from './portal-growth-content.service';
 
@@ -153,6 +161,60 @@ describe('what a client sees in the calendar', () => {
     expect(needsYou.map((item) => item.text)).toEqual(['Sent']);
     const growth = await portalGrowthContentService.summary(session);
     expect(growth.counts).toEqual({ needs_you: 1, changes_asked: 1, approved: 1, published: 1 });
+  });
+
+  it('says that the team works on a change, without the unfinished version', async () => {
+    const asked = {
+      clientNotes: [
+        { at: '2026-12-20T10:00:00.000Z', text: 'New photo', approverId: 'x', kind: 'change' },
+      ],
+    };
+    const edited = { settings: asked, title: 'SECRET title', media: [{ url: '/SECRET.jpg' }] };
+    store.socialPost = [
+      post('SECRET edited', { ...edited, group: 'one', firstComment: 'SECRET comment' }),
+      post('SECRET reply', { group: 'one', parentPostId: `p${nextId}` }),
+      post('SECRET in review', { ...edited, approvalStep: 'INTERNAL' }),
+      post('SECRET refused', { ...edited, approvalStep: 'REJECTED', error: 'SECRET reason' }),
+      post('Sent again', { settings: asked, approvalStep: 'CLIENT' }),
+      post('SECRET approved, then edited', {
+        settings: { clientNotes: [{ ...asked.clientNotes[0], kind: 'answered' }] },
+      }),
+    ];
+    const page = await january();
+    expect(page.items).toHaveLength(4);
+    for (const item of page.items.slice(0, 3)) {
+      expect(item).toMatchObject({
+        state: 'changes_asked',
+        working: true,
+        text: '',
+        media: [],
+        reason: 'New photo',
+      });
+      expect(item.channels[0]).toMatchObject({ provider: 'instagram', text: '', comments: [] });
+      expect(item.version).toBeUndefined();
+    }
+    expect(page.items[3]).toMatchObject({ text: 'Sent again', state: 'needs_you' });
+    expect(page.needsYou).toHaveLength(1);
+    const growth = await portalGrowthContentService.summary(session);
+    expect(growth.items.map((item) => item.title)).toEqual([
+      ...Array(3).fill('Your team is working on your change'),
+      'Sent again',
+    ]);
+    expect(JSON.stringify([page, growth])).not.toContain('SECRET');
+  });
+
+  it('gives a post that needs the client the version their yes is checked against', async () => {
+    const root = post('Text', { group: 'g', approvalStep: 'CLIENT', firstComment: '#a' });
+    const rows = [
+      root,
+      post('Reply', { group: 'g', approvalStep: 'CLIENT', parentPostId: root.id }),
+      post('Text', { group: 'g', approvalStep: 'CLIENT', integrationId: 'fb' }),
+    ];
+    store.socialPost = [...rows, post('Agreed', { state: 'QUEUE' })];
+    const page = await january();
+    const version = postVersion(rows as unknown as VersionRow[]);
+    expect(page.needsYou[0]!.version).toBe(version);
+    expect(page.items.map((item) => item.version)).toEqual([version, undefined]);
   });
 
   it('shows a failed post as approved and says nothing about the error', async () => {

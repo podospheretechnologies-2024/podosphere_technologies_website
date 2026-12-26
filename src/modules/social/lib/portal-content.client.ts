@@ -32,8 +32,11 @@ function post<T>(url: string, body: object): Promise<T> {
 
 const postRoute = (group: string) => `${POSTS_ROUTE}/${encodeURIComponent(group)}`;
 
-export function approvePost(group: string): Promise<Decision> {
-  return post(postRoute(group), { action: 'approve' });
+/** A post the client is asked about, in the version they have on screen. */
+export type PostToApprove = Pick<PortalPostItem, 'version'> & { group: string };
+
+export function approvePost({ group, version }: PostToApprove): Promise<Decision> {
+  return post(postRoute(group), { action: 'approve', version });
 }
 
 export function askForChange(group: string, reason: string): Promise<Decision> {
@@ -44,6 +47,11 @@ export function leaveNote(group: string, note: string): Promise<{ notes: ClientN
   return post(postRoute(group), { action: 'note', note });
 }
 
+/** The server has another version than the one that was approved. */
+export function isChanged(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 412;
+}
+
 export function decisionError(error: unknown): string {
   if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
     return 'This post is no longer waiting for you. The calendar now shows where it stands.';
@@ -51,11 +59,12 @@ export function decisionError(error: unknown): string {
   return error instanceof ApiError ? error.message : 'That did not work. Please try again.';
 }
 
-async function approveOneByOne(groups: string[]): Promise<ApproveResult[]> {
+async function approveOneByOne(posts: PostToApprove[]): Promise<ApproveResult[]> {
   const results: ApproveResult[] = [];
-  for (const group of groups) {
+  for (const item of posts) {
+    const { group } = item;
     try {
-      results.push({ group, ok: true, ...(await approvePost(group)) });
+      results.push({ group, ok: true, ...(await approvePost(item)) });
     } catch (error) {
       results.push({ group, ok: false, error: decisionError(error) });
     }
@@ -63,27 +72,27 @@ async function approveOneByOne(groups: string[]): Promise<ApproveResult[]> {
   return results;
 }
 
-async function approveBatch(groups: string[]): Promise<ApproveResult[]> {
+async function approveBatch(posts: PostToApprove[]): Promise<ApproveResult[]> {
   try {
     const { results } = await post<{ results: ApproveResult[] }>(`${POSTS_ROUTE}/approve-many`, {
-      groups,
+      posts: posts.map(({ group, version }) => ({ group, version })),
     });
     return results;
   } catch (error) {
     // A server without this route takes "approve-many" for the id of a post and refuses the body.
     // Nothing was approved then, so each post is sent on its own.
     if (error instanceof ApiError && [400, 404, 405].includes(error.status)) {
-      return approveOneByOne(groups);
+      return approveOneByOne(posts);
     }
-    return groups.map((group) => ({ group, ok: false, error: decisionError(error) }));
+    return posts.map(({ group }) => ({ group, ok: false, error: decisionError(error) }));
   }
 }
 
 /** One result per post. Never two requests at once: late posts are given the next free day. */
-export async function approveMany(groups: string[]): Promise<ApproveResult[]> {
+export async function approveMany(posts: PostToApprove[]): Promise<ApproveResult[]> {
   const results: ApproveResult[] = [];
-  for (let start = 0; start < groups.length; start += APPROVE_MANY_MAX) {
-    results.push(...(await approveBatch(groups.slice(start, start + APPROVE_MANY_MAX))));
+  for (let start = 0; start < posts.length; start += APPROVE_MANY_MAX) {
+    results.push(...(await approveBatch(posts.slice(start, start + APPROVE_MANY_MAX))));
   }
   return results;
 }

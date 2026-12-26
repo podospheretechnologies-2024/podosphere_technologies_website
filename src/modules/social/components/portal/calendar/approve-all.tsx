@@ -21,7 +21,9 @@ export function ApproveAll({ items, now, timeZone, onChanged, onClose }: Approve
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Map<string, ApproveResult> | null>(null);
   const summaryRef = useRef<HTMLParagraphElement>(null);
-  const groups = items.flatMap(({ group }) => (group && !skipped.has(group) ? [group] : []));
+  const picked = items.flatMap(({ group, version }) =>
+    group && !skipped.has(group) ? [{ group, version }] : []
+  );
   const approved = results ? [...results.values()].filter((result) => result.ok).length : 0;
 
   useEffect(() => {
@@ -30,7 +32,7 @@ export function ApproveAll({ items, now, timeZone, onChanged, onClose }: Approve
 
   async function approve() {
     setBusy(true);
-    const answers = await approveMany(groups);
+    const answers = await approveMany(picked);
     setResults(new Map(answers.map((result) => [result.group, result])));
     setBusy(false);
     onChanged();
@@ -98,10 +100,10 @@ export function ApproveAll({ items, now, timeZone, onChanged, onClose }: Approve
         )}
       </ul>
       <div className="flex flex-wrap gap-2">
-        <Button disabled={busy || groups.length === 0} onClick={() => void approve()}>
+        <Button disabled={busy || picked.length === 0} onClick={() => void approve()}>
           {busy
             ? 'Approving…'
-            : `Approve ${groups.length} ${groups.length === 1 ? 'post' : 'posts'}`}
+            : `Approve ${picked.length} ${picked.length === 1 ? 'post' : 'posts'}`}
         </Button>
         <Button variant="ghost" disabled={busy} onClick={onClose}>
           Cancel

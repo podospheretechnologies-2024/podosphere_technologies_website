@@ -1,9 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { approvedText, approveMany } from './portal-content.client';
+import {
+  approvedText,
+  approveMany,
+  approvePost,
+  decisionError,
+  isChanged,
+} from './portal-content.client';
 
 type Answer = { status?: number; body: unknown };
 
-function server(answer: (url: string, body: { groups?: string[] }) => Answer) {
+function server(
+  answer: (
+    url: string,
+    body: { posts?: { group: string; version: string }[]; version?: string }
+  ) => Answer
+) {
   const calls: string[] = [];
   let running = 0;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -20,13 +31,30 @@ function server(answer: (url: string, body: { groups?: string[] }) => Answer) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+const shown = (...groups: string[]) => groups.map((group) => ({ group, version: `v-${group}` }));
+
+describe('approvePost', () => {
+  it('sends the version on screen and passes on that it was changed', async () => {
+    server((_, body) =>
+      body.version === 'v-a'
+        ? { status: 412, body: { error: 'This post was changed, please look again' } }
+        : { status: 500, body: { error: 'no version' } }
+    );
+    const error = await approvePost({ group: 'a', version: 'v-a' }).catch((caught) => caught);
+    expect(isChanged(error)).toBe(true);
+    expect(decisionError(error)).toBe('This post was changed, please look again');
+  });
+});
+
 describe('approveMany', () => {
   it('sends at most 30 posts at a time', async () => {
-    const groups = Array.from({ length: 31 }, (_, index) => `g${index}`);
+    const posts = shown(...Array.from({ length: 31 }, (_, index) => `g${index}`));
     const calls = server((_, body) => ({
-      body: { results: body.groups!.map((group) => ({ group, ok: true })) },
+      body: {
+        results: body.posts!.map(({ group, version }) => ({ group, ok: version === `v-${group}` })),
+      },
     }));
-    expect((await approveMany(groups)).map((result) => result.group)).toEqual(groups);
+    expect(await approveMany(posts)).toEqual(posts.map(({ group }) => ({ group, ok: true })));
     expect(calls).toEqual(['/api/approver/posts/approve-many', '/api/approver/posts/approve-many']);
   });
 
@@ -36,7 +64,7 @@ describe('approveMany', () => {
       if (url.endsWith('b')) return { status: 409, body: { error: 'decided' } };
       return { body: { approvalStep: 'APPROVED', movedTo: '3 Jan 2027, 10:30 am' } };
     });
-    const results = await approveMany(['a', 'b', 'c']);
+    const results = await approveMany(shown('a', 'b', 'c'));
     expect(results.map(({ group, ok }) => [group, ok])).toEqual([
       ['a', true],
       ['b', false],
@@ -47,7 +75,7 @@ describe('approveMany', () => {
 
   it('does not try again one by one when the server broke halfway', async () => {
     const calls = server(() => ({ status: 500, body: { error: 'Server error' } }));
-    expect(await approveMany(['a', 'b'])).toEqual([
+    expect(await approveMany(shown('a', 'b'))).toEqual([
       { group: 'a', ok: false, error: 'Server error' },
       { group: 'b', ok: false, error: 'Server error' },
     ]);

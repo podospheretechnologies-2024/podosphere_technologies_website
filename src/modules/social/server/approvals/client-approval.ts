@@ -71,7 +71,7 @@ export async function assertActiveLogin(
   if (await hasActiveLogin(organizationId, client.id)) return;
   throw new HttpError(
     400,
-    `${client.name} has no active portal login, so nobody could approve this post. Add one in Clients → Portal access first.`
+    `${client.name} has no active portal login, so nobody could approve this post. Add one in Clients → Portal access first, or turn off client approval in the client's portal settings.`
   );
 }
 

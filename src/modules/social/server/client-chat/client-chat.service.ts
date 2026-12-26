@@ -99,7 +99,9 @@ async function aboutLabels(tenant: ChatTenant, viewer: ChatSide, rows: MessageRo
         })
       : [],
   ]);
-  const visible = new Set(clientView(posts).map(({ post }) => post.group));
+  const visible = new Set(
+    clientView(posts).flatMap(({ post, working }) => (working ? [] : [post.group]))
+  );
   const postLabel = (post: (typeof posts)[number]) =>
     viewer === 'AGENCY' || visible.has(post.group)
       ? post.content.trim() || 'Post without text'

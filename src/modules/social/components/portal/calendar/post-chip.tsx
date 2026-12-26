@@ -1,6 +1,6 @@
 import { cn } from '@/shared/lib/cn';
 import { channelNames, formatDayTime, formatTime } from '../../../lib/portal-calendar';
-import { PORTAL_POST_STATE_LABEL } from '../../../config/portal-post-states';
+import { PORTAL_POST_STATE_LABEL, WORKING_ON_CHANGE } from '../../../config/portal-post-states';
 import type { PortalPostItem } from '../../../types/portal-content';
 import { ChannelMarks } from './channel-marks';
 import { PostStateMark, stateBorder } from './post-state-mark';
@@ -14,7 +14,7 @@ interface PostChipProps {
 }
 
 export function PostChip({ item, timeZone, roomy = false, onOpen }: PostChipProps) {
-  const text = item.text || 'Post without text';
+  const text = item.working ? WORKING_ON_CHANGE : item.text || 'Post without text';
   const label = [
     PORTAL_POST_STATE_LABEL[item.state],
     formatDayTime(timeZone, item.date),

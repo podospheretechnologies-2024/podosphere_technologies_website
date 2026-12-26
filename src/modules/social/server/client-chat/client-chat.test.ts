@@ -260,6 +260,16 @@ describe('portal chat', () => {
     draft.approvalStep = 'CLIENT';
     expect(await about()).toEqual({ kind: 'post', label: 'Half-written offer' });
     await expect(ask()).resolves.toMatchObject({ about: { label: 'Half-written offer' } });
+
+    // They sent it back and the agency is changing it: they can talk about it, not read it.
+    draft.approvalStep = null;
+    draft.settings = {
+      clientNotes: [{ at: '2026-12-26T10:00:00.000Z', text: 'Shorter', kind: 'change' }],
+    };
+    expect(await about()).toEqual({ kind: 'post', label: 'A post we are still working on' });
+    await expect(ask()).resolves.toMatchObject({
+      about: { label: 'A post we are still working on' },
+    });
   });
 
   it('counts unread agency messages per login and never moves the marker back', async () => {

@@ -30,6 +30,7 @@ import {
   assertActiveLogin,
   findApprovingClients,
   hasActiveLogin,
+  waitsForClientApproval,
 } from '../approvals/client-approval';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { integrationRepository } from '../integrations/integration.repository';
@@ -107,6 +108,18 @@ function keepClientNotes(rows: PostRow[]): Map<string, Prisma.InputJsonValue[]> 
   return kept;
 }
 
+/**
+ * Nobody has to be asked again as long as the post stays the same: it was scheduled with the
+ * client's yes, or before they started to approve posts. A failed post was scheduled once too.
+ */
+function isAgreed(rows: PostRow[]): boolean {
+  return rows.every(
+    (row) =>
+      (row.state === 'QUEUE' || row.state === 'ERROR') &&
+      !waitsForClientApproval(row, row.customer?.clientApprovalSince)
+  );
+}
+
 function toThreadItem(row: PostRow): PostThreadItem {
   return { content: row.content, media: readMedia(row.media), delay: row.delay };
 }
@@ -126,6 +139,7 @@ function toPostGroup(
     group,
     state: toPostState(roots[0].state),
     approvalStep: roots[0].approvalStep,
+    agreed: isAgreed(rows),
     publishDate: roots[0].publishDate.toISOString(),
     tags: toTags(roots[0]),
     recurrence,
@@ -296,25 +310,30 @@ const AUTOMATIC_METHODS = new Set<SocialCreationMethod>(['AUTOPOST', 'API']);
 
 /**
  * A post about to be scheduled for a client who approves posts becomes a draft at their step.
- * `before` is the post as it was when it is edited: what the client already approved stays approved
- * as long as they would see the same post. `alert` is the client to tell that something waits.
+ * `before` is the post as it was when it is edited: what is agreed stays agreed as long as the
+ * client would see the same post, just like when it is dragged to another day. `alert` is the client
+ * to tell that something waits.
  */
 async function withClientApproval(
   { data, customerIds, problem }: BuiltGroup,
-  before?: { approvalStep: SocialApprovalStep | null; threads: DraftThread[] }
+  before?: {
+    approvalStep: SocialApprovalStep | null;
+    threads: DraftThread[];
+    agreed: boolean;
+    createdAt: Date[];
+  }
 ): Promise<{ data: CreateGroupData; alert: string | null }> {
   if (data.state !== 'QUEUE') return { data, alert: null };
   const { organizationId } = data;
-  const client = approvingClientOf(
-    customerIds,
-    await findApprovingClients(organizationId, customerIds)
-  );
-  if (!client) return { data, alert: null };
-
   const sameContent = before ? contentKey(before.threads) === contentKey(data.threads) : false;
-  if (before?.approvalStep === 'APPROVED' && sameContent) {
-    return { data: { ...data, approvalStep: 'APPROVED' }, alert: null };
+  const approving = await findApprovingClients(organizationId, customerIds);
+  if (approving.size === 0) return { data, alert: null };
+  if (before?.agreed && sameContent) {
+    const { approvalStep, createdAt } = before;
+    return { data: { ...data, approvalStep, createdAt }, alert: null };
   }
+  const client = approvingClientOf(customerIds, approving);
+  if (!client) return { data, alert: null };
 
   const automatic = !before && AUTOMATIC_METHODS.has(data.creationMethod);
   if (automatic) {
@@ -575,6 +594,8 @@ export const postService = {
         firstComment: post.firstComment,
         values: post.values,
       })),
+      agreed: isAgreed(rows),
+      createdAt: rows.map((row) => row.createdAt).sort((a, b) => a.getTime() - b.getTime()),
     };
     const built = await buildGroupData(scope, group, body, rows[0].creationMethod);
     const { data, alert } = await withClientApproval(built, before);

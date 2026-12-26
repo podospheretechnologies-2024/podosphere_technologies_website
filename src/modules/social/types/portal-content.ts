@@ -41,6 +41,10 @@ export interface PortalPostItem extends PortalPostContent {
   /** What the client asked to change. */
   reason?: string;
   decidedAt?: string;
+  /** The team is changing it: there is no text or media until they send the new version. */
+  working?: true;
+  /** On a post that needs the client: what they are looking at. It goes back with their yes. */
+  version?: string;
 }
 
 export interface PortalContentDto {

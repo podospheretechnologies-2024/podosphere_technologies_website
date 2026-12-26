@@ -32,7 +32,9 @@ const VIEWS = [
 ] as const;
 
 type View = (typeof VIEWS)[number]['value'];
-type Dialog = { kind: 'post'; item: PortalPostItem } | { kind: 'all'; items: PortalPostItem[] };
+type Dialog =
+  | { kind: 'post'; item: PortalPostItem; notice?: string }
+  | { kind: 'all'; items: PortalPostItem[] };
 
 /** The client's own calendar. Months and weeks on wide screens, a list of days on phones. */
 export function PortalCalendar({
@@ -92,6 +94,16 @@ export function PortalCalendar({
   }
 
   const refresh = () => void mutate();
+
+  /** The agency sent a new version while this one was open: show it, and say why. */
+  async function showNewVersion(old: PortalPostItem, notice: string) {
+    const fresh = await mutate().catch(() => undefined);
+    const item = fresh?.needsYou.find((entry) => entry.group === old.group);
+    if (!item) return;
+    setDialog((current) =>
+      current?.kind === 'post' && current.item === old ? { kind: 'post', item, notice } : current
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -190,12 +202,14 @@ export function PortalCalendar({
       >
         {open && dialog?.kind === 'post' && (
           <PostSheet
-            key={dialog.item.id}
+            key={`${dialog.item.id}:${dialog.item.version}`}
             item={dialog.item}
+            notice={dialog.notice}
             now={now}
             timeZone={timeZone}
             canAct={canAct}
             onChanged={refresh}
+            onStale={(notice) => void showNewVersion(dialog.item, notice)}
           />
         )}
         {open && dialog?.kind === 'all' && (

@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { cn } from '@/shared/lib/cn';
+import { WORKING_ON_CHANGE } from '../../../config/portal-post-states';
 import { channelNames, formatDayTime, providerLabel } from '../../../lib/portal-calendar';
 import type { PortalPostItem } from '../../../types/portal-content';
 import { PostActions, type Decision } from './post-actions';
@@ -12,7 +14,10 @@ interface PostSheetProps {
   now: string;
   timeZone: string;
   canAct: boolean;
+  /** Why the client sees this post again. */
+  notice?: string;
   onChanged: () => void;
+  onStale: (notice: string) => void;
 }
 
 function whenText(item: PortalPostItem, now: string, timeZone: string): string {
@@ -24,7 +29,9 @@ function whenText(item: PortalPostItem, now: string, timeZone: string): string {
     case 'approved':
       return past ? `Planned for ${when}. It is not out yet.` : `Will go out on ${when}.`;
     case 'changes_asked':
-      return `Was planned for ${when}. It will not go out until you approve the new version.`;
+      return item.working
+        ? `${WORKING_ON_CHANGE}. You will see the new version here when they send it.`
+        : `Was planned for ${when}. It is on hold while your team works on your change.`;
     case 'needs_you':
       return past
         ? `Planned for ${when}, which has passed. It goes out only after you approve it, and you will see the new time here.`
@@ -33,7 +40,15 @@ function whenText(item: PortalPostItem, now: string, timeZone: string): string {
 }
 
 /** Everything about one post: how it looks, when it goes out, and the client's decision. */
-export function PostSheet({ item, now, timeZone, canAct, onChanged }: PostSheetProps) {
+export function PostSheet({
+  item,
+  now,
+  timeZone,
+  canAct,
+  notice,
+  onChanged,
+  onStale,
+}: PostSheetProps) {
   const [notes, setNotes] = useState(item.notes);
   const [decision, setDecision] = useState<Decision | null>(null);
   const decisionRef = useRef<HTMLParagraphElement>(null);
@@ -47,10 +62,17 @@ export function PostSheet({ item, now, timeZone, canAct, onChanged }: PostSheetP
   const links = item.channels.filter((channel) => channel.permalink);
 
   return (
-    <div className="grid min-w-0 gap-6 md:grid-cols-2">
-      <PostPreviewTabs item={item} />
+    // One column on phones, without a box around the second half: the bar with the buttons can
+    // only stay in view inside the box it is in.
+    <div
+      className={cn(
+        'flex min-w-0 flex-col gap-4',
+        !item.working && 'md:grid md:grid-cols-2 md:gap-6'
+      )}
+    >
+      {!item.working && <PostPreviewTabs item={item} />}
 
-      <div className="min-w-0 space-y-4">
+      <div className="min-w-0 max-md:contents md:space-y-4">
         <div className="space-y-2">
           <PostStateMark state={decision?.state ?? item.state} className="text-sm" />
           {decision ? (
@@ -123,9 +145,11 @@ export function PostSheet({ item, now, timeZone, canAct, onChanged }: PostSheetP
               item={{ ...item, group: item.group }}
               now={now}
               timeZone={timeZone}
+              notice={notice}
               onNotes={setNotes}
               onDecided={setDecision}
               onChanged={onChanged}
+              onStale={onStale}
             />
           ) : (
             <p className="text-muted-foreground text-sm">
