@@ -1,5 +1,7 @@
 import 'server-only';
+import { todayIn } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
+import { fromMetaMinorUnits } from '../../config/ads';
 import { socialSections } from '../../config/navigation';
 import { notificationService } from '../notifications/notification.service';
 
@@ -16,6 +18,10 @@ export const alertService = {
     });
   },
 
+  /**
+   * One bell per campaign and day when today's spend reaches 80% of the campaign's daily budget.
+   * Only owners and admins see it. No email, and nothing goes to a client.
+   */
   async evaluateOverspend() {
     const activeCampaigns = await prisma.adEntity.findMany({
       where: { level: 'campaign', status: 'ACTIVE', dailyBudget: { not: null } },
@@ -33,33 +39,39 @@ export const alertService = {
     const accountIds = [...new Set(activeCampaigns.map((c) => c.adAccountId))];
     const accounts = await prisma.adAccount.findMany({
       where: { id: { in: accountIds } },
-      select: { id: true, organizationId: true },
+      select: { id: true, organizationId: true, name: true, currency: true, timezoneName: true },
     });
-    const orgByAccount = new Map(accounts.map((a) => [a.id, a.organizationId]));
-
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
+    const accountById = new Map(accounts.map((a) => [a.id, a]));
 
     for (const campaign of activeCampaigns) {
-      const organizationId = orgByAccount.get(campaign.adAccountId);
-      if (!organizationId || !campaign.dailyBudget) continue;
+      const account = accountById.get(campaign.adAccountId);
+      if (!account || !campaign.dailyBudget) continue;
 
       const insight = await prisma.adInsightDaily.findFirst({
-        where: { entityId: campaign.externalId, date: today },
+        where: {
+          adAccountId: account.id,
+          level: 'campaign',
+          entityId: campaign.externalId,
+          // Meta's day is the ad account's day.
+          date: new Date(`${todayIn(account.timezoneName)}T00:00:00.000Z`),
+        },
       });
       if (!insight) continue;
 
       const spend = Number(insight.spend);
-      const budget = Number(campaign.dailyBudget);
+      // The sync saves the budget as Meta sends it, in paise; spend is in rupees.
+      const budget = fromMetaMinorUnits(Number(campaign.dailyBudget), account.currency);
       if (budget <= 0) continue;
 
       // budget_80: today's spend has reached 80% of daily budget
       if (spend >= budget * 0.8) {
         const pct = Math.round((spend / budget) * 100);
-        await notificationService.budget80(
-          organizationId,
-          `Campaign "${campaign.name}" has spent ${spend} today (${pct}% of daily budget ${budget}).`,
-          socialSections.ads.href
+        const money = (value: number) => `${account.currency} ${value.toLocaleString('en-IN')}`;
+        const subject = `Campaign "${campaign.name}" in ${account.name}`;
+        await notificationService.campaignBudget80(
+          account.organizationId,
+          subject,
+          `${subject} has spent ${money(spend)} today (${pct}% of its daily budget of ${money(budget)}).`
         );
       }
     }

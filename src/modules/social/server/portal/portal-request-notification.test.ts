@@ -88,7 +88,10 @@ describe('who sees a client request or chat notification', () => {
   const member = { requests: ['client-b'], chats: ['client-c'] };
   const onlyTheirs = {
     OR: [
-      { type: { notIn: ['client_request', 'client_message'] } },
+      {
+        type: { notIn: ['client_request', 'client_message'] },
+        NOT: { type: 'budget_80', link: '/dashboard/social/ads' },
+      },
       { type: 'client_request', link: { in: [clientRequestsLink('client-b')] } },
       { type: 'client_message', link: { in: [clientChatLink('client-c')] } },
     ],

@@ -1,19 +1,23 @@
 /**
- * Shared metric windows in an organization IANA timezone.
- * last30Days matches Meta last_30d: 30 complete days, excluding today.
+ * Shared metric windows in an organization IANA timezone, so every page counts the same days:
+ * "Last N days" is the last N calendar days INCLUDING today, "This month" is the 1st to today.
+ * Only the Meta Ads page differs: Meta's own presets are complete days and leave today out.
  */
 
 export const DEFAULT_ORG_TIMEZONE = 'Asia/Kolkata';
 
 export type MetricWindow = {
-  /** Inclusive first complete day (today-30 in tz) as UTC midnight. Use with DATE columns. */
+  /** Inclusive first day as UTC midnight. Use with DATE columns. */
   from: Date;
-  /** Inclusive last complete day (today-1 in tz) as UTC midnight. Use with DATE columns. */
+  /** Inclusive last day as UTC midnight. Use with DATE columns. */
   to: Date;
-  /** Inclusive DateTime start: 00:00 of today-30 in tz. */
+  /** Inclusive DateTime start: 00:00 of the first day in tz. */
   fromAt: Date;
-  /** Exclusive DateTime end: 00:00 of today in tz. */
+  /** Exclusive DateTime end: 00:00 in tz of the day after the last one. */
   until: Date;
+  /** The same first and last day as YYYY-MM-DD, to print next to the numbers. */
+  fromDay: string;
+  toDay: string;
 };
 
 export function resolveTimeZone(value: string | null | undefined): string {
@@ -43,11 +47,6 @@ function ymdInZone(now: Date, timeZone: string): { y: number; m: number; d: numb
   } catch {
     return { y: now.getUTCFullYear(), m: now.getUTCMonth() + 1, d: now.getUTCDate() };
   }
-}
-
-function shiftYmd(y: number, m: number, d: number, days: number): { y: number; m: number; d: number } {
-  const dt = new Date(Date.UTC(y, m - 1, d + days));
-  return { y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate() };
 }
 
 function utcMidnight(y: number, m: number, d: number): Date {
@@ -95,16 +94,34 @@ export function zonedDayRange(from: string, to: string, timeZone: string): { gte
   return { gte: midnight(from), lt: midnight(to, 1) };
 }
 
-/** Last 30 complete days in `tz`: today-30 … today-1, same shape as Meta last_30d. */
-export function last30Days(tz: string, now = new Date()): MetricWindow {
-  const zone = resolveTimeZone(tz);
-  const today = ymdInZone(now, zone);
-  const fromYmd = shiftYmd(today.y, today.m, today.d, -30);
-  const toYmd = shiftYmd(today.y, today.m, today.d, -1);
+/** Today's calendar day in `tz`, as YYYY-MM-DD. */
+export function todayIn(tz: string, now = new Date()): string {
+  const { y, m, d } = ymdInZone(now, resolveTimeZone(tz));
+  return utcMidnight(y, m, d).toISOString().slice(0, 10);
+}
+
+/** The window from day `fromDay` to day `toDay` (YYYY-MM-DD, both included) in `tz`. */
+export function dayWindow(fromDay: string, toDay: string, tz: string): MetricWindow {
+  const { gte, lt } = zonedDayRange(fromDay, toDay, resolveTimeZone(tz));
   return {
-    from: utcMidnight(fromYmd.y, fromYmd.m, fromYmd.d),
-    to: utcMidnight(toYmd.y, toYmd.m, toYmd.d),
-    fromAt: zonedMidnight(fromYmd.y, fromYmd.m, fromYmd.d, zone),
-    until: zonedMidnight(today.y, today.m, today.d, zone),
+    from: new Date(`${fromDay}T00:00:00.000Z`),
+    to: new Date(`${toDay}T00:00:00.000Z`),
+    fromAt: gte,
+    until: lt,
+    fromDay,
+    toDay,
   };
+}
+
+/** The last `days` days in `tz`, today included. */
+export function lastDays(days: number, tz: string, now = new Date()): MetricWindow {
+  const today = todayIn(tz, now);
+  const [y, m, d] = today.split('-').map(Number);
+  return dayWindow(utcMidnight(y, m, d - (days - 1)).toISOString().slice(0, 10), today, tz);
+}
+
+/** The 1st of the current month in `tz` up to today. */
+export function monthToDate(tz: string, now = new Date()): MetricWindow {
+  const today = todayIn(tz, now);
+  return dayWindow(`${today.slice(0, 8)}01`, today, tz);
 }

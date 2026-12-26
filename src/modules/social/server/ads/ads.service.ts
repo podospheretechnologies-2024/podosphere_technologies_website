@@ -2,11 +2,11 @@ import 'server-only';
 import { decrypt, encrypt } from '@/shared/lib/crypto';
 import { getServerEnv } from '@/shared/lib/env';
 import { HttpError } from '@/shared/server/http-error';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { prisma } from '@/shared/lib/prisma';
 import { redis } from '@/shared/lib/redis';
-import { last30Days, resolveTimeZone } from '@/shared/lib/metric-window';
-import { ADS_LEAD_ACTION_TYPES } from '../../config/ads';
-import { previousAdsRange } from '../../config/ads';
+import { lastDays, todayIn } from '@/shared/lib/metric-window';
+import { ADS_LEAD_ACTION_TYPES, fromMetaMinorUnits, previousAdsRange } from '../../config/ads';
 import {
   ADS_REPORT_BREAKDOWNS,
   type AdAccountItem,
@@ -514,7 +514,7 @@ function toAccount(account: GraphAdAccount): AdAccountItem {
     name: account.name,
     currency: account.currency,
     status: account.account_status,
-    amountSpent: num(account.amount_spent) / 100,
+    amountSpent: fromMetaMinorUnits(num(account.amount_spent), account.currency),
     hasToken: false,
     refreshNeeded: false,
   };
@@ -531,8 +531,8 @@ function budgetFromCampaign(
   campaign: GraphCampaign,
   currency: string
 ): Pick<AdsCampaignItem, 'budgetLabel' | 'budgetAmount' | 'budgetType'> {
-  const daily = num(campaign.daily_budget) / 100;
-  const lifetime = num(campaign.lifetime_budget) / 100;
+  const daily = fromMetaMinorUnits(num(campaign.daily_budget), currency);
+  const lifetime = fromMetaMinorUnits(num(campaign.lifetime_budget), currency);
   const format = (value: number) =>
     new Intl.NumberFormat('en-IN', {
       style: 'currency',
@@ -774,12 +774,8 @@ export const adsService = {
     });
     if (accounts.length === 0) return [];
 
-    // PS-07: spend over the same 30 complete days (org timezone) as the Overview, from stored insights.
-    const org = await prisma.organization.findUnique({
-      where: { id: scope.organizationId },
-      select: { timeZone: true },
-    });
-    const window = last30Days(resolveTimeZone(org?.timeZone));
+    // PS-07: spend over the same 30 days (org timezone) as the Overview, from stored insights.
+    const window = lastDays(30, await orgTimeZone(scope.organizationId));
     const spendRows = await prisma.adInsightDaily.groupBy({
       by: ['adAccountId'],
       where: {
@@ -1648,7 +1644,16 @@ export const adsService = {
       );
 
     const current = await fetchRows(dateParams);
-    const previousRange = compare ? previousAdsRange(date) : null;
+    // Meta's presets follow the ad account's own day.
+    const account = compare
+      ? await prisma.adAccount.findFirst({
+          where: { externalId: accountId, ...scopeWhere(scope) },
+          select: { timezoneName: true },
+        })
+      : null;
+    const previousRange = account
+      ? previousAdsRange(date, todayIn(account.timezoneName))
+      : null;
     const previous = previousRange
       ? await fetchRows({
           time_range: JSON.stringify({ since: previousRange.since, until: previousRange.until }),

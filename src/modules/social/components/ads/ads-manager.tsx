@@ -42,6 +42,7 @@ import { startTransition, useEffect, useMemo, useState, type ReactNode } from 'r
 import { cn } from '@/shared/lib/cn';
 import {
   ADS_DATE_PRESETS,
+  isAdsLearning,
   matchesAdsStatusFilter,
   type AdsDatePreset,
   type AdsStatusFilter,
@@ -1243,12 +1244,7 @@ export function AdsManager({
       if (search && !c.name.toLowerCase().includes(search.toLowerCase())) return false;
       if (extraFilter === 'actions' && c.recommendations <= 0) return false;
       if (extraFilter === 'with_issues' && c.status !== 'WITH_ISSUES') return false;
-      if (extraFilter === 'learning') {
-        const learning =
-          c.status.includes('LEARNING') ||
-          (c.status === 'ACTIVE' && c.impressions > 0 && c.impressions < 5000);
-        if (!learning) return false;
-      }
+      if (extraFilter === 'learning' && !isAdsLearning(c)) return false;
       if (extraFilter === 'zero_results' && c.leads > 0) return false;
       return true;
     });
@@ -1264,6 +1260,7 @@ export function AdsManager({
       if (search && !a.name.toLowerCase().includes(search.toLowerCase())) return false;
       if (extraFilter === 'actions' && a.recommendations <= 0) return false;
       if (extraFilter === 'with_issues' && a.status !== 'WITH_ISSUES') return false;
+      if (extraFilter === 'learning' && !isAdsLearning(a)) return false;
       if (extraFilter === 'zero_results' && a.leads > 0) return false;
       return true;
     });
@@ -1281,6 +1278,7 @@ export function AdsManager({
       if (search && !ad.name.toLowerCase().includes(search.toLowerCase())) return false;
       if (extraFilter === 'actions' && ad.recommendations <= 0) return false;
       if (extraFilter === 'with_issues' && ad.status !== 'WITH_ISSUES') return false;
+      if (extraFilter === 'learning' && !isAdsLearning(ad)) return false;
       if (extraFilter === 'zero_results' && ad.leads > 0) return false;
       return true;
     });

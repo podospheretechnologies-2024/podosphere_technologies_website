@@ -14,6 +14,7 @@ import type { BellClients } from './bell-clients';
 
 const LIST_LIMIT = 30;
 const DEDUPE_HOURS = 24;
+const ADS_LINK = '/dashboard/social/ads';
 
 export type CreateNotificationInput = {
   organizationId: string;
@@ -96,7 +97,8 @@ function toDto(row: {
 
 /**
  * Notifications belong to the whole organization, except client requests and chat messages:
- * those are only for staff who may open that client's requests or chat.
+ * those are only for staff who may open that client's requests or chat. Campaign budget alerts
+ * are for owners and admins, like the Ads page.
  */
 function visibleWhere({ requests, chats }: BellClients): Prisma.SocialNotificationWhereInput {
   if (requests === 'all' && chats === 'all') return {};
@@ -104,7 +106,10 @@ function visibleWhere({ requests, chats }: BellClients): Prisma.SocialNotificati
     clientIds === 'all' ? {} : { link: { in: clientIds.map(link) } };
   return {
     OR: [
-      { type: { notIn: ['client_request', 'client_message'] } },
+      {
+        type: { notIn: ['client_request', 'client_message'] },
+        NOT: { type: 'budget_80', link: ADS_LINK },
+      },
       { type: 'client_request', ...linkOf(requests, clientRequestsLink) },
       { type: 'client_message', ...linkOf(chats, clientChatLink) },
     ],
@@ -296,6 +301,19 @@ export const notificationService = {
       link: '/dashboard/social/settings?tab=deletion',
       dedupeHours: DEDUPE_HOURS,
       dedupePrefix: content,
+    });
+  },
+
+  /** A campaign reached 80% of its daily budget. In the app only, once a day per campaign. */
+  campaignBudget80(organizationId: string, subject: string, content: string) {
+    return this.create({
+      organizationId,
+      type: 'budget_80',
+      content,
+      link: ADS_LINK,
+      email: false,
+      dedupeHours: DEDUPE_HOURS,
+      dedupePrefix: subject,
     });
   },
 
