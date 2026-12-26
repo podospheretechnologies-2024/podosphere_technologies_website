@@ -20,7 +20,9 @@ export async function GET(
     }
     const accountId = adAccountIdSchema.parse((await ctx.params).id);
     const date = adsOverviewQuerySchema.parse(Object.fromEntries(request.nextUrl.searchParams));
-    const overview = await adsService.overview(scope, accountId, date);
+    const overview = await adsService.overview(scope, accountId, date, {
+      fresh: request.nextUrl.searchParams.get('fresh') === '1',
+    });
     // The people behind the leads need the `leads` permission; the counts are part of the ad numbers.
     const access = await getAccess();
     const maySeeLeads = access.can('leads', singleAssignedCustomerId(scope));

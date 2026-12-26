@@ -17,12 +17,10 @@ const money = (value: number, currency: string) =>
   );
 const count = new Intl.NumberFormat('en-IN');
 
-function delta(current: number, previous: number | undefined) {
+function delta(current: number, previous: number | undefined, currency: string) {
   if (previous == null) return null;
   const change = current - previous;
-  if (change === 0) return '0';
-  const sign = change > 0 ? '+' : '';
-  return `${sign}${count.format(change)}`;
+  return `${change > 0 ? '+' : ''}${money(change, currency)}`;
 }
 
 export function AdsReportingPanel({
@@ -169,7 +167,7 @@ export function AdsReportingPanel({
             <p className="text-[11px] font-semibold tracking-wide text-[#65676B] uppercase">
               {label}
             </p>
-            <p className="mt-1 text-lg font-semibold tabular-nums">{value}</p>
+            <p className="mt-1 text-lg font-semibold tabular-nums">{report.data ? value : '—'}</p>
           </div>
         ))}
       </div>
@@ -223,7 +221,7 @@ export function AdsReportingPanel({
                   <td className="px-3 py-2 text-right tabular-nums">{count.format(row.leads)}</td>
                   {compare && (
                     <td className="px-3 py-2 text-right text-[#65676B] tabular-nums">
-                      {delta(row.spend, row.previous?.spend) ?? '—'}
+                      {delta(row.spend, row.previous?.spend, currency) ?? '—'}
                     </td>
                   )}
                 </tr>

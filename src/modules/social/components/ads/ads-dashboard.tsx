@@ -3,12 +3,7 @@
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { EmptyState } from '@/shared/components/ui/empty-state';
-import {
-  ADS_DEFAULT_DATE_PRESET,
-  ADS_DEFAULT_STATUS_FILTER,
-  type AdsDatePreset,
-  type AdsStatusFilter,
-} from '../../config/ads';
+import { ADS_DEFAULT_DATE_PRESET, type AdsDatePreset } from '../../config/ads';
 import {
   confirmMetaAdsConnect,
   disconnectMetaAdAccount,
@@ -145,7 +140,6 @@ function MetaAdsDashboard() {
   const [datePreset, setDatePreset] = useState<AdsDatePreset>(ADS_DEFAULT_DATE_PRESET);
   const [since, setSince] = useState('');
   const [until, setUntil] = useState('');
-  const [statusFilter, setStatusFilter] = useState<AdsStatusFilter>(ADS_DEFAULT_STATUS_FILTER);
   const [openDetail, setOpenDetail] = useState<{
     accountId: string | null;
     selection: AdsDetailSelection;
@@ -168,6 +162,9 @@ function MetaAdsDashboard() {
     ? { mode: 'range', since, until }
     : { mode: 'preset', datePreset };
   const overview = useAdsOverview(accountId, dateQuery);
+  // While new dates load, the table (with its tab, filters and columns) stays with the old numbers;
+  // never the numbers of another account.
+  const shown = overview.data?.account.id === accountId ? overview.data : undefined;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -359,9 +356,7 @@ function MetaAdsDashboard() {
   }
 
   const detailLeads =
-    detail?.kind === 'ad' && overview.data
-      ? overview.data.leads.filter((lead) => lead.adId === detail.ad.id)
-      : [];
+    detail?.kind === 'ad' && shown ? shown.leads.filter((lead) => lead.adId === detail.ad.id) : [];
 
   return (
     <div className="-m-5 flex min-h-[calc(100vh-3rem)] flex-col bg-[#F0F2F5]">
@@ -443,20 +438,18 @@ function MetaAdsDashboard() {
           )}
         </div>
       )}
-      {!overview.data && !overview.error && (
+      {!shown && !overview.error && (
         <div className="flex flex-1 items-center justify-center text-sm text-[#606770]">
           Loading live data from Meta…
         </div>
       )}
-      {overview.data && (
+      {shown && (
         <AdsManager
-          key={overview.data.account.id}
-          data={overview.data}
+          key={shown.account.id}
+          data={shown}
           accounts={accounts}
-          accountId={accountId ?? overview.data.account.id}
+          accountId={accountId ?? shown.account.id}
           onAccountChange={setSelected}
-          statusFilter={statusFilter}
-          onStatusFilterChange={setStatusFilter}
           datePreset={datePreset}
           since={since}
           until={until}
@@ -464,16 +457,16 @@ function MetaAdsDashboard() {
           onSince={setSince}
           onUntil={setUntil}
           onSelectDetail={(selection) => setOpenDetail({ accountId, selection })}
-          onRefresh={() => void overview.mutate()}
+          onRefresh={() => void overview.refresh()}
           canChangeStatus={isAdmin}
-          isRefreshing={overview.isValidating}
+          isRefreshing={overview.isValidating || overview.isRefreshing}
         />
       )}
 
-      {detail && accountId && overview.data && (
+      {detail && accountId && shown && (
         <AdsDetailPanel
           selection={detail}
-          currency={overview.data.account.currency}
+          currency={shown.account.currency}
           accountId={accountId}
           date={dateQuery}
           relatedLeads={detailLeads}

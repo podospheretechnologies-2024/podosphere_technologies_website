@@ -84,6 +84,7 @@ export interface AdsAdSetItem {
   cpm: number | null;
   ctr: number | null;
   cpc: number | null;
+  linkClicks: number | null;
   leads: number;
   costPerLead: number | null;
   startsAt: string | null;
@@ -267,6 +268,8 @@ export interface AdsOverview {
   account: AdAccountItem;
   /** Present when the request named a preset such as "30 days". */
   datePreset: AdsDatePreset | null;
+  /** When these numbers were read from Meta (ISO). They are kept for up to 15 minutes. */
+  fetchedAt: string;
   /** First and last day of the numbers (YYYY-MM-DD), also for a preset. */
   since: string;
   until: string;

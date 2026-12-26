@@ -21,20 +21,16 @@ import {
   Columns3,
   Copy,
   CreditCard,
-  FlaskConical,
   Folder,
   Gauge,
-  GripVertical,
   LayoutGrid,
   Package,
-  Pencil,
   Plus,
   RefreshCw,
   Search,
   SlidersHorizontal,
   Sparkles,
   Star,
-  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -43,6 +39,7 @@ import { cn } from '@/shared/lib/cn';
 import { dayRangeLabel } from '@/shared/lib/day-label';
 import {
   ADS_DATE_PRESETS,
+  ADS_DEFAULT_STATUS_FILTER,
   adsPresetDays,
   isAdsLearning,
   matchesAdsStatusFilter,
@@ -142,9 +139,14 @@ type ManagerRow = {
   resultsLabel: string;
   costPerResult: number | null;
   budgetLabel: string | null;
+  budgetAmount: number | null;
   spend: number;
   impressions: number | null;
   reach: number | null;
+  clicks: number | null;
+  ctr: number | null;
+  cpc: number | null;
+  landingPageViews: number | null;
   frequency: number | null;
   cpm: number | null;
   linkClicks: number | null;
@@ -175,7 +177,6 @@ type MetricColumnId =
   | 'schedule'
   | 'attribution'
   | 'bidStrategy'
-  | 'resultsRoas'
   | 'clicks'
   | 'ctr'
   | 'cpc'
@@ -278,13 +279,6 @@ const METRIC_COLUMNS: {
     defaultVisible: false,
   },
   {
-    id: 'resultsRoas',
-    label: 'Results ROAS',
-    category: 'Key metrics',
-    section: 'Results and spend',
-    defaultVisible: false,
-  },
-  {
     id: 'clicks',
     label: 'Clicks (all)',
     category: 'Supporting metrics',
@@ -332,6 +326,7 @@ const METRIC_COLUMNS: {
     category: 'Supporting metrics',
     section: 'Traffic',
     defaultVisible: false,
+    levelHint: 'Campaigns only',
   },
 ];
 
@@ -341,9 +336,41 @@ const DEFAULT_VISIBILITY: ColumnVisibilityState = Object.fromEntries(
   METRIC_COLUMNS.map((col) => [col.id, col.defaultVisible])
 );
 
+const CSV_VALUE: Record<MetricColumnId, (row: ManagerRow) => string | number | null> = {
+  delivery: (row) => row.deliveryLabel,
+  actions: (row) => row.recommendations,
+  results: (row) => row.results,
+  costPerResult: (row) => row.costPerResult,
+  budget: (row) => row.budgetLabel ?? 'Using campaign budget',
+  spend: (row) => row.spend,
+  impressions: (row) => row.impressions,
+  reach: (row) => row.reach,
+  ends: (row) => row.endsLabel,
+  schedule: (row) => row.scheduleLabel,
+  attribution: (row) => row.attributionLabel,
+  bidStrategy: (row) => row.bidStrategyLabel,
+  clicks: (row) => row.clicks,
+  ctr: (row) => row.ctr,
+  cpc: (row) => row.cpc,
+  linkClicks: (row) => row.linkClicks,
+  cpm: (row) => row.cpm,
+  frequency: (row) => row.frequency,
+  landingPageViews: (row) => row.landingPageViews,
+};
+
+/** The Sort menu sets the same sorting as a click on the column header. */
+const SORT_OPTIONS = [
+  { id: 'spend', label: 'By amount spent', desc: true },
+  { id: 'results', label: 'By results', desc: true },
+  { id: 'delivery', label: 'By delivery', desc: false },
+] as const;
+
 const helper = createColumnHelper<typeof features, ManagerRow>();
 
 const numberFmt = new Intl.NumberFormat('en-IN');
+
+const clockTime = (iso: string) =>
+  new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 
 function money(value: number, currency: string, digits = 2) {
   return new Intl.NumberFormat('en-IN', {
@@ -381,12 +408,17 @@ function campaignToRow(campaign: AdsCampaignItem): ManagerRow {
     deliveryLabel: deliveryFromStatus(campaign.status),
     recommendations: campaign.recommendations,
     results: campaign.leads,
-    resultsLabel: 'Leads (Form)',
+    resultsLabel: 'Leads',
     costPerResult: campaign.costPerLead,
-    budgetLabel: campaign.budgetLabel,
+    budgetLabel: campaign.budgetLabel ?? 'Set on the ad sets',
+    budgetAmount: campaign.budgetAmount,
     spend: campaign.spend,
     impressions: campaign.impressions,
     reach: campaign.reach,
+    clicks: campaign.clicks,
+    ctr: campaign.ctr,
+    cpc: campaign.cpc,
+    landingPageViews: campaign.landingPageViews,
     frequency: campaign.frequency,
     cpm: campaign.cpm,
     linkClicks: campaign.linkClicks,
@@ -411,15 +443,20 @@ function adsetToRow(adset: AdsAdSetItem): ManagerRow {
     deliveryLabel: deliveryFromStatus(adset.status),
     recommendations: adset.recommendations,
     results: adset.leads,
-    resultsLabel: 'Leads (Form)',
+    resultsLabel: 'Leads',
     costPerResult: adset.costPerLead,
     budgetLabel: null,
+    budgetAmount: null,
     spend: adset.spend,
     impressions: adset.impressions,
     reach: adset.reach,
+    clicks: adset.clicks,
+    ctr: adset.ctr,
+    cpc: adset.cpc,
+    landingPageViews: null,
     frequency: adset.frequency,
     cpm: adset.cpm,
-    linkClicks: null,
+    linkClicks: adset.linkClicks,
     endsLabel: adset.endsAt ?? 'Ongoing',
     scheduleLabel: scheduleLabel(adset.startsAt, adset.endsAt),
     attributionLabel: adset.attributionLabel,
@@ -441,12 +478,17 @@ function adToRow(ad: AdsAdItem): ManagerRow {
     deliveryLabel: deliveryFromStatus(ad.status),
     recommendations: ad.recommendations,
     results: ad.leads,
-    resultsLabel: 'Leads (Form)',
+    resultsLabel: 'Leads',
     costPerResult: ad.costPerLead,
     budgetLabel: null,
+    budgetAmount: null,
     spend: ad.spend,
     impressions: ad.impressions,
     reach: ad.reach,
+    clicks: ad.clicks,
+    ctr: ad.ctr,
+    cpc: ad.cpc,
+    landingPageViews: null,
     frequency: ad.frequency,
     cpm: ad.cpm,
     linkClicks: ad.linkClicks,
@@ -597,30 +639,27 @@ function ToolbarBtn({
 }
 
 function ColumnsModal({
-  open,
-  visibility,
-  onChange,
+  initial,
+  onSave,
   onClose,
 }: {
-  open: boolean;
-  visibility: ColumnVisibilityState;
-  onChange: (next: ColumnVisibilityState) => void;
+  initial: ColumnVisibilityState;
+  onSave: (next: ColumnVisibilityState) => void;
   onClose: () => void;
 }) {
+  // The ticks stay in the dialog until Save, so Cancel leaves the table as it was.
+  const [visibility, onChange] = useState(initial);
   const [search, setSearch] = useState('');
-  const [tab, setTab] = useState<
-    'Key metrics' | 'Supporting metrics' | 'Ad settings' | 'Advanced' | 'Custom'
-  >('Key metrics');
+  const [tab, setTab] = useState<'Key metrics' | 'Supporting metrics' | 'Ad settings'>(
+    'Key metrics'
+  );
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
-  if (!open) return null;
-
-  const tabs = ['Key metrics', 'Supporting metrics', 'Ad settings', 'Advanced', 'Custom'] as const;
+  const tabs = ['Key metrics', 'Supporting metrics', 'Ad settings'] as const;
   const filtered = METRIC_COLUMNS.filter((col) => {
     const q = search.trim().toLowerCase();
     if (q && !col.label.toLowerCase().includes(q)) return false;
     if (search.trim()) return true;
-    if (tab === 'Advanced' || tab === 'Custom') return false;
     return col.category === tab;
   });
 
@@ -675,81 +714,70 @@ function ColumnsModal({
                 {item}
               </button>
             ))}
-            <button
-              type="button"
-              className="ml-auto inline-flex size-8 items-center justify-center rounded-md border border-[#DADDE1] text-[#65676B] hover:bg-[#F5F6F7]"
-              aria-label="Column layout"
-            >
-              <SlidersHorizontal className="size-3.5" />
-            </button>
           </div>
         </div>
 
         <div className="flex min-h-0 flex-1">
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {(tab === 'Advanced' || tab === 'Custom') && !search.trim() ? (
-              <p className="px-1 py-6 text-sm text-[#65676B]">No columns in this category yet.</p>
-            ) : (
-              Object.entries(sections).map(([section, cols]) => {
-                const isCollapsed = collapsed[section];
-                const sectionSelected = cols.filter((c) => visibility[c.id] !== false).length;
-                return (
-                  <div
-                    key={section}
-                    className="mb-3 overflow-hidden rounded-md border border-[#E4E6EB]"
+            {Object.entries(sections).map(([section, cols]) => {
+              const isCollapsed = collapsed[section];
+              const sectionSelected = cols.filter((c) => visibility[c.id] !== false).length;
+              return (
+                <div
+                  key={section}
+                  className="mb-3 overflow-hidden rounded-md border border-[#E4E6EB]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCollapsed((c) => ({ ...c, [section]: !c[section] }))}
+                    className="flex w-full items-center justify-between bg-[#E7F3FF] px-3 py-2 text-left text-[13px] font-semibold text-[#050505]"
                   >
-                    <button
-                      type="button"
-                      onClick={() => setCollapsed((c) => ({ ...c, [section]: !c[section] }))}
-                      className="flex w-full items-center justify-between bg-[#E7F3FF] px-3 py-2 text-left text-[13px] font-semibold text-[#050505]"
-                    >
-                      <span>
-                        {section}
-                        {sectionSelected > 0 && (
-                          <span className="ml-2 text-[12px] font-medium text-[#1877F2]">
-                            {sectionSelected} selected
-                          </span>
-                        )}
-                      </span>
-                      <ChevronDown
-                        className={cn(
-                          'size-4 text-[#65676B] transition',
-                          isCollapsed && '-rotate-90'
-                        )}
-                      />
-                    </button>
-                    {!isCollapsed && (
-                      <div className="grid grid-cols-1 gap-0.5 bg-white p-2 sm:grid-cols-2">
-                        {cols.map((col) => {
-                          const checked = visibility[col.id] !== false;
-                          return (
-                            <label
-                              key={col.id}
-                              className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-[13px] text-[#050505] hover:bg-[#F5F6F7]"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => onChange({ ...visibility, [col.id]: !checked })}
-                                className="mt-0.5 size-4 accent-[#1877F2]"
-                              />
-                              <span>
-                                {col.label}
-                                {col.levelHint && (
-                                  <span className="mt-0.5 block text-[11px] text-[#8A8D91]">
-                                    {col.levelHint}
-                                  </span>
-                                )}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
+                    <span>
+                      {section}
+                      {sectionSelected > 0 && (
+                        <span className="ml-2 text-[12px] font-medium text-[#1877F2]">
+                          {sectionSelected} selected
+                        </span>
+                      )}
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        'size-4 text-[#65676B] transition',
+                        isCollapsed && '-rotate-90'
+                      )}
+                    />
+                  </button>
+                  {!isCollapsed && (
+                    <div className="grid grid-cols-1 gap-0.5 bg-white p-2 sm:grid-cols-2">
+                      {cols.map((col) => {
+                        const checked = visibility[col.id] !== false;
+                        return (
+                          <label
+                            key={col.id}
+                            className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-[13px] text-[#050505] hover:bg-[#F5F6F7]"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => onChange({ ...visibility, [col.id]: !checked })}
+                              className="mt-0.5 size-4 accent-[#1877F2]"
+                            />
+                            <span>
+                              {col.label}
+                              {col.levelHint && (
+                                <span className="mt-0.5 block text-[11px] text-[#8A8D91]">
+                                  {col.levelHint}
+                                </span>
+                              )}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <aside className="hidden w-72 shrink-0 border-l border-[#DADDE1] bg-[#F7F8FA] md:flex md:flex-col">
@@ -757,7 +785,6 @@ function ColumnsModal({
               <p className="text-[13px] font-semibold text-[#050505]">
                 {selectedCount} columns selected
               </p>
-              <p className="text-[11px] text-[#65676B]">Drag and drop to reorder.</p>
             </div>
             <ul className="min-h-0 flex-1 overflow-y-auto p-2">
               {orderedSelected.map((col) => (
@@ -765,7 +792,6 @@ function ColumnsModal({
                   key={col.id}
                   className="mb-1 flex items-center gap-2 rounded-md border border-[#E4E6EB] bg-white px-2 py-1.5 text-[12px] text-[#050505]"
                 >
-                  <GripVertical className="size-3.5 shrink-0 text-[#8A8D91]" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">{col.label}</span>
                     {col.levelHint && (
@@ -794,24 +820,14 @@ function ColumnsModal({
           >
             Cancel
           </button>
-          <div className="flex overflow-hidden rounded-md">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-9 px-4 text-[13px] font-semibold text-white"
-              style={{ backgroundColor: META_BLUE }}
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              className="h-9 border-l border-white/30 px-2 text-white"
-              style={{ backgroundColor: META_BLUE }}
-              aria-label="Save options"
-            >
-              <ChevronDown className="size-3.5" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => onSave(visibility)}
+            className="h-9 rounded-md px-4 text-[13px] font-semibold text-white"
+            style={{ backgroundColor: META_BLUE }}
+          >
+            Save
+          </button>
         </div>
       </div>
     </div>
@@ -828,7 +844,7 @@ function DateRangeMenu({
   onUntil,
 }: {
   /** First and last day of the numbers on the page. */
-  shown: { since: string; until: string };
+  shown: { since: string; until: string; datePreset: AdsDatePreset | null };
   datePreset: AdsDatePreset;
   since: string;
   until: string;
@@ -839,7 +855,7 @@ function DateRangeMenu({
   const [open, setOpen] = useState(false);
   const customReady = Boolean(since && until && since <= until);
   const dates = dayRangeLabel(shown.since, shown.until);
-  const label = customReady ? dates : `Last ${adsPresetDays(datePreset)} days: ${dates}`;
+  const label = shown.datePreset ? `Last ${adsPresetDays(shown.datePreset)} days: ${dates}` : dates;
 
   return (
     <div className="relative">
@@ -909,6 +925,11 @@ function DateRangeMenu({
                 />
               </label>
             </div>
+            {since && until && since > until && (
+              <p className="mt-2 text-[12px] text-[#DC2626]">
+                The first day is after the last day.
+              </p>
+            )}
           </div>
         </>
       )}
@@ -1139,8 +1160,6 @@ export function AdsManager({
   accounts,
   accountId,
   onAccountChange,
-  statusFilter,
-  onStatusFilterChange,
   datePreset,
   since,
   until,
@@ -1156,8 +1175,6 @@ export function AdsManager({
   accounts: AdAccountItem[];
   accountId: string;
   onAccountChange: (id: string) => void;
-  statusFilter: AdsStatusFilter;
-  onStatusFilterChange: (value: AdsStatusFilter) => void;
   datePreset: AdsDatePreset;
   since: string;
   until: string;
@@ -1177,15 +1194,13 @@ export function AdsManager({
   >('campaigns');
   const [statusBusy, setStatusBusy] = useState(false);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<AdsStatusFilter>(ADS_DEFAULT_STATUS_FILTER);
   const [extraFilter, setExtraFilter] = useState<ExtraFilter>('none');
   const [seeMoreOpen, setSeeMoreOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [breakdownOpen, setBreakdownOpen] = useState(false);
-  const [groupingOpen, setGroupingOpen] = useState(false);
+  const [sortOpen, setSortOpen] = useState(false);
   const [createViewOpen, setCreateViewOpen] = useState(false);
-  const [breakdown, setBreakdown] = useState<'none' | 'delivery' | 'results'>('none');
-  const [grouping, setGrouping] = useState<'none' | 'status' | 'objective'>('none');
   const [viewNotice, setViewNotice] = useState<string | null>(null);
   const [selectedCampaignIds, setSelectedCampaignIds] = useState<string[]>([]);
   const [selectedAdSetIds, setSelectedAdSetIds] = useState<string[]>([]);
@@ -1317,7 +1332,7 @@ export function AdsManager({
   function clearExtraFilters() {
     setExtraFilter('none');
     setHadDeliveryOnly(false);
-    onStatusFilterChange('all');
+    setStatusFilter('all');
   }
 
   const filteredCampaigns = useMemo(() => {
@@ -1378,34 +1393,13 @@ export function AdsManager({
     extraFilter,
   ]);
 
-  const rows = useMemo(() => {
-    let list: ManagerRow[] =
-      level === 'campaigns'
-        ? filteredCampaigns.map(campaignToRow)
-        : level === 'adsets'
-          ? filteredAdSets.map(adsetToRow)
-          : filteredAds.map(adToRow);
-
-    if (breakdown === 'delivery') {
-      list = [...list].sort((a, b) => {
-        const rank = (status: string) =>
-          status === 'ACTIVE' ? 0 : status.includes('LEARNING') ? 1 : 2;
-        return rank(a.status) - rank(b.status) || b.spend - a.spend;
-      });
-    } else if (breakdown === 'results') {
-      list = [...list].sort((a, b) => b.results - a.results || b.spend - a.spend);
-    }
-
-    if (grouping === 'status') {
-      list = [...list].sort((a, b) => a.status.localeCompare(b.status) || b.spend - a.spend);
-    } else if (grouping === 'objective') {
-      list = [...list].sort(
-        (a, b) => (a.subtitle ?? '').localeCompare(b.subtitle ?? '') || b.spend - a.spend
-      );
-    }
-
-    return list;
-  }, [level, filteredCampaigns, filteredAdSets, filteredAds, breakdown, grouping]);
+  const rows = useMemo<ManagerRow[]>(() => {
+    return level === 'campaigns'
+      ? filteredCampaigns.map(campaignToRow)
+      : level === 'adsets'
+        ? filteredAdSets.map(adsetToRow)
+        : filteredAds.map(adToRow);
+  }, [level, filteredCampaigns, filteredAdSets, filteredAds]);
 
   // Sync rowSelection from level-specific selections when tab/data changes
   useEffect(() => {
@@ -1553,7 +1547,7 @@ export function AdsManager({
           </div>
         ),
       }),
-      helper.accessor('costPerResult', {
+      helper.accessor((row) => row.costPerResult ?? undefined, {
         id: 'costPerResult',
         header: ({ column }) => (
           <SortHeader label="Cost per result" sorted={column.getIsSorted()} />
@@ -1566,20 +1560,21 @@ export function AdsManager({
                 : money(row.original.costPerResult, currency)}
             </p>
             {row.original.costPerResult != null && (
-              <p className="text-[11px] text-[#65676B]">Per lead (form)</p>
+              <p className="text-[11px] text-[#65676B]">Per lead</p>
             )}
           </div>
         ),
-        sortFn: (a, b) => (a.original.costPerResult ?? -1) - (b.original.costPerResult ?? -1),
+        sortUndefined: 'last',
       }),
-      helper.accessor('budgetLabel', {
+      helper.accessor((row) => row.budgetAmount ?? undefined, {
         id: 'budget',
         header: ({ column }) => <SortHeader label="Budget" sorted={column.getIsSorted()} />,
-        cell: ({ getValue }) => (
+        cell: ({ row }) => (
           <span className="text-[13px] text-[#050505]">
-            {getValue() ?? 'Using campaign budget'}
+            {row.original.budgetLabel ?? 'Using campaign budget'}
           </span>
         ),
+        sortUndefined: 'last',
       }),
       helper.accessor('spend', {
         id: 'spend',
@@ -1590,7 +1585,7 @@ export function AdsManager({
           </span>
         ),
       }),
-      helper.accessor('impressions', {
+      helper.accessor((row) => row.impressions ?? undefined, {
         id: 'impressions',
         header: ({ column }) => <SortHeader label="Impressions" sorted={column.getIsSorted()} />,
         cell: ({ getValue }) => {
@@ -1601,9 +1596,9 @@ export function AdsManager({
             </span>
           );
         },
-        sortFn: (a, b) => (a.original.impressions ?? -1) - (b.original.impressions ?? -1),
+        sortUndefined: 'last',
       }),
-      helper.accessor('reach', {
+      helper.accessor((row) => row.reach ?? undefined, {
         id: 'reach',
         header: ({ column }) => <SortHeader label="Reach" sorted={column.getIsSorted()} />,
         cell: ({ getValue }) => {
@@ -1614,94 +1609,42 @@ export function AdsManager({
             </span>
           );
         },
+        sortUndefined: 'last',
       }),
       helper.accessor('endsLabel', {
         id: 'ends',
         header: ({ column }) => <SortHeader label="Ends" sorted={column.getIsSorted()} />,
         cell: ({ getValue }) => <span className="text-[13px] text-[#050505]">{getValue()}</span>,
       }),
-      helper.display({
+      helper.accessor((row) => row.clicks ?? undefined, {
         id: 'clicks',
-        header: () => <SortHeader label="Clicks (all)" sorted={false} />,
-        cell: ({ row }) => {
-          const clicks = row.original.campaign?.clicks ?? row.original.ad?.clicks ?? null;
-          return (
-            <span className="block text-right text-[13px] tabular-nums">
-              {clicks == null ? '—' : numberFmt.format(clicks)}
-            </span>
-          );
-        },
-        enableSorting: false,
-      }),
-      helper.display({
-        id: 'ctr',
-        header: () => <SortHeader label="CTR (all)" sorted={false} />,
-        cell: ({ row }) => {
-          const ctr = row.original.campaign?.ctr ?? row.original.ad?.ctr ?? null;
-          return (
-            <span className="block text-right text-[13px] tabular-nums">
-              {ctr == null ? '—' : `${ctr.toFixed(2)}%`}
-            </span>
-          );
-        },
-        enableSorting: false,
-      }),
-      helper.display({
-        id: 'cpc',
-        header: () => <SortHeader label="CPC (all)" sorted={false} />,
-        cell: ({ row }) => {
-          const cpc = row.original.campaign?.cpc ?? row.original.ad?.cpc ?? null;
-          return (
-            <span className="block text-right text-[13px] tabular-nums">
-              {cpc == null || cpc === 0 ? '—' : money(cpc, currency)}
-            </span>
-          );
-        },
-        enableSorting: false,
-      }),
-      helper.accessor('scheduleLabel', {
-        id: 'schedule',
-        header: ({ column }) => <SortHeader label="Schedule" sorted={column.getIsSorted()} />,
-        cell: ({ getValue }) => <span className="text-[13px] text-[#050505]">{getValue()}</span>,
-      }),
-      helper.accessor('attributionLabel', {
-        id: 'attribution',
-        header: () => <SortHeader label="Attribution setting" sorted={false} />,
-        cell: ({ getValue }) => (
-          <span className="text-[13px] text-[#050505]">{getValue() ?? '—'}</span>
-        ),
-        enableSorting: false,
-      }),
-      helper.accessor('bidStrategyLabel', {
-        id: 'bidStrategy',
-        header: () => <SortHeader label="Bid strategy" sorted={false} />,
-        cell: ({ getValue }) => (
-          <span className="text-[13px] text-[#050505]">{getValue() ?? '—'}</span>
-        ),
-        enableSorting: false,
-      }),
-      helper.display({
-        id: 'resultsRoas',
-        header: () => <SortHeader label="Results ROAS" sorted={false} />,
-        cell: () => <span className="block text-right text-[13px] text-[#8A8D91]">—</span>,
-        enableSorting: false,
-      }),
-      helper.accessor('linkClicks', {
-        id: 'linkClicks',
-        header: () => <SortHeader label="Link clicks" sorted={false} />,
+        header: ({ column }) => <SortHeader label="Clicks (all)" sorted={column.getIsSorted()} />,
         cell: ({ getValue }) => {
-          const clicks = getValue();
+          const value = getValue();
           return (
             <span className="block text-right text-[13px] tabular-nums">
-              {clicks == null ? '—' : numberFmt.format(clicks)}
+              {value == null ? '—' : numberFmt.format(value)}
             </span>
           );
         },
-        enableSorting: false,
+        sortUndefined: 'last',
       }),
-      helper.accessor('cpm', {
-        id: 'cpm',
-        header: () => <SortHeader label="CPM" sorted={false} />,
+      helper.accessor((row) => row.ctr ?? undefined, {
+        id: 'ctr',
+        header: ({ column }) => <SortHeader label="CTR (all)" sorted={column.getIsSorted()} />,
+        cell: ({ getValue }) => {
+          const value = getValue();
+          return (
+            <span className="block text-right text-[13px] tabular-nums">
+              {value == null ? '—' : `${value.toFixed(2)}%`}
+            </span>
+          );
+        },
+        sortUndefined: 'last',
+      }),
+      helper.accessor((row) => row.cpc ?? undefined, {
+        id: 'cpc',
+        header: ({ column }) => <SortHeader label="CPC (all)" sorted={column.getIsSorted()} />,
         cell: ({ getValue }) => {
           const value = getValue();
           return (
@@ -1710,11 +1653,58 @@ export function AdsManager({
             </span>
           );
         },
+        sortUndefined: 'last',
+      }),
+      helper.accessor('scheduleLabel', {
+        id: 'schedule',
+        header: ({ column }) => <SortHeader label="Schedule" sorted={column.getIsSorted()} />,
+        cell: ({ getValue }) => <span className="text-[13px] text-[#050505]">{getValue()}</span>,
+      }),
+      helper.accessor('attributionLabel', {
+        id: 'attribution',
+        header: 'Attribution setting',
+        cell: ({ getValue }) => (
+          <span className="text-[13px] text-[#050505]">{getValue() ?? '—'}</span>
+        ),
         enableSorting: false,
       }),
-      helper.accessor('frequency', {
+      helper.accessor('bidStrategyLabel', {
+        id: 'bidStrategy',
+        header: 'Bid strategy',
+        cell: ({ getValue }) => (
+          <span className="text-[13px] text-[#050505]">{getValue() ?? '—'}</span>
+        ),
+        enableSorting: false,
+      }),
+      helper.accessor((row) => row.linkClicks ?? undefined, {
+        id: 'linkClicks',
+        header: ({ column }) => <SortHeader label="Link clicks" sorted={column.getIsSorted()} />,
+        cell: ({ getValue }) => {
+          const value = getValue();
+          return (
+            <span className="block text-right text-[13px] tabular-nums">
+              {value == null ? '—' : numberFmt.format(value)}
+            </span>
+          );
+        },
+        sortUndefined: 'last',
+      }),
+      helper.accessor((row) => row.cpm ?? undefined, {
+        id: 'cpm',
+        header: ({ column }) => <SortHeader label="CPM" sorted={column.getIsSorted()} />,
+        cell: ({ getValue }) => {
+          const value = getValue();
+          return (
+            <span className="block text-right text-[13px] tabular-nums">
+              {value == null ? '—' : money(value, currency)}
+            </span>
+          );
+        },
+        sortUndefined: 'last',
+      }),
+      helper.accessor((row) => row.frequency ?? undefined, {
         id: 'frequency',
-        header: () => <SortHeader label="Frequency" sorted={false} />,
+        header: ({ column }) => <SortHeader label="Frequency" sorted={column.getIsSorted()} />,
         cell: ({ getValue }) => {
           const value = getValue();
           return (
@@ -1723,20 +1713,22 @@ export function AdsManager({
             </span>
           );
         },
-        enableSorting: false,
+        sortUndefined: 'last',
       }),
-      helper.display({
+      helper.accessor((row) => row.landingPageViews ?? undefined, {
         id: 'landingPageViews',
-        header: () => <SortHeader label="Landing page views" sorted={false} />,
-        cell: ({ row }) => {
-          const views = row.original.campaign?.landingPageViews ?? null;
+        header: ({ column }) => (
+          <SortHeader label="Landing page views" sorted={column.getIsSorted()} />
+        ),
+        cell: ({ getValue }) => {
+          const value = getValue();
           return (
             <span className="block text-right text-[13px] tabular-nums">
-              {views == null ? '—' : numberFmt.format(views)}
+              {value == null ? '—' : numberFmt.format(value)}
             </span>
           );
         },
-        enableSorting: false,
+        sortUndefined: 'last',
       }),
     ]);
     // openDetail is stable enough via closure; recreate when level/currency change
@@ -1837,23 +1829,23 @@ export function AdsManager({
     );
   }
 
+  /** The table as it is on screen: same columns, same order, every page. */
   function exportGridCsv() {
+    const shown = METRIC_COLUMNS.filter((col) => visibility[col.id] !== false);
     downloadAdsCsv(
       `ads-${level}-${accountId}.csv`,
-      ['Name', 'Status', 'Results', 'Spend', 'Impressions', 'Reach', 'Clicks'],
-      rows.map((row) => [
-        row.name,
-        row.status,
-        row.results,
-        row.spend,
-        row.impressions ?? '',
-        row.reach ?? '',
-        row.campaign?.clicks ?? row.ad?.clicks ?? '',
-      ])
+      ['Name', 'Status', ...shown.map((col) => col.label)],
+      table
+        .getSortedRowModel()
+        .rows.map(({ original: row }) => [
+          row.name,
+          row.status,
+          ...shown.map((col) => CSV_VALUE[col.id](row)),
+        ])
     );
   }
 
-  function editSelected() {
+  function showDetails() {
     const row = selectedOrFirstRow();
     if (row) {
       openDetail(row);
@@ -1863,20 +1855,16 @@ export function AdsManager({
   }
 
   const totals = useMemo(() => {
-    const source = level === 'ads' ? filteredAds.map(adToRow) : rows;
+    const results = rows.reduce((sum, r) => sum + r.results, 0);
+    const spend = rows.reduce((sum, r) => sum + r.spend, 0);
     return {
-      count: source.length,
-      results: source.reduce((sum, r) => sum + r.results, 0),
-      spend: source.reduce((sum, r) => sum + r.spend, 0),
-      impressions: source.reduce((sum, r) => sum + (r.impressions ?? 0), 0),
-      avgCpr: (() => {
-        const withCpr = source.filter((r) => r.costPerResult != null && r.results > 0);
-        const totalResults = withCpr.reduce((s, r) => s + r.results, 0);
-        const totalSpend = withCpr.reduce((s, r) => s + r.spend, 0);
-        return totalResults > 0 ? totalSpend / totalResults : null;
-      })(),
+      count: rows.length,
+      results,
+      spend,
+      impressions: rows.reduce((sum, r) => sum + (r.impressions ?? 0), 0),
+      costPerResult: results > 0 ? spend / results : null,
     };
-  }, [level, rows, filteredAds]);
+  }, [rows]);
 
   const entityLabel = level === 'campaigns' ? 'campaigns' : level === 'adsets' ? 'ad sets' : 'ads';
 
@@ -1933,6 +1921,7 @@ export function AdsManager({
                 key={item.key}
                 type="button"
                 onClick={() => handleNav(item.key)}
+                title={item.inApp ? undefined : 'Opens in Meta'}
                 className={cn(
                   'flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium transition',
                   active ? 'bg-[#E7F3FF] text-[#1877F2]' : 'text-[#050505] hover:bg-[#F0F2F5]'
@@ -1970,16 +1959,12 @@ export function AdsManager({
               </select>
               <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-[#65676B]" />
             </label>
-            <span className="inline-flex items-center gap-2 rounded-full border border-[#DADDE1] bg-[#F5F6F7] px-2.5 py-1 text-[12px] font-medium text-[#050505]">
-              <span className="inline-flex size-5 items-center justify-center rounded-full border-2 border-[#F5A623] text-[10px] font-bold text-[#F5A623]">
-                55
-              </span>
-              Opportunity score
-            </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[12px] text-[#65676B]">
-              {isRefreshing ? 'Updating from Meta…' : 'Updated just now'}
+              {isRefreshing
+                ? 'Updating from Meta…'
+                : data.fetchedAt && `Read from Meta at ${clockTime(data.fetchedAt)}`}
             </span>
             <button
               type="button"
@@ -1990,19 +1975,6 @@ export function AdsManager({
             >
               <RefreshCw className={cn('size-4', isRefreshing && 'animate-spin')} />
             </button>
-            <ToolbarBtn
-              title="Discard drafts in Meta Ads Manager"
-              onClick={() => openMetaTool('campaigns', accountId)}
-            >
-              Discard Drafts
-            </ToolbarBtn>
-            <ToolbarBtn
-              primary
-              title="Review and publish in Meta Ads Manager"
-              onClick={() => openMetaTool('campaigns', accountId)}
-            >
-              Review and publish (37)
-            </ToolbarBtn>
           </div>
         </div>
 
@@ -2040,6 +2012,7 @@ export function AdsManager({
                     onClick={() => {
                       setExtraFilter('actions');
                       setHadDeliveryOnly(false);
+                      setStatusFilter('all');
                       setActionsOpen(false);
                     }}
                   >
@@ -2051,6 +2024,7 @@ export function AdsManager({
                     onClick={() => {
                       setExtraFilter('with_issues');
                       setHadDeliveryOnly(false);
+                      setStatusFilter('all');
                       setActionsOpen(false);
                     }}
                   >
@@ -2074,7 +2048,7 @@ export function AdsManager({
           <FilterPill
             active={statusFilter === 'active' && extraFilter === 'none'}
             onClick={() => {
-              onStatusFilterChange('active');
+              setStatusFilter('active');
               setHadDeliveryOnly(false);
               setExtraFilter('none');
             }}
@@ -2093,7 +2067,7 @@ export function AdsManager({
           <FilterPill
             active={statusFilter === 'paused' && extraFilter === 'none'}
             onClick={() => {
-              onStatusFilterChange('paused');
+              setStatusFilter('paused');
               setHadDeliveryOnly(false);
               setExtraFilter('none');
             }}
@@ -2126,7 +2100,7 @@ export function AdsManager({
                     onClick={() => {
                       setExtraFilter('learning');
                       setHadDeliveryOnly(false);
-                      onStatusFilterChange('all');
+                      setStatusFilter('all');
                       setSeeMoreOpen(false);
                       goCampaigns();
                     }}
@@ -2139,7 +2113,7 @@ export function AdsManager({
                     onClick={() => {
                       setExtraFilter('zero_results');
                       setHadDeliveryOnly(false);
-                      onStatusFilterChange('all');
+                      setStatusFilter('all');
                       setSeeMoreOpen(false);
                       goCampaigns();
                     }}
@@ -2165,8 +2139,7 @@ export function AdsManager({
               title="Create a saved view"
               onClick={() => {
                 setCreateViewOpen((v) => !v);
-                setBreakdownOpen(false);
-                setGroupingOpen(false);
+                setSortOpen(false);
               }}
             >
               Create a view
@@ -2187,7 +2160,7 @@ export function AdsManager({
                     onClick={() => {
                       setColumnsOpen(true);
                       setCreateViewOpen(false);
-                      setViewNotice('Customise columns, then Save to keep this view.');
+                      setViewNotice('Pick the columns, then use “Save current filters & columns”.');
                     }}
                   >
                     Customise columns for this view
@@ -2203,13 +2176,12 @@ export function AdsManager({
                             statusFilter,
                             hadDeliveryOnly,
                             extraFilter,
-                            breakdown,
-                            grouping,
+                            sorting,
                             visibility,
                             savedAt: Date.now(),
                           })
                         );
-                        setViewNotice('View saved for this ad account.');
+                        setViewNotice('View saved for this ad account, in this browser only.');
                       } catch {
                         setViewNotice('Could not save view in this browser.');
                       }
@@ -2233,17 +2205,15 @@ export function AdsManager({
                           statusFilter?: AdsStatusFilter;
                           hadDeliveryOnly?: boolean;
                           extraFilter?: ExtraFilter;
-                          breakdown?: typeof breakdown;
-                          grouping?: typeof grouping;
+                          sorting?: typeof sorting;
                           visibility?: ColumnVisibilityState;
                         };
-                        if (saved.statusFilter) onStatusFilterChange(saved.statusFilter);
+                        if (saved.statusFilter) setStatusFilter(saved.statusFilter);
                         if (typeof saved.hadDeliveryOnly === 'boolean') {
                           setHadDeliveryOnly(saved.hadDeliveryOnly);
                         }
                         if (saved.extraFilter) setExtraFilter(saved.extraFilter);
-                        if (saved.breakdown) setBreakdown(saved.breakdown);
-                        if (saved.grouping) setGrouping(saved.grouping);
+                        if (saved.sorting) setSorting(saved.sorting);
                         if (saved.visibility) setVisibility(saved.visibility);
                         setViewNotice('Saved view applied.');
                       } catch {
@@ -2380,7 +2350,7 @@ export function AdsManager({
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Describe what you're looking for"
+                  placeholder="Search by name"
                   className="h-10 w-full rounded-lg border border-[#DADDE1] bg-[#F5F6F7] pr-3 pl-10 text-[13px] text-[#050505] outline-none placeholder:text-[#8A8D91] focus:border-[#1877F2] focus:bg-white"
                 />
               </label>
@@ -2466,24 +2436,16 @@ export function AdsManager({
                   onClick={() => openMetaTool('create', accountId)}
                 >
                   <Plus className="size-3.5" />
-                  Create
+                  Create in Meta ↗
                 </ToolbarBtn>
                 <ToolbarBtn
-                  title={
-                    hasSelection
-                      ? 'Duplicate selected in Meta Ads Manager'
-                      : 'Duplicate campaigns in Meta Ads Manager'
-                  }
+                  title="Edit, duplicate, delete or A/B test in Meta Ads Manager"
                   onClick={openSelectedInMeta}
                 >
-                  <Copy className="size-3.5" />
-                  Duplicate
-                  <ChevronDown className="size-3" />
+                  {hasSelection ? `Open ${selectedCount} in Meta ↗` : 'Open in Meta ↗'}
                 </ToolbarBtn>
-                <ToolbarBtn title="Edit selected (or first row)" onClick={editSelected}>
-                  <Pencil className="size-3.5" />
-                  Edit
-                  <ChevronDown className="size-3" />
+                <ToolbarBtn title="Details of the selected (or first) row" onClick={showDetails}>
+                  Details
                 </ToolbarBtn>
                 {canChangeStatus && (
                   <>
@@ -2503,16 +2465,6 @@ export function AdsManager({
                     </ToolbarBtn>
                   </>
                 )}
-                <ToolbarBtn
-                  title="Delete / archive in Meta Ads Manager"
-                  onClick={openSelectedInMeta}
-                >
-                  <Trash2 className="size-3.5" />
-                </ToolbarBtn>
-                <ToolbarBtn title="A/B test in Meta Ads Manager" onClick={openSelectedInMeta}>
-                  <FlaskConical className="size-3.5" />
-                  A/B test
-                </ToolbarBtn>
                 <ToolbarBtn
                   title={
                     selectedAdSetIds[0]
@@ -2539,16 +2491,6 @@ export function AdsManager({
                         onClick={() => setMoreOpen(false)}
                       />
                       <div className="absolute top-full left-0 z-50 mt-1 w-56 rounded-lg border border-[#DADDE1] bg-white py-1 shadow-xl">
-                        <button
-                          type="button"
-                          className="block w-full px-3 py-2 text-left text-[13px] hover:bg-[#F5F6F7]"
-                          onClick={() => {
-                            setMoreOpen(false);
-                            openSelectedInMeta();
-                          }}
-                        >
-                          Open in Meta Ads Manager ↗
-                        </button>
                         <button
                           type="button"
                           className="block w-full px-3 py-2 text-left text-[13px] hover:bg-[#F5F6F7]"
@@ -2603,122 +2545,39 @@ export function AdsManager({
                   <ToolbarBtn
                     title="Sort rows"
                     onClick={() => {
-                      setBreakdownOpen((v) => !v);
-                      setGroupingOpen(false);
+                      setSortOpen((v) => !v);
                       setMoreOpen(false);
                     }}
                   >
-                    Sort{breakdown !== 'none' ? `: ${breakdown}` : ''}
+                    Sort
                     <ChevronDown className="size-3" />
                   </ToolbarBtn>
-                  {breakdownOpen && (
+                  {sortOpen && (
                     <>
                       <button
                         type="button"
                         className="fixed inset-0 z-40 cursor-default"
-                        aria-label="Close breakdown"
-                        onClick={() => setBreakdownOpen(false)}
+                        aria-label="Close sort menu"
+                        onClick={() => setSortOpen(false)}
                       />
                       <div className="absolute top-full right-0 z-50 mt-1 w-52 rounded-lg border border-[#DADDE1] bg-white py-1 shadow-xl">
-                        {(
-                          [
-                            { id: 'none' as const, label: 'No breakdown' },
-                            { id: 'delivery' as const, label: 'By delivery' },
-                            { id: 'results' as const, label: 'By results' },
-                          ] as const
-                        ).map((opt) => (
+                        {SORT_OPTIONS.map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
                             className={cn(
                               'block w-full px-3 py-2 text-left text-[13px] hover:bg-[#F5F6F7]',
-                              breakdown === opt.id && 'bg-[#E7F3FF] font-semibold text-[#1877F2]'
+                              sorting[0]?.id === opt.id &&
+                                'bg-[#E7F3FF] font-semibold text-[#1877F2]'
                             )}
                             onClick={() => {
-                              setBreakdown(opt.id);
-                              setBreakdownOpen(false);
-                              setViewNotice(
-                                opt.id === 'none'
-                                  ? 'Breakdown cleared.'
-                                  : `Breakdown: ${opt.label.toLowerCase()}.`
-                              );
+                              setSorting([{ id: opt.id, desc: opt.desc }]);
+                              setSortOpen(false);
                             }}
                           >
                             {opt.label}
                           </button>
                         ))}
-                        <button
-                          type="button"
-                          className="block w-full border-t border-[#E4E6EB] px-3 py-2 text-left text-[13px] text-[#1877F2] hover:bg-[#F5F6F7]"
-                          onClick={() => {
-                            setBreakdownOpen(false);
-                            openMetaTool('campaigns', accountId);
-                          }}
-                        >
-                          Open breakdown in Meta ↗
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-                <div className="relative">
-                  <ToolbarBtn
-                    title="Grouping"
-                    onClick={() => {
-                      setGroupingOpen((v) => !v);
-                      setBreakdownOpen(false);
-                      setMoreOpen(false);
-                    }}
-                  >
-                    Grouping{grouping !== 'none' ? `: ${grouping}` : ''}
-                    <ChevronDown className="size-3" />
-                  </ToolbarBtn>
-                  {groupingOpen && (
-                    <>
-                      <button
-                        type="button"
-                        className="fixed inset-0 z-40 cursor-default"
-                        aria-label="Close grouping"
-                        onClick={() => setGroupingOpen(false)}
-                      />
-                      <div className="absolute top-full right-0 z-50 mt-1 w-52 rounded-lg border border-[#DADDE1] bg-white py-1 shadow-xl">
-                        {(
-                          [
-                            { id: 'none' as const, label: 'No grouping' },
-                            { id: 'status' as const, label: 'By status' },
-                            { id: 'objective' as const, label: 'By objective / parent' },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={cn(
-                              'block w-full px-3 py-2 text-left text-[13px] hover:bg-[#F5F6F7]',
-                              grouping === opt.id && 'bg-[#E7F3FF] font-semibold text-[#1877F2]'
-                            )}
-                            onClick={() => {
-                              setGrouping(opt.id);
-                              setGroupingOpen(false);
-                              setViewNotice(
-                                opt.id === 'none'
-                                  ? 'Grouping cleared.'
-                                  : `Grouping: ${opt.label.toLowerCase()}.`
-                              );
-                            }}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          className="block w-full border-t border-[#E4E6EB] px-3 py-2 text-left text-[13px] text-[#1877F2] hover:bg-[#F5F6F7]"
-                          onClick={() => {
-                            setGroupingOpen(false);
-                            openMetaTool('campaigns', accountId);
-                          }}
-                        >
-                          Open grouping in Meta ↗
-                        </button>
                       </div>
                     </>
                   )}
@@ -2905,7 +2764,9 @@ export function AdsManager({
                         else if (col.id === 'costPerResult')
                           content = (
                             <span className="block text-right tabular-nums">
-                              {totals.avgCpr == null ? '—' : money(totals.avgCpr, currency)}
+                              {totals.costPerResult == null
+                                ? '—'
+                                : money(totals.costPerResult, currency)}
                             </span>
                           );
                         else if (col.id === 'spend')
@@ -2949,12 +2810,16 @@ export function AdsManager({
           </>
         )}
 
-        <ColumnsModal
-          open={columnsOpen}
-          visibility={visibility}
-          onChange={setVisibility}
-          onClose={() => setColumnsOpen(false)}
-        />
+        {columnsOpen && (
+          <ColumnsModal
+            initial={visibility}
+            onSave={(next) => {
+              setVisibility(next);
+              setColumnsOpen(false);
+            }}
+            onClose={() => setColumnsOpen(false)}
+          />
+        )}
       </div>
     </div>
   );
