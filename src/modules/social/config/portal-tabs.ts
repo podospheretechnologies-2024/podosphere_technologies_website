@@ -1,21 +1,7 @@
-import type { LucideIcon } from 'lucide-react';
-import {
-  Bot,
-  Briefcase,
-  CalendarDays,
-  ChartColumn,
-  Contact,
-  FileText,
-  Image as ImageIcon,
-  Inbox,
-  LayoutDashboard,
-  Megaphone,
-  MessageCircle,
-  MessagesSquare,
-  Plug,
-  Puzzle,
-  TrendingUp,
-} from 'lucide-react';
+/*
+ * Read by the background worker too, so nothing here may import React or the icon library. The
+ * icons are in portal-tab-icons.ts.
+ */
 
 /**
  * Stable ids for portal routes under `/portal/[id]`. The ids never change (they are stored per
@@ -87,7 +73,6 @@ export type PortalTabDefinition = {
   id: PortalTabId;
   label: string;
   href: string;
-  icon: LucideIcon;
   /** Whether this tab shows for the client (override → connection default). */
   enabled: (client: PortalClientFlags) => boolean;
   /** What the client can do with "Can act". Missing = the tab is read-only, so only Hidden / View. */
@@ -135,14 +120,12 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'overview',
     label: 'Overview',
     href: `${PORTAL_BASE_PATH}/overview`,
-    icon: LayoutDashboard,
     enabled: (client) => isPortalTabEnabled('overview', client),
   },
   {
     id: 'content',
     label: 'Calendar',
     href: `${PORTAL_BASE_PATH}/content`,
-    icon: CalendarDays,
     enabled: (client) => isPortalTabEnabled('content', client),
     actions: 'Approve posts, ask for changes, leave notes, request a post',
   },
@@ -150,7 +133,6 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'agent',
     label: 'Agent',
     href: `${PORTAL_BASE_PATH}/agent`,
-    icon: Bot,
     enabled: (client) => isPortalTabEnabled('agent', client),
     actions: 'Chat with AI about this client only',
     defaultHint: 'Off by default — each chat uses AI credits',
@@ -159,14 +141,12 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'analytics',
     label: 'Analytics',
     href: `${PORTAL_BASE_PATH}/analytics`,
-    icon: ChartColumn,
     enabled: (client) => isPortalTabEnabled('analytics', client),
   },
   {
     id: 'brand',
     label: 'Media',
     href: `${PORTAL_BASE_PATH}/brand`,
-    icon: ImageIcon,
     enabled: (client) => isPortalTabEnabled('brand', client),
     actions: 'Edit the brand kit, upload photos',
   },
@@ -174,7 +154,6 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'plugs',
     label: 'Plugs',
     href: `${PORTAL_BASE_PATH}/plugs`,
-    icon: Plug,
     enabled: (client) => isPortalTabEnabled('plugs', client),
     defaultHint: 'Off by default — view auto-reply rules for own channels',
   },
@@ -182,7 +161,6 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'channels',
     label: 'Integrations',
     href: `${PORTAL_BASE_PATH}/channels`,
-    icon: Puzzle,
     enabled: (client) => isPortalTabEnabled('channels', client),
     actions: 'Connect and reconnect their own pages',
   },
@@ -190,7 +168,6 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'whatsapp',
     label: 'WhatsApp',
     href: `${PORTAL_BASE_PATH}/whatsapp`,
-    icon: MessageCircle,
     enabled: (client) => isPortalTabEnabled('whatsapp', client),
     actions: 'Reply in chats and send approved templates',
     defaultHint: 'On when a WhatsApp number is linked to this client',
@@ -199,7 +176,6 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'sales',
     label: 'Growth',
     href: `${PORTAL_BASE_PATH}/sales`,
-    icon: TrendingUp,
     enabled: (client) => isPortalTabEnabled('sales', client),
     actions: 'Approve campaign plans and blogs, send ideas',
     defaultHint: 'On when Shopify or ads are linked',
@@ -208,7 +184,6 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'requests',
     label: 'Requests',
     href: `${PORTAL_BASE_PATH}/requests`,
-    icon: Briefcase,
     enabled: (client) => isPortalTabEnabled('requests', client),
     actions: 'Send a new request to the agency',
   },
@@ -216,7 +191,6 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'chat',
     label: 'Chat',
     href: `${PORTAL_BASE_PATH}/chat`,
-    icon: MessagesSquare,
     enabled: (client) => isPortalTabEnabled('chat', client),
     actions: 'Write to your team and send files',
     defaultHint: 'Off by default. Your side is in Client chat',
@@ -225,7 +199,6 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'ads',
     label: 'Ads',
     href: `${PORTAL_BASE_PATH}/ads`,
-    icon: Megaphone,
     enabled: (client) => isPortalTabEnabled('ads', client),
     defaultHint: 'On when Meta or Google Ads is linked',
   },
@@ -233,7 +206,6 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'inbox',
     label: 'Inbox',
     href: `${PORTAL_BASE_PATH}/inbox`,
-    icon: Inbox,
     enabled: (client) => isPortalTabEnabled('inbox', client),
     actions: 'Reply to comments and DMs on own channels',
     defaultHint: 'On when a social channel is linked',
@@ -242,7 +214,6 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'leads',
     label: 'Leads',
     href: `${PORTAL_BASE_PATH}/leads`,
-    icon: Contact,
     enabled: (client) => isPortalTabEnabled('leads', client),
     actions: 'Change lead status',
     defaultHint: 'On when ads or WhatsApp is linked',
@@ -251,7 +222,6 @@ export const portalTabs: PortalTabDefinition[] = [
     id: 'reports',
     label: 'Reports',
     href: `${PORTAL_BASE_PATH}/reports`,
-    icon: FileText,
     enabled: (client) => isPortalTabEnabled('reports', client),
   },
 ];

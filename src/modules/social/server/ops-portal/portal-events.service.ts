@@ -1,10 +1,9 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@/shared/lib/prisma';
-import { parsePortalTabsConfig } from '../../config/portal-tabs';
-import { leadAnswers } from '../inbox/lead-answers';
 import { toWaId } from '../whatsapp/wa-id';
 import { agencyPhoneNumberId } from '../whatsapp/agency-number';
+import { leadJob } from './lead-event';
 import { opsPortalQueue } from './portal-events.queue';
 
 export type PortalEventName =
@@ -71,16 +70,6 @@ async function safely(
       `[ops-portal] could not queue ${event}: ${error instanceof Error ? error.message : 'unknown error'}`
     );
   }
-}
-
-/** A text value of a saved payload, or null. */
-function payloadText(payload: unknown, ...keys: string[]): string | null {
-  const data = (payload ?? {}) as Record<string, unknown>;
-  for (const key of keys) {
-    const value = data[key];
-    if (typeof value === 'string' && value.trim()) return value.trim();
-  }
-  return null;
 }
 
 const preview = (content: string) => content.slice(0, 200);
@@ -183,33 +172,8 @@ export const portalEvents = {
    */
   leadCreated(organizationId: string, leadId: string, pageId?: string): Promise<void> {
     return safely(organizationId, 'lead.created', async () => {
-      const lead = await prisma.socialLead.findFirst({
-        where: { id: leadId, organizationId },
-        include: { customer: { select: { portalTabs: true, deletedAt: true } } },
-      });
-      if (!lead?.customer || lead.customer.deletedAt) return;
-      if (!parsePortalTabsConfig(lead.customer.portalTabs)?.shareLeadsWithOpsPortal) return;
-      const channel = pageId
-        ? await prisma.socialIntegration.findFirst({
-            where: { organizationId, internalId: pageId, deletedAt: null },
-            select: { name: true },
-          })
-        : null;
-      await publishPortalEvent(organizationId, 'lead.created', lead.customerId, {
-        lead: {
-          id: lead.id,
-          name: lead.name,
-          email: lead.email,
-          phone: lead.phone,
-          source: lead.source,
-          formName: payloadText(lead.payload, 'form_name'),
-          adName: payloadText(lead.payload, 'ad_name', 'headline'),
-          campaignName: payloadText(lead.payload, 'campaign_name'),
-          channelName: channel?.name ?? null,
-          answers: leadAnswers(lead.payload),
-          createdAt: lead.createdAt.toISOString(),
-        },
-      });
+      const job = await leadJob(organizationId, leadId, pageId);
+      if (job) await opsPortalQueue.deliver(job);
     });
   },
 

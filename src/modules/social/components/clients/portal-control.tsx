@@ -8,6 +8,7 @@ import { Input } from '@/shared/components/ui/input';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
+import { portalTabIcons } from '@/modules/social/config/portal-tab-icons';
 import {
   getPortalTab,
   type PortalAccessLevel,
@@ -410,7 +411,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
               {settings.order.map((id, index) => {
                 const tab = getPortalTab(id);
                 if (!tab) return null;
-                const Icon = tab.icon;
+                const Icon = portalTabIcons[id];
                 const level = settings.levels[id];
                 const overridden = settings.config.tabs?.[id] !== undefined;
                 return (
@@ -500,7 +501,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
                   {visibleTabs.map((id, index) => {
                     const tab = getPortalTab(id);
                     if (!tab) return null;
-                    const Icon = tab.icon;
+                    const Icon = portalTabIcons[id];
                     return (
                       <li
                         key={id}

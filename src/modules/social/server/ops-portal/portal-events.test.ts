@@ -3,7 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 
 const env = { WHATSAPP_PHONE_NUMBER_ID: 'env-number' };
-vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => env }));
+vi.mock('@/shared/lib/env', () => ({
+  getServerEnv: () => env,
+  allowPrivatePortalUrl: () => false,
+}));
+vi.mock('@/shared/lib/crypto', () => ({ decrypt: (value: string) => value }));
+const fetchPublicUrl = vi.fn();
+vi.mock('@/shared/server/public-fetch', () => ({
+  fetchPublicUrl: (...args: unknown[]) => fetchPublicUrl(...args),
+}));
 
 const deliver = vi.fn();
 vi.mock('./portal-events.queue', () => ({
@@ -12,7 +20,7 @@ vi.mock('./portal-events.queue', () => ({
 
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
-    socialOpsPortalLink: { findUnique: vi.fn() },
+    socialOpsPortalLink: { findUnique: vi.fn(), updateMany: vi.fn() },
     socialWhatsAppConnection: { findFirst: vi.fn() },
     socialCustomer: { findMany: vi.fn(), findFirst: vi.fn() },
     user: { findFirst: vi.fn() },
@@ -22,6 +30,8 @@ vi.mock('@/shared/lib/prisma', () => ({
 }));
 
 import { prisma } from '@/shared/lib/prisma';
+import { deliverPortalEvent } from './portal-events.delivery';
+import type { DeliverPortalEventJobData } from './portal-events.queue';
 import { portalEvents } from './portal-events.service';
 
 type Mocked = Record<string, Record<string, ReturnType<typeof vi.fn>>>;
@@ -97,22 +107,44 @@ describe('lead.created', () => {
     payload: { ad_name: 'Diwali ad', campaign_name: 'Diwali', answers: { city: 'Jaipur' } },
     createdAt: new Date('2026-12-26T06:00:00Z'),
   };
-  const sharing = (portalTabs: unknown, deletedAt: Date | null = null) =>
-    db.socialLead.findFirst.mockResolvedValue({ ...lead, customer: { portalTabs, deletedAt } });
+  const link = {
+    id: 'link-1',
+    status: 'active',
+    portalBaseUrl: 'https://portal.example.com',
+    webhookSecret: 'secret',
+  };
+  const ON = {
+    portalTabs: { shareLeadsWithOpsPortal: true },
+    deletedAt: null,
+    opsPortalClientId: '123',
+  };
+  const forClient = (customer: object | null) =>
+    db.socialLead.findFirst.mockResolvedValue({ ...lead, customer });
+
+  async function queueLead() {
+    forClient(ON);
+    await portalEvents.leadCreated('org-a', 'lead-1', 'page-1');
+    return deliver.mock.calls[0]![0] as DeliverPortalEventJobData;
+  }
 
   beforeEach(() => {
     vi.clearAllMocks();
-    db.socialOpsPortalLink.findUnique.mockResolvedValue({ status: 'active' });
-    db.socialCustomer.findFirst.mockResolvedValue({ opsPortalClientId: '123' });
+    db.socialOpsPortalLink.findUnique.mockResolvedValue(link);
     db.socialIntegration.findFirst.mockResolvedValue({ name: 'My Page' });
+    fetchPublicUrl.mockResolvedValue({ response: new Response(null, { status: 200 }) });
   });
 
-  it('is sent with the lead’s details once the client’s switch is on', async () => {
-    sharing({ shareLeadsWithOpsPortal: true });
-    await portalEvents.leadCreated('org-a', 'lead-1', 'page-1');
-    const job = deliver.mock.calls[0]![0] as { body: string };
-    expect(JSON.parse(job.body)).toMatchObject({
+  it('queues ids only and reads the details when it is sent', async () => {
+    const job = await queueLead();
+    expect(JSON.stringify(job)).not.toMatch(/Asha|9800000000|Jaipur/);
+    await expect(deliverPortalEvent(job)).resolves.toEqual({ status: 200 });
+    const [url, request] = fetchPublicUrl.mock.calls[0]!;
+    expect(url).toMatch(/^https:\/\/portal\.example\.com\//);
+    expect(JSON.parse(request.body)).toEqual({
+      id: job.eventId,
       event: 'lead.created',
+      sentAt: expect.any(String),
+      organizationId: 'org-a',
       customerId: 'c1',
       opsPortalClientId: '123',
       data: {
@@ -133,17 +165,38 @@ describe('lead.created', () => {
     });
   });
 
-  it('is off by default, and for an unlinked, deleted or unassigned client', async () => {
-    sharing(null);
-    await portalEvents.leadCreated('org-a', 'lead-1');
-    sharing({ shareLeadsWithOpsPortal: true }, new Date());
-    await portalEvents.leadCreated('org-a', 'lead-1');
-    db.socialLead.findFirst.mockResolvedValue({ ...lead, customerId: null, customer: null });
-    await portalEvents.leadCreated('org-a', 'lead-1');
-    sharing({ shareLeadsWithOpsPortal: true });
-    db.socialCustomer.findFirst.mockResolvedValue({ opsPortalClientId: null });
+  const notShared: [string, object | null][] = [
+    ['the switch is off', { ...ON, portalTabs: null }],
+    ['the client is deleted', { ...ON, deletedAt: new Date() }],
+    ['the client is not linked', { ...ON, opsPortalClientId: null }],
+    ['the lead has no client', null],
+  ];
+
+  it.each(notShared)('is not queued when %s', async (_case, customer) => {
+    forClient(customer);
     await portalEvents.leadCreated('org-a', 'lead-1');
     expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ...notShared,
+    ['the client is linked to another portal client', { ...ON, opsPortalClientId: '456' }],
+  ] as [string, object | null][])('is dropped if by then %s', async (_case, customer) => {
+    const job = await queueLead();
+    forClient(customer);
+    await expect(deliverPortalEvent(job)).resolves.toBe('skipped');
+    expect(fetchPublicUrl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another connection', { ...link, id: 'link-2' }],
+    ['another portal', { ...link, portalBaseUrl: 'https://other.example.com' }],
+    ['no portal', null],
+  ])('is dropped if by then there is %s', async (_case, now) => {
+    const job = await queueLead();
+    db.socialOpsPortalLink.findUnique.mockResolvedValue(now);
+    await expect(deliverPortalEvent(job)).resolves.toBe('skipped');
+    expect(fetchPublicUrl).not.toHaveBeenCalled();
   });
 
   it('never throws', async () => {
