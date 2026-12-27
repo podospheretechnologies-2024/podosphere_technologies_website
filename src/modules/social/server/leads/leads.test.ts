@@ -86,7 +86,7 @@ type Lead = Record<string, unknown> & { id: string; createdAt: Date };
 let leads: Lead[] = [];
 let form: Record<string, unknown>;
 const pushLead = vi.spyOn(podoCrmLeadSyncService, 'pushLead');
-const isLinked = vi.spyOn(podoCrmLeadSyncService, 'isLinked');
+const takesLeadsOf = vi.spyOn(podoCrmLeadSyncService, 'takesLeadsOf');
 
 const base = { organizationId: 'org-a', customerId: 'c1', pageId: 'page-1' };
 const webhook = (leadgenId: string) =>
@@ -111,7 +111,7 @@ beforeEach(() => {
   form = { id: 'lf-1', formId: 'f1', name: 'Diwali offer', status: 'ACTIVE' };
   newLead.mockResolvedValue(null);
   notify.mockResolvedValue(null);
-  isLinked.mockResolvedValue(true);
+  takesLeadsOf.mockResolvedValue(true);
   pushLead.mockResolvedValue({ ok: true, crmExternalId: 'crm-1' });
 
   const byKey = (externalId: string) =>
@@ -332,7 +332,12 @@ describe('the lead catch-up', () => {
 
 it('the CRM retry skips recovered leads', async () => {
   vi.mocked(podoCrmWhatsAppSyncRepository.listAll).mockResolvedValue([
-    { organizationId: 'org-a', createdAt: new Date(0) },
+    {
+      organizationId: 'org-a',
+      createdAt: new Date(0),
+      leadScope: 'all',
+      leadScopeSetAt: new Date(0),
+    },
   ] as never);
   db.socialLead.findMany.mockResolvedValue([]);
   await podoCrmLeadSyncService.retryFailedPushes();

@@ -940,7 +940,7 @@ export const inboxService = {
 
     // Soft-push stage change when CRM is linked (do not fail the stage update).
     try {
-      if (await podoCrmLeadSyncService.isLinked(scope.organizationId)) {
+      if (await podoCrmLeadSyncService.takesLeadsOf(scope.organizationId, updated.customerId)) {
         const pushed = await podoCrmLeadSyncService.pushLead({
           organizationId: scope.organizationId,
           lead: {

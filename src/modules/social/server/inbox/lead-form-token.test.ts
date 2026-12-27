@@ -29,7 +29,7 @@ vi.mock('../whatsapp/lead-whatsapp.service', () => ({
   leadWhatsAppService: { onNewLead: vi.fn() },
 }));
 vi.mock('../podocrm/podocrm-lead-sync.service', () => ({
-  podoCrmLeadSyncService: { isLinked: async () => false },
+  podoCrmLeadSyncService: { takesLeadsOf: async () => false },
 }));
 
 import { prisma } from '@/shared/lib/prisma';

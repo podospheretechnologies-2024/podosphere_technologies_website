@@ -916,6 +916,10 @@ model SocialPodoCrmWhatsAppSync {
   phoneNumberId    String
   podocrmCompanyId String
   podocrmBaseUrl   String    @db.VarChar(512)
+  /// Whose leads go to PodoCRM: a client's id, or "all". Empty until an admin chooses: none go.
+  leadScope        String?   @map("lead_scope")
+  /// Leads from before the choice never go out by themselves.
+  leadScopeSetAt   DateTime? @map("lead_scope_set_at")
   linkedAt         DateTime  @default(now())
   lastPingAt       DateTime?
   createdAt        DateTime  @default(now())

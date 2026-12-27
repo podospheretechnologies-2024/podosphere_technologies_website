@@ -179,13 +179,13 @@ async function ingestFromWebhook(
   return { leadId: lead.id, created: !existing };
 }
 
-/** When PodoCRM is linked. A failed push is tried again by retryFailedPushes. */
+/** When PodoCRM is set to get this client's leads. A failed push is tried again by retryFailedPushes. */
 async function pushToCrm(
   lead: Awaited<ReturnType<typeof prisma.socialLead.upsert>>,
   scoreReasons: string[]
 ): Promise<void> {
   try {
-    if (!(await podoCrmLeadSyncService.isLinked(lead.organizationId))) return;
+    if (!(await podoCrmLeadSyncService.takesLeadsOf(lead.organizationId, lead.customerId))) return;
     const pushed = await podoCrmLeadSyncService.pushLead({
       organizationId: lead.organizationId,
       lead: { ...lead, scoreReasons },

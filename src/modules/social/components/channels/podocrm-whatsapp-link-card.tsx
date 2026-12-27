@@ -5,12 +5,15 @@ import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Card } from '@/shared/components/ui/card';
 import { Input } from '@/shared/components/ui/input';
+import { useClientScope } from '../../hooks/use-client-scope';
 import { usePodoCrmWhatsAppSync } from '../../hooks/use-podocrm-whatsapp-sync';
 import {
   linkPodoCrmWhatsApp,
+  setPodoCrmLeadScope,
   syncPodoCrmWhatsAppHistory,
   unlinkPodoCrmWhatsApp,
 } from '../../lib/podocrm-whatsapp-sync.client';
+import { ALL_CLIENTS_LEADS } from '../../types/podocrm-whatsapp-sync';
 
 function formatWhen(iso: string | null) {
   if (!iso) return null;
@@ -34,8 +37,9 @@ function agoLabel(iso: string) {
 
 export function PodoCrmWhatsAppLinkCard() {
   const { data, error, isLoading, mutate } = usePodoCrmWhatsAppSync();
+  const { clients } = useClientScope();
   const [code, setCode] = useState('');
-  const [busy, setBusy] = useState<'link' | 'unlink' | 'history' | null>(null);
+  const [busy, setBusy] = useState<'link' | 'unlink' | 'history' | 'scope' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -78,6 +82,26 @@ export function PodoCrmWhatsAppLinkCard() {
       }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not sync chat history');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function chooseLeads(leadScope: string) {
+    if (
+      leadScope === ALL_CLIENTS_LEADS &&
+      !window.confirm("Send every client's new leads to this one PodoCRM company?")
+    ) {
+      return;
+    }
+    setActionError(null);
+    setNotice(null);
+    setBusy('scope');
+    try {
+      await mutate(await setPodoCrmLeadScope(leadScope), { revalidate: false });
+      setNotice('Saved. New leads go to PodoCRM from now on; older ones stay here.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not save whose leads go');
     } finally {
       setBusy(null);
     }
@@ -154,6 +178,37 @@ export function PodoCrmWhatsAppLinkCard() {
               </dd>
             </div>
           </dl>
+          <label className="block pt-1">
+            <span className="text-muted-foreground mb-1 block text-xs font-medium">
+              Whose new leads go to PodoCRM
+            </span>
+            <select
+              value={data.leadScope ?? ''}
+              disabled={busy !== null}
+              onChange={(event) => void chooseLeads(event.target.value)}
+              className="border-border bg-surface h-10 w-full rounded-xl border px-3 text-sm outline-none sm:max-w-xs"
+            >
+              <option value="" disabled>
+                Choose a client
+              </option>
+              {clients.map((client) => (
+                <option key={client.id} value={client.id}>
+                  {client.name}
+                </option>
+              ))}
+              {data.leadScope &&
+              data.leadScope !== ALL_CLIENTS_LEADS &&
+              !clients.some((client) => client.id === data.leadScope) ? (
+                <option value={data.leadScope} disabled>
+                  A client you can no longer see
+                </option>
+              ) : null}
+              <option value={ALL_CLIENTS_LEADS}>All clients</option>
+            </select>
+          </label>
+          {!data.leadScope && (
+            <p className="text-warning text-xs">No leads go to PodoCRM until you choose.</p>
+          )}
           <div className="flex flex-wrap gap-2 pt-1">
             <Button
               type="button"
