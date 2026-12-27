@@ -78,6 +78,8 @@ export function isSourceExpected(client: Pick<ClientInsights, 'clientType'>, key
 
 export interface AttentionItem {
   id: string;
+  /** The Insights page shows sources only; failed posts are in the calendar. */
+  about: 'posts' | 'source';
   tone: 'bad' | 'warn';
   title: string;
   detail: string;
@@ -121,6 +123,7 @@ export function attentionItems(data: Pick<InsightsResponse, 'clients' | 'googleA
       const { count, lastDay } = client.failedPosts;
       failed.push({
         id: `${client.id}:failed-posts`,
+        about: 'posts',
         tone: 'bad',
         title: `${client.name}: ${count} post${count === 1 ? '' : 's'} failed`,
         detail: failedDetail(client.failedPosts),
@@ -134,6 +137,7 @@ export function attentionItems(data: Pick<InsightsResponse, 'clients' | 'googleA
       if (source.state === 'error') {
         broken.push({
           id: `${client.id}:${key}`,
+          about: 'source',
           tone: 'bad',
           title: `${client.name}: ${label}`,
           detail: source.reason ?? 'The last sync failed.',
@@ -151,6 +155,7 @@ export function attentionItems(data: Pick<InsightsResponse, 'clients' | 'googleA
     if (gaps.length > 0) {
       missing.push({
         id: `${client.id}:missing`,
+        about: 'source',
         tone: 'warn',
         title: client.name,
         detail: `Not connected yet: ${gaps.map(sourceLabel).join(', ')}.`,
@@ -163,6 +168,7 @@ export function attentionItems(data: Pick<InsightsResponse, 'clients' | 'googleA
   if (data.googleAdsConnected === false && data.clients.length > 0) {
     missing.unshift({
       id: 'google-ads',
+      about: 'source',
       tone: 'warn',
       title: 'Google Ads',
       detail: 'Not connected yet, so no client shows Google Ads numbers.',
