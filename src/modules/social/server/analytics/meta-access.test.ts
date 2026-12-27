@@ -15,13 +15,13 @@ vi.mock('@/shared/lib/env', () => ({
 vi.mock('@/shared/lib/redis', () => ({ redis: cache }));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
-    socialSyncState: { findUnique: vi.fn() },
-    socialInsightDaily: { findFirst: vi.fn() },
+    socialSyncState: { findMany: vi.fn() },
+    socialInsightDaily: { findMany: vi.fn(), groupBy: vi.fn() },
   },
 }));
 
 import { prisma } from '@/shared/lib/prisma';
-import { checkMetaAccess } from './meta-access';
+import { checkMetaAccess, checkMetaAccessOf } from './meta-access';
 
 const db = prisma as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>>;
 const channel = {
@@ -39,9 +39,11 @@ const fetchMock = vi.fn();
 function meta(data: object) {
   fetchMock.mockImplementation(async () => new Response(JSON.stringify({ data })));
 }
-function saved(state: object | null, followers = 500) {
-  db.socialSyncState.findUnique.mockResolvedValue(state);
-  db.socialInsightDaily.findFirst.mockResolvedValue({ value: followers });
+function saved(state: object | null, followers = 500, days = false) {
+  const of = { integrationId: 'ch-1' };
+  db.socialSyncState.findMany.mockResolvedValue(state ? [{ ...of, ...state }] : []);
+  db.socialInsightDaily.findMany.mockResolvedValue([{ ...of, value: followers }]);
+  db.socialInsightDaily.groupBy.mockResolvedValue(days ? [of] : []);
 }
 const failing = { lastError: REFUSED, lastSuccessAt: null };
 
@@ -103,6 +105,36 @@ describe('checkMetaAccess', () => {
     expect(await checkMetaAccess(channel)).toMatchObject({ missing: [], reason: 'waiting' });
   });
 
+  it('does not ask for another reconnect over ads_read while the numbers work', async () => {
+    // As the state is right after a reconnect.
+    saved({ lastError: null, lastSuccessAt: null, failures: 0 });
+    expect(await checkMetaAccess(channel)).toMatchObject({ missing: [], reason: 'waiting' });
+
+    const oneBadRun = { lastError: REFUSED, lastSuccessAt: new Date(), failures: 1 };
+    saved(oneBadRun);
+    expect(await checkMetaAccess(channel)).toMatchObject({ missing: [], reason: 'ok' });
+    fetchMock.mockRejectedValue(new Error('offline'));
+    expect((await checkMetaAccess(channel)).reason).toBe('ok');
+
+    meta({ is_valid: true, scopes: ALL });
+    saved({ ...oneBadRun, failures: 2 });
+    expect(await checkMetaAccess(channel)).toMatchObject({
+      missing: ['ads_read'],
+      reason: 'permission',
+    });
+  });
+
+  it('never says "no numbers yet" about a channel that has some', async () => {
+    const error = { lastError: '(#2) Service temporarily unavailable', failures: 1 };
+    saved({ ...error, lastSuccessAt: new Date() });
+    expect((await checkMetaAccess(channel)).reason).toBe('ok');
+    // Numbers from before the sync noted its runs.
+    saved({ ...error, lastSuccessAt: null }, 500, true);
+    expect((await checkMetaAccess(channel)).reason).toBe('ok');
+    saved({ ...error, lastSuccessAt: null });
+    expect((await checkMetaAccess(channel)).reason).toBe('waiting');
+  });
+
   it('says that the connection expired', async () => {
     saved(failing);
     meta({ is_valid: false });
@@ -140,7 +172,7 @@ describe('checkMetaAccess', () => {
     fetchMock.mockRejectedValue(new Error('offline'));
     cache.get.mockRejectedValue(new Error('no redis'));
     expect((await checkMetaAccess(channel)).reason).toBe('permission');
-    db.socialSyncState.findUnique.mockRejectedValue(new Error('busy'));
+    db.socialSyncState.findMany.mockRejectedValue(new Error('busy'));
     expect((await checkMetaAccess(channel)).reason).toBe('waiting');
   });
 
@@ -151,5 +183,53 @@ describe('checkMetaAccess', () => {
     const waiting = checkMetaAccess(channel);
     await vi.advanceTimersByTimeAsync(5_000);
     expect((await waiting).reason).toBe('permission');
+  });
+
+  it('remembers for a few minutes that Meta did not answer', async () => {
+    saved(failing);
+    fetchMock.mockRejectedValue(new Error('offline'));
+    await checkMetaAccess(channel);
+    expect(cache.set.mock.calls).toEqual([[expect.any(String), 'null', 'EX', 300, 'NX']]);
+    fetchMock.mockClear();
+    cache.get.mockResolvedValue('null');
+    expect((await checkMetaAccess(channel)).reason).toBe('permission');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('checkMetaAccessOf', () => {
+  const channels = Array.from({ length: 10 }, (_, index) => ({ ...channel, id: `ch-${index}` }));
+
+  it('reads many channels with three queries and asks Meta four at a time', async () => {
+    saved(null);
+    let open = 0;
+    let most = 0;
+    fetchMock.mockImplementation(async () => {
+      most = Math.max(most, ++open);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      open -= 1;
+      return new Response(JSON.stringify({ data: { is_valid: true, scopes: ALL } }));
+    });
+    const access = await checkMetaAccessOf(channels);
+    expect([...access.keys()]).toEqual(channels.map(({ id }) => id));
+    expect(fetchMock).toHaveBeenCalledTimes(10);
+    expect(most).toBe(4);
+    for (const query of [
+      db.socialSyncState.findMany,
+      db.socialInsightDaily.findMany,
+      db.socialInsightDaily.groupBy,
+    ]) {
+      expect(query).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('takes five seconds at most for all of them together', async () => {
+    vi.useFakeTimers();
+    saved(null);
+    fetchMock.mockReturnValue(new Promise(() => {}));
+    const waiting = checkMetaAccessOf(channels);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await waiting).size).toBe(10);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 });

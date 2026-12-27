@@ -10,7 +10,7 @@ import type {
   MetaAccess,
 } from '../../types/analytics';
 import { sumDailyNumbers } from './daily-numbers';
-import { checkMetaAccess, type MetaAccessIntegration } from './meta-access';
+import { checkMetaAccessOf, type MetaAccessIntegration } from './meta-access';
 
 const SPLIT_KEYS = DAILY_METRICS.map(({ key }) => key).filter((key) => key.includes('.'));
 const GROUP_KEYS: Record<string, Exclude<keyof AudienceGroup, 'month'>> = {
@@ -83,11 +83,11 @@ export async function channelAudiences(
   const [people, splits, access] = await Promise.all([
     loadDemographics(instagram),
     sumDailyNumbers(instagram, { gte: window.from, lte: window.to }, SPLIT_KEYS),
-    Promise.all(channels.map((channel) => checkMetaAccess(channel))),
+    checkMetaAccessOf(channels),
   ]);
 
   return new Map(
-    channels.map((channel, index) => {
+    channels.map((channel) => {
       const known = people.get(channel.id);
       const last30Days = splits.get(channel.id);
       const demographics =
@@ -98,7 +98,7 @@ export async function channelAudiences(
               last30Days: last30Days ?? {},
             }
           : null;
-      return [channel.id, { demographics, access: access[index] }];
+      return [channel.id, { demographics, access: access.get(channel.id)! }];
     })
   );
 }

@@ -1,3 +1,6 @@
+/** Sync state of the account's daily numbers; its `lastError` tells the page why they are missing. */
+export const INSIGHTS_KIND = 'insights';
+
 /** The four daily numbers every report has shown from the start. */
 export const MAIN_DAILY_METRICS = [
   'reach',
