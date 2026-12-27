@@ -26,6 +26,8 @@ import {
   reschedulePost,
   revalidatePosts,
   deletePostGroup,
+  deletePostQuestion,
+  fetchPostGroup,
   toDateTimeLocal,
 } from '../../lib/posts.client';
 import type { CampaignThemeItem } from '../../types/campaign-theme';
@@ -242,11 +244,12 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
     if (!canChangePost(rights, post.state)) {
       return;
     }
-    if (!window.confirm(`Delete this post for ${post.channel.name}?`)) {
-      return;
-    }
     setActionError(null);
     try {
+      const { posts: all } = await fetchPostGroup(post.group);
+      if (!window.confirm(deletePostQuestion(all.map((entry) => entry.channel)))) {
+        return;
+      }
       await deletePostGroup(post.group);
       await revalidatePosts();
     } catch (deleteError) {
