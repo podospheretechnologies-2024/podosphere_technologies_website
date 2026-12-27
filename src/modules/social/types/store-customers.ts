@@ -10,7 +10,7 @@ export interface StoreOrderItem {
   giftCard: boolean;
   /** Given free inside an order that was paid for. */
   free: boolean;
-  /** Returned, or taken off the order. */
+  /** Returned, refunded or taken off the order. */
   removed: boolean;
 }
 
@@ -22,10 +22,13 @@ export interface StoreOrder {
   /** Shopify's own words, for example PAID or PENDING. */
   payment: string | null;
   delivery: string;
+  /** Empty when names are hidden: a personal code can hold a name or number. */
   codes: string[];
-  /** Null for an order without a customer. `orders` counts all orders ever, this one included. */
+  /** Null for an order without a customer, or when Shopify refused customers. `orders` counts all orders ever, this one included. */
   customer: { name: string | null; orders: number; tier: string | null } | null;
   items: StoreOrderItem[];
+  /** The order has more products than we read. */
+  moreItems: boolean;
   paidWithGiftCard: boolean;
   /** The buyer asked for gift wrapping or left a gift message. */
   giftWrapOrNote: boolean;
@@ -49,7 +52,7 @@ export interface StoreGifts {
 }
 
 export interface StoreCustomers {
-  /** False when the user may not see customers' names; every name is null then. */
+  /** False when the user may not see customers' names, or Shopify refused them; every name is null then. */
   namesVisible: boolean;
   days: number;
   /** Orders read for the lists below, without cancelled and test orders. */
@@ -60,6 +63,6 @@ export interface StoreCustomers {
   together: { products: [string, string]; orders: number }[];
   gifts: StoreGifts;
   repeat: { total: number; top: RepeatCustomer[] };
-  /** Why a part is empty, when Shopify refused it. */
-  errors: { orders?: string; repeat?: string };
+  /** Why a part is empty when Shopify refused it. `customers`: the orders are there, the names or customers are not. */
+  errors: { orders?: string; repeat?: string; customers?: string };
 }

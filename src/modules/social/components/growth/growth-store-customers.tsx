@@ -12,7 +12,7 @@ export function statusText(status: string | null): string {
 }
 
 function Customer({ customer, namesVisible }: { customer: StoreOrder['customer']; namesVisible: boolean }) {
-  if (!customer) return <>No customer</>;
+  if (!customer) return <>–</>;
   return (
     <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
       {namesVisible && (customer.name ?? 'Name not given')}
@@ -33,9 +33,10 @@ function Products({ order }: { order: StoreOrder }) {
           </span>
           {item.free && <Pill tone="info">Free gift</Pill>}
           {item.giftCard && <Pill tone="info">Gift card</Pill>}
-          {item.removed && !order.cancelled && <Pill tone="warn">Returned</Pill>}
+          {item.removed && !order.cancelled && <Pill tone="warn">Returned or removed</Pill>}
         </li>
       ))}
+      {order.moreItems && <li className="text-muted-foreground text-xs">and more products</li>}
       {order.giftWrapOrNote && (
         <li>
           <Pill tone="info">Gift wrap or note</Pill>
@@ -67,8 +68,9 @@ export function StoreCustomersPanels() {
       <Panel title="Recent orders">
         <p className="text-muted-foreground text-xs">
           What customers bought, live from Shopify, not saved here.
-          {!namesVisible && ' Names are shown only to people with the Leads right for this client.'}
+          {!namesVisible && !errors.customers && ' Names and codes are shown only to people with the Leads right for this client.'}
         </p>
+        {errors.customers && <Empty>Customers are not shown in full. {errors.customers}</Empty>}
         {orders.length ? (
           <Table
             headers={['Order', 'Customer', 'Products', 'Status', 'Total']}
@@ -106,9 +108,11 @@ export function StoreCustomersPanels() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Repeat customers">
-          <p className="text-muted-foreground text-xs">
-            {count(repeat.total)} customers ordered twice or more since the store opened. The ones who spent most come first.
-          </p>
+          {!errors.repeat && (
+            <p className="text-muted-foreground text-xs">
+              {count(repeat.total)} customers ordered twice or more since the store opened. The ones who spent most come first.
+            </p>
+          )}
           {repeat.top.length ? (
             <Table
               headers={['Customer', 'Loyalty tier', 'Orders', 'Spent']}
@@ -127,7 +131,7 @@ export function StoreCustomersPanels() {
           )}
         </Panel>
         <Panel title="Bought together">
-          <p className="text-muted-foreground text-xs">{basis}. Good for combos and ads.</p>
+          {!errors.orders && <p className="text-muted-foreground text-xs">{basis}. Good for combos and ads.</p>}
           {together.length ? (
             <Table
               headers={['Products', 'Orders']}
@@ -138,11 +142,11 @@ export function StoreCustomersPanels() {
           )}
         </Panel>
         <Panel title="Gifts" className="lg:col-span-2">
-          <p className="text-muted-foreground text-xs">{basis}.</p>
           {errors.orders ? (
             <Empty>{errors.orders}</Empty>
           ) : (
             <>
+              <p className="text-muted-foreground text-xs">{basis}.</p>
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <Stat label="Orders with a free gift" value={count(gifts.freeGiftOrders)} />
                 <Stat label="Orders with a gift card bought" value={count(gifts.giftCardOrders)} />

@@ -135,7 +135,8 @@ export function parseStock(nodes: readonly VariantNode[], sellingProductIds: rea
 /** Shopify's refusal of one part, in words. Anything else (outage, rate limit, ended login) is thrown again. */
 export function refusalOf(error: unknown): string {
   if (!(error instanceof ShopifyApiError) || error.status === 401 || error.status === 429 || error.status >= 500) throw error;
-  if (error.status === 403) {
+  // Other reasons, such as the IP allowlist, already come in words of our own.
+  if (/access denied|not approved/i.test(error.message)) {
     return 'Shopify did not allow this. The app needs its permission and protected customer data (name, email, phone, address) switched on.';
   }
   return error.message.slice(0, 300);
