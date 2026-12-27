@@ -8,7 +8,8 @@ export const LINKEDIN_DOCUMENT_MIN_IMAGES = 2;
 /** What LinkedIn itself allows in a document; with one image per page a post stays far below it. */
 export const LINKEDIN_DOCUMENT_MAX_PAGES = 300;
 
-const IMAGE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/gif']);
+/** Every other image type is converted before it is sent; this one cannot be read here. */
+const UNREADABLE_IMAGE = 'image/bmp';
 
 /**
  * LinkedIn shows a title above a document and does not take one without. When nobody typed one, it
@@ -37,16 +38,14 @@ export const linkedinProblem: PublishRule = (item) => {
   if (media.length > LINKEDIN_MAX_IMAGES) {
     return `LinkedIn posts can have up to ${LINKEDIN_MAX_IMAGES} images`;
   }
+  if (media.some(({ mimeType }) => mimeType?.toLowerCase() === UNREADABLE_IMAGE)) {
+    return 'BMP images cannot go to LinkedIn. Use a JPEG or PNG instead';
+  }
   if (options?.linkedin?.asDocument) {
     if (videos > 0 || media.length < LINKEDIN_DOCUMENT_MIN_IMAGES) {
       return `A LinkedIn document needs ${LINKEDIN_DOCUMENT_MIN_IMAGES} to ${LINKEDIN_MAX_IMAGES} images. Add images or switch the document off`;
     }
     return linkedinDocumentTitle(item) ? null : 'Give the LinkedIn document a title';
-  }
-  // Pictures in a document are converted, so there every type is fine.
-  const isRefused = (type: string) => type.startsWith('image/') && !IMAGE_TYPES.has(type);
-  if (media.some(({ mimeType }) => isRefused(mimeType?.toLowerCase() ?? ''))) {
-    return 'LinkedIn accepts JPEG, PNG or GIF images only';
   }
   return null;
 };

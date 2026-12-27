@@ -74,8 +74,12 @@ async function list<T>(
       error.reason
     );
   }
-  // Not caught: a broken answer must not look like a channel without videos.
-  return ((await response.json()) as { items?: T[] }).items ?? [];
+  // A broken answer must not look like a channel without videos: their numbers would be deleted.
+  const { items } = ((await response.json()) ?? {}) as { items?: unknown };
+  if (!Array.isArray(items)) {
+    throw new YouTubeApiError(`YouTube did not give a list of ${resource}`, response.status, null);
+  }
+  return items as T[];
 }
 
 export async function fetchYouTubeChannel(

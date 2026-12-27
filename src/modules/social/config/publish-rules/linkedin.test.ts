@@ -15,13 +15,14 @@ describe('linkedinProblem', () => {
     expect(linkedinProblem({ content: '', media: [video, image] })).toMatch(/one video/);
   });
 
-  it('refuses image types LinkedIn does not take, except in a document', () => {
-    const webp = { ...image, mimeType: 'image/webp' };
-    expect(linkedinProblem({ content: 'Hi', media: [webp] })).toMatch(/JPEG, PNG or GIF/);
-    expect(linkedinProblem({ content: 'Hi', media: [{ type: 'image' }] })).toBeNull();
-    const unknown = { ...image, mimeType: 'application/octet-stream' };
-    expect(linkedinProblem({ content: 'Hi', media: [unknown] })).toBeNull();
-    expect(linkedinProblem({ content: 'Hi', media: [webp, webp], options: document() })).toBeNull();
+  it('takes every image type that can be converted, also when the type is not known', () => {
+    for (const mimeType of ['image/webp', 'image/avif', 'application/octet-stream', undefined]) {
+      expect(linkedinProblem({ content: 'Hi', media: [{ ...image, mimeType }] })).toBeNull();
+    }
+    const bmp = { ...image, mimeType: 'image/bmp' };
+    expect(linkedinProblem({ content: 'Hi', media: [bmp] })).toMatch(/Use a JPEG or PNG/);
+    const media = [bmp, bmp];
+    expect(linkedinProblem({ content: 'Hi', media, options: document() })).toMatch(/BMP/);
   });
 
   it('says what a document needs', () => {

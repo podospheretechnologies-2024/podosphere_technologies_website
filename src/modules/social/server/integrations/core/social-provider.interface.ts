@@ -24,8 +24,13 @@ export interface AuthTokenDetails {
   refreshToken?: string;
   /** Seconds until the access token expires. */
   expiresIn?: number;
-  /** Merged into the channel's `additionalSettings`; see `keptSettings`. */
+  /** Merged into the channel's `additionalSettings`; see `validSettings`. */
   metadata?: Record<string, unknown>;
+  /**
+   * Values of `metadata` keys that the account has now, e.g. all its Pinterest boards. On a
+   * reconnect a stored value that is still one of them stays, so posts keep going to the same place.
+   */
+  validSettings?: Record<string, readonly unknown[]>;
   /** What the person allowed, stored as `additionalSettings.grantedScopes`. */
   grantedScopes?: readonly string[];
 }
@@ -93,11 +98,6 @@ export interface SocialProvider {
   readonly isBetweenSteps: boolean;
   /** Refresh the token shortly before it expires instead of on failure. */
   readonly refreshWait: boolean;
-  /**
-   * Keys of `additionalSettings` that people choose in the app (e.g. the Pinterest board). A
-   * reconnect keeps their value instead of taking the one from `metadata`.
-   */
-  readonly keptSettings?: readonly string[];
   /** Environment variables that must be set for the provider to be usable. */
   readonly requiredEnv: readonly string[];
 
@@ -112,6 +112,16 @@ export interface SocialProvider {
   refreshToken(refreshToken: string): Promise<AuthTokenDetails>;
   /** Publishes the first item of a thread. */
   post(target: PublishTarget, item: PublishItem): Promise<PublishResult>;
+  /**
+   * What can only be done once the post is live, e.g. setting a thumbnail. Called after `post`, when
+   * the post is already saved as published, and never twice. Returns a warning for the team when it
+   * did not work.
+   */
+  afterPublished?(
+    target: PublishTarget,
+    item: PublishItem,
+    result: PublishResult
+  ): Promise<string | null>;
   /** Publishes a follow-up item (comment / reply) of an already published thread. */
   comment(target: PublishTarget, thread: PublishThread, item: PublishItem): Promise<PublishResult>;
   /**

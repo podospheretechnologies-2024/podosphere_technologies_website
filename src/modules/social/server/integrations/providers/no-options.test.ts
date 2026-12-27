@@ -70,6 +70,25 @@ describe('a post without channel options', () => {
     ]);
   });
 
+  it('on Pinterest with several images: only the first one goes out', async () => {
+    answer({ id: 'p1' });
+    const target = { internalId: 'me', accessToken: 'at', settings: { boardId: 'board-1' } };
+    const second = { ...media('image', 'image/jpeg'), url: 'https://app.test/second' };
+    await new PinterestProvider().post(target, { ...image, media: [...image.media, second] });
+    expect(requests()).toEqual([
+      [
+        'POST',
+        'https://api.pinterest.com/v5/pins',
+        {
+          board_id: 'board-1',
+          title: 'Our winter sale',
+          description: text,
+          media_source: { source_type: 'image_url', url: 'https://app.test/file' },
+        },
+      ],
+    ]);
+  });
+
   // Changed on purpose in December 2026: a personal login may not read /rest/images, so the image is
   // not looked at between the upload and the post, and LinkedIn retires version 202601.
   it('on LinkedIn', async () => {

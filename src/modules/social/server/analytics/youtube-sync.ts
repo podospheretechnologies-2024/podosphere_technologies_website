@@ -4,6 +4,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { ProviderError } from '../integrations/core/provider.errors';
 import { cleanChannelName, integrationRepository } from '../integrations/integration.repository';
 import { integrationService } from '../integrations/integration.service';
+import { YouTubeProvider } from '../integrations/providers/google/google.provider';
 import {
   fetchYouTubeChannel,
   fetchYouTubeVideos,
@@ -19,8 +20,8 @@ import { findSyncableChannels, type ProviderSync, type ProviderSyncKind } from '
 const PROVIDER = 'youtube';
 const DAY_MS = 24 * 60 * 60 * 1000;
 /**
- * Google wants the data gone within 7 days after somebody takes their permission back. The channel
- * was still fine at its last good sync, so counting from there is always in time.
+ * Google wants the data gone within 7 days after somebody takes their permission back. The login
+ * was still fine at the last good sync or check, so counting from there is always in time.
  */
 const DELETE_AFTER_DAYS = 6;
 /** Longer without a sync, and the views in between cannot be put on one day any more. */
@@ -32,7 +33,9 @@ const STATE_KIND: Record<ProviderSyncKind, string> = {
   'post-metrics': 'youtube-post-metrics',
   'daily-numbers': 'youtube-daily',
 };
-const STATE_KINDS = Object.values(STATE_KIND);
+/** When the login of a paused channel was last found to work. Its numbers are not synced. */
+const LOGIN_STATE_KIND = 'youtube-login';
+const STATE_KINDS = [...Object.values(STATE_KIND), LOGIN_STATE_KIND];
 
 /** Text for `SocialSyncState.cursor`, or undefined to leave it as it is. */
 type ChannelSync = (channel: SocialIntegration, accessToken: string) => Promise<string | undefined>;
@@ -233,6 +236,35 @@ const syncChannel: ChannelSync = async (channel, accessToken) => {
   return JSON.stringify(cursor);
 };
 
+/**
+ * Paused channels are not synced, so nothing would notice that somebody took their permission back.
+ * Renewing the token asks Google. A refused one is marked by `getAccessToken`, for the clean-up.
+ */
+async function checkPausedLogins({ organizationId }: AnalyticsSyncJobData): Promise<void> {
+  // Without our own keys every login would look refused, and good numbers would be deleted.
+  if (!new YouTubeProvider().isConfigured()) return;
+  const channels = await prisma.socialIntegration.findMany({
+    where: {
+      organizationId,
+      providerIdentifier: PROVIDER,
+      deletedAt: null,
+      disabled: true,
+      refreshNeeded: false,
+      // A token lasts an hour. Before that it would be taken as it is, without asking Google.
+      tokenExpiration: { lt: new Date() },
+    },
+  });
+  for (const channel of channels) {
+    try {
+      await integrationService.getAccessToken(channel);
+      await saveState(channel, LOGIN_STATE_KIND, {});
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`[youtube-sync] login of paused channel ${channel.id}: ${message}`);
+    }
+  }
+}
+
 /** What YouTube told us about channels whose login stays refused. Our own posts are kept. */
 async function deleteRevokedData({ organizationId }: AnalyticsSyncJobData): Promise<void> {
   const channels = await prisma.socialIntegration.findMany({
@@ -275,7 +307,10 @@ const SYNCS: Record<ProviderSyncKind, ChannelSync> = {
 
 /** One channel that fails never stops the others, except when the app's daily limit is used up. */
 export const syncYouTube: ProviderSync = async (kind, data) => {
-  if (kind === 'daily-numbers') await deleteRevokedData(data);
+  if (kind === 'daily-numbers') {
+    await checkPausedLogins(data);
+    await deleteRevokedData(data);
+  }
 
   const channels = await findSyncableChannels([PROVIDER], data);
   let done = 0;

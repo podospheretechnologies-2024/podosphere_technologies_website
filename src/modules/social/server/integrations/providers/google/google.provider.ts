@@ -1,4 +1,5 @@
 import 'server-only';
+import { openFile, STREAMED_UPLOAD } from '../../core/media-file';
 import {
   BadBodyError,
   RefreshTokenError,
@@ -34,6 +35,7 @@ const AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const UPLOAD_ATTEMPTS = 3;
 const UPLOAD_CHECK_DELAY_MS = 5000;
+const THUMBNAIL_TIMEOUT_MS = 30 * 1000;
 
 interface GoogleTokenResponse {
   access_token?: string;
@@ -143,13 +145,6 @@ async function myYouTubeChannel(accessToken: string) {
   return channel;
 }
 
-/** Read from disk while it is sent where the storage can do that, so a big video is not in memory. */
-async function openFile(media: PublishMedia): Promise<Blob> {
-  if (media.open) return media.open();
-  const buffer = await media.read();
-  return new Blob([new Uint8Array(buffer)], { type: media.mimeType });
-}
-
 /** YouTube can decide on its own to keep a video private, e.g. for an app it has not checked yet. */
 function privacyWarning(wanted: string, got: string | undefined): string | null {
   return got && got !== wanted
@@ -255,16 +250,21 @@ export class YouTubeProvider extends SocialProviderBase {
       throw new BadBodyError(this.identifier, 'YouTube did not return the id of the new video');
     }
 
-    // From here on the video is on YouTube, so nothing may fail the post any more.
-    const warnings = [
-      privacyWarning(metadata.status.privacyStatus, uploaded.status?.privacyStatus),
-      item.thumbnail && (await this.setThumbnail(target, uploaded.id, item.thumbnail)),
-    ].filter((warning): warning is string => Boolean(warning));
+    // The video is on YouTube, so nothing may fail or hold up the post any more.
+    const warning = privacyWarning(metadata.status.privacyStatus, uploaded.status?.privacyStatus);
     return {
       releaseId: uploaded.id,
       releaseUrl: `https://www.youtube.com/watch?v=${uploaded.id}`,
-      ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}),
+      ...(warning ? { warning } : {}),
     };
+  }
+
+  async afterPublished(
+    target: PublishTarget,
+    { thumbnail }: PublishItem,
+    { releaseId }: PublishResult
+  ): Promise<string | null> {
+    return thumbnail ? this.setThumbnail(target, releaseId, thumbnail) : null;
   }
 
   /**
@@ -276,6 +276,7 @@ export class YouTubeProvider extends SocialProviderBase {
     for (let attempt = 1; ; attempt++) {
       try {
         const response = await this.fetch(uploadUrl, {
+          ...STREAMED_UPLOAD,
           action: 'upload video',
           commit: true,
           method: 'PUT',
@@ -329,6 +330,7 @@ export class YouTubeProvider extends SocialProviderBase {
             'Content-Type': thumbnail.mimeType,
           },
           body: await openFile(thumbnail),
+          signal: AbortSignal.timeout(THUMBNAIL_TIMEOUT_MS),
         }
       );
       return null;

@@ -66,12 +66,14 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.useFakeTimers({ now, toFake: ['Date'] });
   vi.stubGlobal('fetch', fetchMock);
+  vi.stubEnv('GOOGLE_CLIENT_ID', 'id');
+  vi.stubEnv('GOOGLE_CLIENT_SECRET', 'secret');
   for (const level of ['log', 'warn', 'error'] as const) {
     vi.spyOn(console, level).mockImplementation(() => {});
   }
   vi.mocked(integrationService.getAccessToken).mockResolvedValue('at');
   db.socialIntegration.findMany.mockImplementation(async ({ where }) =>
-    where.refreshNeeded ? [] : [channel('a')]
+    where.refreshNeeded || where.disabled ? [] : [channel('a')]
   );
   db.socialPost.findMany.mockResolvedValue([]);
   db.socialSyncState.findUnique.mockResolvedValue(null);
@@ -79,6 +81,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
@@ -203,7 +206,7 @@ describe('numbers of the channel', () => {
 describe('errors', () => {
   beforeEach(() => {
     db.socialIntegration.findMany.mockImplementation(async ({ where }) =>
-      where.refreshNeeded ? [] : [channel('a'), channel('b')]
+      where.refreshNeeded || where.disabled ? [] : [channel('a'), channel('b')]
     );
     db.socialPost.findMany.mockResolvedValue([post('v1')]);
   });
@@ -216,6 +219,17 @@ describe('errors', () => {
     expect(states()).toEqual([
       ['a', 'youtube-posts', expect.stringMatching(/Connect it again/)],
       ['b', 'youtube-posts', null],
+    ]);
+  });
+
+  it('does not take an answer without a list for deleted videos', async () => {
+    fetchMock.mockImplementation(async () => answer({ kind: 'youtube#videoListResponse' }));
+    expect(await syncYouTube('posts', {})).toEqual({ supported: true, channels: 0 });
+    expect(db.socialExternalPost.deleteMany).not.toHaveBeenCalled();
+    expect(states()).toContainEqual([
+      'a',
+      'youtube-posts',
+      expect.stringMatching(/list of videos/),
     ]);
   });
 
@@ -261,12 +275,92 @@ describe('a login that stays taken back', () => {
     expect(db.socialInsightDaily.deleteMany).toHaveBeenCalledWith({
       where: { integrationId: 'old' },
     });
-    expect(db.socialIntegration.findMany.mock.calls[0][0].where).toEqual({
+    expect(db.socialIntegration.findMany.mock.calls[1][0].where).toEqual({
       organizationId: 'org-a',
       providerIdentifier: 'youtube',
       refreshNeeded: true,
       deletedAt: null,
     });
     expect(db.socialPost.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('a paused channel', () => {
+  const DAY_MS = 86_400_000;
+  /** One channel whose last sync was long ago, in a small copy of the tables. */
+  function paused() {
+    const row = { ...channel('p'), disabled: true, refreshNeeded: false };
+    const saved = new Map([['youtube-daily', new Date(now.getTime() - 60 * DAY_MS)]]);
+    db.socialIntegration.findMany.mockImplementation(async ({ where }) =>
+      (where.disabled ?? row.disabled) === row.disabled && where.refreshNeeded === row.refreshNeeded
+        ? [row]
+        : []
+    );
+    db.socialSyncState.upsert.mockImplementation(async ({ create }) => {
+      if (create.lastSuccessAt) saved.set(create.kind, create.lastSuccessAt);
+    });
+    db.socialSyncState.findMany.mockImplementation(async ({ where }) =>
+      [...saved]
+        .filter(([kind]) => where.kind.in.includes(kind))
+        .map(([, lastSuccessAt]) => ({ integrationId: 'p', lastSuccessAt }))
+    );
+    /** What the real `getAccessToken` does when Google refuses. */
+    const takeBack = () =>
+      vi.mocked(integrationService.getAccessToken).mockImplementation(async () => {
+        row.refreshNeeded = true;
+        throw new RefreshTokenError('google', 'Token has been expired or revoked.');
+      });
+    return { row, takeBack };
+  }
+  const runOnDay = async (day: number) => {
+    vi.setSystemTime(now.getTime() + day * DAY_MS);
+    await syncYouTube('daily-numbers', {});
+  };
+
+  it('keeps its numbers as long as the login works, and gets no new ones', async () => {
+    paused();
+    for (const day of [0, 1, 2]) await runOnDay(day);
+    expect(integrationService.getAccessToken).toHaveBeenCalledTimes(3);
+    expect(db.socialIntegration.findMany.mock.calls[0][0].where).toMatchObject({
+      disabled: true,
+      tokenExpiration: { lt: now },
+    });
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(daily()).toEqual([]);
+  });
+
+  it('loses them within 7 days after the login was last seen to work', async () => {
+    const { row, takeBack } = paused();
+    await runOnDay(0);
+    takeBack();
+    await runOnDay(1);
+    expect(row.refreshNeeded).toBe(true);
+    await runOnDay(5);
+    expect(db.$transaction).not.toHaveBeenCalled();
+    await runOnDay(6);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('loses them at once when nobody knows how long the login has been refused', async () => {
+    const { takeBack } = paused();
+    takeBack();
+    await runOnDay(0);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not asked about when our own keys are missing', async () => {
+    vi.stubEnv('GOOGLE_CLIENT_SECRET', '');
+    paused();
+    await runOnDay(0);
+    expect(integrationService.getAccessToken).not.toHaveBeenCalled();
+  });
+
+  it('is left alone when Google cannot be reached', async () => {
+    paused();
+    vi.mocked(integrationService.getAccessToken).mockRejectedValue(new Error('no answer'));
+    await runOnDay(0);
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.socialSyncState.upsert).not.toHaveBeenCalled();
   });
 });

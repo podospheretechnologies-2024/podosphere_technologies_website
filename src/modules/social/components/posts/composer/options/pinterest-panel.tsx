@@ -5,9 +5,11 @@ import { cn } from '@/shared/lib/cn';
 import {
   PINTEREST_ALT_TEXT_MAX_LENGTH,
   PINTEREST_LINK_MAX_LENGTH,
+  PINTEREST_MAX_IMAGES,
   PINTEREST_TITLE_MAX_LENGTH,
 } from '../../../../config/channel-options';
-import { PINTEREST_MAX_IMAGES, pinterestProblem } from '../../../../config/publish-rules/pinterest';
+import { pinterestProblem } from '../../../../config/publish-rules/pinterest';
+import { countVideos } from '../../../../config/publish-rules/types';
 import { usePinterestBoards } from '../../../../hooks/use-pinterest-boards';
 import type { PostMedia } from '../../../../types/post';
 import { PanelFrame } from './panel-frame';
@@ -21,7 +23,8 @@ export function PinterestPanel({
   media,
   disabled,
 }: ChannelOptionsPanelProps<'pinterest'>) {
-  const mediaNote = noteFor(media);
+  const mediaNote = noteFor(media, value.carousel ?? false);
+  const canSwipe = media.length > 1 && countVideos(media) === 0;
 
   return (
     <PanelFrame integration={integration}>
@@ -64,6 +67,27 @@ export function PinterestPanel({
           className={cn(inputClass, 'h-auto resize-y py-2')}
         />
       </Field>
+
+      {/* Stays visible once it is on, so it can be switched off after images were removed. */}
+      {(canSwipe || value.carousel) && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={value.carousel ?? false}
+            onChange={(event) => onChange({ ...value, carousel: event.target.checked })}
+            className="mt-1"
+            disabled={disabled}
+          />
+          <span>
+            <span className="font-medium">Post all images as a carousel</span>
+            <span className="text-muted-foreground block text-xs">
+              Pinterest wants all of them in the same shape and takes the first{' '}
+              {PINTEREST_MAX_IMAGES}.
+            </span>
+          </span>
+        </label>
+      )}
 
       {mediaNote && <p className="text-muted-foreground text-xs">{mediaNote}</p>}
     </PanelFrame>
@@ -162,19 +186,22 @@ function Field({
 }
 
 /** What becomes of the attached files, or why they cannot be a pin. */
-function noteFor(media: PostMedia[]): string | null {
+function noteFor(media: PostMedia[], carousel: boolean): string | null {
   if (media.length === 0) return null;
   const problem = pinterestProblem({ content: '', media });
   if (problem) return problem;
-  if (media.some((item) => item.type === 'video')) {
+  if (countVideos(media) > 0) {
     return media.length > 1
       ? 'Goes out as a video pin; the first image is its cover.'
       : 'Goes out as a video pin; its cover is taken from the first second. Attach an image for another cover.';
   }
-  if (media.length > PINTEREST_MAX_IMAGES) {
-    return `Goes out as a carousel with the first ${PINTEREST_MAX_IMAGES} images; Pinterest takes no more.`;
+  if (media.length === 1) {
+    return carousel
+      ? 'A carousel needs two images or more, so this goes out as one picture.'
+      : null;
   }
-  return media.length > 1
-    ? 'Goes out as a carousel. Pinterest wants all its images in the same shape.'
-    : null;
+  if (!carousel) return 'Only the first image goes out.';
+  return media.length > PINTEREST_MAX_IMAGES
+    ? `Goes out as a carousel with the first ${PINTEREST_MAX_IMAGES} images; Pinterest takes no more.`
+    : 'Goes out as a carousel.';
 }

@@ -101,22 +101,47 @@ describe('what a YouTube video is published with', () => {
 });
 
 describe('the thumbnail', () => {
-  it('is set after the upload', async () => {
-    fetchMock
-      .mockResolvedValueOnce(session())
-      .mockResolvedValueOnce(json({ id: 'v1', status: { privacyStatus: 'public' } }))
-      .mockResolvedValueOnce(json({}));
+  const live = { releaseId: 'v1', releaseUrl: 'https://www.youtube.com/watch?v=v1' };
+  const setThumbnail = (thumbnail?: PublishMedia) =>
+    provider.afterPublished(target, film({ thumbnail }), live);
+
+  it('waits until the video is saved as published', async () => {
+    fetchMock.mockResolvedValueOnce(session()).mockResolvedValueOnce(json({ id: 'v1' }));
     const out = await provider.post(target, film({ thumbnail: file('image', 'image/png') }));
-    expect(out).toEqual({
-      releaseId: 'v1',
-      releaseUrl: 'https://www.youtube.com/watch?v=v1',
-    });
-    const [url, init] = fetchMock.mock.calls[2];
+    expect(out).toEqual(live);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockReset().mockResolvedValueOnce(json({}));
+    expect(await setThumbnail(file('image', 'image/png'))).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(
       'https://www.googleapis.com/upload/youtube/v3/thumbnails/set?uploadType=media&videoId=v1'
     );
     expect(init).toMatchObject({ method: 'POST', headers: { 'Content-Type': 'image/png' } });
     expect(await init.body.text()).toBe('file');
+
+    fetchMock.mockReset();
+    expect(await setThumbnail()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('is given up after 30 seconds', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
+    fetchMock.mockImplementation(async (_url, { signal }) => {
+      signal?.throwIfAborted();
+      return json({});
+    });
+    expect(await setThumbnail(file('image', 'image/png'))).toMatch(/without its thumbnail/);
+    expect(timeout).toHaveBeenCalledWith(30_000);
+  });
+
+  it('uploads the first of several videos', async () => {
+    fetchMock.mockResolvedValueOnce(session()).mockResolvedValueOnce(json({ id: 'v1' }));
+    const media = ['one', 'two'].map((name) => file('video', 'video/mp4', name));
+    await provider.post(target, film({ media }));
+    expect(await fetchMock.mock.calls[1][1].body.text()).toBe('one');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('never fails the post, but says what went wrong', async () => {
@@ -125,23 +150,13 @@ describe('the thumbnail', () => {
       [googleError('forbidden', 403), /without its thumbnail.*youtube\.com\/verify/],
       [googleError('authError', 401), /without its thumbnail.*Connect it again/],
     ] as const) {
-      fetchMock
-        .mockReset()
-        .mockResolvedValueOnce(session())
-        .mockResolvedValueOnce(json({ id: 'v1' }))
-        .mockResolvedValueOnce(answer);
-      const out = await provider.post(target, film({ thumbnail }));
-      expect(out.releaseId).toBe('v1');
-      expect(out.warning).toMatch(reason);
+      fetchMock.mockReset().mockResolvedValueOnce(answer);
+      expect(await setThumbnail(thumbnail)).toMatch(reason);
     }
 
-    fetchMock
-      .mockReset()
-      .mockResolvedValueOnce(session())
-      .mockResolvedValueOnce(json({ id: 'v1' }));
-    const webp = await provider.post(target, film({ thumbnail: file('image', 'image/webp') }));
-    expect(webp.warning).toMatch(/JPG or PNG/);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockReset();
+    expect(await setThumbnail(file('image', 'image/webp'))).toMatch(/JPG or PNG/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('says so when YouTube chose another visibility', async () => {

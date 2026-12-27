@@ -19,6 +19,7 @@ import type {
   PublishItem,
   PublishMedia,
   PublishResult,
+  PublishTarget,
   SocialProvider,
 } from '../integrations/core/social-provider.interface';
 import { integrationRepository } from '../integrations/integration.repository';
@@ -152,10 +153,16 @@ function integrationSettings(additionalSettings: unknown): Record<string, unknow
   return undefined;
 }
 
+interface Published {
+  target: PublishTarget;
+  item: PublishItem;
+  result: PublishResult;
+}
+
 async function publishToProvider(
   provider: SocialProvider,
   post: PublishablePost
-): Promise<PublishResult> {
+): Promise<Published> {
   const target = {
     internalId: post.integration.internalId,
     accessToken: await integrationService.getAccessToken(post.integration),
@@ -164,18 +171,50 @@ async function publishToProvider(
   const item = await loadItem(provider, post);
 
   if (!post.parentPostId) {
-    return provider.post(target, item);
+    return { target, item, result: await provider.post(target, item) };
   }
 
   const root = await publishRepository.findRoot(post);
   if (!root?.releaseId || !post.parentPost?.releaseId) {
     throw new BadBodyError(provider.identifier, 'The first post of this thread was not published');
   }
-  return provider.comment(
-    target,
-    { rootReleaseId: root.releaseId, parentReleaseId: post.parentPost.releaseId },
-    item
-  );
+  const thread = { rootReleaseId: root.releaseId, parentReleaseId: post.parentPost.releaseId };
+  return { target, item, result: await provider.comment(target, thread, item) };
+}
+
+// The post is live, but a part of it did not work.
+function warnTeam(post: PublishablePost, warning: string): void {
+  void notificationService
+    .create({
+      organizationId: post.organizationId,
+      customerId: post.customerId,
+      type: 'alert',
+      content: `${post.integration.name}: ${warning}`,
+      link: '/dashboard/social/calendar',
+    })
+    .catch((err) => console.error('[publish] warning notify failed', err));
+}
+
+// Runs last: the post is saved as published and everything that has to follow is queued, so
+// nothing is lost or sent twice when this fails or the worker stops halfway.
+async function finishPublished(
+  provider: SocialProvider,
+  post: PublishablePost,
+  { target, item, result }: Published
+): Promise<void> {
+  if (post.parentPostId || !provider.afterPublished) {
+    return;
+  }
+  try {
+    const warning = await provider.afterPublished(target, item, result);
+    if (warning) warnTeam(post, warning);
+  } catch (error) {
+    console.error(`[social] last step of post ${post.id} (${provider.identifier}) failed:`, error);
+    warnTeam(
+      post,
+      `The post is live, but a part of it did not work. Check it on ${provider.name}.`
+    );
+  }
 }
 
 // Marks the item (and what follows it) as failed and tells the agency.
@@ -281,9 +320,9 @@ export const publishService = {
       return failPost(post, post.integration.providerIdentifier, blocked ?? 'Unknown provider');
     }
 
-    let result: PublishResult;
+    let published: Published;
     try {
-      result = await publishToProvider(provider, post);
+      published = await publishToProvider(provider, post);
     } catch (error) {
       if (error instanceof RefreshTokenError || error instanceof DisconnectError) {
         await integrationRepository.markRefreshNeeded(post.integration.id);
@@ -303,18 +342,9 @@ export const publishService = {
           );
     }
 
+    const { result } = published;
     await savePublished(post.id, result);
-    if (result.warning) {
-      void notificationService
-        .create({
-          organizationId: post.organizationId,
-          customerId: post.customerId,
-          type: 'alert',
-          content: `${post.integration.name}: ${result.warning}`,
-          link: '/dashboard/social/calendar',
-        })
-        .catch((err) => console.error('[publish] warning notify failed', err));
-    }
+    if (result.warning) warnTeam(post, result.warning);
     if (!post.parentPostId) {
       await publishFirstComment(provider, post, result.releaseId);
       await continueRecurrence(post);
@@ -331,6 +361,7 @@ export const publishService = {
         },
       ]);
     }
+    await finishPublished(provider, post, published);
     return 'published';
   },
 

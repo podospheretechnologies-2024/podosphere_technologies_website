@@ -58,6 +58,13 @@ describe('YouTubePanel', () => {
     const image: PostMedia = { id: 'i', url: '/i.png', type: 'image', alt: null };
     expect(html({}, [video, image])).toContain('Pictures in this post are not sent to YouTube');
   });
+
+  it('says that only the first of several videos goes out', () => {
+    const out = html({}, [video, { ...video, id: 'v2' }]);
+    expect(out).toContain('Only the first video goes out on YouTube');
+    expect(out).not.toContain('Pictures in this post');
+    expect(html({})).not.toContain('Only the first video');
+  });
 });
 
 it('knows a Short by its shape and length', () => {

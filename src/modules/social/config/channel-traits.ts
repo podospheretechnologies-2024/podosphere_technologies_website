@@ -37,6 +37,11 @@ export function hasAccountPicker(identifier: string): boolean {
   return (ACCOUNT_PICKER_PROVIDERS as readonly string[]).includes(identifier);
 }
 
+/** Instagram and Facebook, the channels that Meta gives reach and impressions for. */
+export function isMetaChannel({ providerIdentifier }: HasProvider): boolean {
+  return providerIdentifier === 'facebook' || providerIdentifier === 'instagram';
+}
+
 /**
  * Whether the analytics worker saves daily numbers for a provider. Insights only lists these, so a
  * channel never shows as "no numbers yet" while nothing collects them.

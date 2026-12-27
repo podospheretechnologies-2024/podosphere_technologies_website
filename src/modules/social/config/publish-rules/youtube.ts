@@ -14,13 +14,11 @@ export function isYouTubeThumbnailType(mimeType: string): boolean {
 }
 
 /**
- * Pictures next to the video are fine: one post can go to Instagram and YouTube, and YouTube only
- * gets the video. A < or > in the caption is no problem either, it is replaced when it is sent.
+ * Other files next to the video are fine: one post can go to Instagram and YouTube, and YouTube only
+ * gets the first video. A < or > in the caption is no problem either, it is replaced when it is sent.
  */
 export const youtubeProblem: PublishRule = ({ media, options, thumbnail }) => {
-  const videos = countVideos(media);
-  if (videos === 0) return 'YouTube posts need a video';
-  if (videos > 1) return 'YouTube posts can have only one video';
+  if (countVideos(media) === 0) return 'YouTube posts need a video';
 
   const { title = '', tags = [] } = options?.youtube ?? {};
   if (title.length > YOUTUBE_TITLE_MAX_LENGTH) {

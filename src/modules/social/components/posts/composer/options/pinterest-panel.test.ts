@@ -93,14 +93,26 @@ describe('the other fields', () => {
 
   it('say what the attached files become', () => {
     expect(html({}, [file('image')])).not.toContain('Goes out as');
-    expect(html({}, [file('image'), file('image')])).toContain('as a carousel');
     expect(html({}, [file('video')])).toContain('from the first second');
     expect(html({}, [file('video'), file('image')])).toContain('the first image is its cover');
-    expect(
-      html(
-        {},
-        Array.from({ length: 6 }, () => file('image'))
-      )
-    ).toContain('with the first 5 images');
+  });
+
+  it('offer a carousel for several images, and only do it when asked', () => {
+    const images = (count: number) => Array.from({ length: count }, () => file('image'));
+    const offer = 'Post all images as a carousel';
+    const off = html({}, images(2));
+    expect(off).toContain(offer);
+    expect(off).toContain('Only the first image goes out');
+    expect(off).not.toContain('checked=""');
+
+    const on = html({ carousel: true }, images(6));
+    expect(on).toContain('checked=""');
+    expect(on).toContain('with the first 5 images');
+    expect(on).not.toContain('Only the first image');
+
+    expect(html({}, images(1))).not.toContain(offer);
+    expect(html({}, [file('video'), ...images(2)])).not.toContain(offer);
+    // Can still be switched off after images were removed.
+    expect(html({ carousel: true }, images(1))).toContain(offer);
   });
 });

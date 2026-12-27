@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  channelOptionsKey,
   channelOptionsSchema,
   cleanChannelOptions,
   describeChannelOptions,
@@ -17,7 +18,9 @@ describe('cleanChannelOptions', () => {
       {},
       { youtube: {} },
       { youtube: { title: '  ', tags: [' '], synthetic: false } },
+      { youtube: { privacy: 'public' as const } },
       { linkedin: { asDocument: false } },
+      { pinterest: { carousel: false } },
       { pinterest: { boardName: 'Lamps' } },
     ]) {
       expect(cleanChannelOptions(options)).toBeUndefined();
@@ -73,6 +76,16 @@ describe('channelOptionsSchema', () => {
   });
 });
 
+describe('channelOptionsKey', () => {
+  it('changes with a carousel, and not with an answer that was already the usual one', () => {
+    const title = { title: 'T' };
+    const key = channelOptionsKey({ pinterest: title });
+    expect(channelOptionsKey({ pinterest: { ...title, carousel: true } })).not.toBe(key);
+    expect(channelOptionsKey({ pinterest: { ...title, carousel: false } })).toBe(key);
+    expect(channelOptionsKey({ youtube: { privacy: 'public' } })).toBeUndefined();
+  });
+});
+
 describe('readChannelOptions', () => {
   it('survives anything that is stored', () => {
     for (const settings of [null, undefined, [], 'x', {}, { options: 1 }, { options: [] }]) {
@@ -92,6 +105,26 @@ describe('describeChannelOptions', () => {
     expect(describeChannelOptions(undefined)).toEqual([]);
     expect(describeChannelOptions({ pinterest: { boardId: '123', title: 'T' } })).toEqual([
       { label: 'Title', value: 'T' },
+    ]);
+  });
+
+  it('says everything that changes what goes out', () => {
+    const youtube = { privacy: 'private', tags: ['sale', 'coats'], synthetic: true } as const;
+    expect(describeChannelOptions({ youtube: { ...youtube, tags: [...youtube.tags] } })).toEqual([
+      { label: 'Visibility', value: 'Private' },
+      { label: 'Tags', value: 'sale, coats' },
+      { label: 'Made or changed with AI', value: 'Yes' },
+    ]);
+    for (const [madeForKids, value] of [
+      [true, 'Yes'],
+      [false, 'No'],
+    ] as const) {
+      expect(describeChannelOptions({ youtube: { madeForKids } })).toEqual([
+        { label: 'Made for kids', value },
+      ]);
+    }
+    expect(describeChannelOptions({ pinterest: { carousel: true } })).toEqual([
+      { label: 'Shown as', value: 'Carousel of the first 5 images' },
     ]);
   });
 });

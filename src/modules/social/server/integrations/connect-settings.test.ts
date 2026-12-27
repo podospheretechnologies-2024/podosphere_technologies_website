@@ -35,7 +35,6 @@ vi.mock('./core/integration.registry', () => ({
       identifier,
       name: identifier,
       isBetweenSteps: false,
-      keptSettings: identifier === 'pinterest' ? ['boardId'] : undefined,
       authenticate,
       onDisconnect: identifier === 'pinterest' ? onDisconnect : undefined,
     }),
@@ -105,11 +104,24 @@ describe('settings of a channel after a reconnect', () => {
   };
   const settings = () => upserts()[0]!.additionalSettings;
 
-  it('keeps the board people picked and settings the login knows nothing about', async () => {
-    channel({ boardId: 'picked', other: 1, grantedScopes: ['old'] });
-    authenticate.mockResolvedValue(login('me', { metadata: { boardId: 'first', name: 'new' } }));
+  it('keeps a board that is still there and settings the login knows nothing about', async () => {
+    channel({ boardId: 'usual', other: 1, grantedScopes: ['old'] });
+    const metadata = { boardId: 'first', name: 'new' };
+    const validSettings = { boardId: ['first', 'usual'] };
+    authenticate.mockResolvedValue(login('me', { metadata, validSettings }));
     await connect('pinterest', 'channel-1');
-    expect(settings()).toEqual({ boardId: 'picked', other: 1, name: 'new' });
+    expect(settings()).toEqual({ boardId: 'usual', other: 1, name: 'new' });
+  });
+
+  it('takes the new board when the old one is gone or there was none', async () => {
+    const validSettings = { boardId: ['first'] };
+    authenticate.mockResolvedValue(login('me', { metadata: { boardId: 'first' }, validSettings }));
+    for (const stored of [{ boardId: 'deleted' }, []]) {
+      vi.mocked(integrationRepository.upsert).mockClear();
+      channel(stored);
+      await connect('pinterest', 'channel-1');
+      expect(settings()).toEqual({ boardId: 'first' });
+    }
   });
 
   it('takes what the login brings elsewhere, e.g. the Facebook Page of an Instagram account', async () => {
@@ -132,8 +144,9 @@ describe('settings of a channel after a reconnect', () => {
     await connect('youtube');
     expect(settings()).toEqual([]);
     vi.mocked(integrationRepository.upsert).mockClear();
-    channel({ boardId: 'picked' }, { deletedAt: new Date() });
-    authenticate.mockResolvedValue(login('me', { metadata: { boardId: 'first' } }));
+    channel({ boardId: 'usual' }, { deletedAt: new Date() });
+    const validSettings = { boardId: ['first', 'usual'] };
+    authenticate.mockResolvedValue(login('me', { metadata: { boardId: 'first' }, validSettings }));
     await connect('pinterest');
     expect(settings()).toEqual({ boardId: 'first' });
   });

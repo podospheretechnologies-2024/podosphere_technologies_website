@@ -14,6 +14,7 @@ import {
   type YouTubePrivacy,
 } from '../../../../config/channel-options';
 import { POST_MAX_MEDIA } from '../../../../config/posts';
+import { countVideos } from '../../../../config/publish-rules/types';
 import type { PostMedia } from '../../../../types/post';
 import { TagInput } from '../../../inbox/tag-input';
 import { MediaPicker } from '../media-picker';
@@ -93,7 +94,10 @@ export function YouTubePanel({
       </label>
       <p className="text-muted-foreground text-xs">
         The whole post text becomes the description.
-        {media.length > 1 && video ? ' Pictures in this post are not sent to YouTube.' : ''}
+        {video && media.some((item) => item.type === 'image')
+          ? ' Pictures in this post are not sent to YouTube.'
+          : ''}
+        {countVideos(media) > 1 ? ' Only the first video goes out on YouTube.' : ''}
       </p>
       {video && <ShortHint key={video.url} url={video.url} />}
 

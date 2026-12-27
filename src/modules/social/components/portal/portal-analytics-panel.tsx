@@ -60,11 +60,15 @@ export async function PortalAnalyticsPanel({
                   </div>
                   <div>
                     <div className="text-muted-foreground">Reach (30d)</div>
-                    <div className="font-semibold">{nf.format(channel.reach30)}</div>
+                    <div className="font-semibold">
+                      {channel.reach30 != null ? nf.format(channel.reach30) : '—'}
+                    </div>
                   </div>
                   <div>
                     <div className="text-muted-foreground">Impressions (30d)</div>
-                    <div className="font-semibold">{nf.format(channel.impressions30)}</div>
+                    <div className="font-semibold">
+                      {channel.impressions30 != null ? nf.format(channel.impressions30) : '—'}
+                    </div>
                   </div>
                 </div>
               </div>

@@ -18,7 +18,7 @@ import type {
   SocialInsight,
   WebsiteInsight,
 } from '../../types/insights';
-import { DAILY_NUMBER_PROVIDERS } from '../../config/channel-traits';
+import { DAILY_NUMBER_PROVIDERS, isMetaChannel } from '../../config/channel-traits';
 import { contactEvents } from '../../lib/ga4-contacts';
 import { ADS_HIDDEN } from '../../lib/insights';
 import type { Ga4EventRow, Ga4PageRow } from '../growth/ga4.client';
@@ -395,9 +395,12 @@ export async function insightsSummary(
       };
     });
     const expired = list.filter((c) => c.needsReconnect).map((c) => c.name);
+    // The login of another platform is said at its own channel; it does not break what works.
+    const isBroken =
+      rows.some((c) => c.refreshNeeded && isMetaChannel(c)) || expired.length === rows.length;
     const state = sourceState({
       connected: list.length > 0,
-      error: expired.length > 0,
+      error: isBroken,
       hasRows: rows.some((c) => sumsByChannel.has(c.id) || followersByChannel.has(c.id)),
     });
     const reason = {

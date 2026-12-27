@@ -1,8 +1,9 @@
+import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
-vi.mock('./images-to-pdf', () => ({
-  ImagePageError: class ImagePageError extends Error {},
+vi.mock('./images-to-pdf', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./images-to-pdf')>()),
   imagesToPdf: vi.fn(async () => Buffer.from('%PDF')),
 }));
 
@@ -190,8 +191,42 @@ describe('a file that is not ready', () => {
         },
       },
     ]);
-    expect(Buffer.from(fetchMock.mock.calls[2][1].body).toString()).toBe('le');
+    expect(await (fetchMock.mock.calls[2][1].body as Blob).text()).toBe('le');
     expect(lastBody().content).toEqual({ media: { id: 'urn:li:video:1' } });
+  });
+
+  it('converts an image type that LinkedIn does not take', async () => {
+    const create = { width: 4, height: 4, channels: 3 as const, background: 'red' };
+    const webp = await sharp({ create }).webp().toBuffer();
+    answers(started({ image: 'urn:li:image:1' }), [{}], LIVE);
+    const image = { ...media('image'), mimeType: 'image/webp', read: async () => webp };
+    vi.useRealTimers();
+    await profile.post(target, { content: 'Hi', media: [image] });
+    const { headers, body } = fetchMock.mock.calls[1][1];
+    expect(headers['Content-Type']).toBe('image/jpeg');
+    expect((await sharp(body).metadata()).format).toBe('jpeg');
+  });
+
+  it('reads a video from disk part by part, never as a whole', async () => {
+    const uploadInstructions = [
+      { uploadUrl: 'https://up.test/0', firstByte: 0, lastByte: 1 },
+      { uploadUrl: 'https://up.test/2', firstByte: 2, lastByte: 3 },
+    ];
+    answers(
+      started({ video: 'urn:li:video:1', uploadInstructions }),
+      [{}, 200, { etag: 'a' }],
+      [{}, 200, { etag: 'b' }],
+      [{}],
+      [{ status: 'AVAILABLE' }],
+      LIVE
+    );
+    const read = vi.fn();
+    const video = { ...media('video'), read, open: async () => new Blob(['film']) };
+    await settle(profile.post(target, { content: 'Hi', media: [video] }));
+    expect(read).not.toHaveBeenCalled();
+    expect(requests()[0][2].initializeUploadRequest.fileSizeBytes).toBe(4);
+    const parts = fetchMock.mock.calls.slice(1, 3).map(([, init]) => init.body as Blob);
+    expect(await Promise.all(parts.map((part) => part.text()))).toEqual(['fi', 'lm']);
   });
 
   it('starts over when the upload address ran out, and keeps the channel connected', async () => {

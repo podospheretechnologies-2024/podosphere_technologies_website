@@ -1,11 +1,9 @@
 import { pinterestOptionsSchema } from '../channel-options';
 import { countVideos, type PublishRule } from './types';
 
-export const PINTEREST_MAX_IMAGES = 5;
-
 /**
- * One image, 2 to 5 images as a carousel, or one video with the first image as its cover. A longer
- * carousel, made for Instagram for example, still goes out with its first images.
+ * One image, several images, or one video with the first image as its cover. Of several images, made
+ * for Instagram for example, the first one goes out, or the first few when a carousel is asked for.
  */
 export const pinterestProblem: PublishRule = ({ media, options }) => {
   const videos = countVideos(media);

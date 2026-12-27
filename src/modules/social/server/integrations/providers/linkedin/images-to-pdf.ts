@@ -8,9 +8,9 @@ const MAX_PIXELS_PER_SIDE = 2048;
 const PAGE_SIDE = 1080;
 const JPEG_QUALITY = 88;
 // The size that LinkedIn allows for an image. A bigger one could use up the memory of the server.
-const INPUT_LIMITS = { limitInputPixels: 36_152_320, sequentialRead: true } as const;
+export const INPUT_LIMITS = { limitInputPixels: 36_152_320, sequentialRead: true } as const;
 
-/** One of the pictures cannot become a page. The message is for people. */
+/** One of the pictures cannot be used. The message is for people. */
 export class ImagePageError extends Error {}
 
 interface JpegPage {

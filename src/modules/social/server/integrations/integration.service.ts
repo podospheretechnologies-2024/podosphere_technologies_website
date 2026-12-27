@@ -113,18 +113,21 @@ function settingsObject(value: unknown): Record<string, unknown> {
 }
 
 /**
- * Settings after a (re)connect: what the login brings goes over what was stored, except for the
- * provider's `keptSettings`, which people chose in the app. The scopes are always those of this login.
+ * Settings after a (re)connect: what the login brings goes over what was stored, except for values
+ * that are still among its `validSettings`. The scopes are always those of this login.
  */
 function mergeSettings(
-  provider: SocialProvider,
   stored: unknown,
-  { metadata, grantedScopes }: Pick<AuthTokenDetails, 'metadata' | 'grantedScopes'>
+  {
+    metadata,
+    validSettings = {},
+    grantedScopes,
+  }: Pick<AuthTokenDetails, 'metadata' | 'validSettings' | 'grantedScopes'>
 ): Prisma.InputJsonValue {
   const before = settingsObject(stored);
   const merged: Record<string, unknown> = { ...before, ...metadata };
-  for (const key of provider.keptSettings ?? []) {
-    if (before[key] !== undefined) merged[key] = before[key];
+  for (const [key, valid] of Object.entries(validSettings)) {
+    if (valid.includes(before[key])) merged[key] = before[key];
   }
   delete merged.grantedScopes;
   if (grantedScopes) merged.grantedScopes = [...grantedScopes];
@@ -137,6 +140,7 @@ type ConnectedAccountInput = {
   username: string | null;
   picture: string | null;
   metadata?: Record<string, unknown>;
+  validSettings?: AuthTokenDetails['validSettings'];
   grantedScopes?: readonly string[];
   /** Plain Page token, only used to subscribe webhooks; never stored unencrypted. */
   accessTokenPlain: string;
@@ -181,7 +185,6 @@ async function persistConnectedAccounts(
       customerId: targetCustomerId,
       // A removed channel that comes back starts over, like its client does.
       additionalSettings: mergeSettings(
-        provider,
         before?.deletedAt ? null : before?.additionalSettings,
         details
       ),
@@ -494,6 +497,7 @@ export const integrationService = {
         username: details.username ?? null,
         picture: details.picture ?? null,
         metadata: details.metadata,
+        validSettings: details.validSettings,
         grantedScopes: details.grantedScopes,
         accessTokenPlain: details.accessToken,
         tokens: toTokenFields(details),

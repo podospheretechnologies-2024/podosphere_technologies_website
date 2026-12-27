@@ -4,6 +4,7 @@ import {
   linkedinDocumentTitle,
   linkedinProblem,
 } from '../../../../config/publish-rules/linkedin';
+import { openFile } from '../../core/media-file';
 import {
   BadBodyError,
   RefreshTokenError,
@@ -24,6 +25,7 @@ import type {
   PublishThread,
 } from '../../core/social-provider.interface';
 import { ImagePageError, imagesToPdf } from './images-to-pdf';
+import { linkedinImage } from './linkedin-image';
 
 const AUTHORIZE_URL = 'https://www.linkedin.com/oauth/v2/authorization';
 const TOKEN_URL = 'https://www.linkedin.com/oauth/v2/accessToken';
@@ -324,9 +326,13 @@ export abstract class LinkedInProviderBase extends SocialProviderBase {
   }
 
   private async uploadImage(target: PublishTarget, media: PublishMedia): Promise<string> {
+    const file = await linkedinImage(media).catch((error: unknown) => {
+      if (error instanceof ImagePageError) throw new BadBodyError(this.identifier, error.message);
+      throw error;
+    });
     const { image, uploadUrl } = await this.startUpload(target, 'images');
     if (!image || !uploadUrl) throw this.uploadRefused('image');
-    await this.put(target, uploadUrl, bytesOf(await media.read()), media.mimeType, 'upload image');
+    await this.put(target, uploadUrl, bytesOf(file.data), file.mimeType, 'upload image');
     if (this.canReadImages) await this.waitUntilAvailable(target, 'images', image);
     return image;
   }
@@ -348,10 +354,11 @@ export abstract class LinkedInProviderBase extends SocialProviderBase {
   }
 
   // Videos are split into the byte ranges LinkedIn asks for and confirmed with the returned etags.
+  // Each part is only read from disk while it is sent.
   private async uploadVideo(target: PublishTarget, media: PublishMedia): Promise<string> {
-    const file = bytesOf(await media.read());
+    const file = await openFile(media);
     const { video, uploadInstructions, uploadToken } = await this.startUpload(target, 'videos', {
-      fileSizeBytes: file.byteLength,
+      fileSizeBytes: file.size,
       uploadCaptions: false,
       uploadThumbnail: false,
     });
@@ -362,7 +369,7 @@ export abstract class LinkedInProviderBase extends SocialProviderBase {
       const response = await this.put(
         target,
         part.uploadUrl,
-        file.subarray(part.firstByte, part.lastByte + 1),
+        file.slice(part.firstByte, part.lastByte + 1),
         'application/octet-stream',
         'upload video'
       );
@@ -404,7 +411,7 @@ export abstract class LinkedInProviderBase extends SocialProviderBase {
   private async put(
     target: PublishTarget,
     url: string,
-    body: Uint8Array<ArrayBuffer>,
+    body: Uint8Array<ArrayBuffer> | Blob,
     contentType: string,
     action: string
   ): Promise<Response> {

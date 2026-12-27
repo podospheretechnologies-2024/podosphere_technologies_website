@@ -108,7 +108,7 @@ async function savePostNumbers(channel: SocialIntegration): Promise<void> {
       integrationId: channel.id,
       OR: [{ publishedAt: { gte: daysAgo(RECENT_POST_DAYS) } }, { metricsAt: null }],
     },
-    select: { id: true, externalId: true },
+    select: { id: true, externalId: true, metricsAt: true },
   });
   if (posts.length === 0) return;
   const token = await integrationService.getAccessToken(channel);
@@ -121,7 +121,9 @@ async function savePostNumbers(channel: SocialIntegration): Promise<void> {
       const { elements } = await readStatistics(channel, token, `${parameter}=List(${urns})`);
       if (!elements) continue;
       const byUrn = new Map(elements.map((row) => [row[field], row.totalShareStatistics]));
-      for (const { id, externalId } of batch) {
+      for (const { id, externalId, metricsAt } of batch) {
+        // What was saved before stays when LinkedIn has nothing about the post now.
+        if (metricsAt && !byUrn.get(externalId)) continue;
         // LinkedIn leaves out posts that nobody saw or clicked, and says to read that as 0.
         const numbers = byUrn.has(externalId)
           ? numbersOf(byUrn.get(externalId))
@@ -163,11 +165,15 @@ async function saveFollowers(channel: SocialIntegration, token: string): Promise
 }
 
 async function saveDailyTotals(channel: SocialIntegration, token: string): Promise<void> {
-  const before = await prisma.socialInsightDaily.findFirst({
+  const newest = await prisma.socialInsightDaily.findFirst({
     where: { integrationId: channel.id, metric: 'impressions' },
-    select: { id: true },
+    orderBy: { date: 'desc' },
+    select: { date: true },
   });
-  const start = dayOf(daysAgo(before ? RESYNC_DAYS : FIRST_SYNC_DAYS).getTime()).getTime();
+  // From the last saved day and not from today, so a channel that was away leaves no hole.
+  const start = newest
+    ? newest.date.getTime() - RESYNC_DAYS * DAY_MS
+    : dayOf(daysAgo(FIRST_SYNC_DAYS).getTime()).getTime();
   const { elements = [] } = await readStatistics(
     channel,
     token,

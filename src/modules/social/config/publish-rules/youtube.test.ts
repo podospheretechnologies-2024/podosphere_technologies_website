@@ -8,9 +8,9 @@ const check = (youtube: YouTubeOptions = {}, extra: Partial<PublishRuleItem> = {
   publishProblem('youtube', { content: 'a < b', media: [video], options: { youtube }, ...extra });
 
 describe('YouTube rules', () => {
-  it('wants exactly one video; pictures for other channels are fine', () => {
+  it('wants a video; files for other channels are fine', () => {
     expect(check({}, { media: [image] })).toMatch(/need a video/);
-    expect(check({}, { media: [video, video] })).toMatch(/only one video/);
+    expect(check({}, { media: [video, video] })).toBeNull();
     expect(check({}, { media: [image, video] })).toBeNull();
   });
 

@@ -1,5 +1,7 @@
 import 'server-only';
-import { PINTEREST_MAX_IMAGES, pinterestProblem } from '../../../../config/publish-rules/pinterest';
+import { PINTEREST_MAX_IMAGES } from '../../../../config/channel-options';
+import { pinterestProblem } from '../../../../config/publish-rules/pinterest';
+import { openFile, STREAMED_UPLOAD } from '../../core/media-file';
 import { BadBodyError, UnconfirmedPublishError } from '../../core/provider.errors';
 import {
   kindForStatus,
@@ -24,6 +26,9 @@ const PIN_URL = 'https://www.pinterest.com/pin';
 const TITLE_MAX = 100;
 const DESCRIPTION_MAX = 800;
 const DEFAULT_BOARD_NAME = 'Podo Social';
+/** The largest page Pinterest gives. */
+const BOARD_PAGE_SIZE = 250;
+const BOARD_MAX_PAGES = 4;
 
 const VIDEO_UPLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 const VIDEO_PROCESSING_TIMEOUT_MS = 10 * 60 * 1000;
@@ -57,6 +62,7 @@ interface PinterestBoard {
 
 interface PinterestBoardList {
   items?: PinterestBoard[];
+  bookmark?: string | null;
 }
 
 interface PinterestPin {
@@ -96,8 +102,6 @@ export class PinterestProvider extends SocialProviderBase {
   ] as const;
   readonly requiredEnv = ['PINTEREST_CLIENT_ID', 'PINTEREST_CLIENT_SECRET'] as const;
   override readonly refreshWait = true;
-  /** The board people picked for this channel; a login always suggests the first one. */
-  readonly keptSettings = ['boardId'] as const;
 
   maxLength() {
     return DESCRIPTION_MAX;
@@ -127,7 +131,9 @@ export class PinterestProvider extends SocialProviderBase {
     );
     this.checkScopes(token.scope);
 
-    return this.toAuthDetails(token);
+    const details = await this.toAuthDetails(token);
+    const boardIds = await this.listBoardIds(token.access_token);
+    return { ...details, validSettings: { boardId: boardIds } };
   }
 
   async refreshToken(refreshToken: string): Promise<AuthTokenDetails> {
@@ -150,7 +156,7 @@ export class PinterestProvider extends SocialProviderBase {
 
     const options = item.options?.pinterest;
     const boardId = options?.boardId ?? (await this.resolveBoardId(target));
-    const mediaSource = await this.mediaSource(target, item.media);
+    const mediaSource = await this.mediaSource(target, item);
 
     // Everything before this request can be repeated: nobody sees an upload without its pin.
     const response = await this.fetch(`${API_URL}/pins`, {
@@ -192,8 +198,11 @@ export class PinterestProvider extends SocialProviderBase {
     return message ? { kind: kindForStatus(status), message } : undefined;
   }
 
-  /** `media` passed `pinterestProblem`: one image, a few images, or a video with maybe a cover. */
-  private async mediaSource(target: PublishTarget, media: PublishMedia[]): Promise<PinMediaSource> {
+  /** `media` passed `pinterestProblem`: one image or more, or a video with maybe a cover. */
+  private async mediaSource(
+    target: PublishTarget,
+    { media, options }: PublishItem
+  ): Promise<PinMediaSource> {
     const images = media.filter((entry) => entry.type === 'image');
     const video = media.find((entry) => entry.type === 'video');
     if (video) {
@@ -205,7 +214,7 @@ export class PinterestProvider extends SocialProviderBase {
           : { cover_image_key_frame_time: COVER_FRAME_SECONDS }),
       };
     }
-    return images.length > 1
+    return images.length > 1 && options?.pinterest?.carousel
       ? {
           source_type: 'multiple_image_urls',
           items: images.slice(0, PINTEREST_MAX_IMAGES).map(({ url }) => ({ url })),
@@ -226,24 +235,32 @@ export class PinterestProvider extends SocialProviderBase {
       throw new BadBodyError(this.identifier, 'Pinterest refused the video upload');
     }
 
+    await this.sendVideo(upload.upload_url, upload.upload_parameters ?? {}, video);
+    await this.waitUntilProcessed(target, upload.media_id);
+    return upload.media_id;
+  }
+
+  /** On its own, so nothing of the file is held while Pinterest processes it. */
+  private async sendVideo(
+    uploadUrl: string,
+    parameters: Record<string, string>,
+    video: PublishMedia
+  ): Promise<void> {
     const form = new FormData();
-    for (const [name, value] of Object.entries(upload.upload_parameters ?? {})) {
+    for (const [name, value] of Object.entries(parameters)) {
       form.append(name, value);
     }
     // The storage ignores every field after the file, so the file goes last.
-    const bytes = (await video.read()) as Uint8Array<ArrayBuffer>;
-    const file = new Blob([bytes], { type: video.mimeType });
-    form.append('file', file, 'video.mp4');
+    const file = await openFile(video);
+    form.append('file', file.slice(0, file.size, video.mimeType), 'video.mp4');
     // The form is signed for this one upload; the account's token stays with Pinterest's API.
-    await this.fetch(upload.upload_url, {
+    await this.fetch(uploadUrl, {
+      ...STREAMED_UPLOAD,
       action: 'upload video',
       method: 'POST',
       body: form,
       signal: AbortSignal.timeout(VIDEO_UPLOAD_TIMEOUT_MS),
     });
-
-    await this.waitUntilProcessed(target, upload.media_id);
-    return upload.media_id;
   }
 
   private async waitUntilProcessed(target: PublishTarget, mediaId: string): Promise<void> {
@@ -337,6 +354,26 @@ export class PinterestProvider extends SocialProviderBase {
       return fromSettings;
     }
     return this.ensureBoard(target.accessToken);
+  }
+
+  private async listBoardIds(accessToken: string): Promise<string[]> {
+    const ids: string[] = [];
+    let bookmark: string | null | undefined;
+    for (let page = 0; page < BOARD_MAX_PAGES; page++) {
+      const query = new URLSearchParams({
+        page_size: String(BOARD_PAGE_SIZE),
+        ...(bookmark ? { bookmark } : {}),
+      });
+      const listed = await this.fetch(`${API_URL}/boards?${query}`, {
+        action: 'list boards',
+        headers: this.apiHeaders(accessToken),
+      });
+      const boards = (await listed.json()) as PinterestBoardList;
+      ids.push(...(boards.items ?? []).map((board) => board.id));
+      bookmark = boards.bookmark;
+      if (!bookmark) break;
+    }
+    return ids;
   }
 
   private async ensureBoard(accessToken: string): Promise<string> {

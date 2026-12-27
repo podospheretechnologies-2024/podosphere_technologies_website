@@ -21,6 +21,8 @@ export const YOUTUBE_PRIVACY_LABELS: Record<YouTubePrivacy, string> = {
 export const PINTEREST_TITLE_MAX_LENGTH = 100;
 export const PINTEREST_LINK_MAX_LENGTH = 2048;
 export const PINTEREST_ALT_TEXT_MAX_LENGTH = 500;
+/** What Pinterest takes in one carousel. */
+export const PINTEREST_MAX_IMAGES = 5;
 const PINTEREST_BOARD_NAME_MAX_LENGTH = 180;
 export const LINKEDIN_DOCUMENT_TITLE_MAX_LENGTH = 100;
 const ID_MAX_LENGTH = 64;
@@ -79,6 +81,8 @@ export const pinterestOptionsSchema = z.object({
       `The Pinterest alt text can be at most ${PINTEREST_ALT_TEXT_MAX_LENGTH} characters`
     )
     .optional(),
+  /** Several images as one carousel. Without it only the first image goes out. */
+  carousel: z.boolean().optional(),
 });
 
 /** For the personal profile and the company page. */
@@ -115,8 +119,13 @@ export interface ChannelOptions {
   linkedin?: LinkedInOptions;
 }
 
-/** Without these the post is the same as with `false`. */
-const FALSE_IS_EMPTY = new Set(['synthetic', 'asDocument']);
+/** Without these fields the post is the same as with this value, so the value counts as empty. */
+const DEFAULTS = new Map<string, unknown>([
+  ['privacy', 'public'],
+  ['synthetic', false],
+  ['carousel', false],
+  ['asDocument', false],
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -124,13 +133,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** The value without spaces around it, or undefined when there is nothing in it. */
 function strip(key: string, value: unknown): unknown {
+  if (DEFAULTS.has(key) && DEFAULTS.get(key) === value) return undefined;
   if (typeof value === 'string') return value.trim() || undefined;
   if (Array.isArray(value)) {
     const items = value.map((item) => (typeof item === 'string' ? item.trim() : item));
     const unique = [...new Set(items)].filter((item) => item !== '' && item != null);
     return unique.length > 0 ? unique : undefined;
   }
-  if (value === false && FALSE_IS_EMPTY.has(key)) return undefined;
   return value ?? undefined;
 }
 
@@ -234,14 +243,22 @@ export interface OptionLine {
 /** The options as short lines for people, e.g. for a client who approves the post. No ids. */
 export function describeChannelOptions(options: ChannelOptions | null | undefined): OptionLine[] {
   const { youtube, pinterest, linkedin } = options ?? {};
+  const madeForKids = youtube?.madeForKids;
   const lines: [string, string | undefined][] = [
     ['Title', youtube?.title],
     ['Visibility', youtube?.privacy && YOUTUBE_PRIVACY_LABELS[youtube.privacy]],
+    ['Tags', youtube?.tags?.join(', ')],
+    ['Made for kids', madeForKids === undefined ? undefined : madeForKids ? 'Yes' : 'No'],
+    ['Made or changed with AI', youtube?.synthetic ? 'Yes' : undefined],
     ['Thumbnail', youtube?.thumbnailMediaId && 'Own picture'],
     ['Title', pinterest?.title],
     ['Board', pinterest?.boardName],
     ['Link', pinterest?.link],
     ['Alt text', pinterest?.altText],
+    [
+      'Shown as',
+      pinterest?.carousel ? `Carousel of the first ${PINTEREST_MAX_IMAGES} images` : undefined,
+    ],
     ['Shown as', linkedin?.asDocument ? 'Document' : undefined],
     ['Document title', linkedin?.asDocument ? linkedin.documentTitle : undefined],
   ];

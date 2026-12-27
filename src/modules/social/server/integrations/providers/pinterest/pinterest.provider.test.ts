@@ -157,9 +157,9 @@ describe('a pin with one image', () => {
   });
 });
 
-it('publishes several images as a carousel, in their order', async () => {
+it('publishes several images as a carousel when asked, in their order', async () => {
   pinterest(made);
-  await publish([image('a.jpg'), image('b.jpg'), image('c.jpg')]);
+  await publish([image('a.jpg'), image('b.jpg'), image('c.jpg')], { carousel: true });
   expect(calls).toHaveLength(1);
   expect(pin()).toMatchObject({
     media_source: {
@@ -175,7 +175,8 @@ it('publishes several images as a carousel, in their order', async () => {
 
 it('publishes the first five images of a longer carousel', async () => {
   pinterest(made);
-  await publish(['1', '2', '3', '4', '5', '6'].map((name) => image(`${name}.jpg`)));
+  const images = ['1', '2', '3', '4', '5', '6'].map((name) => image(`${name}.jpg`));
+  await publish(images, { carousel: true });
   expect(pins()).toHaveLength(1);
   const items = (pin() as { media_source: { items: { url: string }[] } }).media_source.items;
   expect(items.map(({ url }) => url)).toEqual(
@@ -269,6 +270,27 @@ describe('a video pin', () => {
     pinterest({ 'POST /media': [[201, { media_id: '77', upload_url: 'http://storage.test' }]] });
     expect(await publish([video()])).toBeInstanceOf(BadBodyError);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('a login', () => {
+  it('brings every board of the account, so a board that is gone is not kept', async () => {
+    vi.stubEnv('PINTEREST_CLIENT_ID', 'id');
+    vi.stubEnv('PINTEREST_CLIENT_SECRET', 'secret');
+    const scope = new PinterestProvider().scopes.join(',');
+    pinterest({
+      'POST /oauth/token': [[200, { access_token: 'at', scope }]],
+      'GET /user_account': [[200, { id: 'me', username: 'lamps' }]],
+      'GET /boards?page_size=25': [[200, { items: [{ id: '1' }, { id: '2' }] }]],
+      'GET /boards?page_size=250': [[200, { items: [{ id: '1' }, { id: '2' }], bookmark: 'b' }]],
+      'GET /boards?page_size=250&bookmark=b': [[200, { items: [{ id: '3' }], bookmark: null }]],
+    });
+    const params = { code: 'c', codeVerifier: '', redirectUri: 'https://app.test/cb' };
+    expect(await new PinterestProvider().authenticate(params)).toMatchObject({
+      metadata: { boardId: '1' },
+      validSettings: { boardId: ['1', '2', '3'] },
+    });
+    vi.unstubAllEnvs();
   });
 });
 

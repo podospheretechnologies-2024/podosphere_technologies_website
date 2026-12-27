@@ -71,7 +71,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock.mockReset());
   vi.spyOn(console, 'error').mockImplementation(() => {});
   channels('1');
-  db.socialInsightDaily.findFirst.mockResolvedValue({ id: 'x' });
+  db.socialInsightDaily.findFirst.mockResolvedValue({ date: day('2026-12-27') });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -120,6 +120,16 @@ describe('daily numbers of LinkedIn pages', () => {
     expect(urls().join()).toContain(
       `organizationalEntity=urn%3Ali%3Aorganization%3A91&timeIntervals=(${range('2026-12-20')},timeGranularityType:DAY)`
     );
+
+    // A channel that was away for a while gets the days in between too.
+    db.socialInsightDaily.findFirst.mockResolvedValue({ date: day('2026-11-20') });
+    await syncLinkedIn('daily-numbers', {});
+    expect(urls().join()).toContain(range('2026-11-13'));
+    expect(db.socialInsightDaily.findFirst).toHaveBeenLastCalledWith({
+      where: { integrationId: '1', metric: 'impressions' },
+      orderBy: { date: 'desc' },
+      select: { date: true },
+    });
 
     // A new channel starts with three months.
     db.socialInsightDaily.findFirst.mockResolvedValue(null);
@@ -260,6 +270,16 @@ describe('numbers of our own posts', () => {
         },
       ],
     ]);
+  });
+
+  it('keeps the numbers of a post that LinkedIn leaves out later', async () => {
+    db.socialExternalPost.findMany.mockResolvedValue([
+      { id: 'a', externalId: 'urn:li:share:1', metricsAt: new Date('2026-12-26T09:00:00Z') },
+      { id: 'b', externalId: 'urn:li:share:2', metricsAt: null },
+    ]);
+    linkedin({ 'shares=': () => [{ elements: [] }] });
+    await syncLinkedIn('post-metrics', {});
+    expect(db.socialExternalPost.update.mock.calls.map(([{ where }]) => where.id)).toEqual(['b']);
   });
 
   it('does not ask for a login when there is nothing to read', async () => {
