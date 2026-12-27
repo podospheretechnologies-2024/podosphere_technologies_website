@@ -996,7 +996,7 @@ export const inboxService = {
 
     // Soft-push stage change when CRM is linked (do not fail the stage update).
     try {
-      if (await podoCrmLeadSyncService.isLinked(scope.organizationId)) {
+      if (await podoCrmLeadSyncService.takesLeadsOf(scope.organizationId, updated.customerId)) {
         const pushed = await podoCrmLeadSyncService.pushLead({
           organizationId: scope.organizationId,
           lead: {
@@ -1273,9 +1273,9 @@ export const inboxService = {
           }
           // Soft push when CRM linked (never block webhook ingest).
           void podoCrmLeadSyncService
-            .isLinked(organizationId)
-            .then(async (linked) => {
-              if (!linked) return;
+            .takesLeadsOf(organizationId, lead.customerId)
+            .then(async (takesLead) => {
+              if (!takesLead) return;
               const pushed = await podoCrmLeadSyncService.pushLead({
                 organizationId,
                 lead: {
