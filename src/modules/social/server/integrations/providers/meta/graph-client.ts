@@ -73,12 +73,11 @@ export async function graphGet<T>(
   config: GraphConfig,
   path: string,
   token: string,
-  params: Params = {}
+  params: Params = {},
+  signal?: AbortSignal
 ): Promise<T> {
-  const url = buildGraphUrl(config, path, token, params);
   // The OAuth code exchange has no token yet; it authenticates with client_secret instead.
-  if (!token) return fetchJson<T>(url);
-  return fetchJson<T>(url);
+  return fetchJson<T>(buildGraphUrl(config, path, token, params), { signal });
 }
 
 /**
@@ -253,8 +252,9 @@ async function fetchJson<T>(url: URL, init: RequestInit = {}): Promise<T> {
     );
   }
 
-  // Delay before the caller’s next page/request when Meta reports high usage.
-  await maybeBackoffFromUsageHeaders(res.headers);
+  // Delay before the caller’s next page/request when Meta reports high usage. Not with a time
+  // limit: that caller is waited for.
+  if (!init.signal) await maybeBackoffFromUsageHeaders(res.headers);
 
   return body as T;
 }

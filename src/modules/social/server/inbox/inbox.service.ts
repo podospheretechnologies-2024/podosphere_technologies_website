@@ -59,6 +59,8 @@ async function ownerForPage(
 ): Promise<{ organizationId: string; customerId: string | null; username: string | null } | null> {
   const integration = await prisma.socialIntegration.findFirst({
     where: { internalId: pageId, deletedAt: null },
+    // The same workspace every time, and the same one as for events and the lead catch-up.
+    orderBy: { id: 'asc' },
     select: { organizationId: true, customerId: true, username: true },
   });
   if (integration) {

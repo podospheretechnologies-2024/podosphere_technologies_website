@@ -63,13 +63,16 @@ export async function readLeadData<T>(
 export async function getLeadFields<T>(
   path: string,
   token: string,
-  params: Record<string, string | number | undefined> = {}
+  params: Record<string, string | number | undefined> = {},
+  signal?: AbortSignal
 ): Promise<T> {
+  const get = (fields: string) =>
+    graphGet<T>(graphConfig(), path, token, { ...params, fields }, signal);
   try {
-    return await graphGet<T>(graphConfig(), path, token, { ...params, fields: LEAD_FIELDS_ALL });
+    return await get(LEAD_FIELDS_ALL);
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code !== INVALID_PARAMETER) throw error;
-    return graphGet<T>(graphConfig(), path, token, { ...params, fields: LEAD_FIELDS });
+    return get(LEAD_FIELDS);
   }
 }
 

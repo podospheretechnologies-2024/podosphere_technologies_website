@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { GraphApiError } from './graph-client';
+import { describe, it, expect, vi } from 'vitest';
+import { GraphApiError, graphGet } from './graph-client';
 
 /** The real payload behind the `(#10)` backfill failures in the prod worker logs. */
 function pagesReadUserContentError(): GraphApiError {
@@ -52,4 +52,18 @@ describe('GraphApiError classification', () => {
     expect(error.isPermissionError).toBe(false);
     expect(error.isRateLimitError).toBe(false);
   });
+});
+
+it('does not pause for high usage when the caller has a time limit', async () => {
+  const { signal } = new AbortController();
+  const fetchMock = vi.fn(async () =>
+    Response.json({ id: '1' }, { headers: { 'x-app-usage': '{"call_count":95}' } })
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  const pause = vi.spyOn(globalThis, 'setTimeout');
+  expect(await graphGet({ version: 'v1' }, '1', 'token', {}, signal)).toEqual({ id: '1' });
+  expect(pause).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledWith(expect.any(URL), expect.objectContaining({ signal }));
+  vi.unstubAllGlobals();
+  pause.mockRestore();
 });

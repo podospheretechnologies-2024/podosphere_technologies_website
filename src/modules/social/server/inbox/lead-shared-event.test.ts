@@ -6,7 +6,7 @@ vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({ META_GRAPH_VERSION: 
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialIntegration: { findFirst: vi.fn() },
-    socialLead: { findFirst: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
+    socialLead: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
     socialLeadForm: { findMany: vi.fn() },
   },
 }));
@@ -46,17 +46,25 @@ describe('a form lead', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     db.socialIntegration.findFirst.mockResolvedValue({ organizationId: 'org-a', customerId: 'c1' });
-    db.socialLead.findFirst.mockResolvedValue(null);
-    db.socialLead.upsert.mockResolvedValue({ id: 'lead-1' });
+    db.socialLead.create.mockResolvedValue({ id: 'lead-1', createdAt: new Date() });
+    db.socialLead.update.mockResolvedValue({ id: 'lead-1', createdAt: new Date() });
   });
 
   it('is offered to the Operations portal once, when it is new', async () => {
     expect(await inboxService.ingestPageWebhook(webhook)).toEqual({ stored: 1 });
     expect(leadCreated).toHaveBeenCalledWith('org-a', 'lead-1', 'page-1');
 
-    db.socialLead.findFirst.mockResolvedValue({ id: 'lead-1' });
+    db.socialLead.create.mockRejectedValue({ code: 'P2002' });
     await inboxService.ingestPageWebhook(webhook);
     expect(leadCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes to the same workspace every time when two have the Page', async () => {
+    await inboxService.ingestPageWebhook(webhook);
+    expect(db.socialIntegration.findFirst.mock.calls[0]![0]).toMatchObject({
+      where: { internalId: 'page-1' },
+      orderBy: { id: 'asc' },
+    });
   });
 
   it('shows its answers only where they are asked for', async () => {

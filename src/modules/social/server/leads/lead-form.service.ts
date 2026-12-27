@@ -47,21 +47,24 @@ export const leadFormService = {
     return saved;
   },
 
-  /** The form's name, asked from Meta once and then kept. Null when Meta does not tell. */
-  async formName(page: SocialIntegration, formId: string): Promise<string | null> {
+  /** The form's name, when we have it. Asks Meta nothing. */
+  async knownName(integrationId: string, formId: string): Promise<string | null> {
+    const form = await prisma.socialLeadForm.findUnique({
+      where: { integrationId_formId: { integrationId, formId } },
+      select: { name: true },
+    });
+    return form?.name ?? null;
+  },
+
+  /** Asks Meta for a form we do not know yet and saves it, for namesByFormId. Never throws. */
+  async learnForm(page: SocialIntegration, formId: string): Promise<void> {
     try {
-      const known = await prisma.socialLeadForm.findUnique({
-        where: { integrationId_formId: { integrationId: page.id, formId } },
-        select: { name: true },
-      });
-      if (known) return known.name;
       const form = await readLeadData(page.organizationId, page, (token) =>
         graphGet<GraphForm>(graphConfig(), formId, token, { fields: FORM_FIELDS })
       );
-      return (await saveForm(page, { ...form, id: formId })).name;
+      await saveForm(page, { ...form, id: formId });
     } catch (error) {
       console.warn(`[leads] could not read the name of form ${formId}: ${errorText(error)}`);
-      return null;
     }
   },
 

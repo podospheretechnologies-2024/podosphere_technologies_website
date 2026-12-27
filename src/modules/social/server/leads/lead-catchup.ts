@@ -42,12 +42,15 @@ function nextForms(forms: SocialLeadForm[]): SocialLeadForm[] {
     .slice(0, FORMS_PER_PAGE);
 }
 
-/** Leads of a form after `since`. `complete` is false when there are more than we may read. */
+/**
+ * Leads of a form after `since`, from the place where the last run stopped. `complete` is false
+ * when there are more than we may read; `after` is the place to go on from.
+ */
 async function readLeads(
   page: SocialIntegration,
-  formId: string,
+  form: SocialLeadForm,
   since: Date
-): Promise<{ leads: GraphLead[]; complete: boolean }> {
+): Promise<{ leads: GraphLead[]; complete: boolean; after?: string }> {
   const filtering = JSON.stringify([
     {
       field: 'time_created',
@@ -57,9 +60,9 @@ async function readLeads(
   ]);
   return readLeadData(page.organizationId, page, async (token) => {
     const leads: GraphLead[] = [];
-    let after: string | undefined;
+    let after = form.catchUpAfter ?? undefined;
     for (let call = 0; call < MAX_CALLS; call += 1) {
-      const list = await getLeadFields<GraphList<GraphLead>>(`${formId}/leads`, token, {
+      const list = await getLeadFields<GraphList<GraphLead>>(`${form.formId}/leads`, token, {
         filtering,
         limit: LEADS_PER_CALL,
         ...(after ? { after } : {}),
@@ -68,7 +71,7 @@ async function readLeads(
       after = list.paging?.next ? list.paging.cursors?.after : undefined;
       if (!after) return { leads, complete: !list.paging?.next };
     }
-    return { leads, complete: false };
+    return { leads, complete: false, after };
   });
 }
 
@@ -78,14 +81,20 @@ async function catchUpForm(
   form: SocialLeadForm,
   now: Date
 ): Promise<number> {
-  const since = new Date(
-    Math.max(
-      form.catchUpCursor?.getTime() ?? now.getTime() - FIRST_LOOK_BACK_MS,
-      now.getTime() - MAX_LOOK_BACK_MS
-    )
-  );
+  // A list that is read in parts keeps its start, or its place in the list would mean another lead.
+  const since =
+    form.catchUpAfter && form.catchUpCursor
+      ? form.catchUpCursor
+      : new Date(
+          Math.max(
+            form.catchUpCursor?.getTime() ?? now.getTime() - FIRST_LOOK_BACK_MS,
+            now.getTime() - MAX_LOOK_BACK_MS
+          )
+        );
   const until = new Date(now.getTime() - TOO_NEW_MS);
-  const { leads, complete } = await readLeads(page, form.formId, since);
+  // Leads that came in while we read a list in parts may stand before our place in it.
+  const readUntil = (form.catchUpAfter && form.catchUpUntil) || until;
+  const { leads, complete, after } = await readLeads(page, form, since);
   let recovered = 0;
   for (const lead of leads) {
     const createdAt = new Date(lead.created_time ?? '');
@@ -106,10 +115,14 @@ async function catchUpForm(
     where: { id: form.id },
     data: {
       lastCatchUpAt: now,
-      // With leads left unread the next run starts from the same place.
       ...(complete
-        ? { catchUpCursor: until, lastError: null }
-        : { lastError: `More than ${leads.length} leads since the last check, not all were read` }),
+        ? { catchUpCursor: readUntil, catchUpAfter: null, catchUpUntil: null, lastError: null }
+        : {
+            catchUpCursor: since,
+            catchUpAfter: after ?? null,
+            catchUpUntil: after ? readUntil : null,
+            lastError: `More than ${leads.length} leads since the last check, the next run reads on`,
+          }),
     },
   });
   return recovered;
@@ -120,6 +133,9 @@ const stopsPage = (error: unknown) =>
   error instanceof GraphApiError &&
   (error.isAuthError || error.isRateLimitError || error.isPermissionError);
 
+/** Meta no longer knows the saved place: the next run reads the list from its start again. */
+const lostPlace = (error: unknown) => error instanceof GraphApiError && error.code === 100;
+
 async function catchUpPage(page: SocialIntegration, now: Date): Promise<number> {
   let recovered = 0;
   for (const form of nextForms(await leadFormService.syncForms(page))) {
@@ -129,7 +145,11 @@ async function catchUpPage(page: SocialIntegration, now: Date): Promise<number> 
       console.warn(`[leads] catch-up of form ${form.formId} failed: ${errorText(error)}`);
       await prisma.socialLeadForm.update({
         where: { id: form.id },
-        data: { lastCatchUpAt: now, lastError: errorText(error) },
+        data: {
+          lastCatchUpAt: now,
+          lastError: errorText(error),
+          ...(lostPlace(error) ? { catchUpAfter: null, catchUpUntil: null } : {}),
+        },
       });
       if (stopsPage(error)) break;
     }
