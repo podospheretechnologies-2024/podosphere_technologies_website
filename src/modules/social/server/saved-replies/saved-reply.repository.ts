@@ -1,13 +1,19 @@
 import 'server-only';
-import type { SocialSavedReply } from '@/generated/prisma/client';
+import type { Prisma, SocialSavedReply } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
-import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import { isConcreteCustomerIds, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import type { SaveSavedReplyBody } from './saved-reply.schema';
 
 export const savedReplyRepository = {
+  /** What the scope may use: with clients picked, their own replies and the ones for everyone. */
   list(scope: ClientScope): Promise<SocialSavedReply[]> {
+    const { organizationId, customerIds } = scope;
+    const where: Prisma.SocialSavedReplyWhereInput =
+      isConcreteCustomerIds(customerIds) && customerIds.length > 0
+        ? { organizationId, OR: [{ customerId: { in: customerIds } }, { customerId: null }] }
+        : scopeWhere(scope);
     return prisma.socialSavedReply.findMany({
-      where: { ...scopeWhere(scope), deletedAt: null },
+      where: { ...where, deletedAt: null },
       orderBy: [{ title: 'asc' }, { createdAt: 'asc' }],
     });
   },

@@ -9,6 +9,7 @@ export const ALERT_JOB = {
   leadFollowUps: 'leads.whatsappFollowUps',
   agencyApprovalReminders: 'agency.whatsappApprovals',
   agencyPaymentReminders: 'agency.whatsappPayments',
+  websiteChatCleanup: 'website.chatCleanup',
 } as const;
 // Monthly PDF reports: social-reports-queue / REPORT_JOB.generateMonthly.
 

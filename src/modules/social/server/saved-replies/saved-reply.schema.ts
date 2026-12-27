@@ -1,8 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
-
-export const SAVED_REPLY_TITLE_MAX = 120;
-export const SAVED_REPLY_BODY_MAX = 8000;
+import { SAVED_REPLY_BODY_MAX, SAVED_REPLY_TITLE_MAX } from '../../lib/saved-reply-vars';
 
 export const saveSavedReplySchema = z.object({
   title: z
