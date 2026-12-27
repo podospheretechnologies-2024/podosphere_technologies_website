@@ -170,6 +170,7 @@ model SocialCustomer {
   bioPages              SocialBioPage[]
   portalRequests        SocialPortalRequest[]
   clientMessages        SocialClientMessage[]
+  clientDocuments       SocialClientDocument[]
   teamChats             SocialTeamChat[]
   clientMessageReads    SocialClientMessageRead[]
   opsClients            OpsClient[]

@@ -4,13 +4,14 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
-import { lastChangeRequest } from '../../lib/client-notes';
+import { lastChangeRequest, noteWithSlide } from '../../lib/client-notes';
 import type { approvalButtons } from '../../lib/post-rights';
 import { approveConfirmText, formatPostDate } from '../../lib/posts.client';
 import type { ApprovalStep, PostListItem as PostListItemData, PostState } from '../../types/post';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { TagChip } from '../settings/tag-chip';
 import { ClientNotesList } from './client-notes-list';
+import { PostChanges } from './post-changes';
 
 const stateStyles: Record<PostState, { label: string; className: string }> = {
   draft: { label: 'Draft', className: 'bg-surface-muted text-muted-foreground' },
@@ -101,9 +102,10 @@ export function PostListItem({
         {changeRequest && (
           <p className="text-xs break-words">
             <span className="font-medium">New version.</span> The client had asked for:{' '}
-            {changeRequest.text}
+            {noteWithSlide(changeRequest.text, changeRequest.slide)}
           </p>
         )}
+        {changeRequest && <PostChanges group={post.group} />}
         <ClientNotesList notes={post.clientNotes} />
         {post.clientNotes.length > 0 && post.customerId && (
           <Link

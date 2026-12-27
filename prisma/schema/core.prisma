@@ -87,6 +87,7 @@ model Organization {
   whatsappOrderFlows    SocialWhatsAppOrderFlow[]
   portalRequests        SocialPortalRequest[]
   clientMessages        SocialClientMessage[]
+  clientDocuments       SocialClientDocument[]
   teamChats             SocialTeamChat[]
   teamMessages          SocialTeamMessage[]
   clientMessageReads    SocialClientMessageRead[]

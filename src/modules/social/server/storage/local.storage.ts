@@ -10,6 +10,12 @@ import type { SaveFileOptions, StorageProvider, StoredFile } from './storage.int
 
 export const LOCAL_FILES_ROUTE = '/api/social/media/files';
 
+/**
+ * Folder of the private files. `resolveLocalFilePath` refuses every folder that starts with a dot,
+ * so the public files route can never reach it, whatever address is asked for.
+ */
+const PRIVATE_FOLDER = '.private';
+
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
 
 // Maps a storage key to an absolute path, refusing anything that could escape
@@ -29,10 +35,43 @@ export class LocalStorage implements StorageProvider {
   constructor(private readonly uploadDirectory: string) {}
 
   async save(body: ReadableStream<Uint8Array>, options: SaveFileOptions): Promise<StoredFile> {
+    const key = await this.write(this.uploadDirectory, body, options);
+    return { key, url: `${LOCAL_FILES_ROUTE}/${key}` };
+  }
+
+  async read(key: string): Promise<Buffer> {
+    return this.readFrom(this.uploadDirectory, key);
+  }
+
+  async remove(key: string): Promise<void> {
+    await this.removeFrom(this.uploadDirectory, key);
+  }
+
+  async savePrivate(body: ReadableStream<Uint8Array>, options: SaveFileOptions) {
+    return { key: await this.write(this.privateDirectory, body, options) };
+  }
+
+  async readPrivate(key: string): Promise<Buffer> {
+    return this.readFrom(this.privateDirectory, key);
+  }
+
+  async removePrivate(key: string): Promise<void> {
+    await this.removeFrom(this.privateDirectory, key);
+  }
+
+  private get privateDirectory(): string {
+    return path.join(this.uploadDirectory, PRIVATE_FOLDER);
+  }
+
+  private async write(
+    directory: string,
+    body: ReadableStream<Uint8Array>,
+    options: SaveFileOptions
+  ): Promise<string> {
     const now = new Date();
     const folder = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
     const key = `${folder}/${randomUUID()}.${options.extension}`;
-    const filePath = resolveLocalFilePath(this.uploadDirectory, key);
+    const filePath = resolveLocalFilePath(directory, key);
     if (!filePath) {
       throw new Error(`Invalid storage key: ${key}`);
     }
@@ -49,11 +88,11 @@ export class LocalStorage implements StorageProvider {
       throw error;
     }
 
-    return { key, url: `${LOCAL_FILES_ROUTE}/${key}` };
+    return key;
   }
 
-  async read(key: string): Promise<Buffer> {
-    const filePath = resolveLocalFilePath(this.uploadDirectory, key);
+  private async readFrom(directory: string, key: string): Promise<Buffer> {
+    const filePath = resolveLocalFilePath(directory, key);
     if (!filePath) {
       throw new Error(`Invalid storage key: ${key}`);
     }
@@ -61,8 +100,8 @@ export class LocalStorage implements StorageProvider {
     return readFile(/* turbopackIgnore: true */ filePath);
   }
 
-  async remove(key: string): Promise<void> {
-    const filePath = resolveLocalFilePath(this.uploadDirectory, key);
+  private async removeFrom(directory: string, key: string): Promise<void> {
+    const filePath = resolveLocalFilePath(directory, key);
     if (filePath) {
       await rm(filePath, { force: true });
     }

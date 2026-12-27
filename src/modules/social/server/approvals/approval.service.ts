@@ -11,6 +11,7 @@ import { logAudit } from '@/shared/server/audit.service';
 import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import {
   lastChangeRequest,
+  noteWithSlide,
   readClientNotes,
   readSeriesDate,
   type ClientNote,
@@ -278,7 +279,7 @@ async function settleChangeRequests(rows: { id: string; settings: unknown }[]) {
 /**
  * "Login as client" is for looking. While the client approves posts, their yes has to be their own.
  */
-async function assertOwnYes(session: PortalSession): Promise<void> {
+export async function assertOwnYes(session: PortalSession): Promise<void> {
   if (!session.agencyPreview) return;
   const customer = await prisma.socialCustomer.findFirst({
     where: { id: session.customerId, organizationId: session.organizationId },
@@ -602,9 +603,12 @@ export const approvalService = {
     reason?: string,
     {
       version,
+      slide,
       notifyTeam = true,
     }: {
       version?: string;
+      /** With "reject": the slide of a carousel the change is about, counted from 1. */
+      slide?: number;
       /** Off when the caller tells the team once for a whole batch. */
       notifyTeam?: boolean;
     } = {}
@@ -638,6 +642,10 @@ export const approvalService = {
     }
     if (action === 'approve' && hasHold(rows)) {
       throw new HttpError(409, `${HOLD_MESSAGE}. The agency still has to complete this post.`);
+    }
+
+    if (slide && !rows.some((row) => slide <= storedMedia(row.media).length)) {
+      throw new HttpError(400, `This post has no slide ${slide}. Please look at it again.`);
     }
 
     const next = resolvePortalApprovalTransition(action, reason);
@@ -675,9 +683,16 @@ export const approvalService = {
         rows,
         session.approverId,
         reason.trim(),
-        next.approvalStep === 'REJECTED' ? 'change' : undefined
+        next.approvalStep === 'REJECTED'
+          ? {
+              kind: 'change',
+              ...(slide ? { slide } : {}),
+              plannedFor: rows[0].publishDate.toISOString(),
+            }
+          : {}
       );
     }
+    const answer = next.error ? noteWithSlide(next.error, slide) : next.error;
 
     if (next.approvalStep === 'APPROVED') {
       await queueApprovedGroup(session.organizationId, group);
@@ -703,7 +718,7 @@ export const approvalService = {
         next.approvalStep === 'APPROVED' ? 'approved' : 'rejected',
         moved
           ? `Approved after its planned time, so it now goes out on ${moved.label}.`
-          : (next.error ?? reason?.trim() ?? null)
+          : (answer ?? reason?.trim() ?? null)
       ).catch((err) => console.error('[approvals] client_decided notify failed', err));
     }
     void portalEvents.postDecision({
@@ -712,7 +727,7 @@ export const approvalService = {
       approverId: session.approverId,
       group,
       approved: next.approvalStep === 'APPROVED',
-      comment: next.error,
+      comment: answer,
     });
     return {
       approvalStep: next.approvalStep,
@@ -847,12 +862,12 @@ async function appendClientNoteOnRoot(
   rows: PortalQueueRow[],
   approverId: string,
   text: string,
-  kind?: 'change'
+  extra: Pick<ClientNote, 'kind' | 'slide' | 'plannedFor'> = {}
 ): Promise<ClientNote[]> {
   const root = rows.find((row) => row.parentPostId == null) ?? rows[0]!;
   const base = settingsObject(root.settings);
   const existing = Array.isArray(base.clientNotes) ? [...base.clientNotes] : [];
-  const entry = { at: new Date().toISOString(), text, approverId, ...(kind ? { kind } : {}) };
+  const entry = { at: new Date().toISOString(), text, approverId, ...extra };
   existing.push(entry);
   base.clientNotes = existing;
 

@@ -35,6 +35,7 @@ import { CampaignThemeBar } from '../campaign/campaign-theme-bar';
 import { CampaignThemeDialog } from '../campaign/campaign-theme-dialog';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { ProviderMark } from '../channels/provider-mark';
+import { DocumentsButton } from '../documents/documents-button';
 import { CsvImportDialog } from '../posts/csv-import-dialog';
 import { PostComposer, type ComposerInitialItem } from '../posts/composer/post-composer';
 import { PostsList } from '../posts/posts-list';
@@ -58,7 +59,14 @@ type ComposerState =
       initialItems?: ComposerInitialItem[];
     };
 
-export function SocialCalendar({ initialDay }: { initialDay?: string }) {
+export function SocialCalendar({
+  initialDay,
+  openDocuments,
+}: {
+  initialDay?: string;
+  /** Opens the client's documents, for links from a notification. */
+  openDocuments?: boolean;
+}) {
   const rights = usePostRights();
   const { canDraft } = rights;
   const rightsHint = postRightsHint(rights);
@@ -72,6 +80,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   /** With its client, because another client has other tags. */
   const [tagPick, setTagPick] = useState<{ client: string | null; id: string; name: string }>();
   const { selectedClientId, clients } = useClientScope();
+  const selectedClient = clients.find((client) => client.id === selectedClientId);
   const campaignClient =
     canDraft && selectedClientId !== UNASSIGNED_CLIENT_SCOPE ? selectedClientId : null;
   // Undefined without the permission to make drafts for this client; the button is hidden then.
@@ -496,6 +505,13 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
               </span>
             ))}
           </div>
+          {selectedClient && (
+            <DocumentsButton
+              clientId={selectedClient.id}
+              clientName={selectedClient.name}
+              initiallyOpen={openDocuments}
+            />
+          )}
           {canDraft ? (
             <>
               {campaigns && (

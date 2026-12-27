@@ -45,3 +45,41 @@ describe('ChannelPostFrame for clients', () => {
     expect(html('instagram', 'post', false)).toContain('Be the first to like this');
   });
 });
+
+describe('Instagram carousel', () => {
+  const slide = (id: string, type: 'image' | 'video' = 'image') => ({
+    id,
+    url: `/${id}`,
+    type,
+    format: 'post' as const,
+    alt: null,
+  });
+  const frame = (media: ReturnType<typeof slide>[]) =>
+    renderToStaticMarkup(
+      createElement(ChannelPostFrame, {
+        channel: {
+          name: 'Aroma Shop',
+          username: null,
+          picture: null,
+          providerIdentifier: 'instagram',
+          providerName: 'Instagram',
+        },
+        main: { key: 'main', content: '', media },
+        comments: [],
+        plain: true,
+      })
+    );
+
+  it('puts every slide in a strip a finger can swipe, with arrows and dots', () => {
+    const out = frame([slide('a.jpg'), slide('b.mp4', 'video'), slide('c.jpg')]);
+    expect(out).toMatch(/snap-x[^"]*snap-mandatory/);
+    expect(out.match(/aria-roledescription="slide"/g)).toHaveLength(3);
+    for (const url of ['/a.jpg', '/b.mp4', '/c.jpg']) expect(out).toContain(`src="${url}"`);
+    expect(out).toContain('aria-label="Next slide"');
+    expect(out).toContain('aria-label="Go to slide 3"');
+  });
+
+  it('stays a plain picture with one file', () => {
+    expect(frame([slide('a.jpg')])).not.toMatch(/snap-x|Next slide/);
+  });
+});

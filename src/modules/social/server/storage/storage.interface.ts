@@ -16,4 +16,12 @@ export interface StorageProvider {
   save(body: ReadableStream<Uint8Array>, options: SaveFileOptions): Promise<StoredFile>;
   read(key: string): Promise<Buffer>;
   remove(key: string): Promise<void>;
+  /**
+   * For files that only a signed-in person of one client may open. They have no URL: the key goes to
+   * `readPrivate`, from a route that has checked who asks. `save`d files are open to anyone with the
+   * link.
+   */
+  savePrivate(body: ReadableStream<Uint8Array>, options: SaveFileOptions): Promise<{ key: string }>;
+  readPrivate(key: string): Promise<Buffer>;
+  removePrivate(key: string): Promise<void>;
 }

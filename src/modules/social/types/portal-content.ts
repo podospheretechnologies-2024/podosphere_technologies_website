@@ -1,6 +1,7 @@
 import type { MediaFormat } from '../config/media';
 import type { ClientNote } from '../lib/client-notes';
 import type { MediaKind } from './media';
+import type { PostChanges } from './post-changes';
 
 /** What a post is for the client. A failed post is `approved`: the team is told, the client is not. */
 export type PortalPostState = 'needs_you' | 'changes_asked' | 'approved' | 'published';
@@ -45,6 +46,8 @@ export interface PortalPostItem extends PortalPostContent {
   working?: true;
   /** On a post that needs the client: what they are looking at. It goes back with their yes. */
   version?: string;
+  /** On a post that needs the client again: what is different from the version they had. */
+  changes?: PostChanges;
 }
 
 export interface PortalContentDto {

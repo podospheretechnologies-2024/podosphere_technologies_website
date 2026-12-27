@@ -2,6 +2,7 @@ import 'server-only';
 import type { Prisma } from '@/generated/prisma/client';
 import { resolveTimeZone, zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
+import { noteWithSlide } from '../../lib/client-notes';
 import { dayIn, isMonth, monthOf, monthWeeks } from '../../lib/portal-calendar';
 import { readPostMedia } from '../../lib/post-media';
 import { postLink } from '../../lib/safe-url';
@@ -12,6 +13,7 @@ import type {
   PortalPostItem,
 } from '../../types/portal-content';
 import type { PortalSession } from '../approvals/approval.service';
+import { postChangesService } from '../approvals/post-changes.service';
 import { postVersion } from '../approvals/post-version';
 import { CLIENT_VISIBLE_POSTS, clientView } from './portal-post-visibility';
 
@@ -98,7 +100,7 @@ function toItems(rows: PostRow[]): PortalPostItem[] {
       text: channel.text,
       media: channel.media,
       notes,
-      ...(change ? { reason: change.text, decidedAt: change.at } : {}),
+      ...(change ? { reason: noteWithSlide(change.text, change.slide), decidedAt: change.at } : {}),
       ...(working ? { working } : {}),
       ...(state === 'needs_you' ? { version: versionOf(post.group) } : {}),
     });
@@ -209,13 +211,18 @@ async function loadExternal(
 }
 
 export const portalContentService = {
-  /** The client's calendar for one month, cut in the workspace's time zone. */
-  async get(tenant: Tenant, monthInput?: string | null): Promise<PortalContentDto> {
+  /** The workspace's time zone: every time a client reads is in it. */
+  async timeZone(organizationId: string): Promise<string> {
     const organization = await prisma.organization.findUnique({
-      where: { id: tenant.organizationId },
+      where: { id: organizationId },
       select: { timeZone: true },
     });
-    const timeZone = resolveTimeZone(organization?.timeZone);
+    return resolveTimeZone(organization?.timeZone);
+  },
+
+  /** The client's calendar for one month, cut in the workspace's time zone. */
+  async get(tenant: Tenant, monthInput?: string | null): Promise<PortalContentDto> {
+    const timeZone = await this.timeZone(tenant.organizationId);
     const now = new Date().toISOString();
     const today = dayIn(timeZone, now);
     const month = isMonth(monthInput) ? monthInput : monthOf(today);
@@ -228,13 +235,25 @@ export const portalContentService = {
       loadExternal(tenant, range),
     ]);
 
+    const needsYou = toItems(waiting);
+    const changes = await postChangesService.forClient(
+      tenant,
+      needsYou.flatMap((item) => item.group ?? [])
+    );
+    const withChanges = (item: PortalPostItem): PortalPostItem => {
+      const change = item.state === 'needs_you' && item.group ? changes.get(item.group) : undefined;
+      return change ? { ...item, changes: change } : item;
+    };
+
     return {
       month,
       now,
       today,
       timeZone,
-      items: [...toItems(planned), ...external].sort((a, b) => a.date.localeCompare(b.date)),
-      needsYou: toItems(waiting),
+      items: [...toItems(planned).map(withChanges), ...external].sort((a, b) =>
+        a.date.localeCompare(b.date)
+      ),
+      needsYou: needsYou.map(withChanges),
     };
   },
 };

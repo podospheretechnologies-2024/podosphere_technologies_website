@@ -479,6 +479,28 @@ export const notificationService = {
     });
   },
 
+  /** A client approved a document or asked for a change in it. */
+  clientDecidedDocument(
+    organizationId: string,
+    answer: {
+      customerId: string;
+      customerName: string;
+      title: string;
+      approved: boolean;
+      note: string | null;
+    }
+  ) {
+    return this.create({
+      organizationId,
+      type: 'client_decided',
+      content:
+        `${answer.customerName} ${answer.approved ? 'approved' : 'asked for a change in'} the document "${answer.title}".` +
+        (answer.note ? ` Note: ${answer.note.slice(0, 280)}` : ''),
+      link: '/dashboard/social/calendar?documents=open',
+      customerId: answer.customerId,
+    });
+  },
+
   /** A scheduled post was held back: not approved by the client, or not finished. */
   publishHeld(
     organizationId: string,
