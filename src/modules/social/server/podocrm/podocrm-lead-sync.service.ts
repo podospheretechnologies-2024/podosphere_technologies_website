@@ -145,6 +145,8 @@ export const podoCrmLeadSyncService = {
           organizationId: { in: [...linkedAt.keys()] },
           source: { in: AUTO_PUSHED_SOURCES },
           crmSyncedAt: null,
+          // Found by the catch-up: these only go to the CRM when someone presses Push CRM.
+          catchUpAt: null,
           OR: leadPushRetryRanges().map((range) => ({ createdAt: range })),
         },
         orderBy: { createdAt: 'desc' },
