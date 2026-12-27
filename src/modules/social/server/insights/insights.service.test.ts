@@ -32,6 +32,7 @@ vi.mock('@/shared/lib/prisma', () => {
       ga4DailyMetric: model(),
       ga4TrafficSnapshot: model(),
       socialBlog: model(),
+      socialPost: model(),
     },
   };
 });
@@ -99,6 +100,7 @@ describe('insightsSummary', () => {
       db.ga4DailyMetric.groupBy,
       db.socialBlog.groupBy,
       db.socialBlog.findMany,
+      db.socialPost.groupBy,
     ];
     for (const fn of owned) {
       expect(fn).toHaveBeenCalled();
@@ -122,6 +124,24 @@ describe('insightsSummary', () => {
     const none = await run('unassigned');
     expect(none.clients).toEqual([]);
     expect(db.socialShopifyStore.findMany).not.toHaveBeenCalled();
+  });
+
+  it('counts failed posts per client, once for all channels of a post', async () => {
+    withClients('a', 'b');
+    db.socialPost.groupBy.mockResolvedValueOnce([
+      { customerId: 'a', group: 'g1', _max: { publishDate: new Date('2026-12-20T05:00:00Z') } },
+      // Ten past midnight on 27 December in India.
+      { customerId: 'a', group: 'g2', _max: { publishDate: new Date('2026-12-26T18:40:00Z') } },
+    ]);
+    const { clients } = await run(['a', 'b']);
+    expect(clients.map((client) => client.failedPosts)).toEqual([
+      { count: 2, lastDay: '2026-12-27' },
+      null,
+    ]);
+    expect(db.socialPost.groupBy.mock.calls[0][0]).toMatchObject({
+      by: ['customerId', 'group'],
+      where: { state: 'ERROR', deletedAt: null, customerId: { in: ['a', 'b'] } },
+    });
   });
 
   it('hides ads and does not even query them for members', async () => {

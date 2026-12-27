@@ -36,6 +36,24 @@ describe('attentionItems', () => {
     expect(items[1].clientId).toBe('a');
   });
 
+  it('puts failed posts first, with the day to open', () => {
+    const items = attentionItems({
+      googleAdsConnected: true,
+      clients: [
+        client('a', { shopify: 'error' }),
+        { ...client('b', {}), failedPosts: { count: 1, lastDay: '2026-12-27' } },
+        { ...client('c', {}), failedPosts: { count: 3, lastDay: '2026-12-26' } },
+      ],
+    });
+    expect(items.map((i) => i.title)).toEqual(['B: 1 post failed', 'C: 3 posts failed', 'A: Shopify']);
+    expect(items[0]).toMatchObject({
+      tone: 'bad',
+      detail: 'Not published on 27 Dec 2026. The calendar shows why.',
+      clientId: 'b',
+      link: { href: '/dashboard/social/calendar?day=2026-12-27' },
+    });
+  });
+
   it('mentions a missing Google Ads login once for the workspace', () => {
     const items = attentionItems({
       googleAdsConnected: false,

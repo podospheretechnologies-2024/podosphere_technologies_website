@@ -20,6 +20,7 @@ import type {
 } from '../../types/insights';
 import { contactEvents } from '../../lib/ga4-contacts';
 import { ADS_HIDDEN } from '../../lib/insights';
+import { dayIn } from '../../lib/portal-calendar';
 import type { Ga4EventRow, Ga4PageRow } from '../growth/ga4.client';
 import { dayToDate, roas, shiftDay } from '../growth/growth-metrics';
 import { sourceState } from './source-state';
@@ -29,6 +30,8 @@ const NO_ROWS = 'No numbers saved for these dates yet.';
 const SOCIAL_PROVIDERS = ['facebook', 'instagram'];
 /** How far back to look for the newest saved rows, so old history is not read each time. */
 const RECENT_DAYS = 90;
+/** Older failed posts are past saving, so Home stops asking about them. */
+const FAILED_POST_DAYS = 30;
 const SUMMED_METRICS = ['reach', 'impressions', 'profile_views', 'website_clicks'];
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -121,6 +124,7 @@ export async function insightsSummary(
     blogsInRange,
     latestBlogs,
     snapshots,
+    failedGroups,
   ] = await Promise.all([
     opts.includeAds
       ? prisma.adAccount.findMany({
@@ -231,6 +235,19 @@ export async function insightsSummary(
           },
         })
       : Promise.resolve([]),
+    // One row per post, whatever the number of channels it failed on.
+    prisma.socialPost.groupBy({
+      by: ['customerId', 'group'],
+      where: {
+        ...owned,
+        state: 'ERROR',
+        parentPostId: null,
+        deletedAt: null,
+        integration: { deletedAt: null },
+        publishDate: { gte: new Date(Date.now() - FAILED_POST_DAYS * 24 * 60 * 60 * 1000) },
+      },
+      _max: { publishDate: true },
+    }),
   ]);
 
   const adAccountIds = adAccounts.map((a) => a.id);
@@ -540,6 +557,14 @@ export async function insightsSummary(
     };
   }
 
+  function failedPosts(customerId: string): ClientInsights['failedPosts'] {
+    const dates = failedGroups.flatMap((row) =>
+      row.customerId === customerId ? (row._max.publishDate ?? []) : []
+    );
+    const last = latestIso(dates);
+    return last ? { count: dates.length, lastDay: dayIn(opts.timeZone, last) } : null;
+  }
+
   const clients: ClientInsights[] = customers.map((c) => ({
     id: c.id,
     name: c.name,
@@ -550,6 +575,7 @@ export async function insightsSummary(
     shopify: shopify(c.id, c.clientType),
     website: website(c.id),
     blogs: blogs(c.id),
+    failedPosts: failedPosts(c.id),
   }));
 
   return {

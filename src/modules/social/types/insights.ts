@@ -113,6 +113,12 @@ export interface ClientInsights {
   shopify: ShopifyInsight;
   website: WebsiteInsight;
   blogs: BlogsInsight;
+  /** Posts of the last 30 days that failed on at least one channel and still wait for someone. */
+  failedPosts: {
+    count: number;
+    /** Planned day of the newest one, YYYY-MM-DD. */
+    lastDay: string;
+  } | null;
 }
 
 export interface InsightsResponse {

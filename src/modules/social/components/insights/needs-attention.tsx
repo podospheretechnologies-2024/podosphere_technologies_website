@@ -28,9 +28,9 @@ export function NeedsAttention() {
       {error ? (
         <p className="text-danger text-sm">{error.message}</p>
       ) : !data ? (
-        <Empty>Checking your connections…</Empty>
+        <Empty>Checking your posts and connections…</Empty>
       ) : items.length === 0 ? (
-        <Empty>No missing or expired connections found.</Empty>
+        <Empty>No failed posts, and no missing or expired connections.</Empty>
       ) : (
         <ul className="divide-border divide-y">
           {items.slice(0, SHOWN).map((item) => (

@@ -1,3 +1,4 @@
+import { dayLabel } from '@/shared/lib/day-label';
 import { SOCIAL_BASE_PATH } from '../config/navigation';
 import type { ClientInsights, InsightSourceKey, InsightsResponse } from '../types/insights';
 
@@ -83,14 +84,26 @@ export interface AttentionItem {
 }
 
 /**
- * Home's "Needs attention": every broken source first, then one line per client for what is not
+ * Home's "Needs attention": failed posts first, then every broken source, then one line per client for what is not
  * connected yet. A Google Ads login missing for the whole workspace is said once, not per client.
  */
 export function attentionItems(data: Pick<InsightsResponse, 'clients' | 'googleAdsConnected'>): AttentionItem[] {
+  const failed: AttentionItem[] = [];
   const broken: AttentionItem[] = [];
   const missing: AttentionItem[] = [];
 
   for (const client of data.clients) {
+    if (client.failedPosts) {
+      const { count, lastDay } = client.failedPosts;
+      failed.push({
+        id: `${client.id}:failed-posts`,
+        tone: 'bad',
+        title: `${client.name}: ${count} post${count === 1 ? '' : 's'} failed`,
+        detail: `Not published${count === 1 ? '' : ', the newest one'} on ${dayLabel(lastDay)}. The calendar shows why.`,
+        clientId: client.id,
+        link: { label: 'Open Calendar', href: `${SOCIAL_BASE_PATH}/calendar?day=${lastDay}` },
+      });
+    }
     const gaps: InsightSourceKey[] = [];
     for (const { key, label } of INSIGHT_SOURCES) {
       const source = client[key];
@@ -134,5 +147,5 @@ export function attentionItems(data: Pick<InsightsResponse, 'clients' | 'googleA
     });
   }
 
-  return [...broken, ...missing];
+  return [...failed, ...broken, ...missing];
 }
