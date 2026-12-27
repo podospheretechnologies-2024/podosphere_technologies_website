@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-const { fetchAccountInsights, fetchAccountInsightsDetailed, fetchAudienceDemographics } =
+const { fetchAccountInsightsDetailed, fetchAudienceDemographics } =
   await import('./account-insights');
-const { GraphApiError } = await import('../integrations/providers/meta/graph-client');
 
 const config = { version: 'v26.0' };
+const read = (provider: 'facebook' | 'instagram', part: 'main' | 'more') =>
+  fetchAccountInsightsDetailed(config, provider, '1', 't', part);
 type Reply = { status?: number; body: unknown };
 let replies: Record<string, Reply>;
 let asked: URL[];
@@ -57,18 +58,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('fetchAccountInsights', () => {
+describe('the main daily numbers', () => {
   it('reads a Facebook Page with the metrics Meta still answers', async () => {
     replies = {
       page_total_media_view_unique: daily('page_total_media_view_unique', 75),
       page_media_view: daily('page_media_view', { a: 80, b: 3 }),
       page_views_total: daily('page_views_total', 0),
     };
-    expect(await fetchAccountInsights(config, 'facebook', '1', 't')).toEqual({
+    expect((await read('facebook', 'main')).values).toEqual({
       reach: 75,
       impressions: 83,
       profile_views: 0,
     });
+    expect(asked).toHaveLength(3);
     expect(asked.some((url) => url.href.includes('page_impressions'))).toBe(false);
   });
 
@@ -79,7 +81,7 @@ describe('fetchAccountInsights', () => {
       profile_views: total('profile_views', 9),
       website_clicks: total('website_clicks', 2),
     };
-    expect(await fetchAccountInsights(config, 'instagram', '1', 't')).toEqual({
+    expect((await read('instagram', 'main')).values).toEqual({
       reach: 120,
       impressions: 300,
       profile_views: 9,
@@ -99,62 +101,65 @@ describe('fetchAccountInsights', () => {
       page_media_view: refused(100),
       page_views_total: refused(10),
     };
-    expect(await fetchAccountInsights(config, 'facebook', '1', 't')).toEqual({ reach: 75 });
+    const { values, errors, ...rest } = await read('facebook', 'main');
+    expect(values).toEqual({ reach: 75 });
+    expect(errors.map(({ code }) => code)).toEqual([100, 10]);
+    expect(rest).toEqual({});
   });
 
   it('leaves out what Meta sends empty', async () => {
     replies = { reach: { body: { data: [] } } };
-    expect(await fetchAccountInsights(config, 'instagram', '1', 't')).toEqual({});
+    expect((await read('instagram', 'main')).values).toEqual({});
   });
 
-  it.each([
-    ['a missing permission', 10],
-    ['a dead token', 190],
-    ['a rate limit', 4],
-  ])('stops at once on %s', async (_, code) => {
-    replies = { reach: refused(code) };
-    await expect(fetchAccountInsights(config, 'instagram', '1', 't')).rejects.toBeInstanceOf(
-      GraphApiError
-    );
+  it('stops at a missing permission and says so', async () => {
+    const message = '(#10) Application does not have permission for this action';
+    replies = { reach: refused(10, message) };
+    expect(await read('instagram', 'main')).toEqual({
+      values: {},
+      errors: [{ metric: 'reach', code: 10, message }],
+      refused: true,
+    });
     expect(asked).toHaveLength(1);
+  });
+
+  it.each([190, 4, 613, 80002])('stops at code %i, with what had arrived', async (code) => {
+    replies = { reach: daily('reach', 1), views: refused(code) };
+    expect(await read('instagram', 'main')).toMatchObject({
+      values: { reach: 1 },
+      stopped: { code },
+    });
+    expect(asked).toHaveLength(2);
+  });
+
+  it('never repeats a token that Meta put into its message', async () => {
+    replies = { reach: refused(100, 'Bad access_token=EAAsecretsecret123 given') };
+    const { errors } = await read('instagram', 'main');
+    expect(JSON.stringify(errors)).not.toContain('secretsecret');
   });
 });
 
-describe('fetchAccountInsightsDetailed', () => {
-  const REASON = '(#10) Application does not have permission for this action';
-
+describe('the further daily numbers', () => {
   it('asks one by one when Meta refuses a group, and keeps the good numbers', async () => {
     replies = {
-      reach: daily('reach', 120),
-      views: total('views', 300),
       likes: total('likes', 7),
       // Nobody replied: a real zero, not a missing number.
       replies: total('replies', 0),
       accounts_engaged: { body: { data: [] } },
     };
-    const { values, errors } = await fetchAccountInsightsDetailed(config, 'instagram', '1', 't');
-    expect(values).toEqual({ reach: 120, impressions: 300, likes: 7, replies: 0 });
+    const { values, errors } = await read('instagram', 'more');
+    expect(values).toEqual({ likes: 7, replies: 0 });
     expect(errors).toContainEqual({ metric: 'reposts', code: 100, message: 'no' });
     expect(errors.map(({ metric }) => metric)).not.toContain('likes');
   });
 
-  it('stops at a missing permission and says so', async () => {
-    replies = { reach: refused(10, REASON) };
-    expect(await fetchAccountInsightsDetailed(config, 'instagram', '1', 't')).toEqual({
-      values: {},
-      errors: [{ metric: 'reach', code: 10, message: REASON }],
+  it.each([1, 10])('does not ask one by one after code %i, no bad metric', async (code) => {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      asked.push(new URL(String(input)));
+      return new Response(JSON.stringify(refused(code).body), { status: 400 });
     });
-    expect(asked).toHaveLength(1);
-  });
-
-  it.each([
-    ['a dead token', 190],
-    ['a rate limit', 4],
-  ])('throws %s, also from the later requests', async (_, code) => {
-    replies = { reach: daily('reach', 1), views: refused(code) };
-    await expect(
-      fetchAccountInsightsDetailed(config, 'instagram', '1', 't')
-    ).rejects.toBeInstanceOf(GraphApiError);
+    expect((await read('facebook', 'more')).errors).toHaveLength(4);
+    expect(asked).toHaveLength(4);
   });
 
   it('saves the parts of a split under their own names', async () => {
@@ -181,7 +186,7 @@ describe('fetchAccountInsightsDetailed', () => {
         ],
       }),
     };
-    const { values } = await fetchAccountInsightsDetailed(config, 'instagram', '1', 't');
+    const { values } = await read('instagram', 'more');
     expect(values).toEqual({
       'reach.followers': 40,
       'reach.non_followers': 60,
@@ -210,14 +215,8 @@ describe('fetchAccountInsightsDetailed', () => {
         },
       },
     };
-    const { values } = await fetchAccountInsightsDetailed(config, 'facebook', '1', 't');
+    const { values } = await read('facebook', 'more');
     expect(values).toEqual({ 'views.from_ads': 30 });
-  });
-
-  it('never repeats a token that Meta put into its message', async () => {
-    replies = { reach: refused(100, 'Bad access_token=EAAsecretsecret123 given') };
-    const { errors } = await fetchAccountInsightsDetailed(config, 'instagram', '1', 't');
-    expect(JSON.stringify(errors)).not.toContain('secretsecret');
   });
 });
 

@@ -10,6 +10,7 @@ import {
 } from '../integrations/providers/meta/graph-client';
 import {
   graphErrorText,
+  isBadMetric,
   isPermissionProblem,
   isTooFewPeople,
   readParts,
@@ -20,6 +21,14 @@ import {
 
 /** A post takes 2 to 4 calls; more only when Meta refuses a group and each metric is asked alone. */
 const POST_TIMEOUT_MS = 15_000;
+
+/**
+ * Dead tokens and rate limits that came only after the timeout, by the channel's encrypted token:
+ * the channel's next post throws them, so the sync still hears of it.
+ */
+const lateStops = new Map<string, { error: GraphApiError; at: number }>();
+/** Later than this, Meta may well answer again. */
+const LATE_STOP_MS = 60_000;
 
 export interface PostMetricsResult {
   metrics: AnalyticsPostMetrics;
@@ -61,7 +70,7 @@ interface PostRead {
   metrics: AnalyticsPostMetrics;
   extra: PostExtraMetrics;
   error?: string;
-  /** No permission, or the post is gone: more calls would only fail the same way. */
+  /** No permission, the post is gone, or nobody waits any more: no further calls. */
   stop?: boolean;
 }
 
@@ -96,12 +105,8 @@ async function askInsights(
     return await ask(metrics.join(','));
   } catch (error) {
     if (stopsSync(error)) throw error;
-    const everyMetricFails =
-      isPermissionProblem(error) ||
-      isTooFewPeople(error) ||
-      !(error instanceof GraphApiError) ||
-      error.subcode === GONE_SUBCODE;
-    if (metrics.length === 1 || everyMetricFails) {
+    const gone = error instanceof GraphApiError && error.subcode === GONE_SUBCODE;
+    if (metrics.length === 1 || gone || !isBadMetric(error)) {
       noteError(read, error);
       return [];
     }
@@ -109,12 +114,12 @@ async function askInsights(
 
   const rows: InsightRow[] = [];
   for (const metric of metrics) {
+    if (read.stop) break;
     try {
       rows.push(...(await ask(metric)));
     } catch (error) {
       if (stopsSync(error)) throw error;
       noteError(read, error);
-      if (read.stop) break;
     }
   }
   return rows;
@@ -158,6 +163,7 @@ const FACEBOOK_COUNTS =
 async function facebookFields(read: PostRead): Promise<FacebookPostFields | null> {
   // The kind of post is only a hint; without the right to read it the counts must still come.
   for (const fields of [`${FACEBOOK_COUNTS},attachments{media_type,type}`, FACEBOOK_COUNTS]) {
+    if (read.stop) return null;
     try {
       return await graphGet<FacebookPostFields>(read.config, read.postId, read.token, { fields });
     } catch (error) {
@@ -326,6 +332,10 @@ export async function fetchPostMetrics(
   if (!releaseId) return nothing;
   if (providerIdentifier !== 'facebook' && providerIdentifier !== 'instagram') return nothing;
 
+  const late = lateStops.get(encryptedAccessToken);
+  lateStops.delete(encryptedAccessToken);
+  if (late && Date.now() - late.at < LATE_STOP_MS) throw late.error;
+
   const metrics = emptyMetrics();
   const extra: PostExtraMetrics = {};
   let error: string | undefined;
@@ -348,6 +358,14 @@ export async function fetchPostMetrics(
       }),
     ]);
     error = timedOut ? 'timeout' : read.error;
+    if (timedOut) {
+      read.stop = true;
+      work.catch((caught) => {
+        if (stopsSync(caught)) {
+          lateStops.set(encryptedAccessToken, { error: caught, at: Date.now() });
+        }
+      });
+    }
   } catch (caught) {
     if (stopsSync(caught)) throw caught;
     error = graphErrorText(caught);

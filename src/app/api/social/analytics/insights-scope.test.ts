@@ -1,7 +1,10 @@
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { checkMetaAccess } = vi.hoisted(() => ({ checkMetaAccess: vi.fn() }));
+const { checkMetaAccess, checkMetaAccessOf } = vi.hoisted(() => ({
+  checkMetaAccess: vi.fn(),
+  checkMetaAccessOf: vi.fn(),
+}));
 
 vi.mock('server-only', () => ({}));
 vi.mock('next/headers', () => ({
@@ -10,7 +13,10 @@ vi.mock('next/headers', () => ({
 }));
 vi.mock('@/modules/auth/server/session', () => ({ getCurrentUser: vi.fn() }));
 vi.mock('@/modules/social/server/ai/claude.client', () => ({ isClaudeConfigured: () => false }));
-vi.mock('@/modules/social/server/analytics/meta-access', () => ({ checkMetaAccess }));
+vi.mock('@/modules/social/server/analytics/meta-access', () => ({
+  checkMetaAccess,
+  checkMetaAccessOf,
+}));
 vi.mock('@/shared/lib/prisma', () => {
   const model = () => ({
     findMany: vi.fn().mockResolvedValue([]),
@@ -69,6 +75,7 @@ const check = (body: object = { integrationId: 'ig' }) =>
 beforeEach(() => {
   vi.clearAllMocks();
   checkMetaAccess.mockResolvedValue(access);
+  checkMetaAccessOf.mockResolvedValue(new Map([['ig', access]]));
 });
 
 describe('GET audience', () => {
@@ -114,6 +121,7 @@ describe('GET audience', () => {
       organizationId: 'org-a',
       customerId: { in: ['client-a'] },
       deletedAt: null,
+      disabled: false,
     });
     expect(db.socialAudienceSnapshot.findMany.mock.calls[0][0].where).toEqual({
       integrationId: { in: ['ig'] },

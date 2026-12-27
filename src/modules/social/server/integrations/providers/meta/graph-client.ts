@@ -12,7 +12,10 @@ export interface GraphConfig {
 }
 
 /** Meta rate-limit / throttle Graph error codes (retryable). */
-const RATE_LIMIT_CODES = new Set([4, 17, 32]);
+const RATE_LIMIT_CODES = new Set([4, 17, 32, 613]);
+
+/** The codes for the limit of a single Page, Instagram account or ad account. */
+const ACCOUNT_LIMIT_CODES = { from: 80000, to: 80014 };
 
 /** Missing permission / unapproved feature. Only App Review clears these; a retry never does. */
 const PERMISSION_CODES = new Set([10, 200]);
@@ -49,7 +52,15 @@ export class GraphApiError extends Error {
 
   /** App / user / page rate limit — safe for BullMQ exponential backoff. */
   get isRateLimitError() {
-    return this.code !== undefined && RATE_LIMIT_CODES.has(this.code);
+    return (
+      this.code !== undefined && (RATE_LIMIT_CODES.has(this.code) || this.isAccountLimitError)
+    );
+  }
+
+  /** A rate limit of this one account: a sync over many can go on with the others. */
+  get isAccountLimitError() {
+    const { from, to } = ACCOUNT_LIMIT_CODES;
+    return this.code !== undefined && this.code >= from && this.code <= to;
   }
 
   /**

@@ -22,9 +22,16 @@ describe('GraphApiError classification', () => {
   });
 
   it('treats throttle codes as retryable rate limits', () => {
-    for (const code of [4, 17, 32]) {
+    for (const code of [4, 17, 32, 613, 80000, 80001, 80002, 80014]) {
       expect(new GraphApiError('rate limited', 400, code).isRateLimitError).toBe(true);
     }
+  });
+
+  it('tells the limit of one account from the limit of the whole app', () => {
+    const codes = [4, 613, 79999, 80000, 80014, 80015];
+    expect(codes.filter((code) => new GraphApiError('', 400, code).isAccountLimitError)).toEqual([
+      80000, 80014,
+    ]);
   });
 
   it('treats an unapproved permission or feature as a permission error', () => {

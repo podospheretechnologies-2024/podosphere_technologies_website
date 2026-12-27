@@ -7,6 +7,7 @@ import {
 } from '../integrations/providers/meta/graph-client';
 import {
   graphErrorText,
+  isBadMetric,
   isPermissionProblem,
   isTooFewPeople,
   readBreakdown,
@@ -14,8 +15,6 @@ import {
   stopsSync,
   type InsightRow,
 } from './insight-rows';
-
-export type AccountInsightMetric = 'reach' | 'impressions' | 'profile_views' | 'website_clicks';
 
 interface InsightRequest {
   /** Meta's metric name and the `SocialInsightDaily.metric` it is saved as. */
@@ -169,18 +168,26 @@ function readSplit(rows: InsightRow[], metric: string, breakdown: string): [stri
   return lines.map(([dimension, value]) => [dimension.toUpperCase(), value]);
 }
 
-async function readRequests(
+/**
+ * Daily numbers of a Facebook Page or Instagram account: the `main` ones the reports always showed,
+ * or the `more` ones. A number Meta refuses comes back as an error with Meta's reason, so the page
+ * can say why it is missing. Save the values before you throw `stopped`.
+ */
+export async function fetchAccountInsightsDetailed(
   config: GraphConfig,
   provider: 'facebook' | 'instagram',
   accountId: string,
   token: string,
-  requests: InsightRequest[]
+  part: 'main' | 'more'
 ): Promise<{
   values: Record<string, number>;
   errors: AccountInsightError[];
-  /** Set when a missing permission ended it before the first number. */
-  refused?: GraphApiError;
+  /** A missing permission ended it before the first number: every further request would fail too. */
+  refused?: boolean;
+  /** The dead token or rate limit that ended it, next to what had arrived. */
+  stopped?: GraphApiError;
 }> {
+  const requests = (part === 'main' ? MAIN_REQUESTS : MORE_REQUESTS)[provider];
   const values: Record<string, number> = {};
   const errors: AccountInsightError[] = [];
 
@@ -218,11 +225,12 @@ async function readRequests(
     try {
       await ask(request, request.metrics);
     } catch (error) {
-      if (stopsSync(error)) throw error;
-      const refused = isPermissionProblem(error);
-      if (refused || request.metrics.length === 1) {
+      if (stopsSync(error)) return { values, errors, stopped: error };
+      if (request.metrics.length === 1 || !isBadMetric(error)) {
         note(request.metrics, error);
-        if (refused && Object.keys(values).length === 0) return { values, errors, refused: error };
+        if (part === 'main' && isPermissionProblem(error) && Object.keys(values).length === 0) {
+          return { values, errors, refused: true };
+        }
         continue;
       }
       // One bad metric fails the group: ask one by one to keep the good ones.
@@ -230,44 +238,12 @@ async function readRequests(
         try {
           await ask(request, [metric]);
         } catch (single) {
-          if (stopsSync(single)) throw single;
+          if (stopsSync(single)) return { values, errors, stopped: single };
           note([metric], single);
         }
       }
     }
   }
-  return { values, errors };
-}
-
-/**
- * The latest daily numbers of a Facebook Page or Instagram account. A number Meta doesn't give is
- * left out. Dead tokens and rate limits are thrown for the caller to handle; so is a permission that
- * is missing from the start, because every further request would fail the same way.
- */
-export async function fetchAccountInsights(
-  config: GraphConfig,
-  provider: 'facebook' | 'instagram',
-  accountId: string,
-  token: string
-): Promise<Partial<Record<AccountInsightMetric, number>>> {
-  const requests = MAIN_REQUESTS[provider];
-  const { values, refused } = await readRequests(config, provider, accountId, token, requests);
-  if (refused) throw refused;
-  return values;
-}
-
-/**
- * All daily numbers, with Meta's reason for each one it refused, so the page can say why numbers are
- * missing. A missing permission is one of those reasons; dead tokens and rate limits are thrown.
- */
-export async function fetchAccountInsightsDetailed(
-  config: GraphConfig,
-  provider: 'facebook' | 'instagram',
-  accountId: string,
-  token: string
-): Promise<{ values: Record<string, number>; errors: AccountInsightError[] }> {
-  const requests = [...MAIN_REQUESTS[provider], ...MORE_REQUESTS[provider]];
-  const { values, errors } = await readRequests(config, provider, accountId, token, requests);
   return { values, errors };
 }
 
