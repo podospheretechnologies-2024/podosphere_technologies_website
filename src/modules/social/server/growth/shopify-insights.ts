@@ -132,11 +132,13 @@ export function parseStock(nodes: readonly VariantNode[], sellingProductIds: rea
     .slice(0, STOCK_ROWS);
 }
 
-function reasonOf(error: unknown): string {
-  if (error instanceof ShopifyApiError && error.status === 403) {
+/** Shopify's refusal of one part, in words. Anything else (outage, rate limit, ended login) is thrown again. */
+export function refusalOf(error: unknown): string {
+  if (!(error instanceof ShopifyApiError) || error.status === 401 || error.status === 429 || error.status >= 500) throw error;
+  if (error.status === 403) {
     return 'Shopify did not allow this. The app needs its permission and protected customer data (name, email, phone, address) switched on.';
   }
-  return (error instanceof Error ? error.message : 'Shopify did not answer.').slice(0, 300);
+  return error.message.slice(0, 300);
 }
 
 /**
@@ -151,8 +153,7 @@ export async function fetchStoreInsights(shopDomain: string, token: string, toda
       return await load();
     } catch (error) {
       // Only a refusal is final. After anything else the numbers read earlier are better than none.
-      if (!(error instanceof ShopifyApiError) || error.status === 401 || error.status === 429 || error.status >= 500) throw error;
-      errors[section] = reasonOf(error);
+      errors[section] = refusalOf(error);
       return empty;
     }
   };
