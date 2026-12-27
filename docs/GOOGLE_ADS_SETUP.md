@@ -27,7 +27,7 @@ is confirmed by Google's docs, and §10 for the first try on a real account.
 | Access-token refresh | `getValidAccessToken` (refresh token stored encrypted) |
 | Account discovery | `discoverAccounts` — `customer` then `customer_client` for manager logins |
 | Spend / campaigns / ad groups / ads | `googleAdsService.overview` (GAQL via `googleAds:searchStream`) |
-| Extra tables, one call per opened tab | `google-ads-report.service.ts` → `accounts/[id]/report?view=…` |
+| Extra tables, read when a tab is opened | `google-ads-report.service.ts` → `accounts/[id]/report?view=…` |
 | Changes (admin only) | `google-ads-write.service.ts` → `accounts/[id]/status`, `/budget`, `/exclude-term` |
 | Log of the changes | `ad_change_logs` with `adAccountId = google:<customer id>` → `accounts/[id]/change-log` |
 | Map an account to a Podo client | `assignAccount` → `social_google_ads_accounts.customerId` |
@@ -55,7 +55,8 @@ Google **sunset developer tokens on 9 September 2026**. API access level is now 
 Apply there, not in the Google Ads API Center.
 
 `overview` issues 5 GAQL calls per account per page load. An extra tab issues 1 call when it is
-opened (2 for places and campaign numbers) and is not read again until "Read again" or other dates.
+opened (2 for search terms, places and campaign numbers) and is not read again until "Read again",
+other dates or a change made here.
 A pause or an excluded term takes 3 calls (read, check, change), a budget 4, and the overview is read
 again after each. Explorer's daily cap is the number to watch if many accounts are refreshed often —
 not a blocker at current client counts.
@@ -203,7 +204,7 @@ tried on a live account yet.**
 | Negative keywords on a campaign and an ad group | `samples/add-campaign-targeting-criteria`, `docs/campaigns/search-campaigns/getting-started`, `diff-tool/…/resources/ad_group_criterion` |
 | Budget fields, shared or not, smallest unit | `fields/v24/campaign_budget`, `docs/campaigns/budgets/create-budgets`, `docs/campaigns/budgets/share-budgets`, `fields/v24/currency_constant`, `docs/common-errors` |
 | Which errors leave the outcome open | `docs/best-practices/understand-api-errors`, `docs/best-practices/error-types` |
-| Search terms, keywords, age, gender | `docs/query/cookbook`, `fields/v24/search_term_view`, `fields/v24/keyword_view`, `docs/reporting/criteria-metrics` |
+| Search terms, keywords, age, gender | `docs/query/cookbook`, `docs/reporting/segmentation`, `fields/v24/search_term_view`, `fields/v24/keyword_view`, `docs/reporting/criteria-metrics` |
 | Device and hour | `docs/reporting/segmentation`, `fields/v24/campaign`, `fields/v16/campaign` |
 | Places and their names | `docs/experiments/pull-geo-data`, `fields/v26/geographic_view`, `fields/v24/geo_target_constant` |
 | Conversion value, ROAS, impression share and its edge values | `diff-tool/…/common/metrics`, `fields/v24/campaign`, `fields/v23/campaign` |

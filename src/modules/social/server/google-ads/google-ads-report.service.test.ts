@@ -69,8 +69,10 @@ describe('googleAdsReport', () => {
     ] as const) {
       queries = [];
       await read(view);
-      expect(queries).toHaveLength(1);
-      expect(queries[0]).toContain("segments.date BETWEEN '2026-12-01' AND '2026-12-07'");
+      expect(queries).toHaveLength(view === 'search_terms' ? 2 : 1);
+      for (const query of queries) {
+        expect(query).toContain("segments.date BETWEEN '2026-12-01' AND '2026-12-07'");
+      }
     }
   });
 
@@ -85,24 +87,30 @@ describe('googleAdsReport', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('reads a search term with its keyword', async () => {
+  it('keeps searches without a keyword, and counts no spend twice', async () => {
+    const searchTermView = { searchTerm: 'free sweets', status: 'NONE' };
+    const matched = (adGroupId: string, text: string, rupees: number) => ({
+      searchTermView,
+      segments: { keyword: { info: { text, matchType: 'BROAD' } } },
+      adGroup: { id: adGroupId },
+      metrics: { costMicros: String(rupees * 1_000_000) },
+    });
+    const own = { searchTermView, campaign: { id: '10', name: 'Diwali' } };
     answers = {
+      'segments.keyword': [matched('20', 'sweets', 30), matched('20', 'free', 20)],
       search_term_view: [
-        {
-          searchTermView: { searchTerm: 'free sweets', status: 'NONE' },
-          segments: { keyword: { info: { text: 'sweets', matchType: 'BROAD' } } },
-          campaign: { id: '10', name: 'Diwali' },
-          adGroup: { id: '20', name: 'Sweets' },
-          metrics: metrics(50, 4, 2),
-        },
+        { ...own, adGroup: { id: '20', name: 'Sweets' }, metrics: metrics(50, 4, 2) },
+        { ...own, adGroup: { id: '21', name: 'Whole site' }, metrics: metrics(5, 1, 0) },
       ],
     };
-    expect((await read('search_terms')).rows).toEqual([
+    const { rows, note } = await read('search_terms');
+    expect(rows).toEqual([
       {
         term: 'free sweets',
         status: 'NONE',
         keyword: 'sweets',
         matchType: 'BROAD',
+        moreKeywords: 1,
         campaignId: '10',
         campaignName: 'Diwali',
         adGroupId: '20',
@@ -113,7 +121,21 @@ describe('googleAdsReport', () => {
         conversions: 2,
         costPerConversion: 25,
       },
+      expect.objectContaining({
+        adGroupName: 'Whole site',
+        keyword: null,
+        matchType: null,
+        moreKeywords: 0,
+        spend: 5,
+      }),
     ]);
+    expect(note).toBe('Search terms of Performance Max campaigns are not listed here.');
+    expect(queries[0]).not.toContain('segments.keyword');
+
+    answers['segments.keyword'] = 400;
+    const refused = await read('search_terms');
+    expect(refused.rows).toMatchObject([{ spend: 50, keyword: null }, { spend: 5 }]);
+    expect(refused.note).toContain('did not give the keywords');
   });
 
   it('leaves the quality score empty when Google has none', async () => {
@@ -170,6 +192,14 @@ describe('googleAdsReport', () => {
       { label: 'City not known', spend: 1 },
     ]);
     expect(queries[1]).toContain('geo_target_constant.id IN (1007751)');
+  });
+
+  it('says when a city may be missing some of its rows', async () => {
+    const row = { segments: {}, metrics: metrics(1, 1, 0) };
+    answers = { geographic_view: Array(9_999).fill(row) };
+    expect(await read('places')).toMatchObject({ rows: [{ spend: 9_999 }], note: null });
+    answers = { geographic_view: Array(10_000).fill(row) };
+    expect((await read('places')).note).toContain('too low');
   });
 
   it('keeps the campaign numbers when Google refuses the impression shares', async () => {

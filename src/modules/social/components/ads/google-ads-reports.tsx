@@ -137,7 +137,14 @@ const COLUMNS: {
     {
       label: 'Keyword',
       text: true,
-      cell: (row) => <NameCell name={row.keyword ?? '–'} sub={match(row.matchType)} />,
+      cell: (row) => (
+        <NameCell
+          name={row.keyword ?? '–'}
+          sub={[match(row.matchType), row.moreKeywords > 0 && `and ${row.moreKeywords} more`]
+            .filter(Boolean)
+            .join(', ')}
+        />
+      ),
     },
     { label: 'Status', text: true, cell: (row) => TERM_STATUS[row.status] ?? 'Not known' },
     ...numberColumns(currency),

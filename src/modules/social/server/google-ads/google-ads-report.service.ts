@@ -23,6 +23,8 @@ import {
  */
 
 const ROWS = 500;
+/** For rows that are added up here first: high enough for whole sums, and still an end. */
+const ROWS_TO_ADD_UP = 10_000;
 const PLACES = 100;
 const LEADS = 200;
 const MICROS = 1_000_000;
@@ -48,6 +50,8 @@ function numbers(metrics: Metrics | undefined) {
 
 const more = (rows: unknown[], limit = ROWS) =>
   rows.length >= limit ? `Only the ${limit} with the most spend.` : null;
+
+const notes = (...parts: (string | false | null)[]) => parts.filter(Boolean).join(' ') || null;
 
 const inAdGroup = (row: GaqlRow) => ({
   campaignId: row.campaign?.id ?? '',
@@ -102,7 +106,7 @@ const lastPart = (resourceName: string) => resourceName.split('/').pop() ?? '';
 
 async function placeRows(run: Run, during: string): Report<'places'> {
   const rows = await run(
-    `SELECT segments.geo_target_city, ${NUMBERS} FROM geographic_view WHERE ${during} ORDER BY metrics.cost_micros DESC LIMIT ${ROWS}`
+    `SELECT segments.geo_target_city, ${NUMBERS} FROM geographic_view WHERE ${during} ORDER BY metrics.cost_micros DESC LIMIT ${ROWS_TO_ADD_UP}`
   );
   const all = addUp(rows, (row) => lastPart(row.segments?.geoTargetCity ?? ''));
   const places = all.slice(0, PLACES);
@@ -121,7 +125,54 @@ async function placeRows(run: Run, during: string): Report<'places'> {
       // Google writes "Jaipur,Rajasthan,India".
       label: names.get(place.key)?.split(',').join(', ') ?? 'City not known',
     })),
-    note: all.length > PLACES ? `Only the ${PLACES} with the most spend.` : more(rows),
+    note: notes(
+      all.length > PLACES && `Only the ${PLACES} with the most spend.`,
+      rows.length >= ROWS_TO_ADD_UP &&
+        'Google has more rows than are read here, so the numbers of a city can be too low.'
+    ),
+  };
+}
+
+/**
+ * Asked twice: Google drops every search without a keyword (Dynamic Search Ads, Shopping) as soon as
+ * a query has the keyword in it. The numbers come from the first query only.
+ */
+async function searchTermRows(run: Run, during: string): Report<'search_terms'> {
+  const [rows, matched] = await Promise.all([
+    run(
+      `SELECT search_term_view.search_term, search_term_view.status, campaign.id, campaign.name, ad_group.id, ad_group.name, ${NUMBERS} FROM search_term_view WHERE ${during} ORDER BY metrics.cost_micros DESC LIMIT ${ROWS}`
+    ),
+    // The terms stay when Google refuses this one.
+    run(
+      `SELECT search_term_view.search_term, segments.keyword.info.text, segments.keyword.info.match_type, ad_group.id, metrics.cost_micros FROM search_term_view WHERE ${during} ORDER BY metrics.cost_micros DESC LIMIT ${ROWS_TO_ADD_UP}`
+    ).catch(() => null),
+  ]);
+  const keyOf = (row: GaqlRow) => JSON.stringify([row.adGroup?.id, row.searchTermView?.searchTerm]);
+  // Most spend first, so the first keyword of a term is the one to show.
+  const keywordsOf = new Map<string, GaqlRow[]>();
+  for (const row of matched ?? []) {
+    const key = keyOf(row);
+    keywordsOf.set(key, [...(keywordsOf.get(key) ?? []), row]);
+  }
+  return {
+    rows: rows.map((row) => {
+      const keywords = keywordsOf.get(keyOf(row)) ?? [];
+      const top = keywords[0]?.segments?.keyword?.info;
+      return {
+        ...numbers(row.metrics),
+        ...inAdGroup(row),
+        term: row.searchTermView?.searchTerm ?? '',
+        keyword: top?.text ?? null,
+        matchType: top?.matchType ?? null,
+        moreKeywords: Math.max(keywords.length - 1, 0),
+        status: row.searchTermView?.status ?? 'UNKNOWN',
+      };
+    }),
+    note: notes(
+      more(rows),
+      !matched && 'Google did not give the keywords just now.',
+      'Search terms of Performance Max campaigns are not listed here.'
+    ),
   };
 }
 
@@ -239,22 +290,7 @@ async function leadRows(run: Run): Report<'leads'> {
 }
 
 const READERS: { [V in GoogleAdsReportView]: (run: Run, during: string) => Report<V> } = {
-  async search_terms(run, during) {
-    const rows = await run(
-      `SELECT search_term_view.search_term, search_term_view.status, segments.keyword.info.text, segments.keyword.info.match_type, campaign.id, campaign.name, ad_group.id, ad_group.name, ${NUMBERS} FROM search_term_view WHERE ${during} ORDER BY metrics.cost_micros DESC LIMIT ${ROWS}`
-    );
-    return {
-      rows: rows.map((row) => ({
-        ...numbers(row.metrics),
-        ...inAdGroup(row),
-        term: row.searchTermView?.searchTerm ?? '',
-        keyword: row.segments?.keyword?.info?.text ?? null,
-        matchType: row.segments?.keyword?.info?.matchType ?? null,
-        status: row.searchTermView?.status ?? 'UNKNOWN',
-      })),
-      note: more(rows),
-    };
-  },
+  search_terms: searchTermRows,
   async keywords(run, during) {
     const rows = await run(
       `SELECT ad_group_criterion.criterion_id, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status, ad_group_criterion.quality_info.quality_score, campaign.id, campaign.name, ad_group.id, ad_group.name, ${NUMBERS} FROM keyword_view WHERE ${during} AND ad_group_criterion.status != 'REMOVED' ORDER BY metrics.cost_micros DESC LIMIT ${ROWS}`

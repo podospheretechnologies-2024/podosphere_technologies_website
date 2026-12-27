@@ -72,9 +72,11 @@ interface InAdGroup {
 
 export interface GoogleAdsSearchTermRow extends Numbers, InAdGroup {
   term: string;
-  /** The keyword that brought this search; null when Google does not name one. */
+  /** The keyword with the most spend on this search; null when Google does not name one. */
   keyword: string | null;
   matchType: string | null;
+  /** How many other keywords brought this search too. */
+  moreKeywords: number;
   /** Of Google: ADDED, EXCLUDED, ADDED_EXCLUDED or NONE. */
   status: string;
 }
