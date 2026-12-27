@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server';
 import { reschedulePostSchema, savePostSchema } from '@/modules/social/server/posts/post.schema';
+import { permissionToSave, scopeForPostChange } from '@/modules/social/server/posts/post-access';
 import { postService } from '@/modules/social/server/posts/post.service';
 import { getClientScope } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
@@ -20,7 +21,7 @@ export async function PUT(request: NextRequest, ctx: Context) {
   try {
     const { group } = await ctx.params;
     const body = savePostSchema.parse(await request.json());
-    const scope = await getClientScope(body.type === 'draft' ? 'draft' : 'publish');
+    const scope = await scopeForPostChange(group, permissionToSave(body.type));
     return Response.json(await postService.update(scope, group, body));
   } catch (error) {
     return errorResponse(error);
@@ -31,7 +32,7 @@ export async function PUT(request: NextRequest, ctx: Context) {
 export async function PATCH(request: NextRequest, ctx: Context) {
   try {
     const { group } = await ctx.params;
-    const scope = await getClientScope('publish');
+    const scope = await scopeForPostChange(group);
     const body = reschedulePostSchema.parse(await request.json());
     await postService.reschedule(scope, group, body);
     return new Response(null, { status: 204 });
@@ -43,7 +44,7 @@ export async function PATCH(request: NextRequest, ctx: Context) {
 export async function DELETE(_request: NextRequest, ctx: Context) {
   try {
     const { group } = await ctx.params;
-    const scope = await getClientScope('draft');
+    const scope = await scopeForPostChange(group);
     await postService.remove(scope, group);
     return new Response(null, { status: 204 });
   } catch (error) {

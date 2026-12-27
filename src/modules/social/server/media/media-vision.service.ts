@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getServerEnv } from '@/shared/lib/env';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { askClaude, isClaudeConfigured } from '../ai/claude.client';
+import { mayUseServerCredentials } from '../operator-credentials';
 import { prepareImageForVision } from './platform-resize';
 
 const VisionResultSchema = z.object({
@@ -56,7 +57,10 @@ async function analyzeWithClaude(
   });
 }
 
-async function analyzeWithOpenAI(jpeg: Buffer): Promise<MediaVisionResult> {
+async function analyzeWithOpenAI(scope: ClientScope, jpeg: Buffer): Promise<MediaVisionResult> {
+  if (!(await mayUseServerCredentials(scope.organizationId))) {
+    throw new Error('this workspace has no AI key of its own');
+  }
   const apiKey = getServerEnv().OPENAI_API_KEY;
   if (!apiKey) {
     throw new Error('OPENAI_API_KEY is not set');
@@ -109,7 +113,7 @@ export async function analyzeUploadedImage(
     const { buffer } = await prepareImageForVision(imageBuffer);
     const raw = isClaudeConfigured()
       ? await analyzeWithClaude(scope, buffer)
-      : await analyzeWithOpenAI(buffer);
+      : await analyzeWithOpenAI(scope, buffer);
     const cleaned = cleanVisionResult(raw);
     if (!cleaned.alt || cleaned.captionIdeas.length === 0) {
       return null;

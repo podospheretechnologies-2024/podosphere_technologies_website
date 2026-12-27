@@ -19,8 +19,8 @@ interface MonthViewProps {
   onMove?: (post: DraggedPost, date: Dayjs) => void;
   onCreate?: (date: Dayjs) => void;
   onShowDay: (day: Dayjs) => void;
-  /** When false, chips are not draggable and mutate actions are hidden. */
-  canManage?: boolean;
+  /** False for a post: its chip is view only (no drag, edit or delete). */
+  canChange: (post: PostListItem) => boolean;
 }
 
 export function MonthView({
@@ -32,7 +32,7 @@ export function MonthView({
   onMove,
   onCreate,
   onShowDay,
-  canManage = true,
+  canChange,
 }: MonthViewProps) {
   const postsByDay = groupPosts(posts, dayKey);
   const now = dayjs();
@@ -76,7 +76,7 @@ export function MonthView({
                 outsideMonth &&
                   'bg-[repeating-linear-gradient(-45deg,transparent,transparent_6px,rgba(255,255,255,0.03)_6px,rgba(255,255,255,0.03)_7px)] opacity-50',
                 isToday && 'bg-primary/5',
-                !disabled && canManage && 'hover:ring-primary/50 hover:ring-1 hover:ring-inset'
+                !disabled && onCreate && 'hover:ring-primary/50 hover:ring-1 hover:ring-inset'
               )}
             >
               <span
@@ -93,7 +93,7 @@ export function MonthView({
                   post={post}
                   onOpen={onOpen}
                   onDelete={onDelete}
-                  canManage={canManage}
+                  canManage={canChange(post)}
                 />
               ))}
               {hidden > 0 && (

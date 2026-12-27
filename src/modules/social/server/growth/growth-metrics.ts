@@ -172,6 +172,19 @@ export function parseBreakdown(
     .slice(0, limit);
 }
 
+/**
+ * Sessions of a range, the same way on the team's desk and in the client portal: per day the
+ * store's own count, else Google Analytics. Null when neither has a number.
+ */
+export function sessionsInRange(
+  storeDays: { date: Date; sessions: number | null }[],
+  websiteDays: { date: Date; sessions: number }[]
+): number | null {
+  const byDay = new Map<number, number>(websiteDays.map((day) => [+day.date, day.sessions]));
+  for (const day of storeDays) if (day.sessions != null) byDay.set(+day.date, day.sessions);
+  return byDay.size ? [...byDay.values()].reduce((sum, value) => sum + value, 0) : null;
+}
+
 /** Next 15-day (or N-day) report due date from the last report's creation day. */
 export function reportDue(
   lastCreatedDay: string | null,

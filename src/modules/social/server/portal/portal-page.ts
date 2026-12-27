@@ -7,6 +7,7 @@ import { getPortalSessionOrNull } from '@/shared/server/portal-session';
 import {
   PORTAL_BASE_PATH,
   canPortalAct,
+  canPortalConnectNew,
   enabledPortalTabs,
   type PortalTabDefinition,
   type PortalTabId,
@@ -25,6 +26,8 @@ export type PortalPageContext = {
   nav: PortalNavItem[];
   /** True when the agency lets this client change things on the tab (not just view). */
   canAct: (tabId: PortalTabId) => boolean;
+  /** True when the agency lets this client add new social accounts. */
+  canConnectNew: boolean;
 };
 
 /** `returnTo`: the portal address to open after signing in, for links from an email. */
@@ -64,8 +67,8 @@ export async function requirePortalPage(
       brandingFromOrg({ name: 'Client Portal', slug: 'portal' }));
 
   if (tabs.length === 0) {
-    // Should not happen — channels/content always default on — but stay safe.
-    redirect('/login');
+    // The agency has hidden every tab: say so instead of showing a bare login form.
+    redirect('/login?error=portal-off');
   }
 
   if (tabId && !tabs.some((tab) => tab.id === tabId)) {
@@ -87,6 +90,7 @@ export async function requirePortalPage(
     tabs,
     nav,
     canAct: (id) => canPortalAct(id, flags),
+    canConnectNew: canPortalConnectNew(flags),
   };
 }
 

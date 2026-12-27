@@ -40,6 +40,9 @@ vi.mock('./portal-tabs.service', () => ({
   },
 }));
 vi.mock('../growth/growth.service', () => ({
+  resolveRange: vi
+    .fn()
+    .mockResolvedValue({ from: '2026-10-19', to: '2026-11-17', label: 'Last 30 days' }),
   getSettings: vi.fn().mockResolvedValue({
     targetRoas: 10,
     targetCpl: null,
@@ -64,11 +67,13 @@ vi.mock('@/shared/lib/prisma', () => {
   });
   return {
     prisma: {
+      organization: { findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }) },
       adAccount: model(),
       adInsightDaily: model(),
+      shopifyDailyMetric: model(),
+      ga4DailyMetric: model(),
       adEntity: model(),
       socialPost: model(),
-      organization: { findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }) },
       socialAdPlanItem: model(),
       socialBlog: model(),
       socialGrowthReport: model(),
@@ -120,6 +125,7 @@ describe('portal growth overview isolation', () => {
     expect(whereOf(db.adAccount.findMany)).toEqual({
       organizationId: ORG,
       customerId: CLIENT_A,
+      isAgencyAccount: false,
     });
     expect(whereOf(db.socialPost.count)).toMatchObject({
       organizationId: ORG,
@@ -190,9 +196,9 @@ describe('portal growth campaigns isolation', () => {
 
   it('decide looks up the ad plan only for session org + client', async () => {
     db.socialAdPlanItem.findFirst.mockResolvedValueOnce(null);
-    await expect(
-      portalGrowthCampaignsService.decide(sessionA, 'ad-b', 'approved')
-    ).rejects.toThrow(/not found/i);
+    await expect(portalGrowthCampaignsService.decide(sessionA, 'ad-b', 'approved')).rejects.toThrow(
+      /not found/i
+    );
     expect(whereOf(db.socialAdPlanItem.findFirst)).toEqual({
       id: 'ad-b',
       organizationId: ORG,
@@ -206,9 +212,9 @@ describe('portal growth blogs isolation', () => {
 
   it('decide looks up the blog only for session org + client', async () => {
     db.socialBlog.findFirst.mockResolvedValueOnce(null);
-    await expect(
-      portalGrowthBlogsService.decide(sessionA, 'blog-b', 'approve')
-    ).rejects.toThrow(/not found/i);
+    await expect(portalGrowthBlogsService.decide(sessionA, 'blog-b', 'approve')).rejects.toThrow(
+      /not found/i
+    );
     expect(whereOf(db.socialBlog.findFirst)).toEqual({
       id: 'blog-b',
       organizationId: ORG,

@@ -62,6 +62,8 @@ export type SavePostBody = z.infer<typeof savePostSchema>;
 export const listPostsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   state: z.enum(POST_LIST_FILTER_VALUES).default('all'),
+  /** Only this channel; it still has to be in the caller's scope. */
+  channel: z.string().max(64).optional(),
 });
 
 export type ListPostsQuery = z.infer<typeof listPostsQuerySchema>;

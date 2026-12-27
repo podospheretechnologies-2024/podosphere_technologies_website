@@ -1,5 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
+import { isTimeZone } from '@/shared/lib/time-zone';
 import {
   WHATSAPP_AUTO_REPLY_MATCH_TYPES,
   WHATSAPP_AUTO_REPLY_NAME_MAX,
@@ -79,7 +80,26 @@ export const saveWhatsAppAutoReplySchema = z
           path: ['businessHoursEnd'],
         });
       }
+      if (body.businessHoursTimezone && !isTimeZone(body.businessHoursTimezone)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Unknown time zone. For India use Asia/Kolkata',
+          path: ['businessHoursTimezone'],
+        });
+      }
+      if (body.businessHoursDays.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Pick at least one day',
+          path: ['businessHoursDays'],
+        });
+      }
     }
   });
+
+/** A rule without a client gets one. */
+export const assignWhatsAppAutoReplySchema = z.object({ customerId: z.string().uuid() });
+
+export const switchWhatsAppAutoRepliesSchema = z.object({ enabled: z.boolean() });
 
 export type SaveWhatsAppAutoReplyBody = z.infer<typeof saveWhatsAppAutoReplySchema>;

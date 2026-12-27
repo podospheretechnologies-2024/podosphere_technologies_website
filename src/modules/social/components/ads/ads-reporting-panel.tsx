@@ -1,21 +1,26 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { ADS_REPORT_BREAKDOWNS, type AdsReportBreakdown, type AdsReportLevel } from '../../types/ads';
+import { dayRangeLabel } from '@/shared/lib/day-label';
+import {
+  ADS_REPORT_BREAKDOWNS,
+  type AdsReportBreakdown,
+  type AdsReportLevel,
+} from '../../types/ads';
 import { downloadAdsCsv } from '../../lib/ads-csv';
 import { useAdsReport } from '../../hooks/use-ads';
 import type { AdsOverviewDateInput } from '../../hooks/use-ads';
 
 const money = (value: number, currency: string) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(value);
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(
+    value
+  );
 const count = new Intl.NumberFormat('en-IN');
 
-function delta(current: number, previous: number | undefined) {
+function delta(current: number, previous: number | undefined, currency: string) {
   if (previous == null) return null;
   const change = current - previous;
-  if (change === 0) return '0';
-  const sign = change > 0 ? '+' : '';
-  return `${sign}${count.format(change)}`;
+  return `${change > 0 ? '+' : ''}${money(change, currency)}`;
 }
 
 export function AdsReportingPanel({
@@ -85,7 +90,11 @@ export function AdsReportingPanel({
     <div className="flex-1 overflow-auto bg-[#F0F2F5] p-4">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <button type="button" onClick={onBack} className="text-[13px] font-semibold text-[#1877F2]">
+          <button
+            type="button"
+            onClick={onBack}
+            className="text-[13px] font-semibold text-[#1877F2]"
+          >
             ← Campaigns
           </button>
           <h2 className="mt-1 text-[17px] font-bold text-[#050505]">Ads Reporting</h2>
@@ -138,6 +147,11 @@ export function AdsReportingPanel({
           />
           Compare previous period
         </label>
+        {report.data?.compareSince && report.data.compareUntil && (
+          <span className="text-[13px] text-[#65676B]">
+            {dayRangeLabel(report.data.compareSince, report.data.compareUntil)}
+          </span>
+        )}
       </div>
 
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -150,8 +164,10 @@ export function AdsReportingPanel({
           ] as const
         ).map(([label, value]) => (
           <div key={label} className="rounded-lg border border-[#DADDE1] bg-white p-3 shadow-sm">
-            <p className="text-[11px] font-semibold tracking-wide text-[#65676B] uppercase">{label}</p>
-            <p className="mt-1 text-lg font-semibold tabular-nums">{value}</p>
+            <p className="text-[11px] font-semibold tracking-wide text-[#65676B] uppercase">
+              {label}
+            </p>
+            <p className="mt-1 text-lg font-semibold tabular-nums">{report.data ? value : '—'}</p>
           </div>
         ))}
       </div>
@@ -186,19 +202,26 @@ export function AdsReportingPanel({
             </thead>
             <tbody>
               {rows.map((row, index) => (
-                <tr key={`${row.entityId}-${row.breakdownLabel}-${index}`} className="border-t border-[#DADDE1]">
+                <tr
+                  key={`${row.entityId}-${row.breakdownLabel}-${index}`}
+                  className="border-t border-[#DADDE1]"
+                >
                   <td className="max-w-[240px] truncate px-3 py-2 font-medium">{row.entityName}</td>
                   {breakdown !== 'none' && (
                     <td className="px-3 py-2 text-[#65676B]">{row.breakdownLabel}</td>
                   )}
-                  <td className="px-3 py-2 text-right tabular-nums">{money(row.spend, currency)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{count.format(row.impressions)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {money(row.spend, currency)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {count.format(row.impressions)}
+                  </td>
                   <td className="px-3 py-2 text-right tabular-nums">{count.format(row.reach)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{count.format(row.clicks)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{count.format(row.leads)}</td>
                   {compare && (
-                    <td className="px-3 py-2 text-right tabular-nums text-[#65676B]">
-                      {delta(row.spend, row.previous?.spend) ?? '—'}
+                    <td className="px-3 py-2 text-right text-[#65676B] tabular-nums">
+                      {delta(row.spend, row.previous?.spend, currency) ?? '—'}
                     </td>
                   )}
                 </tr>

@@ -10,6 +10,7 @@ import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useChannels } from '../../hooks/use-channels';
 import {
   deleteChannel,
+  deleteChannelWarning,
   setChannelDisabled,
   startChannelConnect,
 } from '../../lib/integrations.client';
@@ -77,10 +78,7 @@ export function ChannelsManager({ connected, connectError, pickPages }: Channels
       await connect(channel.providerIdentifier, channel.id);
       return;
     }
-    if (
-      action === 'delete' &&
-      !window.confirm(`Delete ${channel.name}? Scheduled posts for this channel will not be sent.`)
-    ) {
+    if (action === 'delete' && !window.confirm(deleteChannelWarning(channel.name))) {
       return;
     }
 

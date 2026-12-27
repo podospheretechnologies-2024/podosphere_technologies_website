@@ -385,6 +385,7 @@ export const whatsappWebhookService = {
               waId,
               body,
               phoneNumberId: webhookPhoneNumberId,
+              sentAt: timestamp,
               // Sending needs a phone number.
               skip: isBroadcastOptOut(body) || isWhatsAppUserId(waId),
             });

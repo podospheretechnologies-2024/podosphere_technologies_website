@@ -424,7 +424,12 @@ async function toListItems(organizationId: string, posts: PostRow[]): Promise<Po
 
 export const postService = {
   async list(scope: ClientScope, query: ListPostsQuery): Promise<PostListPage> {
-    const { total, results } = await postRepository.list(scope, query.page, query.state);
+    const { total, results } = await postRepository.list(
+      scope,
+      query.page,
+      query.state,
+      query.channel
+    );
 
     return {
       page: query.page,

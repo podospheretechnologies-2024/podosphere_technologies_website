@@ -10,18 +10,26 @@ type LoginTab = 'workspace' | 'client';
 
 export function LoginTabs() {
   const searchParams = useSearchParams();
+  const problem = searchParams.get('error');
+  const portalOff = problem === 'portal-off';
   const next = searchParams.get('next');
   // From a link to the portal, so this is a client.
   const portalPath = next?.startsWith('/portal/') ? next : undefined;
-  const [tab, setTab] = useState<LoginTab>(portalPath ? 'client' : 'workspace');
-  const ssoFailed = searchParams.get('error') === 'sso';
+  const [tab, setTab] = useState<LoginTab>(portalOff || portalPath ? 'client' : 'workspace');
 
   return (
     <div className="space-y-6">
-      {ssoFailed ? (
+      {problem === 'sso' ? (
         <p role="alert" className="text-danger text-sm">
           That sign-in link has expired or was already used. Open Podo Social from the Operations
           portal again, or log in below.
+        </p>
+      ) : null}
+
+      {portalOff ? (
+        <p role="alert" className="text-danger text-sm">
+          Your login works, but your agency has not opened any page of the portal for you yet. Ask
+          them to switch on the pages you need.
         </p>
       ) : null}
 

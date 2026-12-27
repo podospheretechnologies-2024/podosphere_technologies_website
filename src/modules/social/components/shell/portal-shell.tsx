@@ -6,7 +6,8 @@ import { KeyRound, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { apiFetch } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
-import { getPortalTab, type PortalTabId } from '../../config/portal-tabs';
+import { portalTabIcons } from '../../config/portal-tab-icons';
+import type { PortalTabId } from '../../config/portal-tabs';
 import { usePortalChatUnread } from '../../hooks/use-client-chat';
 import { IconRail, iconRailItemClass, RailBadge, type IconRailItem } from './icon-rail';
 
@@ -17,7 +18,7 @@ export type PortalBranding = {
   portalTitle: string;
 };
 
-/** Serializable nav entry — icons resolve on the client from `portal-tabs`. */
+/** Serializable nav entry — icons resolve on the client from `portal-tab-icons`. */
 export type PortalNavItem = {
   id: PortalTabId;
   label: string;
@@ -113,7 +114,7 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
   }
 
   const railItems: IconRailItem[] = nav.flatMap((item) => {
-    const icon = getPortalTab(item.id)?.icon;
+    const icon = portalTabIcons[item.id];
     if (!icon) return [];
     const badge = item.id === 'chat' ? chatUnread : undefined;
     return [{ key: item.id, label: item.label, href: item.href, icon, badge }];

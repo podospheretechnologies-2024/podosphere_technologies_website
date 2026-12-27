@@ -1,16 +1,17 @@
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { whatsappOnboardingService } from '@/modules/social/server/whatsapp/whatsapp-growth.service';
-import { requireRole } from '@/shared/server/access';
-import { getClientScope } from '@/shared/server/client-scope';
+import { getAccess, requireRole } from '@/shared/server/access';
+import { getClientScope, listableClientIds } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
 
 export async function GET() {
   try {
     const scope = await getClientScope('inbox');
+    const clientIds = listableClientIds(await getAccess(), 'inbox');
     const [connection, connections] = await Promise.all([
       whatsappOnboardingService.connection(scope),
-      whatsappOnboardingService.listConnections(scope.organizationId),
+      whatsappOnboardingService.listConnections(scope.organizationId, clientIds),
     ]);
     return Response.json({
       ...whatsappOnboardingService.config(),

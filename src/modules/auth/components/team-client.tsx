@@ -66,6 +66,8 @@ export function TeamClient({ initialData }: { initialData: TeamData }) {
   const [draft, setDraft] = useState<ClientAccessEntry[]>([]);
   const [saving, setSaving] = useState(false);
   const [rowError, setRowError] = useState<string | null>(null);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   function startEdit(member: Member) {
     setEditingId(member.id);
@@ -137,8 +139,17 @@ export function TeamClient({ initialData }: { initialData: TeamData }) {
   }
 
   async function revoke(id: string) {
-    await apiFetch(`/api/team/invitations/${id}`, { method: 'DELETE' });
-    await mutate();
+    setRevokingId(id);
+    setRevokeError(null);
+    try {
+      await apiFetch(`/api/team/invitations/${id}`, { method: 'DELETE' });
+    } catch (err) {
+      setRevokeError(err instanceof ApiError ? err.message : 'Could not revoke the invite.');
+    } finally {
+      setRevokingId(null);
+    }
+    // After an error too: the invite may be gone already.
+    await mutate().catch(() => undefined);
   }
 
   return (
@@ -299,6 +310,12 @@ export function TeamClient({ initialData }: { initialData: TeamData }) {
         </table>
       </div>
 
+      {revokeError && (
+        <p role="alert" className="text-sm text-red-600">
+          {revokeError}
+        </p>
+      )}
+
       {/* Pending invites */}
       {invitations.length > 0 && (
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
@@ -327,8 +344,9 @@ export function TeamClient({ initialData }: { initialData: TeamData }) {
                   <td className="px-6 py-4 text-right">
                     <button
                       type="button"
+                      disabled={revokingId === inv.id}
                       onClick={() => void revoke(inv.id)}
-                      className="inline-flex items-center gap-1.5 text-gray-400 transition hover:text-red-600"
+                      className="inline-flex items-center gap-1.5 text-gray-400 transition hover:text-red-600 disabled:opacity-60"
                     >
                       <Trash2 className="size-3.5" /> Revoke
                     </button>

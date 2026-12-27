@@ -80,7 +80,11 @@ export const campaignDraftService = {
       });
       if (count > 0 && isLast) {
         await notificationService
-          .campaignDrafted(job.organizationId, row.customer.name, row.title ?? '')
+          .campaignDrafted(
+            job.organizationId,
+            { id: job.customerId, name: row.customer.name },
+            row.title ?? ''
+          )
           .catch((error) => console.error('[campaign-theme] notify failed', error));
       } else if (count > 0) {
         await enqueueCampaignWeek({ ...job, index: job.index + 1 });

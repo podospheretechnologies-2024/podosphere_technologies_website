@@ -26,26 +26,29 @@ const pendingSchema = z.object({
 export type MetaPagesPendingAccount = z.infer<typeof pendingAccountSchema>;
 export type MetaPagesPending = z.infer<typeof pendingSchema>;
 
-/** Holds encrypted Page tokens between Meta OAuth and the pick-and-save step. */
+/**
+ * Holds encrypted Page tokens between Meta OAuth and the pick-and-save step. `owner` is the
+ * organization for an agency connect, or `startedByClient(...)` for one from the client portal.
+ */
 export const metaPagesPendingStore = {
-  async save(organizationId: string, data: MetaPagesPending): Promise<void> {
+  async save(owner: string, data: MetaPagesPending): Promise<void> {
     await redis.set(
-      `${PENDING_PREFIX}${organizationId}`,
+      `${PENDING_PREFIX}${owner}`,
       JSON.stringify(data),
       'EX',
       PENDING_TTL_SECONDS
     );
   },
 
-  async get(organizationId: string): Promise<MetaPagesPending | null> {
-    const raw = await redis.get(`${PENDING_PREFIX}${organizationId}`);
+  async get(owner: string): Promise<MetaPagesPending | null> {
+    const raw = await redis.get(`${PENDING_PREFIX}${owner}`);
     if (!raw) return null;
     const parsed = pendingSchema.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : null;
   },
 
-  async consume(organizationId: string): Promise<MetaPagesPending | null> {
-    const raw = await redis.getdel(`${PENDING_PREFIX}${organizationId}`);
+  async consume(owner: string): Promise<MetaPagesPending | null> {
+    const raw = await redis.getdel(`${PENDING_PREFIX}${owner}`);
     if (!raw) return null;
     const parsed = pendingSchema.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : null;

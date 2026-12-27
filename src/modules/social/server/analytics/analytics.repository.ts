@@ -5,20 +5,28 @@ import { customerIdFilter, type ScopeCustomerIds } from '@/shared/server/client-
 import { PUBLISHED_POST_TYPE_VALUES } from '../../config/published-posts';
 
 // Only the first post of each channel counts; thread comments are part of the same post.
-function rootPostsWhere(organizationId: string, clientIds: ScopeCustomerIds = 'all'): Prisma.SocialPostWhereInput {
+function rootPostsWhere(
+  organizationId: string,
+  clientIds: ScopeCustomerIds = 'all'
+): Prisma.SocialPostWhereInput {
   return {
     organizationId,
     deletedAt: null,
     parentPostId: null,
     integration: {
       deletedAt: null,
-      customerId: customerIdFilter(clientIds)
+      customerId: customerIdFilter(clientIds),
     },
   };
 }
 
 export const analyticsRepository = {
-  listOutcomes(organizationId: string, start: Date, end: Date, clientIds: ScopeCustomerIds = 'all') {
+  listOutcomes(
+    organizationId: string,
+    start: Date,
+    end: Date,
+    clientIds: ScopeCustomerIds = 'all'
+  ) {
     return prisma.socialPost.findMany({
       where: {
         ...rootPostsWhere(organizationId, clientIds),
@@ -30,15 +38,15 @@ export const analyticsRepository = {
     });
   },
 
-  countUpcoming(organizationId: string, from: Date, clientIds: ScopeCustomerIds = 'all'): Promise<number> {
-    return prisma.socialPost.count({
-      where: { ...rootPostsWhere(organizationId, clientIds), state: 'QUEUE', publishDate: { gte: from } },
-    });
-  },
-
-  countDrafts(organizationId: string, clientIds: ScopeCustomerIds = 'all'): Promise<number> {
-    return prisma.socialPost.count({
-      where: { ...rootPostsWhere(organizationId, clientIds), state: 'DRAFT' },
+  /** Upcoming queued posts and drafts per channel. */
+  countWaiting(organizationId: string, from: Date, clientIds: ScopeCustomerIds = 'all') {
+    return prisma.socialPost.groupBy({
+      by: ['integrationId', 'state'],
+      where: {
+        ...rootPostsWhere(organizationId, clientIds),
+        OR: [{ state: 'QUEUE', publishDate: { gte: from } }, { state: 'DRAFT' }],
+      },
+      _count: { _all: true },
     });
   },
 
@@ -47,7 +55,7 @@ export const analyticsRepository = {
       where: {
         organizationId,
         deletedAt: null,
-        customerId: customerIdFilter(clientIds)
+        customerId: customerIdFilter(clientIds),
       },
       select: {
         id: true,
@@ -61,7 +69,12 @@ export const analyticsRepository = {
     });
   },
 
-  listPublishedPosts(organizationId: string, start: Date, end: Date, clientIds: ScopeCustomerIds = 'all') {
+  listPublishedPosts(
+    organizationId: string,
+    start: Date,
+    end: Date,
+    clientIds: ScopeCustomerIds = 'all'
+  ) {
     return prisma.socialPost.findMany({
       where: {
         ...rootPostsWhere(organizationId, clientIds),
@@ -88,14 +101,19 @@ export const analyticsRepository = {
       orderBy: { publishDate: 'desc' },
     });
   },
-  async listExternalPosts(organizationId: string, start: Date, end: Date, clientIds: ScopeCustomerIds = 'all') {
+  async listExternalPosts(
+    organizationId: string,
+    start: Date,
+    end: Date,
+    clientIds: ScopeCustomerIds = 'all'
+  ) {
     const validIntegrations = await prisma.socialIntegration.findMany({
       where: {
         organizationId,
         deletedAt: null,
-        customerId: customerIdFilter(clientIds)
+        customerId: customerIdFilter(clientIds),
       },
-      select: { id: true }
+      select: { id: true },
     });
     const validIntegrationIds = validIntegrations.map((i: any) => i.id);
 

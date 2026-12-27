@@ -84,6 +84,7 @@ export interface AdsAdSetItem {
   cpm: number | null;
   ctr: number | null;
   cpc: number | null;
+  linkClicks: number | null;
   leads: number;
   costPerLead: number | null;
   startsAt: string | null;
@@ -169,8 +170,8 @@ export interface AdsReportRow {
 export interface AdsReportResult {
   level: AdsReportLevel;
   breakdown: AdsReportBreakdown;
-  since: string | null;
-  until: string | null;
+  since: string;
+  until: string;
   datePreset: string | null;
   compareSince: string | null;
   compareUntil: string | null;
@@ -265,11 +266,13 @@ export interface AdsCatalogsResult {
 
 export interface AdsOverview {
   account: AdAccountItem;
-  /** Present when the request used a Meta date_preset. */
+  /** Present when the request named a preset such as "30 days". */
   datePreset: AdsDatePreset | null;
-  /** Present when the request used a custom since/until range. */
-  since: string | null;
-  until: string | null;
+  /** When these numbers were read from Meta (ISO). They are kept for up to 15 minutes. */
+  fetchedAt: string;
+  /** First and last day of the numbers (YYYY-MM-DD), also for a preset. */
+  since: string;
+  until: string;
   totals: AdsTotals;
   daily: AdsDailyPoint[];
   campaigns: AdsCampaignItem[];

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { PerClient } from '@/modules/social/components/shell/per-client';
 import { AdChatsCard } from '@/modules/social/components/whatsapp/ad-chats-card';
 import { AgencyNotifyCard } from '@/modules/social/components/whatsapp/agency-notify-card';
 import { AutoRepliesCard } from '@/modules/social/components/whatsapp/auto-replies-card';
@@ -19,13 +20,15 @@ export default function WhatsAppPage() {
   return (
     <div className="space-y-5">
       <PageHeader title={label} description={description} />
-      <WhatsAppGrowthTools />
-      <OrderFlowsDesk />
-      <LeadFlowCard />
-      <AgencyNotifyCard />
-      <AdChatsCard />
-      <AutoRepliesCard />
-      <WhatsAppPanel />
+      <PerClient>
+        <WhatsAppGrowthTools />
+        <OrderFlowsDesk />
+        <LeadFlowCard />
+        <AgencyNotifyCard />
+        <AdChatsCard />
+        <AutoRepliesCard />
+        <WhatsAppPanel />
+      </PerClient>
     </div>
   );
 }

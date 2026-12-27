@@ -354,3 +354,28 @@ describe('a post with an open [HOLD]', () => {
     expect(postRepository.reschedule).not.toHaveBeenCalled();
   });
 });
+
+describe('creating a post', () => {
+  it.each(['draft', 'schedule'] as const)(
+    'refuses a %s on a channel outside the scope',
+    async (type) => {
+      vi.mocked(integrationRepository.findManyByIds).mockResolvedValue([
+        { id: 'fb', name: 'Page', providerIdentifier: 'facebook', customerId: 'client-b' },
+      ] as never);
+      await expect(
+        postService.create(
+          { organizationId: 'org-a', customerIds: ['client-a'] },
+          {
+            type,
+            date: '2030-01-05T05:30:00Z',
+            tagIds: [],
+            posts: [
+              { integrationId: 'fb', values: [{ content: 'Hello', mediaIds: [], delay: 0 }] },
+            ],
+          }
+        )
+      ).rejects.toMatchObject({ status: 404 });
+      expect(postRepository.createGroup).not.toHaveBeenCalled();
+    }
+  );
+});

@@ -1,3 +1,4 @@
+import { dayRangeLabel } from '@/shared/lib/day-label';
 import { portalReportsService } from '@/modules/social/server/portal/portal-reports.service';
 
 export async function PortalReportsPanel({
@@ -30,8 +31,7 @@ export async function PortalReportsPanel({
               <div>
                 <div className="font-medium text-foreground">{report.title}</div>
                 <div className="text-sm text-muted-foreground">
-                  {new Date(report.periodStart).toLocaleDateString()} –{' '}
-                  {new Date(report.periodEnd).toLocaleDateString()}
+                  {dayRangeLabel(report.periodStart.slice(0, 10), report.periodEnd.slice(0, 10))}
                 </div>
               </div>
               {report.pdfUrl ? (

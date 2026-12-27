@@ -1,7 +1,13 @@
 import 'server-only';
 import { Worker, type Job } from 'bullmq';
 import { createQueueConnection } from '@/shared/lib/queue';
-import { getAnalyticsQueue, closeAnalyticsQueue, ANALYTICS_JOB, ANALYTICS_QUEUE_NAME } from './analytics.queue';
+import {
+  getAnalyticsQueue,
+  closeAnalyticsQueue,
+  ANALYTICS_JOB,
+  ANALYTICS_QUEUE_NAME,
+  type AnalyticsSyncJobData,
+} from './analytics.queue';
 import { prisma } from '@/shared/lib/prisma';
 import {
   GraphApiError,
@@ -11,7 +17,10 @@ import {
   type GraphConfig,
   type GraphList,
 } from '../integrations/providers/meta/graph-client';
-import { softParseGraph, softParseGraphList } from '../integrations/providers/meta/graph-soft-parse';
+import {
+  softParseGraph,
+  softParseGraphList,
+} from '../integrations/providers/meta/graph-soft-parse';
 import { getServerEnv } from '@/shared/lib/env';
 import { decrypt } from '@/shared/lib/crypto';
 import { integrationRepository } from '../integrations/integration.repository';
@@ -25,6 +34,7 @@ import {
   competitorMediaToJson,
   type CompetitorMediaItem,
 } from './competitor-media';
+import { competitorHandle, competitorService } from './competitor.service';
 
 import { fetchAccountInsights } from './account-insights';
 import { fetchPostMetrics } from './post-metrics';
@@ -117,10 +127,7 @@ function utcDateOnly(date = new Date()): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
 
-function insightValue(
-  rows: InsightRow[] | undefined,
-  name: string
-): number | null {
+function insightValue(rows: InsightRow[] | undefined, name: string): number | null {
   const row = rows?.find((entry) => entry.name === name);
   const value = row?.values?.[0]?.value;
   if (typeof value === 'number') return value;
@@ -155,8 +162,7 @@ async function fetchStoryInsights(
         metric,
       });
       reach = reach ?? insightValue(insights.data, 'reach');
-      impressions =
-        impressions ?? firstInsight(insights.data, ['views', 'impressions']);
+      impressions = impressions ?? firstInsight(insights.data, ['views', 'impressions']);
       replies = replies ?? insightValue(insights.data, 'replies');
       if (reach !== null || impressions !== null || replies !== null) break;
     } catch (error) {
@@ -186,13 +192,9 @@ async function markBackfillRun(
     },
     update: {
       lastRunAt: now,
-      ...(patch.lastError === undefined
-        ? {}
-        : { lastError: patch.lastError }),
+      ...(patch.lastError === undefined ? {} : { lastError: patch.lastError }),
       ...(patch.failures === undefined ? {} : { failures: patch.failures }),
-      ...(patch.backfillDoneAt === undefined
-        ? {}
-        : { backfillDoneAt: patch.backfillDoneAt }),
+      ...(patch.backfillDoneAt === undefined ? {} : { backfillDoneAt: patch.backfillDoneAt }),
       ...(patch.cursor === undefined ? {} : { cursor: patch.cursor }),
       ...(patch.backfillDoneAt ? { lastSuccessAt: now } : {}),
     },
@@ -210,10 +212,14 @@ async function markBackfillRun(
   });
 }
 
-async function syncPosts() {
+async function syncPosts({ organizationId }: AnalyticsSyncJobData) {
   console.log('[analytics-worker] Syncing posts (external posts + basic counts)...');
   const integrations = await prisma.socialIntegration.findMany({
-    where: { providerIdentifier: { in: [...META_PROVIDERS] }, ...SYNCABLE_INTEGRATION },
+    where: {
+      organizationId,
+      providerIdentifier: { in: [...META_PROVIDERS] },
+      ...SYNCABLE_INTEGRATION,
+    },
   });
   const config = getGraphConfig();
 
@@ -233,7 +239,8 @@ async function syncPosts() {
           like_count?: number;
           comments_count?: number;
         }>(config, `${integration.internalId}/media`, token, {
-          fields: 'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count',
+          fields:
+            'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count',
           limit: 50,
         });
         for (const media of mediaItems) {
@@ -241,7 +248,9 @@ async function syncPosts() {
           // Instagram CDN links expire, so refresh the stored link on every sync.
           const thumbnailUrl = media.thumbnail_url || media.media_url || null;
           await prisma.socialExternalPost.upsert({
-            where: { integrationId_externalId: { integrationId: integration.id, externalId: media.id } },
+            where: {
+              integrationId_externalId: { integrationId: integration.id, externalId: media.id },
+            },
             update: {
               likes: media.like_count || 0,
               comments: media.comments_count || 0,
@@ -273,12 +282,15 @@ async function syncPosts() {
         comments?: { summary?: { total_count?: number } };
         reactions?: { summary?: { total_count?: number } };
       }>(config, `${integration.internalId}/published_posts`, token, {
-        fields: 'id,message,created_time,permalink_url,full_picture,comments.summary(true),reactions.summary(true)',
+        fields:
+          'id,message,created_time,permalink_url,full_picture,comments.summary(true),reactions.summary(true)',
         limit: 50,
       });
       for (const post of posts) {
         await prisma.socialExternalPost.upsert({
-          where: { integrationId_externalId: { integrationId: integration.id, externalId: post.id } },
+          where: {
+            integrationId_externalId: { integrationId: integration.id, externalId: post.id },
+          },
           update: {
             likes: post.reactions?.summary?.total_count || 0,
             comments: post.comments?.summary?.total_count || 0,
@@ -300,7 +312,9 @@ async function syncPosts() {
     } catch (e) {
       if (e instanceof GraphApiError && e.isAuthError) {
         await integrationRepository.markRefreshNeeded(integration.id);
-        console.warn(`[analytics-worker] Token invalid for integration ${integration.id}; marked refreshNeeded`);
+        console.warn(
+          `[analytics-worker] Token invalid for integration ${integration.id}; marked refreshNeeded`
+        );
         continue;
       }
       rethrowIfRetryable(e);
@@ -309,10 +323,10 @@ async function syncPosts() {
   }
 }
 
-async function syncPostMetrics() {
+async function syncPostMetrics({ organizationId }: AnalyticsSyncJobData) {
   console.log('[analytics-worker] Syncing post metrics (reach, impressions, saves)...');
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-  
+
   // Find external posts from the last 30 days
   const recentPosts = await prisma.socialExternalPost.findMany({
     where: {
@@ -320,9 +334,9 @@ async function syncPostMetrics() {
     },
   });
 
-  const integrationIds = Array.from(new Set(recentPosts.map(p => p.integrationId)));
+  const integrationIds = Array.from(new Set(recentPosts.map((p) => p.integrationId)));
   const integrations = await prisma.socialIntegration.findMany({
-    where: { id: { in: integrationIds }, ...SYNCABLE_INTEGRATION },
+    where: { organizationId, id: { in: integrationIds }, ...SYNCABLE_INTEGRATION },
     select: { id: true, providerIdentifier: true, accessToken: true },
   });
   const integrationMap = new Map<string, any>(integrations.map((i: any) => [i.id, i]));
@@ -358,7 +372,9 @@ async function syncPostMetrics() {
     } catch (e) {
       if (e instanceof GraphApiError && e.isAuthError) {
         await integrationRepository.markRefreshNeeded(integration.id);
-        console.warn(`[analytics-worker] Token invalid for integration ${integration.id}; marked refreshNeeded`);
+        console.warn(
+          `[analytics-worker] Token invalid for integration ${integration.id}; marked refreshNeeded`
+        );
         continue;
       }
       rethrowIfRetryable(e);
@@ -541,13 +557,10 @@ async function backfillInstagram(
     upserted += 1;
 
     try {
-      await applyPostMetrics(
-        'instagram',
-        media.id,
-        integration.accessToken,
-        row.id,
-        { likes: media.like_count, comments: media.comments_count }
-      );
+      await applyPostMetrics('instagram', media.id, integration.accessToken, row.id, {
+        likes: media.like_count,
+        comments: media.comments_count,
+      });
     } catch (error) {
       if (error instanceof GraphApiError && (error.isAuthError || error.isRateLimitError)) {
         throw error;
@@ -759,12 +772,16 @@ async function upsertDailyMetric(
   });
 }
 
-async function syncDailyInsights() {
+async function syncDailyInsights({ organizationId }: AnalyticsSyncJobData) {
   console.log(
     '[analytics-worker] Syncing daily insights (followers, reach, impressions, profile views, website clicks)...'
   );
   const integrations = await prisma.socialIntegration.findMany({
-    where: { providerIdentifier: { in: [...META_PROVIDERS] }, ...SYNCABLE_INTEGRATION },
+    where: {
+      organizationId,
+      providerIdentifier: { in: [...META_PROVIDERS] },
+      ...SYNCABLE_INTEGRATION,
+    },
   });
   const config = getGraphConfig();
 
@@ -812,7 +829,9 @@ async function syncDailyInsights() {
     } catch (e) {
       if (e instanceof GraphApiError && e.isAuthError) {
         await integrationRepository.markRefreshNeeded(integration.id);
-        console.warn(`[analytics-worker] Token invalid for integration ${integration.id}; marked refreshNeeded`);
+        console.warn(
+          `[analytics-worker] Token invalid for integration ${integration.id}; marked refreshNeeded`
+        );
         continue;
       }
       rethrowIfRetryable(e);
@@ -834,9 +853,9 @@ function mapDiscoveryMedia(rows: CompetitorDiscoveryMedia[]): CompetitorMediaIte
   }));
 }
 
-async function syncCompetitors() {
+async function syncCompetitors({ organizationId }: AnalyticsSyncJobData) {
   console.log('[analytics-worker] Syncing competitor stats + recent media...');
-  const competitors = await prisma.socialCompetitor.findMany();
+  const competitors = await prisma.socialCompetitor.findMany({ where: { organizationId } });
 
   if (competitors.length === 0) return;
 
@@ -844,23 +863,16 @@ async function syncCompetitors() {
 
   for (const comp of competitors) {
     try {
-      // Find ANY connected integration for this org/customer to use its token
-      const integration = await prisma.socialIntegration.findFirst({
-        where: {
-          organizationId: comp.organizationId,
-          ...(comp.customerId ? { customerId: comp.customerId } : {}),
-          providerIdentifier: 'instagram',
-          deletedAt: null,
-        },
-      });
-
-      if (!integration?.internalId) {
-        console.warn(`[analytics-worker] No valid Meta integration found to track competitor ${comp.name}`);
+      const integration = await competitorService.syncChannel(comp.organizationId, comp.customerId);
+      if (!integration) {
+        console.warn(
+          `[analytics-worker] No working Instagram channel to look up competitor ${comp.id}`
+        );
         continue;
       }
 
       const token = decrypt(integration.accessToken);
-      const username = comp.externalId.replace(/[^a-zA-Z0-9._]/g, '');
+      const username = competitorHandle(comp.externalId).replace(/[^a-zA-Z0-9._]/g, '');
       if (!username) {
         console.warn(`[analytics-worker] Skipping competitor ${comp.name}: empty username`);
         continue;
@@ -914,16 +926,17 @@ async function syncCompetitors() {
   }
 }
 
-function processJob(job: Job) {
+export function processJob(job: Pick<Job, 'name' | 'data'>): Promise<unknown> {
+  const data = (job.data ?? {}) as AnalyticsSyncJobData;
   switch (job.name) {
     case ANALYTICS_JOB.syncPosts:
-      return syncPosts();
+      return syncPosts(data);
     case ANALYTICS_JOB.syncPostMetrics:
-      return syncPostMetrics();
+      return syncPostMetrics(data);
     case ANALYTICS_JOB.captureStories:
       return captureStories();
     case ANALYTICS_JOB.syncDailyInsights:
-      return syncDailyInsights().then(syncCompetitors);
+      return syncDailyInsights(data).then(() => syncCompetitors(data));
     case ANALYTICS_JOB.backfill:
       return runBackfill((job.data ?? {}) as BackfillJobData);
     case ANALYTICS_JOB.inboxNamesBackfill:
