@@ -13,6 +13,8 @@ export interface PublishRuleItem {
   media: readonly PublishRuleMedia[];
   /** Only on the first item of a thread, and only what belongs to the channel. */
   options?: ChannelOptions;
+  /** The file behind `options.youtube.thumbnailMediaId`. */
+  thumbnail?: Pick<PublishRuleMedia, 'mimeType'> & { fileSize?: number };
 }
 
 /** Why this item cannot be published on the platform, or null when nothing is known to be wrong. */

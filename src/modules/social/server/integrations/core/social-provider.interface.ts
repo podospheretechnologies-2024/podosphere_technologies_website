@@ -40,6 +40,8 @@ export interface PublishMedia {
   url: string;
   /** Loads the file lazily so nothing is read for items that fail validation. */
   read(): Promise<Buffer>;
+  /** The same file, read piece by piece while it is sent. Left out where the storage cannot. */
+  open?(): Promise<Blob>;
 }
 
 export interface PublishItem {
@@ -77,6 +79,8 @@ export interface DisconnectTarget extends PublishTarget {
 export interface PublishResult {
   releaseId: string;
   releaseUrl: string;
+  /** The post is live, but a part of it did not work. Shown to the team; the post stays published. */
+  warning?: string;
 }
 
 // Every channel (LinkedIn, X, Facebook, ...) implements this contract so the

@@ -345,6 +345,9 @@ async function buildGroupData(
           values.map((value, index) => ({
             content: value.content,
             options: index === 0 ? options : undefined,
+            ...(index === 0 && thumbnailId
+              ? { thumbnail: { mimeType: mimeTypeById.get(thumbnailId) } }
+              : {}),
             media: value.media.map((item) => ({
               type: item.type,
               format: item.format,

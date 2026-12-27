@@ -21,7 +21,10 @@ vi.mock('../integrations/integration.service', () => ({
 }));
 vi.mock('../media/media.repository', () => ({ mediaRepository: { findManyByIds: vi.fn() } }));
 vi.mock('../notifications/notification.service', () => ({
-  notificationService: { postFailed: vi.fn().mockResolvedValue(null) },
+  notificationService: {
+    postFailed: vi.fn().mockResolvedValue(null),
+    create: vi.fn().mockResolvedValue(null),
+  },
 }));
 vi.mock('../ops-portal/portal-events.service', () => ({ portalEvents: { postFailed: vi.fn() } }));
 vi.mock('../posts/recurrence.service', () => ({
@@ -37,6 +40,7 @@ vi.mock('./publish.queue', () => ({ publishQueue: { schedule: vi.fn() } }));
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import type { PublishItem } from '../integrations/core/social-provider.interface';
 import { mediaRepository } from '../media/media.repository';
+import { notificationService } from '../notifications/notification.service';
 import { publishRepository } from './publish.repository';
 import { publishService } from './publish.service';
 
@@ -115,5 +119,25 @@ describe('publishing channel options', () => {
     // The channel moved to client A with its post; the files stayed where they were.
     queued({ youtube: { thumbnailMediaId: 'thumb' } }, { thumb: 'client-b', film: 'client-b' });
     expect(await publishService.publish(job, true)).toBe('published');
+  });
+
+  it('stays published and tells the team when a part of it did not work', async () => {
+    queued(undefined, {});
+    const release = { releaseId: 'r', releaseUrl: 'u' };
+    expect(await publishService.publish(job, true)).toBe('published');
+    expect(notificationService.create).not.toHaveBeenCalled();
+
+    post.mockResolvedValue({ ...release, warning: 'No thumbnail.' });
+    expect(await publishService.publish(job, true)).toBe('published');
+    expect(publishRepository.markPublished).toHaveBeenLastCalledWith('post-1', release);
+    expect(publishRepository.markFailed).not.toHaveBeenCalled();
+    expect(notificationService.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: 'org-a',
+        customerId: 'client-a',
+        type: 'alert',
+        content: 'TV: No thumbnail.',
+      })
+    );
   });
 });

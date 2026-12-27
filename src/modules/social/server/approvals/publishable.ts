@@ -29,15 +29,20 @@ export function groupPublishProblem(
     ];
     const problem = threadPublishProblem(
       root.integration.providerIdentifier,
-      thread.map((row) => ({
-        content: row.content,
-        options: row === root ? readChannelOptions(row.settings) : undefined,
-        media: storedMedia(row.media).map((item) => ({
-          type: item.type,
-          format: item.format,
-          mimeType: mimeTypeById.get(item.id),
-        })),
-      }))
+      thread.map((row) => {
+        const options = row === root ? readChannelOptions(row.settings) : undefined;
+        const thumbnailId = options?.youtube?.thumbnailMediaId;
+        return {
+          content: row.content,
+          options,
+          ...(thumbnailId ? { thumbnail: { mimeType: mimeTypeById.get(thumbnailId) } } : {}),
+          media: storedMedia(row.media).map((item) => ({
+            type: item.type,
+            format: item.format,
+            mimeType: mimeTypeById.get(item.id),
+          })),
+        };
+      })
     );
     if (problem) return `${root.integration.name}: ${problem}`;
   }

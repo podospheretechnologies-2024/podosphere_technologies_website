@@ -44,8 +44,7 @@ export function hasAccountPicker(identifier: string): boolean {
 const SAVES_DAILY_NUMBERS: Record<string, boolean> = {
   facebook: true,
   instagram: true,
-  // Switch on together with server/analytics/youtube-sync.ts.
-  youtube: false,
+  youtube: true,
   // Switch on together with server/analytics/linkedin-sync.ts.
   'linkedin-page': false,
 };

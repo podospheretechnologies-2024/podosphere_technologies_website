@@ -7,6 +7,7 @@ import { baseProvider } from './channel-traits';
  * `SocialPost.settings.options` of the first post of the channel's thread.
  */
 export const YOUTUBE_TITLE_MAX_LENGTH = 100;
+export const YOUTUBE_DESCRIPTION_MAX_LENGTH = 5000;
 export const YOUTUBE_TAGS_MAX_LENGTH = 500;
 export const YOUTUBE_PRIVACY = ['public', 'unlisted', 'private'] as const;
 export type YouTubePrivacy = (typeof YOUTUBE_PRIVACY)[number];

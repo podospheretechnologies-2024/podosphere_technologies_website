@@ -74,6 +74,7 @@ async function loadItem(provider: SocialProvider, post: PublishablePost): Promis
       alt,
       url: new URL(row.path, appUrl).toString(),
       read: () => storage.read(row.name),
+      open: () => storage.open(row.name),
     };
   }
 
@@ -217,10 +218,13 @@ async function holdPost(
 
 // The post is live now. If that cannot be saved, the job must end here: running it again
 // would post it twice. The sweep then marks the post for a person to check.
-async function savePublished(postId: string, result: PublishResult): Promise<void> {
+async function savePublished(
+  postId: string,
+  { releaseId, releaseUrl }: PublishResult
+): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      await publishRepository.markPublished(postId, result);
+      await publishRepository.markPublished(postId, { releaseId, releaseUrl });
       return;
     } catch (error) {
       if (attempt >= SAVE_ATTEMPTS) {
@@ -300,6 +304,17 @@ export const publishService = {
     }
 
     await savePublished(post.id, result);
+    if (result.warning) {
+      void notificationService
+        .create({
+          organizationId: post.organizationId,
+          customerId: post.customerId,
+          type: 'alert',
+          content: `${post.integration.name}: ${result.warning}`,
+          link: '/dashboard/social/calendar',
+        })
+        .catch((err) => console.error('[publish] warning notify failed', err));
+    }
     if (!post.parentPostId) {
       await publishFirstComment(provider, post, result.releaseId);
       await continueRecurrence(post);

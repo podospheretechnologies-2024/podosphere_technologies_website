@@ -27,7 +27,7 @@ describe('channel traits', () => {
       'instagram',
       'linkedin-page',
     ]);
-    expect(DAILY_NUMBER_PROVIDERS).toEqual(['facebook', 'instagram']);
+    expect(DAILY_NUMBER_PROVIDERS).toEqual(['facebook', 'instagram', 'youtube']);
   });
 
   it('takes the page instead of the profile, not both', () => {
