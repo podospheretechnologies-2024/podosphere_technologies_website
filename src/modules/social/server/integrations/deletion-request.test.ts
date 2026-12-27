@@ -22,13 +22,16 @@ vi.mock('@/shared/lib/prisma', () => {
         update: vi.fn(),
         updateMany: vi.fn(),
       },
-      socialIntegration: { findMany: vi.fn(), deleteMany: vi.fn() },
+      socialIntegration: { findMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() },
       socialPost: { groupBy: vi.fn(), deleteMany: vi.fn() },
       socialPostError: deletable(),
       socialTagsOnPosts: deletable(),
       socialExternalPost: deletable(),
       socialInsightDaily: deletable(),
       socialSyncState: deletable(),
+      socialAudienceSnapshot: deletable(),
+      socialLeadForm: deletable(),
+      socialMetaEvent: deletable(),
       socialWebhookIntegration: deletable(),
       $transaction: vi.fn(),
     },
@@ -169,6 +172,26 @@ describe('the deletion job', () => {
     expect(db.dataDeletionRequest.updateMany.mock.calls[0]![0].data).toMatchObject({
       status: 'completed',
     });
+  });
+
+  it('takes the webhook events of the channel along, and nobody else’s', async () => {
+    db.dataDeletionRequest.findUnique.mockResolvedValue({ ...request, status: 'confirmed' });
+    db.socialIntegration.findUnique.mockResolvedValue({
+      organizationId: ORG,
+      internalId: 'page-1',
+      providerIdentifier: 'facebook',
+    });
+    await processDeletionRequest({
+      confirmationCode: 'code-1',
+      organizationId: ORG,
+      integrationIds: ['fb-1', 'ig-1'],
+    });
+    expect(db.socialMetaEvent.deleteMany.mock.calls[0]![0].where).toEqual({
+      organizationId: ORG,
+      accountId: 'page-1',
+      object: 'page',
+    });
+    expect(db.socialLeadForm.deleteMany).toHaveBeenCalledWith({ where: { integrationId: 'fb-1' } });
   });
 
   it('still runs Meta’s own signed request at once', async () => {
