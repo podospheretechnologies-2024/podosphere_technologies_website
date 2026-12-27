@@ -103,6 +103,38 @@ function dedupeKey(object: string, accountId: string, field: string, value: Json
   return createHash('sha256').update([object, accountId, field, own].join('\n')).digest('hex');
 }
 
+/** Other people's words and names come with these, and no screen shows them: only this is kept. */
+const PUBLIC_FIELDS = new Set(['mention', 'mentions', 'ratings', 'live_comments']);
+const PUBLIC_KEYS = [
+  'item',
+  'verb',
+  'id',
+  'post_id',
+  'comment_id',
+  'media_id',
+  'parent_id',
+  'sender_id',
+  'reviewer_id',
+  'open_graph_story_id',
+  'recommendation_type',
+  'rating',
+  'created_time',
+];
+
+function withoutPublicText(value: Json): Json {
+  const kept = Object.fromEntries(
+    PUBLIC_KEYS.flatMap((key) => {
+      const text = asText(value[key]);
+      return text === null ? [] : [[key, value[key]]];
+    })
+  );
+  for (const key of ['from', 'media']) {
+    const id = asText(asJson(value[key]).id);
+    if (id) kept[key] = { id };
+  }
+  return kept;
+}
+
 /** The new text of an edited message belongs to the inbox, not in here. */
 function withoutMessageText(value: Json): Json {
   if (!isJson(value.message_edit)) return value;
@@ -120,13 +152,14 @@ function toEvent(
 ): ParsedMetaEvent {
   const field = SAME_FIELD[rawField] ?? rawField;
   const value = isJson(rawValue) ? withoutMessageText(rawValue) : { value: rawValue ?? null };
-  const tooLarge = JSON.stringify(value).length > MAX_PAYLOAD_CHARS;
+  const kept = PUBLIC_FIELDS.has(field) ? withoutPublicText(value) : value;
+  const tooLarge = JSON.stringify(kept).length > MAX_PAYLOAD_CHARS;
   return {
     object,
     field: field.slice(0, 48),
     accountId: accountId.slice(0, 64),
     dedupeKey: dedupeKey(object, accountId, field, value, time),
-    payload: tooLarge ? { tooLarge: true } : value,
+    payload: tooLarge ? { tooLarge: true } : kept,
     eventAt: eventTime(value.timestamp, value.created_time, time),
   };
 }
