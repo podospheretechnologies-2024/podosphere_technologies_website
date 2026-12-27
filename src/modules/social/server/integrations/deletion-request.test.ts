@@ -28,6 +28,7 @@ vi.mock('@/shared/lib/prisma', () => {
       socialTagsOnPosts: deletable(),
       socialExternalPost: deletable(),
       socialInsightDaily: deletable(),
+      socialAudienceSnapshot: deletable(),
       socialSyncState: deletable(),
       socialWebhookIntegration: deletable(),
       $transaction: vi.fn(),

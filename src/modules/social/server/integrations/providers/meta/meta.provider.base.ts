@@ -66,6 +66,9 @@ export interface GraphRequestOptions {
 export abstract class MetaProviderBase extends SocialProviderBase {
   readonly requiredEnv = ['META_APP_ID', 'META_APP_SECRET'] as const;
 
+  /** Asked for in the login, but a person who doesn't get or give them can still connect. */
+  readonly optionalScopes: readonly string[] = [];
+
   /** Shown when the login did not share any account this provider can post as. */
   protected abstract readonly noAccountsMessage: string;
 
@@ -78,7 +81,7 @@ export abstract class MetaProviderBase extends SocialProviderBase {
       client_id: this.getEnv('META_APP_ID'),
       redirect_uri: redirectUri,
       state,
-      scope: this.scopes.join(','),
+      scope: [...this.scopes, ...this.optionalScopes].join(','),
       response_type: 'code',
     });
 

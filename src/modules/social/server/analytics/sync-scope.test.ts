@@ -35,10 +35,10 @@ describe('Facebook and Instagram sync', () => {
 
   it('reads one workspace when a person started it', async () => {
     const own = 'org-a';
-    expect(await workspacesRead({ organizationId: own })).toEqual([own, own, own, own]);
+    expect(await workspacesRead({ organizationId: own })).toEqual([own, own, own, own, own]);
   });
 
   it('reads every workspace on its own timer', async () => {
-    expect(await workspacesRead(undefined)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(await workspacesRead(undefined)).toEqual(Array(5).fill(undefined));
   });
 });

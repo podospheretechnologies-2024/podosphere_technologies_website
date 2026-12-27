@@ -18,6 +18,7 @@ async function processDataDeletion(integrationId: string) {
     prisma.socialPost.deleteMany({ where: { integrationId } }),
     prisma.socialExternalPost.deleteMany({ where: { integrationId } }),
     prisma.socialInsightDaily.deleteMany({ where: { integrationId } }),
+    prisma.socialAudienceSnapshot.deleteMany({ where: { integrationId } }),
     prisma.socialSyncState.deleteMany({ where: { integrationId } }),
     prisma.socialWebhookIntegration.deleteMany({ where: { integrationId } }),
     prisma.socialIntegration.deleteMany({ where: { id: integrationId } }),
