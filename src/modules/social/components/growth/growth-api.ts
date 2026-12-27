@@ -189,6 +189,21 @@ export interface TasksPayload {
   tasks: Task[];
   people: { id: string; name: string }[];
   canReview: boolean;
+  /** Id of the signed-in person. */
+  me: string;
+}
+
+export type TaskOwner = 'all' | 'mine' | 'assigned';
+
+export const TASK_OWNER_LABEL: Record<TaskOwner, string> = {
+  all: 'All tasks',
+  mine: 'My tasks',
+  assigned: 'Assigned to anyone',
+};
+
+export function isTaskOf(owner: TaskOwner, task: Pick<Task, 'assigneeId'>, me: string | undefined): boolean {
+  if (owner === 'mine') return task.assigneeId !== null && task.assigneeId === me;
+  return owner === 'all' || task.assigneeId !== null;
 }
 
 export interface Insight {

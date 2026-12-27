@@ -4,7 +4,18 @@ import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { cn } from '@/shared/lib/cn';
-import { errorText, growthCall, TASK_AREAS, useGrowth, type Insight, type Task, type TasksPayload } from './growth-api';
+import {
+  errorText,
+  growthCall,
+  isTaskOf,
+  TASK_AREAS,
+  TASK_OWNER_LABEL,
+  useGrowth,
+  type Insight,
+  type Task,
+  type TaskOwner,
+  type TasksPayload,
+} from './growth-api';
 import { Empty, ErrorLine, Field, Panel, Pill, selectClass, textareaClass } from './growth-ui';
 import { ADS_HIDDEN } from '../../lib/insights';
 import { AdAdviceCard } from './ad-advice-card';
@@ -28,7 +39,7 @@ export function TodayTab({
   const tasks = useTasks();
   const insights = useGrowth<Insight[]>(adsVisible ? '/insights' : null);
   const [area, setArea] = useState('all');
-  const [mineOnly, setMineOnly] = useState(false);
+  const [owner, setOwner] = useState<TaskOwner>('all');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,7 +49,7 @@ export function TodayTab({
     .sort((a, b) => (PRIORITY_ORDER[a.priority] ?? 1) - (PRIORITY_ORDER[b.priority] ?? 1) || b.createdAt.localeCompare(a.createdAt));
   const finished = all.filter((t) => t.status !== 'todo');
   const areas = ['all', ...new Set(open.map((t) => t.area))];
-  const list = open.filter((t) => (area === 'all' || t.area === area) && (!mineOnly || t.assigneeId));
+  const list = open.filter((t) => (area === 'all' || t.area === area) && isTaskOf(owner, t, tasks.data?.me));
   const reload = () => {
     void tasks.mutate();
     onChange();
@@ -80,9 +91,18 @@ export function TodayTab({
               {a === 'all' ? 'All' : a.toUpperCase()}
             </button>
           ))}
-          <label className="text-muted-foreground ml-auto flex items-center gap-1 text-xs">
-            <input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> Assigned only
-          </label>
+          <select
+            className={cn(selectClass, 'ml-auto h-7 text-xs')}
+            value={owner}
+            onChange={(e) => setOwner(e.target.value as TaskOwner)}
+            aria-label="Whose tasks"
+          >
+            {Object.entries(TASK_OWNER_LABEL).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
         </div>
         <ErrorLine error={tasks.error?.message ?? null} />
         {!all.length && <Empty>Tasks appear here from the daily findings, the content calendar, approved ads and the Idea box. Add one by hand below.</Empty>}
