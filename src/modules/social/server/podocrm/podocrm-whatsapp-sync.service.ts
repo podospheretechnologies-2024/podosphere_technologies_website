@@ -245,6 +245,7 @@ export const podoCrmWhatsAppSyncService = {
       );
     }
 
+    await podoCrmWhatsAppSyncRepository.clearLeadScopeOfOtherCompany(organizationId, companyId);
     await podoCrmWhatsAppSyncRepository.upsert({
       organizationId,
       syncSecret: encrypt(syncSecret),

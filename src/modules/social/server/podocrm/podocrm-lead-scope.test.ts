@@ -45,6 +45,11 @@ const lead = (customerId: string | null) => ({
   payload: {},
   createdAt: new Date(),
 });
+const stored = (customerId: string | null, createdAt = new Date(CHOSEN.getTime() + 1000)) => ({
+  customerId,
+  createdAt,
+  crmSyncedAt: null,
+});
 const fetchMock = vi.fn();
 
 beforeEach(() => {
@@ -65,7 +70,7 @@ describe('whose leads PodoCRM gets', () => {
     ['all', null, true],
   ])('choice %s, lead of client %s: %s', async (scope, customerId, goes) => {
     db.socialPodoCrmWhatsAppSync.findUnique.mockResolvedValue(link(scope));
-    expect(await podoCrmLeadSyncService.takesLeadsOf('org-a', customerId)).toBe(goes);
+    expect(await podoCrmLeadSyncService.mayAutoPush('org-a', stored(customerId))).toBe(goes);
     const push = podoCrmLeadSyncService.pushLead({
       organizationId: 'org-a',
       lead: lead(customerId),
@@ -77,7 +82,19 @@ describe('whose leads PodoCRM gets', () => {
 
   it('is nobody when PodoCRM is not linked', async () => {
     db.socialPodoCrmWhatsAppSync.findUnique.mockResolvedValue(null);
-    expect(await podoCrmLeadSyncService.takesLeadsOf('org-a', 'c1')).toBe(false);
+    expect(await podoCrmLeadSyncService.mayAutoPush('org-a', stored('c1'))).toBe(false);
+  });
+
+  it('leaves leads from before the choice to the Push CRM button', async () => {
+    db.socialPodoCrmWhatsAppSync.findUnique.mockResolvedValue(link('c1'));
+    const old = stored('c1', new Date(CHOSEN.getTime() - 1000));
+    expect(await podoCrmLeadSyncService.mayAutoPush('org-a', old)).toBe(false);
+    // One that someone sent by hand keeps getting its stage changes.
+    const sent = { ...old, crmSyncedAt: CHOSEN };
+    expect(await podoCrmLeadSyncService.mayAutoPush('org-a', sent)).toBe(true);
+    await expect(
+      podoCrmLeadSyncService.pushLead({ organizationId: 'org-a', lead: lead('c1') })
+    ).resolves.toMatchObject({ ok: true });
   });
 });
 
