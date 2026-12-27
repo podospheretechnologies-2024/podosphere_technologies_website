@@ -91,6 +91,13 @@ describe('PostSheet', () => {
     expect(out).not.toMatch(/>Approve</);
   });
 
+  it('says only that the team checks a post that may be live', () => {
+    const out = sheet(item('Unsure', { state: 'checking', date: '2026-12-24T05:00:00.000Z' }));
+    expect(out).toContain('>Being checked<');
+    expect(out).toContain('Was planned for Thu 24 Dec, 10:30 am. Your team is checking it.');
+    expect(out).not.toMatch(/delayed|>Approve</i);
+  });
+
   it('does not call a post approved that the client was never asked about', () => {
     const out = sheet(item('Offer', { state: 'planned' }));
     expect(out).toContain('>Planned<');

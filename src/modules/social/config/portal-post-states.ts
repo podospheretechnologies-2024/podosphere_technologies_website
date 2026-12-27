@@ -7,6 +7,7 @@ export const PORTAL_POST_STATE_LABEL: Record<PortalPostState, string> = {
   approved: 'Approved',
   planned: 'Planned',
   delayed: 'Delayed',
+  checking: 'Being checked',
   published: 'Published',
 };
 

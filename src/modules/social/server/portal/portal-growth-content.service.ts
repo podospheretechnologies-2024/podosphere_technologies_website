@@ -90,6 +90,7 @@ export const portalGrowthContentService = {
       approved: 0,
       planned: 0,
       delayed: 0,
+      checking: 0,
       published: 0,
     };
     const items = clientView(posts, approved).map(

@@ -4,10 +4,11 @@ import type { MediaKind } from './media';
 
 /**
  * What a post is for the client. `approved` is their own yes; without it a scheduled post is
- * `planned`. A failed post is `delayed`: the reason is only told to the team.
+ * `planned`. A failed post is `delayed`, or `checking` when it may be live all the same: the reason
+ * is only told to the team.
  */
 export type PortalPostState =
-  'needs_you' | 'changes_asked' | 'approved' | 'planned' | 'delayed' | 'published';
+  'needs_you' | 'changes_asked' | 'approved' | 'planned' | 'delayed' | 'checking' | 'published';
 
 export interface PortalPostMedia {
   url: string;

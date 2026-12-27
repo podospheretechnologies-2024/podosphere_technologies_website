@@ -5,6 +5,7 @@ import {
   CircleCheck,
   Hourglass,
   PencilLine,
+  Search,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
@@ -21,6 +22,7 @@ const MARKS: Record<PortalPostState, { icon: LucideIcon; text: string; border: s
     border: 'border-l-muted-foreground',
   },
   delayed: { icon: Hourglass, text: 'text-muted-foreground', border: 'border-l-muted-foreground' },
+  checking: { icon: Search, text: 'text-muted-foreground', border: 'border-l-muted-foreground' },
   published: { icon: CircleCheck, text: 'text-success', border: 'border-l-success' },
 };
 

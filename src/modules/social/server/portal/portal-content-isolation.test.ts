@@ -47,9 +47,12 @@ const { store, prisma } = vi.hoisted(() => {
 vi.mock('@/shared/lib/prisma', () => ({ prisma }));
 
 import { postVersion, type VersionRow } from '../approvals/post-version';
+import { UnconfirmedPublishError } from '../integrations/core/provider.errors';
 import { portalContentService } from './portal-content.service';
 import { portalGrowthContentService } from './portal-growth-content.service';
 
+const INTERRUPTED =
+  'Publishing was interrupted. The post may already be live, so check Instagram before trying again.';
 const session = { organizationId: 'org-a', customerId: 'client-a' };
 const channel = (
   id: string,
@@ -146,7 +149,7 @@ describe('what a client sees in the calendar', () => {
     expect(page.needsYou).toEqual([]);
     const growth = await portalGrowthContentService.summary(session);
     expect(growth.items).toEqual([]);
-    expect(Object.values(growth.counts)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(Object.values(growth.counts)).toEqual(Array(7).fill(0));
   });
 
   it('shows what was sent, asked to change, agreed and published', async () => {
@@ -156,6 +159,7 @@ describe('what a client sees in the calendar', () => {
       post('Agreed', { state: 'QUEUE', approvalStep: 'APPROVED' }),
       post('Never asked', { state: 'QUEUE' }),
       post('Failed', { state: 'ERROR', approvalStep: 'APPROVED' }),
+      post('Unsure', { state: 'ERROR', error: INTERRUPTED }),
       post('Out', { state: 'PUBLISHED', releaseUrl: 'https://instagram.com/p/1' }),
     ];
     const { items, needsYou } = await january();
@@ -165,13 +169,14 @@ describe('what a client sees in the calendar', () => {
       ['Agreed', 'approved'],
       ['Never asked', 'planned'],
       ['Failed', 'delayed'],
+      ['Unsure', 'checking'],
       ['Out', 'published'],
     ]);
     expect(items[1]).toMatchObject({ reason: 'New photo', decidedAt: '2026-12-20T10:00:00.000Z' });
     expect(items.at(-1)!.channels[0]!.permalink).toBe('https://instagram.com/p/1');
     expect(needsYou.map((item) => item.text)).toEqual(['Sent']);
     const growth = await portalGrowthContentService.summary(session);
-    expect(Object.values(growth.counts)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(Object.values(growth.counts)).toEqual(Array(7).fill(1));
   });
 
   it('says that the team works on a change, without the unfinished version', async () => {
@@ -233,6 +238,31 @@ describe('what a client sees in the calendar', () => {
     const page = await january();
     expect(page.items).toMatchObject([{ text: 'Failed', state: 'delayed' }]);
     expect(JSON.stringify(page)).not.toMatch(/Token|error|ERROR|failed"/);
+  });
+
+  it('does not call a post delayed that may be live, nor one of which only a comment failed', async () => {
+    const root = post('Live', { group: 'g', state: 'PUBLISHED' });
+    store.socialPost = [
+      root,
+      post('Comment', { group: 'g', state: 'ERROR', parentPostId: root.id, error: INTERRUPTED }),
+      post('Unsure', { state: 'ERROR', error: INTERRUPTED }),
+      post('Unconfirmed', {
+        state: 'ERROR',
+        error: new UnconfirmedPublishError('instagram', 'Instagram').message,
+      }),
+    ];
+    const page = await january();
+    expect(page.items.map(({ text, state }) => [text, state])).toEqual([
+      ['Live', 'published'],
+      ['Unsure', 'checking'],
+      ['Unconfirmed', 'checking'],
+    ]);
+    expect(JSON.stringify(page)).not.toMatch(/interrupted|confirm this/);
+    expect((await portalGrowthContentService.summary(session)).counts).toMatchObject({
+      published: 1,
+      checking: 2,
+      delayed: 0,
+    });
   });
 
   it('calls a post approved only when the yes was the client’s own', async () => {

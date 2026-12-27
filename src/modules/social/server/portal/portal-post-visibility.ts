@@ -2,6 +2,7 @@ import 'server-only';
 import type { Prisma, SocialApprovalStep, SocialPostState } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { lastChangeRequest, readClientNotes, type ClientNote } from '../../lib/client-notes';
+import { mayBeLive } from '../../lib/publish-error';
 import type { PortalPostState } from '../../types/portal-content';
 
 /*
@@ -106,7 +107,7 @@ export function clientView<T extends ClientViewRow>(
       working = false
     ): ClientView<T>[] => [{ post, state, notes, change, working }];
     if (post.state === 'PUBLISHED') return seen('published');
-    if (post.state === 'ERROR') return seen('delayed');
+    if (post.state === 'ERROR') return seen(mayBeLive(post.error) ? 'checking' : 'delayed');
     if (post.state === 'QUEUE') return seen(approved.has(post.group) ? 'approved' : 'planned');
     if (post.approvalStep === 'CLIENT') return seen('needs_you');
     if (post.approvalStep === 'REJECTED') {
