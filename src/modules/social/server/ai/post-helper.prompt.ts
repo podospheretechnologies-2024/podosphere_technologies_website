@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { hasHold } from '../../config/hold';
 import { POST_HELPER_LIMITS as LIMITS } from '../../config/post-helper';
+import { POST_CONTENT_MAX_LENGTH } from '../../config/posts';
 import { splitHashtags } from '../../lib/post-helper';
 import type { PostSuggestion, SuggestedText } from '../../types/post-helper';
 import { unknownFacts } from './campaign-theme.prompt';
@@ -44,7 +45,7 @@ export interface HelperInput {
   maxLength: number | null;
   /** What the picture or video should show, written by the team or the weekly plan. */
   mediaBrief: string | null;
-  media: readonly { type: string; alt: string | null }[];
+  media: readonly { id: string; type: string; alt: string | null }[];
   recent: readonly string[];
 }
 
@@ -79,20 +80,53 @@ export function recentFact(recent: readonly string[]): string {
 
 // ------------------------------------------------------------------------- what is kept
 
-const LINK = /(?:https?:\/\/|www\.)\S+|\b[\w-]+\.(?:com|in|co|net|org|shop|store|io)\b/giu;
+/** Hosts with or without https and a path; the ending in small letters, so not "design.In this". */
+const LINK =
+  /(?:https?:\/\/|www\.)?(?:[\p{L}\p{N}-]+\.)+\p{Ll}{2,}(?:\/[^\s"'()<>[\]{}\u0964]*)?/gu;
+const PHONE = /\+?\d[\d ()-]{8,}\d/g;
 const PLACEHOLDER = /\[[^\]]*\]/;
 /** A reason with a figure or a promise is one that nobody measured. */
 const CLAIM =
   /\d|%|\b(?:reach|views?|impressions?|viral|trending|algorithm|rank(?:s|ing)?|search volume|guarantee[ds]?|sales|conversions?|followers)\b/i;
+/** Words or hashtags of an answer that are looked at. */
+const MAX_LISTED = 30;
 const TAG = /^[\p{L}\p{M}\p{N}_]{2,50}$/u;
 
+/** Cut before anything else, because an answers file can hold a text of any length. */
 function plain(text: string): string {
   return text
+    .slice(0, POST_CONTENT_MAX_LENGTH)
     .replace(/\r\n?/g, '\n')
-    .replace(/\*\*|__|^#{1,6} /gm, '')
-    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\*\*|^#{1,6} /gm, '')
+    .replace(/(^|\s)__([^_\n]+)__(?![\p{L}\p{N}_])/gu, '$1$2')
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+function linksOf(text: string): string[] {
+  return (text.match(LINK) ?? []).map((link) =>
+    link
+      .toLowerCase()
+      .replace(/^(?:https?:\/\/)?(?:www\.)?/, '')
+      .replace(/[^\p{L}\p{N}]+$/u, '')
+  );
+}
+
+/** Links and phone numbers that are not in `known`. The home page of a known link is fine. */
+function hasNewContact(text: string, known: string): boolean {
+  const links = linksOf(known);
+  const allowed = new Set([...links, ...links.map((link) => link.split('/')[0])]);
+  const digits = known.replace(/\D/g, '');
+  return (
+    linksOf(text).some((link) => !allowed.has(link)) ||
+    (text.match(PHONE) ?? []).some((number) => {
+      const plainNumber = number.replace(/\D/g, '');
+      return plainNumber.length >= 10 && !digits.includes(plainNumber.slice(-10));
+    })
+  );
 }
 
 /** Whole words only: "win" is not in "winter". */
@@ -114,14 +148,12 @@ interface Checks {
 }
 
 function isUsable(text: string, { known, avoid }: Checks): boolean {
-  const lower = text.toLowerCase();
-  const knownLower = known.toLowerCase();
   return (
     /\p{L}/u.test(text) &&
     !hasHold([{ content: text }]) &&
     !PLACEHOLDER.test(text) &&
     unknownFacts(text, known).length === 0 &&
-    [...lower.matchAll(LINK)].every(([link]) => knownLower.includes(link)) &&
+    !hasNewContact(text, known) &&
     !hasAvoided(text, avoid)
   );
 }
@@ -174,6 +206,7 @@ export function cleanSuggestion(
   const words = [
     ...new Map(
       answer.keywords.words
+        .slice(0, MAX_LISTED)
         .map((word) => oneLine(word).replace(/^#+/, ''))
         .filter((word) => word.length <= LIMITS.keyword && isUsable(word, checks))
         .map((word) => [word.toLowerCase(), word])
@@ -185,7 +218,8 @@ export function cleanSuggestion(
   const tags = [
     ...new Map(
       answer.hashtags.tags
-        .map((tag) => tag.trim().replace(/^#+/, '').replace(/\s+/g, ''))
+        .slice(0, MAX_LISTED)
+        .map((tag) => tag.slice(0, 100).trim().replace(/^#+/, '').replace(/\s+/g, ''))
         .filter((tag) => TAG.test(tag) && /\p{L}/u.test(tag) && isUsable(tag, checks))
         .map((tag) => [tag.toLowerCase(), `#${tag}`])
     ).values(),
@@ -198,9 +232,9 @@ export function cleanSuggestion(
     checks
   );
 
-  const altTexts = pictures.map((_, index) => {
+  const altTexts = pictures.flatMap(({ id }, index) => {
     const text = oneLine(answer.altTexts[index] ?? '');
-    return text.length <= LIMITS.altText && text && isUsable(text, checks) ? text : '';
+    return text.length <= LIMITS.altText && isUsable(text, checks) ? [{ mediaId: id, text }] : [];
   });
 
   const suggestion: PostSuggestion = {
@@ -209,7 +243,7 @@ export function cleanSuggestion(
     keywords: words.length ? { words, line, why: why(answer.keywords.why) } : null,
     hashtags: tags.length ? { tags, why: why(answer.hashtags.why) } : null,
     firstComment,
-    altTexts: altTexts.some(Boolean) ? altTexts : [],
+    altTexts,
   };
   const isEmpty =
     !opening &&

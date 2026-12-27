@@ -19,7 +19,6 @@ import type { PostMedia } from '../../types/post';
 import { planService } from '../billing/plan.service';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { aiSettingsService } from './ai-settings.service';
-import { brandKitService } from './brand-kit.service';
 import { askClaude, brandInstructions } from './claude.client';
 import {
   cleanSuggestion,
@@ -58,7 +57,13 @@ export const suggestPostSchema = z.object({
     .max(POST_CONTENT_MAX_LENGTH),
   integrationIds: z.array(z.string()).min(1, 'Select a channel first').max(50),
   media: z
-    .array(z.object({ type: z.enum(['image', 'video']), alt: z.string().max(2000).nullable() }))
+    .array(
+      z.object({
+        id: z.string().max(191),
+        type: z.enum(['image', 'video']),
+        alt: z.string().max(2000).nullable(),
+      })
+    )
     .max(20),
 });
 export type SuggestPostBody = z.infer<typeof suggestPostSchema>;
@@ -82,7 +87,11 @@ export function textKey(content: string): string {
 
 function mediaOf(value: Prisma.JsonValue): HelperInput['media'] {
   if (!Array.isArray(value)) return [];
-  return (value as unknown as PostMedia[]).map(({ type, alt }) => ({ type, alt: alt ?? null }));
+  return (value as unknown as PostMedia[]).map(({ id, type, alt }) => ({
+    id,
+    type,
+    alt: alt ?? null,
+  }));
 }
 
 /** One post, from the rows of its channels. The composer writes one text for all of them. */
@@ -190,8 +199,8 @@ async function loadRecent({ organizationId, customerId }: OneClient): Promise<st
 }
 
 async function loadBrand({ scope }: OneClient): Promise<{ brand: string; avoid: string }> {
-  const [brand, kit] = await Promise.all([brandInstructions(scope), brandKitService.get(scope)]);
-  return { brand, avoid: kit.words_to_avoid ?? '' };
+  const { text, avoid } = await brandInstructions(scope);
+  return { brand: text, avoid };
 }
 
 async function store(
@@ -358,7 +367,7 @@ export const postHelperService = {
       client_name: customer.name,
       made_at: new Date().toISOString(),
       how: HOW,
-      rules: instructions,
+      rules: instructions.text,
       task: [SUGGEST_POST_TASK, ...rules].join('\n'),
       recent: recentFact(recent),
       answer_shape: ANSWER_SHAPE,

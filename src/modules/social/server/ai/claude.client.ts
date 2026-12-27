@@ -215,9 +215,12 @@ function systemParts(brandKit: BrandKit): string[] {
   return [INSTRUCTIONS, `<brand_kit>\n${kit}\n</brand_kit>`];
 }
 
-/** The same instructions as text, for work that is done outside the app (post-helper.service). */
-export async function brandInstructions(scope: ClientScope): Promise<string> {
-  return systemParts(await resolveBrandKit(scope)).join('\n\n');
+/** The same instructions as text, for work outside the app, and the words to avoid of that kit. */
+export async function brandInstructions(
+  scope: ClientScope
+): Promise<{ text: string; avoid: string }> {
+  const kit = await resolveBrandKit(scope);
+  return { text: systemParts(kit).join('\n\n'), avoid: kit.words_to_avoid ?? '' };
 }
 
 /** Claude-native system blocks (used by the copilot agent runner via prepareClaudeSession). */

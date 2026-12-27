@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 vi.mock('./claude.client', () => ({
   askClaude: vi.fn(),
-  brandInstructions: vi.fn().mockResolvedValue('Brand kit: websites start from ₹30,000'),
-}));
-vi.mock('./brand-kit.service', () => ({
-  brandKitService: { get: vi.fn().mockResolvedValue({ words_to_avoid: 'guaranteed, win' }) },
+  brandInstructions: vi.fn().mockResolvedValue({
+    text: 'Brand kit: websites start from ₹30,000',
+    avoid: 'guaranteed, win',
+  }),
 }));
 vi.mock('./ai-settings.service', () => ({
   aiSettingsService: { isTextConfigured: vi.fn().mockResolvedValue(false) },
@@ -97,11 +97,11 @@ beforeEach(() => {
 
 describe('cleanSuggestion', () => {
   it('keeps good parts, without hashtags in the caption or repeated tags', () => {
-    const result = clean({}, { media: [{ type: 'image', alt: null }] });
+    const result = clean({}, { media: [{ id: 'm1', type: 'image', alt: null }] });
     expect(result?.caption?.text).toBe('Before a Meta ad, check these.\n\nSave it.');
     expect(result?.keywords?.words).toEqual(['meta ads checklist', 'Pixel']);
     expect(result?.hashtags?.tags).toEqual(['#metaads', '#D2CIndia']);
-    expect(result?.altTexts).toEqual(['A blue card']);
+    expect(result?.altTexts).toEqual([{ mediaId: 'm1', text: 'A blue card' }]);
   });
 
   it('never keeps more than five hashtags', () => {
@@ -116,6 +116,9 @@ describe('cleanSuggestion', () => {
     ['a placeholder', 'Our offer: [OFFER DETAILS]'],
     ['a hold note', '[HOLD: price] New post'],
     ['a link nobody gave', 'See https://evil.example/x'],
+    ['a short link nobody gave', 'Tap bit.ly/abc'],
+    ['a chat link nobody gave', 'Tap wa.me/919999999999'],
+    ['a phone number nobody gave', 'Call +91 99999 99999'],
   ])('drops a caption with %s', (_, text) => {
     expect(clean({ caption: { text, why: '' } })?.caption).toBeNull();
   });
@@ -123,6 +126,36 @@ describe('cleanSuggestion', () => {
   it('keeps a price of the brand kit, and a word that only contains an avoided one', () => {
     const text = 'Winter offer: websites from ₹30,000.';
     expect(clean({ caption: { text, why: '' } })?.caption?.text).toBe(text);
+  });
+
+  it('keeps the own link of the post, whatever stands around it', () => {
+    const content = 'Look at https://www.shop.in/sale now. Call 98765 43210';
+    for (const text of [
+      'All here: https://www.shop.in/sale.',
+      'See (shop.in), जल्दी shop.in/sale। Yes',
+      'Good design.In every home. Call +91 98765 43210',
+    ]) {
+      expect(clean({ caption: { text, why: '' } }, { content })?.caption?.text).toBe(text);
+    }
+    expect(clean({ caption: { text: 'See op.in', why: '' } }, { content })?.caption).toBeNull();
+  });
+
+  it('keeps underscores of a handle', () => {
+    const text = 'With @shop__india and __bold__ words';
+    expect(clean({ caption: { text, why: '' } })?.caption?.text).toBe(
+      'With @shop__india and bold words'
+    );
+  });
+
+  it('is fast on an answer of any size', () => {
+    const text = `${' #a'.repeat(100_000)}!${' '.repeat(300_000)}x`;
+    const start = Date.now();
+    clean({
+      caption: { text, why: text },
+      altTexts: [text],
+      keywords: { words: [text], line: text, why: '' },
+    });
+    expect(Date.now() - start).toBeLessThan(1500);
   });
 
   it('drops a caption that is too long for the channel', () => {

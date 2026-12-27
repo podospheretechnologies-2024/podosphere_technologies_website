@@ -13,8 +13,8 @@ export interface PostSuggestion {
   keywords: { words: string[]; line: string; why: string } | null;
   hashtags: { tags: string[]; why: string } | null;
   firstComment: SuggestedText | null;
-  /** One per picture of the post, in order; empty for a picture nobody described. */
-  altTexts: string[];
+  /** Only for pictures that somebody described. */
+  altTexts: { mediaId: string; text: string }[];
 }
 
 export interface PostHelperState {

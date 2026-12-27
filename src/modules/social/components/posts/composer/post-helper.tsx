@@ -3,7 +3,7 @@
 import dayjs from 'dayjs';
 import { Check, Sparkles, Undo2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { fetcher } from '@/shared/lib/fetcher';
@@ -26,7 +26,7 @@ import {
 } from '../../../lib/post-helper.client';
 import type { ChannelItem } from '../../../types/integration';
 import type { PostMedia } from '../../../types/post';
-import type { PostHelperState } from '../../../types/post-helper';
+import type { PostHelperState, PostSuggestion } from '../../../types/post-helper';
 
 interface PostHelperProps {
   /** Post group, or null for a post that is not saved yet. */
@@ -42,19 +42,39 @@ interface PostHelperProps {
   onAlt: (mediaId: string, alt: string) => void;
 }
 
+interface Made {
+  clientId: string;
+  result: Omit<PostHelperState, 'instant'>;
+}
+
 /** Suggestions for this post. A tap puts one in, and nothing is saved before the post is saved. */
 export function PostHelper(props: PostHelperProps) {
   const { channels, group } = props;
   const [open, setOpen] = useState(false);
+  /** Of a post that is not saved yet, so that it is not in the cache for the next new post. */
+  const [unsaved, setUnsaved] = useState<Made | null>(null);
+  const { mutate } = useSWRConfig();
   const clientIds = new Set(channels.map((channel) => channel.customer?.id ?? ''));
   const [clientId] = clientIds.size === 1 ? clientIds : [''];
 
   // Looked up before the panel is opened only for a saved post, to show that something waits.
-  const { data, error, mutate } = useSWR<PostHelperState>(
-    clientId && (open || group) ? postHelperUrl('', clientId, group ? { group } : {}) : null,
-    fetcher,
-    { revalidateOnFocus: false }
-  );
+  const url = clientId ? postHelperUrl('', clientId, group ? { group } : {}) : null;
+  const { data, error } = useSWR<PostHelperState>(open || group ? url : null, fetcher, {
+    revalidateOnFocus: false,
+  });
+  const state =
+    data && !group && unsaved?.clientId === clientId ? { ...data, ...unsaved.result } : data;
+
+  // The client and address of the click: the channels can change before the AI answers.
+  function keep(madeFor: string, address: string, suggestion: PostSuggestion) {
+    const result = { suggestion, madeAt: new Date().toISOString(), outdated: false, asked: false };
+    if (!group) setUnsaved({ clientId: madeFor, result });
+    else {
+      void mutate<PostHelperState>(address, (old) => old && { ...old, ...result }, {
+        revalidate: false,
+      });
+    }
+  }
 
   return (
     <section className="border-border bg-surface rounded-lg border">
@@ -67,7 +87,7 @@ export function PostHelper(props: PostHelperProps) {
         <Sparkles className="text-ai size-4 shrink-0" />
         <span className="min-w-0 flex-1">Caption, keywords and hashtag suggestions</span>
         <span className="text-muted-foreground text-xs font-normal">
-          {open ? 'Hide' : data?.suggestion ? 'Ready' : 'Show'}
+          {open ? 'Hide' : state?.suggestion ? 'Ready' : 'Show'}
         </span>
       </button>
       {open && (
@@ -76,16 +96,25 @@ export function PostHelper(props: PostHelperProps) {
             <Note>
               {channels.length === 0
                 ? 'Select a channel first.'
-                : 'Suggestions are written for one client. Select channels of one client only.'}
+                : clientIds.size === 1
+                  ? 'This channel has no client yet. Give it one on the Clients page first.'
+                  : 'Suggestions are written for one client. Select channels of one client only.'}
             </Note>
-          ) : error && !data ? (
+          ) : error && !state ? (
             <p role="alert" className="text-danger text-xs">
               {error instanceof Error ? error.message : 'Could not load the suggestions'}
             </p>
-          ) : !data ? (
+          ) : !state || !url ? (
             <Note>Loading…</Note>
           ) : (
-            <HelperPanel {...props} clientId={clientId} state={data} reload={mutate} />
+            <HelperPanel
+              key={clientId}
+              {...props}
+              clientId={clientId}
+              state={state}
+              onMade={(suggestion) => keep(clientId, url, suggestion)}
+              onAsked={() => mutate(url)}
+            />
           )}
         </div>
       )}
@@ -93,10 +122,16 @@ export function PostHelper(props: PostHelperProps) {
   );
 }
 
+interface PostText {
+  content: string;
+  firstComment: string;
+}
+
 function HelperPanel({
   clientId,
   state,
-  reload,
+  onMade,
+  onAsked,
   group,
   channels,
   content,
@@ -110,13 +145,15 @@ function HelperPanel({
 }: PostHelperProps & {
   clientId: string;
   state: PostHelperState;
-  reload: (data?: PostHelperState, options?: { revalidate: boolean }) => Promise<unknown>;
+  onMade: (suggestion: PostSuggestion) => void;
+  onAsked: () => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** The text before the last tap. */
-  const [before, setBefore] = useState<{ content: string; firstComment: string } | null>(null);
-  const onHold = isOnHold(content);
+  /** The text before and after the last tap; undo is offered until somebody types. */
+  const [last, setLast] = useState<{ before: PostText; after: PostText } | null>(null);
+  const canUndo = last?.after.content === content && last.after.firstComment === firstComment;
+  const onHold = isOnHold(content) || isOnHold(firstComment);
   const { suggestion } = state;
   const locked = busy || Boolean(disabled) || onHold;
 
@@ -134,34 +171,28 @@ function HelperPanel({
 
   const suggest = () =>
     run(async () => {
-      const made = await suggestForPost(clientId, {
-        group,
-        content,
-        integrationIds: channels.map((channel) => channel.id),
-        media,
-      });
-      await reload(
-        {
-          ...state,
-          suggestion: made,
-          madeAt: new Date().toISOString(),
-          outdated: false,
-          asked: false,
-        },
-        { revalidate: false }
+      onMade(
+        await suggestForPost(clientId, {
+          group,
+          content,
+          integrationIds: channels.map((channel) => channel.id),
+          media,
+        })
       );
     });
   const ask = () =>
     run(async () => {
       if (!group) return;
       await askForPost(clientId, group);
-      await reload();
+      await onAsked();
     });
 
-  function put(next: { content?: string; firstComment?: string }) {
-    setBefore({ content, firstComment });
-    if (next.content !== undefined) onContent(next.content);
-    if (next.firstComment !== undefined) onFirstComment(next.firstComment);
+  function put(next: Partial<PostText>) {
+    const before = { content, firstComment };
+    const after = { ...before, ...next };
+    setLast({ before, after });
+    onContent(after.content);
+    onFirstComment(after.firstComment);
   }
 
   const { text, tags } = splitHashtags(content);
@@ -170,7 +201,7 @@ function HelperPanel({
   return (
     <>
       {onHold ? (
-        <Note>Finish the [HOLD] part of the text first.</Note>
+        <Note>Finish the [HOLD] part of the post first.</Note>
       ) : state.instant ? (
         <Button
           variant="ai"
@@ -215,15 +246,15 @@ function HelperPanel({
               {state.outdated && 'The text changed since then. '}
               AI can be wrong, so read before you use it.
             </p>
-            {before && (
+            {canUndo && (
               <Button
                 variant="ghost"
                 size="sm"
                 disabled={disabled}
                 onClick={() => {
-                  onContent(before.content);
-                  onFirstComment(before.firstComment);
-                  setBefore(null);
+                  onContent(last.before.content);
+                  onFirstComment(last.before.firstComment);
+                  setLast(null);
                 }}
               >
                 <Undo2 className="size-3.5" />
@@ -331,9 +362,10 @@ function HelperPanel({
               {suggestion.firstComment.text}
             </Suggestion>
           )}
-          {suggestion.altTexts.map((alt, index) => {
+          {suggestion.altTexts.map(({ mediaId, text: alt }) => {
+            const index = pictures.findIndex((item) => item.id === mediaId);
             const picture = pictures[index];
-            if (!alt || !picture) return null;
+            if (!picture) return null;
             return (
               <Suggestion
                 key={picture.id}

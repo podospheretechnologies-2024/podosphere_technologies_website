@@ -1,24 +1,39 @@
 /** Puts one suggestion into the text of a post. Pure helpers for the composer. */
 const HASHTAG = /#[\p{L}\p{M}\p{N}_]+/gu;
-/** Hashtags at the very end, with nothing but spaces and line breaks between them. */
-const LAST_HASHTAGS = /(?:^|\s)((?:#[\p{L}\p{M}\p{N}_]+\s*)+)$/u;
+const ONLY_HASHTAGS = /^(?:#[\p{L}\p{M}\p{N}_]+)+$/u;
+const ONLY_SYMBOLS = /^[^\p{L}\p{N}#@]+$/u;
 
+/**
+ * The hashtags at the end of a post, apart from its text. One hashtag that ends a sentence ("made in
+ * #Jaipur") belongs to the text; one on a line of its own, or two and more, do not.
+ */
 export function splitHashtags(content: string): { text: string; tags: string } {
   const text = content.trimEnd();
-  const match = text.match(LAST_HASHTAGS);
-  if (!match) return { text, tags: '' };
-  return { text: text.slice(0, match.index).trimEnd(), tags: match[1].trim() };
+  const parts = text.split(/(\s+)/);
+  let from = parts.length;
+  let count = 0;
+  for (let index = parts.length - 1; index >= 0; index -= 2) {
+    if (ONLY_HASHTAGS.test(parts[index])) {
+      count += 1;
+      from = index;
+    } else if (!ONLY_SYMBOLS.test(parts[index])) {
+      break;
+    }
+  }
+  const startsLine = from === 0 || parts[from - 1]?.includes('\n');
+  if (count === 0 || (count === 1 && !startsLine)) return { text, tags: '' };
+  return { text: parts.slice(0, from).join('').trimEnd(), tags: parts.slice(from).join('') };
 }
 
 function join(text: string, tags: string): string {
   return [text, tags].filter(Boolean).join('\n\n');
 }
 
-/** The new first line in place of the old one. */
+/** The new first line in place of the old one; above a post that is a single paragraph. */
 export function putOpening(content: string, opening: string): string {
   const { text, tags } = splitHashtags(content);
-  const lines = text.trimStart().split('\n');
-  return join([opening, ...lines.slice(1)].join('\n'), tags);
+  const [, ...rest] = text.trimStart().split('\n');
+  return join(rest.length ? [opening, ...rest].join('\n') : join(opening, text.trim()), tags);
 }
 
 /** A new caption; the hashtags of the post stay. */

@@ -24,7 +24,7 @@ describe('putting a suggestion into a post', () => {
   it('works on an empty post and one without hashtags', () => {
     expect(putHashtags('', ['#a1'])).toBe('#a1');
     expect(putOpening('', 'Hi')).toBe('Hi');
-    expect(putOpening('One line only', 'Hi')).toBe('Hi');
+    expect(putOpening('One line only #a1 #b2', 'Hi')).toBe('Hi\n\nOne line only\n\n#a1 #b2');
   });
 
   it('keeps the words of a first comment', () => {
@@ -35,6 +35,8 @@ describe('putting a suggestion into a post', () => {
 
 it('leaves a hashtag inside a sentence where it is', () => {
   expect(splitHashtags('We love #Jaipur a lot').tags).toBe('');
+  expect(splitHashtags('Happy Diwali from #Podosphere').tags).toBe('');
+  expect(splitHashtags('Text #one #two 🎉')).toEqual({ text: 'Text', tags: '#one #two 🎉' });
   expect(splitHashtags('जयपुर\n#जयपुर #Diwali')).toEqual({ text: 'जयपुर', tags: '#जयपुर #Diwali' });
 });
 

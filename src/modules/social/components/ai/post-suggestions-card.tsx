@@ -5,6 +5,7 @@ import useSWR from 'swr';
 import { Button } from '@/shared/components/ui/button';
 import { UNASSIGNED_CLIENT_SCOPE } from '@/shared/config/client-scope';
 import { ApiError, fetcher } from '@/shared/lib/fetcher';
+import { POST_HELPER_MAX_JOBS } from '../../config/post-helper';
 import { useClientScope } from '../../hooks/use-client-scope';
 import { postHelperUrl, uploadAnswers } from '../../lib/post-helper.client';
 import type { PostHelperImport, PostHelperOverview } from '../../types/post-helper';
@@ -76,8 +77,10 @@ function Exchange({ clientId }: { clientId: string }) {
     <div className="space-y-3">
       <p className="text-sm">
         {data.waiting === 0
-          ? 'Every upcoming post has suggestions.'
+          ? 'No upcoming post is waiting for suggestions.'
           : `${data.waiting} upcoming ${data.waiting === 1 ? 'post has' : 'posts have'} no suggestions yet.`}
+        {data.waiting > POST_HELPER_MAX_JOBS &&
+          ` One file holds ${POST_HELPER_MAX_JOBS}; the rest come in the next one.`}
         {data.instant &&
           ' This client has an AI key, so you can also press Suggest in the post editor.'}
       </p>

@@ -22,7 +22,7 @@ export function suggestForPost(
 ): Promise<PostSuggestion> {
   return sendJson(postHelperUrl('', clientId), 'POST', {
     ...input,
-    media: input.media.map(({ type, alt }) => ({ type, alt })),
+    media: input.media.map(({ id, type, alt }) => ({ id, type, alt })),
   });
 }
 
