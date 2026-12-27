@@ -1,7 +1,7 @@
 'use client';
 
 import { Calendar, ChevronDown, Clock, Repeat, Sparkles, Tag } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
@@ -37,6 +37,7 @@ import { CaptionTonePicker } from '../../ai/caption-tone-picker';
 import { ProviderMark } from '../../channels/provider-mark';
 import { ClientNotesList } from '../client-notes-list';
 import { ChannelSelector, relatedChannels } from './channel-selector';
+import { CLOSE_QUESTION, composerChanged, type ComposerContent } from './composer-changes';
 import { HashtagSelect } from './hashtag-select';
 import { PostPreview } from './post-preview';
 import {
@@ -111,10 +112,12 @@ export function PostComposer({
   // Signatures are optional: if they fail to load the composer still opens.
   const { data: signatures, error: signaturesError } = useSignatures();
   const loadError = channelsError ?? groupError;
+  const formRef = useRef<ComposerHandle>(null);
+  const mayClose = () => !formRef.current?.hasChanges() || window.confirm(CLOSE_QUESTION);
   const title = group ? 'Edit post' : copyFrom ? 'Duplicate post' : 'Create Post';
 
   return (
-    <Modal open={open} size="xl" title={title} onClose={onClose}>
+    <Modal open={open} size="xl" title={title} onClose={onClose} mayClose={mayClose}>
       {!open ? null : loadError ? (
         <p className="text-danger text-sm">
           {loadError instanceof Error ? loadError.message : 'Could not load the post'}
@@ -123,6 +126,7 @@ export function PostComposer({
         <p className="text-muted-foreground text-sm">Loading…</p>
       ) : (
         <ComposerForm
+          ref={formRef}
           key={
             source ?? `new:${defaultDate ?? ''}:${initialItems?.[0]?.content?.slice(0, 64) ?? ''}`
           }
@@ -133,7 +137,9 @@ export function PostComposer({
           channels={channelsData.channels}
           providers={channelsData.providers}
           signatures={signatures ?? []}
-          onCancel={onClose}
+          onCancel={() => {
+            if (mayClose()) onClose();
+          }}
           onSaved={onSaved}
         />
       )}
@@ -141,7 +147,13 @@ export function PostComposer({
   );
 }
 
+/** Lets the dialog around the form ask before it closes. */
+interface ComposerHandle {
+  hasChanges: () => boolean;
+}
+
 interface ComposerFormProps {
+  ref: Ref<ComposerHandle>;
   group: string | null;
   initial?: PostGroup;
   defaultDate?: string;
@@ -154,6 +166,7 @@ interface ComposerFormProps {
 }
 
 function ComposerForm({
+  ref,
   group,
   initial,
   defaultDate,
@@ -199,9 +212,16 @@ function ComposerForm({
   const [tonePresetId, setTonePresetId] = useState<CaptionTonePresetId | null>(null);
   const [generatingAi, setGeneratingAi] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const content: ComposerContent = { selectedIds, items, tagIds, firstComment, recurrence, date };
+  const [opened] = useState(content);
   const { data: aiStatus } = useAiStatus();
   const busy = saving !== null || splitting || generatingAi;
   const lastSheetAutoContentRef = useRef<string | null>(null);
+  useImperativeHandle(ref, () => ({
+    hasChanges: () =>
+      composerChanged(opened, content, lastSheetAutoContentRef.current) ||
+      Boolean(aiIdea.trim() && aiIdea !== items[0]?.content),
+  }));
   const skipSheetAuto = Boolean(initial || initialItems?.length);
   const bestTimesChannelId = selectedIds[0] ?? null;
   const { data: bestTimes } = useBestTimes(bestTimesChannelId);

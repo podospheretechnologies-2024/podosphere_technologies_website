@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { Button } from './button';
 
@@ -18,12 +18,60 @@ interface ModalProps {
   description?: string;
   size?: ModalSize;
   onClose: () => void;
+  /**
+   * Asked before the dialog closes by itself: ✕, Escape or a click next to it. False keeps it
+   * open. For forms where typed text would be lost.
+   */
+  mayClose?: () => boolean;
   children: ReactNode;
 }
 
+/** How the dialog closes by itself. Without `mayClose` it always does. */
+export function closeHandlers({
+  open,
+  onClose,
+  mayClose,
+}: Pick<ModalProps, 'open' | 'onClose' | 'mayClose'>) {
+  const close = () => {
+    if (!mayClose || mayClose()) onClose();
+  };
+  return {
+    close,
+    onClick(event: SyntheticEvent<HTMLDialogElement>) {
+      if (event.target === event.currentTarget) close();
+    },
+    onClose(event: SyntheticEvent<HTMLDialogElement>) {
+      // React re-dispatches a nested dialog's close event to its parents.
+      if (event.target !== event.currentTarget) return;
+      // Already asked when `open` is off. Otherwise the browser closed it without asking.
+      if (open && mayClose && !mayClose()) {
+        event.currentTarget.showModal();
+        return;
+      }
+      onClose();
+    },
+    // Browsers let a page stop only the first Escape with the cancel event, so the key is caught.
+    onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
+      if (!mayClose || event.key !== 'Escape' || event.defaultPrevented) return;
+      if ((event.target as Element).closest('dialog') !== event.currentTarget) return;
+      event.preventDefault();
+      close();
+    },
+  };
+}
+
 // Native <dialog>: focus trapping, Escape to close and the backdrop come for free.
-export function Modal({ open, title, description, size = 'md', onClose, children }: ModalProps) {
+export function Modal({
+  open,
+  title,
+  description,
+  size = 'md',
+  onClose,
+  mayClose,
+  children,
+}: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const handlers = closeHandlers({ open, onClose, mayClose });
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -40,17 +88,9 @@ export function Modal({ open, title, description, size = 'md', onClose, children
   return (
     <dialog
       ref={dialogRef}
-      onClose={(event) => {
-        // React re-dispatches a nested dialog's close event to its parents.
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
+      onClose={handlers.onClose}
+      onClick={handlers.onClick}
+      onKeyDown={handlers.onKeyDown}
       className={cn(
         'border-border bg-surface text-foreground m-auto max-h-[90vh] w-full rounded-xl border p-0 backdrop:bg-black/50',
         sizeClasses[size]
@@ -62,7 +102,7 @@ export function Modal({ open, title, description, size = 'md', onClose, children
             <h2 className="text-lg font-semibold">{title}</h2>
             {description && <p className="text-muted-foreground mt-1 text-sm">{description}</p>}
           </div>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
+          <Button variant="ghost" size="sm" onClick={handlers.close} aria-label="Close">
             ✕
           </Button>
         </div>
