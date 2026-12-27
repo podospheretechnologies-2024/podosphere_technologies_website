@@ -169,6 +169,8 @@ async function failPost(
       group: post.group,
       platform,
       message,
+      // A comment only runs once the post before it is published.
+      underLivePost: Boolean(post.parentPostId),
     })
     .catch((err) => console.error('[publish] post_failed notify failed', err));
   void portalEvents.postFailed(post.organizationId, post.id, message);

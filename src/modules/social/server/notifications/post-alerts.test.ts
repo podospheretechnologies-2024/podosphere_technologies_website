@@ -11,6 +11,7 @@ const db = vi.hoisted(() => ({
 }));
 vi.mock('@/shared/lib/prisma', () => ({ prisma: db }));
 
+import { UnconfirmedPublishError } from '../integrations/core/provider.errors';
 import { notificationService } from './notification.service';
 
 const GROUP = '4eb2de8a-0000-4000-8000-000000000000';
@@ -23,6 +24,17 @@ const post = {
   organization: { timeZone: 'Asia/Kolkata' },
 };
 const LABEL = '"Republic Day sale is live. Flat 20 percent off on every…" (Tue 26 Jan, 12:10 am)';
+
+const failed = {
+  customerId: 'c1',
+  group: GROUP,
+  platform: 'instagram',
+  message: 'The picture is too wide.',
+  underLivePost: false,
+};
+const INTERRUPTED =
+  'Publishing was interrupted. The post may already be live, so check Instagram before trying again.';
+const UNCONFIRMED = new UnconfirmedPublishError('instagram', 'Instagram').message;
 
 const last = () => db.socialNotification.create.mock.lastCall![0].data;
 
@@ -60,14 +72,33 @@ describe('alerts about a post', () => {
     ],
     [
       'a failure',
+      () => notificationService.postFailed('org', failed),
+      `Example Client: ${LABEL} was not published on Instagram. The picture is too wide.`,
+    ],
+    [
+      'a failed comment under a live post',
+      () => notificationService.postFailed('org', { ...failed, underLivePost: true }),
+      `Example Client: ${LABEL} is live on Instagram, but a comment or thread part after it was not published. The picture is too wide.`,
+    ],
+    [
+      'an interruption',
+      () => notificationService.postFailed('org', { ...failed, message: INTERRUPTED }),
+      `Example Client: ${LABEL} may already be live on Instagram: publishing stopped before it was confirmed. Check Instagram before you post it again.`,
+    ],
+    [
+      'a platform that did not confirm',
+      () => notificationService.postFailed('org', { ...failed, message: UNCONFIRMED }),
+      `Example Client: ${LABEL} may already be live on Instagram: publishing stopped before it was confirmed. Check Instagram before you post it again.`,
+    ],
+    [
+      'an interrupted comment',
       () =>
         notificationService.postFailed('org', {
-          customerId: 'c1',
-          group: GROUP,
-          platform: 'instagram',
-          message: 'The picture is too wide.',
+          ...failed,
+          message: INTERRUPTED,
+          underLivePost: true,
         }),
-      `Example Client: ${LABEL} was not published on Instagram. The picture is too wide.`,
+      `Example Client: ${LABEL} is live on Instagram. A comment or thread part after it was not confirmed and may be live too, so check Instagram before you post that part again.`,
     ],
     [
       'a held post',

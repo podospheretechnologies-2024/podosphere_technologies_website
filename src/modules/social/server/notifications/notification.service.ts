@@ -12,6 +12,7 @@ import {
   type SocialNotificationType,
 } from '../../config/notifications';
 import { providerLabel } from '../../lib/portal-calendar';
+import { mayBeLive } from '../../lib/publish-error';
 import type { BellClients } from './bell-clients';
 import { aboutClient, describePost } from './post-reference';
 
@@ -141,6 +142,23 @@ function visibleWhere({
 /** The unchanging start of a budget alert (`Campaign "X"`, `AI spend`): the amounts after it move. */
 export function budgetSubject(content: string): string {
   return content.split(/ (?:has spent|is at) /)[0];
+}
+
+/** What went wrong, without calling a post unpublished that is live or may be. */
+function failureText(
+  post: string,
+  failed: { platform: string; message: string; underLivePost: boolean }
+): string {
+  const where = providerLabel(failed.platform);
+  const reason = failed.message.slice(0, 280);
+  if (mayBeLive(failed.message)) {
+    return failed.underLivePost
+      ? `${post} is live on ${where}. A comment or thread part after it was not confirmed and may be live too, so check ${where} before you post that part again.`
+      : `${post} may already be live on ${where}: publishing stopped before it was confirmed. Check ${where} before you post it again.`;
+  }
+  return failed.underLivePost
+    ? `${post} is live on ${where}, but a comment or thread part after it was not published. ${reason}`
+    : `${post} was not published on ${where}. ${reason}`;
 }
 
 export const notificationService = {
@@ -273,17 +291,20 @@ export const notificationService = {
 
   async postFailed(
     organizationId: string,
-    failed: { customerId: string | null; group: string; platform: string; message: string }
+    failed: {
+      customerId: string | null;
+      group: string;
+      platform: string;
+      message: string;
+      /** A comment or later part of a thread failed: the post itself is live. */
+      underLivePost: boolean;
+    }
   ) {
     const post = await describePost(organizationId, failed.customerId, failed.group);
-    const where = providerLabel(failed.platform);
     return this.create({
       organizationId,
       type: 'post_failed',
-      content: aboutClient(
-        post.client,
-        `${post.label} was not published on ${where}. ${failed.message.slice(0, 280)}`
-      ),
+      content: aboutClient(post.client, failureText(post.label, failed)),
       link: post.link,
       customerId: failed.customerId,
     });

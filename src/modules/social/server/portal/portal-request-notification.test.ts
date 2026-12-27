@@ -130,6 +130,7 @@ describe('who sees a client request or chat notification', () => {
       group: 'group-1',
       platform: 'instagram',
       message: 'No image',
+      underLivePost: false,
     });
     await notificationService.slaBreached('org-a', 'Late', '/dashboard/social/inbox?thread=t1', 'client-b');
     await notificationService.clientApprovedMany('org-a', {
