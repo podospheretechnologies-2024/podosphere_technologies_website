@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Modal } from '@/shared/components/ui/modal';
 import { apiFetch } from '@/shared/lib/fetcher';
+import { baseProvider } from '../../config/channel-traits';
 import { useClientScope } from '../../hooks/use-client-scope';
 import type { PendingPagesResponse } from '../../types/integration';
 import { ChannelAvatar } from './channel-avatar';
@@ -12,12 +13,15 @@ const PENDING_PAGES_API = '/api/social/integrations/pending-pages';
 const UNASSIGNED = '';
 
 /**
- * PS-01: after Meta OAuth with several Pages, the admin ticks the Pages that belong here.
+ * PS-01: after a login that brings several Pages, the admin ticks the Pages that belong here.
  * Pages not ticked are never saved. New Pages go to the picked client, or stay Unassigned (R5).
  */
 export function PendingPagesPicker({
+  provider,
   onDone,
 }: {
+  /** Whose list: Meta and LinkedIn each have their own. */
+  provider: string;
   onDone: (result: { connected: string[] } | { error: string } | null) => void;
 }) {
   const { clients } = useClientScope();
@@ -30,7 +34,7 @@ export function PendingPagesPicker({
 
   useEffect(() => {
     let cancelled = false;
-    apiFetch<PendingPagesResponse>(PENDING_PAGES_API)
+    apiFetch<PendingPagesResponse>(`${PENDING_PAGES_API}?${new URLSearchParams({ provider })}`)
       .then((pending) => {
         if (cancelled) return;
         setData(pending);
@@ -44,8 +48,9 @@ export function PendingPagesPicker({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [provider]);
 
+  const platform = baseProvider(provider) === 'linkedin' ? 'LinkedIn' : 'Meta';
   const pages = useMemo(() => data?.pages ?? [], [data]);
 
   function toggle(internalId: string) {
@@ -64,7 +69,7 @@ export function PendingPagesPicker({
       const result = await apiFetch<{ connected: { id: string; name: string }[] }>(PENDING_PAGES_API, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ internalIds: [...selected], customerId: clientId || null }),
+        body: JSON.stringify({ provider, internalIds: [...selected], customerId: clientId || null }),
       });
       onDone({ connected: result.connected.map((row) => row.name) });
     } catch (error) {
@@ -78,7 +83,7 @@ export function PendingPagesPicker({
       open
       size="lg"
       title="Pick the Pages to connect"
-      description="Meta returned every Page this login manages. Tick only the ones that belong in this workspace. Pages you leave unticked are not saved."
+      description={`${platform} returned every Page this login manages. Tick only the ones that belong in this workspace. Pages you leave unticked are not saved.`}
       onClose={() => onDone(null)}
     >
       {loadError ? (
