@@ -1675,8 +1675,10 @@ model SocialLead {
   payload        Json
   /// Meta lead form the lead came from (see SocialLeadForm).
   formId         String?   @map("form_id") @db.VarChar(64)
-  /// Set when the catch-up job found the lead, because its webhook never arrived.
+  /// Set when the lead was saved quietly: the catch-up job found it, or its webhook came a day late.
   catchUpAt      DateTime? @map("catch_up_at")
+  /// Set while an automatic push to PodoCRM runs, so two never send the lead at the same time.
+  crmPushingAt   DateTime? @map("crm_pushing_at")
   createdAt      DateTime  @default(now())
 
   organization Organization    @relation(fields: [organizationId], references: [id])
@@ -2000,7 +2002,12 @@ model SocialLeadForm {
   name           String    @db.VarChar(255)
   status         String?   @db.VarChar(24)
   leadsCount     Int?      @map("leads_count")
+  /// Leads up to this time have been read.
   catchUpCursor  DateTime? @map("catch_up_cursor")
+  /// Meta's place in the list, when a run could not read all leads after the cursor.
+  catchUpAfter   String?   @map("catch_up_after") @db.Text
+  /// Where the cursor goes once that list is read to its end.
+  catchUpUntil   DateTime? @map("catch_up_until")
   lastCatchUpAt  DateTime? @map("last_catch_up_at")
   lastError      String?   @map("last_error") @db.VarChar(500)
   updatedAt      DateTime  @updatedAt

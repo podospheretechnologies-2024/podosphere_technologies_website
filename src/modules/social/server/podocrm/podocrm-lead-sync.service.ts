@@ -1,5 +1,6 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
+import type { SocialLead } from '@/generated/prisma/client';
 import { decrypt } from '@/shared/lib/crypto';
 import { buildSignature } from '@/shared/lib/podo-signature';
 import { prisma } from '@/shared/lib/prisma';
@@ -11,6 +12,8 @@ import { podoCrmWhatsAppSyncRepository } from './podocrm-whatsapp-sync.repositor
 
 const SIGNED_TIMEOUT_MS = 12_000;
 const RETRY_BATCH = 50;
+/** A push that stopped halfway (deploy, crash) may be tried again after this. */
+const PUSH_STUCK_AFTER_MS = 2 * 60 * 1000;
 /** Only leads from these sources are pushed automatically when they arrive. */
 const AUTO_PUSHED_SOURCES = ['facebook', 'instagram'];
 
@@ -171,6 +174,49 @@ export const podoCrmLeadSyncService = {
   },
 
   /**
+   * An automatic push. The lead is claimed first, so two of them never send it at the same time,
+   * and given back when the push fails. False when it was sent already or is being sent now.
+   */
+  async pushOnce(lead: SocialLead, scoreReasons: string[]): Promise<boolean> {
+    const now = new Date();
+    const claimed = await prisma.socialLead.updateMany({
+      where: {
+        id: lead.id,
+        crmSyncedAt: null,
+        catchUpAt: null,
+        OR: [
+          { crmPushingAt: null },
+          { crmPushingAt: { lt: new Date(now.getTime() - PUSH_STUCK_AFTER_MS) } },
+        ],
+      },
+      data: { crmPushingAt: now },
+    });
+    if (claimed.count === 0) return false;
+    let pushed: PodoCrmLeadPushResult;
+    try {
+      pushed = await this.pushLead({
+        organizationId: lead.organizationId,
+        lead: { ...lead, scoreReasons },
+      });
+    } catch (error) {
+      await prisma.socialLead.updateMany({
+        where: { id: lead.id, crmPushingAt: now },
+        data: { crmPushingAt: null },
+      });
+      throw error;
+    }
+    await prisma.socialLead.update({
+      where: { id: lead.id },
+      data: {
+        crmSyncedAt: new Date(),
+        crmPushingAt: null,
+        ...(pushed.crmExternalId ? { crmExternalId: pushed.crmExternalId } : {}),
+      },
+    });
+    return true;
+  },
+
+  /**
    * Worker job: push again new ad leads whose automatic push failed (crmSyncedAt still empty).
    * Bounded by the lead's age, see leadPushRetryRanges. Never throws.
    */
@@ -214,18 +260,7 @@ export const podoCrmLeadSyncService = {
       });
       for (const lead of leads) {
         try {
-          const result = await this.pushLead({
-            organizationId: lead.organizationId,
-            lead: { ...lead, scoreReasons: parseScoreReasons(lead.scoreReasons) },
-          });
-          await prisma.socialLead.update({
-            where: { id: lead.id },
-            data: {
-              crmSyncedAt: new Date(),
-              ...(result.crmExternalId ? { crmExternalId: result.crmExternalId } : {}),
-            },
-          });
-          pushed += 1;
+          if (await this.pushOnce(lead, parseScoreReasons(lead.scoreReasons))) pushed += 1;
         } catch (error) {
           const reason = error instanceof Error ? error.message : 'unknown';
           console.error(`[podocrm-leads] retry failed lead=${lead.id}: ${reason}`);
