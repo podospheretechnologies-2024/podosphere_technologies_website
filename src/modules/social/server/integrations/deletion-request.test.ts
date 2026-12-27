@@ -30,7 +30,6 @@ vi.mock('@/shared/lib/prisma', () => {
       socialInsightDaily: deletable(),
       socialAudienceSnapshot: deletable(),
       socialSyncState: deletable(),
-      socialAudienceSnapshot: deletable(),
       socialLeadForm: deletable(),
       socialMetaEvent: deletable(),
       socialWebhookIntegration: deletable(),
