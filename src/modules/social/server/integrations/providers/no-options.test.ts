@@ -70,10 +70,11 @@ describe('a post without channel options', () => {
     ]);
   });
 
+  // Changed on purpose in December 2026: a personal login may not read /rest/images, so the image is
+  // not looked at between the upload and the post, and LinkedIn retires version 202601.
   it('on LinkedIn', async () => {
     answer({ value: { uploadUrl: 'https://upload.test/2', image: 'urn:li:image:1' } });
     answer({});
-    answer({ status: 'AVAILABLE' });
     answer({}, { 'x-restli-id': 'urn:li:share:1' });
     await new LinkedInProvider().post({ internalId: 'me', accessToken: 'at' }, image);
     expect(requests()).toEqual([
@@ -83,7 +84,6 @@ describe('a post without channel options', () => {
         { initializeUploadRequest: { owner: 'urn:li:person:me' } },
       ],
       ['PUT', 'https://upload.test/2', null],
-      ['GET', 'https://api.linkedin.com/rest/images/urn%3Ali%3Aimage%3A1', null],
       [
         'POST',
         'https://api.linkedin.com/rest/posts',
@@ -102,5 +102,7 @@ describe('a post without channel options', () => {
         },
       ],
     ]);
+    const versions = fetchMock.mock.calls.map(([, init]) => init.headers['LinkedIn-Version']);
+    expect(versions).toEqual(['202611', undefined, '202611']);
   });
 });

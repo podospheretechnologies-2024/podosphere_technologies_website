@@ -4,6 +4,7 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({}) }));
 vi.mock('@/shared/lib/queue', () => ({ createQueueConnection: vi.fn() }));
 vi.mock('../inbox/inbox.service', () => ({ backfillInboxContactNames: vi.fn() }));
+vi.mock('./linkedin-sync', () => ({ syncLinkedIn: vi.fn() }));
 vi.mock('./youtube-sync', () => ({ syncYouTube: vi.fn() }));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
@@ -16,7 +17,6 @@ vi.mock('@/shared/lib/prisma', () => ({
 import { prisma } from '@/shared/lib/prisma';
 import { ANALYTICS_JOB } from './analytics.queue';
 import { processJob } from './analytics.worker';
-import { syncLinkedIn } from './linkedin-sync';
 import { syncYouTube } from './youtube-sync';
 
 const { syncPosts, syncPostMetrics, syncDailyInsights } = ANALYTICS_JOB;
@@ -66,10 +66,5 @@ describe('sync of other platforms', () => {
     ]);
     expect(log).toHaveBeenCalledTimes(1);
     log.mockRestore();
-  });
-
-  it('LinkedIn is not supported yet and reads nothing', async () => {
-    await expect(syncLinkedIn('posts', {})).resolves.toMatchObject({ supported: false });
-    expect(prisma.socialIntegration.findMany).not.toHaveBeenCalled();
   });
 });
