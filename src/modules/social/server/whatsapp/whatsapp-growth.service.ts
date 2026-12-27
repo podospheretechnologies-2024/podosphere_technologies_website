@@ -94,9 +94,12 @@ export const whatsappOnboardingService = {
   },
 
   /** All numbers for this org (Phase 6.3) — assign each to a client or leave agency-shared. */
-  async listConnections(organizationId: string) {
+  async listConnections(organizationId: string, clientIds: 'all' | string[] = 'all') {
     const rows = await prisma.socialWhatsAppConnection.findMany({
-      where: { organizationId },
+      where: {
+        organizationId,
+        ...(clientIds === 'all' ? {} : { customerId: { in: clientIds } }),
+      },
       orderBy: { createdAt: 'asc' },
       select: {
         id: true,

@@ -7,6 +7,7 @@ import type {
   InboxPlatform,
   InboxStatus,
 } from '../config/inbox';
+import type { WebsiteVisitorInfo } from './website-chat';
 
 /** One chat in the list. All dates are ISO strings. */
 export interface InboxThreadItem {
@@ -40,6 +41,8 @@ export interface InboxThreadItem {
   aiDraft: string | null;
   aiTriagedAt: string | null;
   overdue: boolean;
+  /** The part of an older message that matched the search; null when the row itself shows why. */
+  foundText: string | null;
 }
 
 export interface InboxMessageItem {
@@ -72,6 +75,8 @@ export interface InboxThreadDetail extends InboxThreadItem {
   dmBlockedReason: string | null;
   /** When the 24-hour reply window ends, if it is open. */
   dmWindowEndsAt: string | null;
+  /** Who is writing, on a website chat; null on every other platform. */
+  website: WebsiteVisitorInfo | null;
 }
 
 export interface InboxSummary {

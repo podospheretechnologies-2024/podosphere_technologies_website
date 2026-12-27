@@ -7,7 +7,11 @@ import { HttpError } from '@/shared/server/http-error';
 import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
 import { AI_PROVIDERS, isAiProvider, type AiProvider } from '../../config/ai';
 import type { AiConfiguredClientKey, AiProviderDisplay, AiSettingsSource } from '../../types/ai';
+import { mayUseServerCredentials } from '../operator-credentials';
 import { generateStructured, type ResolvedAiConfig } from './providers';
+
+const OWN_KEY_NEEDED =
+  'This workspace needs its own AI key. Pick a client and add the key on the AI assistant page.';
 
 /** Shape accepted by the save route. `apiKey` omitted = keep the stored key (edit model only). */
 export const aiSettingsInputSchema = z.object({
@@ -71,7 +75,8 @@ function activeConfig(row: SettingsRow | undefined | null): ResolvedAiConfig | n
 }
 
 /**
- * Server-wide fallback used by every client without its own key: Claude first, then OpenAI, then
+ * Server-wide fallback for clients without their own key, in the operator's own workspace only
+ * (see operator-credentials.ts): Claude first, then OpenAI, then
  * Gemini. A single GEMINI_API_KEY (or OPENAI_API_KEY) in .env is enough to turn text + image AI on.
  */
 function envTextConfig(): ResolvedAiConfig | null {
@@ -130,7 +135,8 @@ async function resolveWithSource(
   if (workspaceConfig) return { config: workspaceConfig, source: 'workspace' };
 
   const env = envTextConfig();
-  return env ? { config: env, source: 'env' } : null;
+  if (!env || !(await mayUseServerCredentials(organizationId))) return null;
+  return { config: env, source: 'env' };
 }
 
 export type PortalAiProviderDisplay = {
@@ -152,7 +158,9 @@ export const aiSettingsService = {
         503,
         options?.clientOwnedOnly
           ? 'Add your own AI API key to use Agent. Agency keys are not used for client chat.'
-          : 'AI is not configured. An admin can set a provider + API key on the AI assistant page, or set ANTHROPIC_API_KEY.'
+          : envTextConfig()
+            ? OWN_KEY_NEEDED
+            : 'AI is not configured. An admin can set a provider + API key on the AI assistant page, or set ANTHROPIC_API_KEY.'
       );
     }
     return resolved.config;
@@ -207,13 +215,17 @@ export const aiSettingsService = {
     if (text?.provider === 'gemini') {
       return { provider: 'gemini', apiKey: text.apiKey, model: env.GEMINI_IMAGE_MODEL };
     }
-    const openaiKey = text?.provider === 'openai' ? text.apiKey : env.OPENAI_API_KEY;
+    const mayUseEnv = !env.OPENAI_API_KEY || (await mayUseServerCredentials(scope.organizationId));
+    const openaiKey =
+      text?.provider === 'openai' ? text.apiKey : mayUseEnv ? env.OPENAI_API_KEY : undefined;
     if (openaiKey) {
       return { provider: 'openai', apiKey: openaiKey, model: env.OPENAI_IMAGE_MODEL };
     }
     throw new HttpError(
       503,
-      'Image generation needs an OpenAI key (set OPENAI_API_KEY) or a Gemini provider for this client.'
+      !mayUseEnv
+        ? 'Image generation needs your own OpenAI or Gemini key. Add it for this client on the AI assistant page.'
+        : 'Image generation needs an OpenAI key (set OPENAI_API_KEY) or a Gemini provider for this client.'
     );
   },
 

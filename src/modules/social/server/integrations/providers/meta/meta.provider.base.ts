@@ -1,7 +1,7 @@
 import 'server-only';
 import { createHmac } from 'node:crypto';
 import { getServerEnv } from '@/shared/lib/env';
-import { BadBodyError, RefreshTokenError } from '../../core/provider.errors';
+import { NoAccountsError, RefreshTokenError } from '../../core/provider.errors';
 import {
   SocialProviderBase,
   type ProviderErrorClassification,
@@ -135,7 +135,7 @@ export abstract class MetaProviderBase extends SocialProviderBase {
     const selected = selectMetaPages(pages.data, pageIds);
     const accounts = this.toAccounts(selected, user.id);
     if (accounts.length === 0) {
-      throw new BadBodyError(this.identifier, this.noAccountsMessage);
+      throw new NoAccountsError(this.identifier, this.noAccountsMessage);
     }
     return accounts;
   }

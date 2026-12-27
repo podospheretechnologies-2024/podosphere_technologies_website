@@ -212,6 +212,19 @@ describe('inboxAutoService.run', () => {
     expect(db.message.mock.calls[0][0].where.thread).toEqual({ id: 'thread-1', ...owner });
   });
 
+  it('does not repeat an answer that went out with the line under it', async () => {
+    const earlier = {
+      direction: 'outbound',
+      kind: 'dm',
+      sentBy: 'auto',
+      body: 'Websites start from ₹30,000.\n\nAutomatic reply.',
+      createdAt: new Date(Date.now() - 30_000),
+    };
+    db.message.mockResolvedValue(incoming({}, {}, [earlier]));
+    expect(await inboxAutoService.run(job)).toBe('skipped');
+    nothingSent();
+  });
+
   it('sends once when the same message comes twice', async () => {
     await inboxAutoService.run(job);
     await inboxAutoService.run(job);

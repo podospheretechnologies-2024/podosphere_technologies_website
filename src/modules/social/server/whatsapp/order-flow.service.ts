@@ -447,10 +447,6 @@ export const orderFlowService = {
       parseVariableMap(row.variableMap),
       storeName
     );
-    // Ensure sample body has at least one placeholder value if map is empty.
-    const bodyVars =
-      variables.length > 0 ? variables : [ORDER_FLOW_BY_KEY[flowKey as OrderFlowKey].label];
-
     const result = await whatsappService.send(
       scope,
       {
@@ -458,7 +454,7 @@ export const orderFlowService = {
         to,
         templateName: row.templateName,
         language: row.templateLanguage,
-        variables: bodyVars,
+        variables,
         buttonUrlParams,
       },
       { senderName: 'Order flow test' }

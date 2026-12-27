@@ -116,6 +116,20 @@ function mapPortalThread(row: {
 }
 
 /**
+ * Who the client's answer is from, or null. The answer may show the first word to a stranger on a
+ * website: never an email address, and not the client's name when the agency is logged in as them.
+ */
+async function senderNameOf(session: PortalSession): Promise<string | null> {
+  if (session.agencyPreview) return null;
+  const { approverId: id, organizationId, customerId } = session;
+  const approver = await prisma.clientApprover.findFirst({
+    where: { id, organizationId, customerId },
+    select: { name: true },
+  });
+  return approver?.name?.trim() || null;
+}
+
+/**
  * Client-portal Inbox: session org + customer only.
  * No assignee, AI drafts, SLA internals, tokens, or other clients.
  */
@@ -207,6 +221,7 @@ export const portalInboxService = {
 
     const result = await inboxService.reply(portalScope(session), threadId, text, {
       sentBy: 'client',
+      senderName: await senderNameOf(session),
     });
 
     await logAudit({

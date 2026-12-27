@@ -5,6 +5,7 @@ import { apiFetch, ApiError } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
 import { PORTAL_POST_STATE_LABEL } from '@/modules/social/config/portal-post-states';
 import { formatDayTime } from '@/modules/social/lib/portal-calendar';
+import { formatMoneyParts } from '@/modules/social/lib/money-parts';
 import type { PortalGrowthOverview } from '@/modules/social/server/portal/portal-growth.service';
 import type { PortalGrowthContentSummary } from '@/modules/social/server/portal/portal-growth-content.service';
 import type { PortalGrowthDeskReport } from '@/modules/social/server/portal/portal-growth-reports.service';
@@ -26,26 +27,18 @@ const TABS = [
 type TabId = (typeof TABS)[number]['id'];
 
 const PRESETS = [
-  { id: '7d', label: 'Last 7 days', days: 7 },
-  { id: '30d', label: 'Last 30 days', days: 30 },
-  { id: 'month', label: 'This month', days: 0 },
-  { id: 'life', label: 'Lifetime', days: 365 },
+  { id: '7d', label: 'Last 7 days' },
+  { id: '30d', label: 'Last 30 days' },
+  { id: 'month', label: 'This month' },
+  { id: 'life', label: 'All saved days (up to 400)' },
 ] as const;
 
 type PresetId = (typeof PRESETS)[number]['id'];
 
-function daysForPreset(id: PresetId) {
-  if (id === 'month') {
-    const now = new Date();
-    return Math.max(1, now.getDate());
-  }
-  return PRESETS.find((p) => p.id === id)?.days ?? 30;
-}
-
 function money(value: number | null | undefined, currency: string) {
   if (value == null) return '—';
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat('en-IN', {
       style: 'currency',
       currency,
       maximumFractionDigits: 0,
@@ -57,7 +50,7 @@ function money(value: number | null | undefined, currency: string) {
 
 function count(value: number | null | undefined) {
   if (value == null) return '—';
-  return new Intl.NumberFormat().format(value);
+  return new Intl.NumberFormat('en-IN').format(value);
 }
 
 function times(value: number | null | undefined) {
@@ -72,10 +65,10 @@ function pct(num: number | null | undefined, den: number | null | undefined) {
 
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
-    <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-      <p className="text-sm text-muted-foreground">{label}</p>
-      <p className="mt-1 text-2xl font-bold text-foreground tabular-nums">{value}</p>
-      {note ? <p className="mt-1 text-xs text-muted-foreground">{note}</p> : null}
+    <div className="border-border bg-surface rounded-xl border p-4 shadow-sm">
+      <p className="text-muted-foreground text-sm">{label}</p>
+      <p className="text-foreground mt-1 text-2xl font-bold tabular-nums">{value}</p>
+      {note ? <p className="text-muted-foreground mt-1 text-xs">{note}</p> : null}
     </div>
   );
 }
@@ -84,7 +77,7 @@ function HeroStat({ label, value, note }: { label: string; value: string; note?:
   return (
     <div className="rounded-xl bg-white/10 px-3 py-2">
       <p className="text-[11px] font-semibold tracking-wide text-white/70 uppercase">{label}</p>
-      <p className="mt-0.5 text-xl font-bold tabular-nums text-white">{value}</p>
+      <p className="mt-0.5 text-xl font-bold text-white tabular-nums">{value}</p>
       {note ? <p className="mt-0.5 text-[11px] text-white/65">{note}</p> : null}
     </div>
   );
@@ -92,7 +85,7 @@ function HeroStat({ label, value, note }: { label: string; value: string; note?:
 
 function Empty({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded-xl border border-border bg-surface p-10 text-center text-sm text-muted-foreground">
+    <div className="border-border bg-surface text-muted-foreground rounded-xl border p-10 text-center text-sm">
       {children}
     </div>
   );
@@ -112,10 +105,10 @@ export function PortalGrowthDesk({
   const hero = overview.hero;
   const currency = hero.currency;
 
-  const reloadOverview = useCallback(async (days: number) => {
+  const reloadOverview = useCallback(async (id: PresetId) => {
     setLoadingRange(true);
     try {
-      const data = await apiFetch<PortalGrowthOverview>(`/api/portal/growth?days=${days}`);
+      const data = await apiFetch<PortalGrowthOverview>(`/api/portal/growth?preset=${id}`);
       setOverview(data);
     } catch {
       /* keep current overview */
@@ -127,13 +120,13 @@ export function PortalGrowthDesk({
   function pickPreset(id: PresetId) {
     if (id === preset) return;
     setPreset(id);
-    void reloadOverview(daysForPreset(id));
+    void reloadOverview(id);
   }
 
   return (
     <div className="min-w-0 space-y-4 overflow-x-hidden">
       <div>
-        <h2 className="text-2xl font-bold text-foreground">Growth</h2>
+        <h2 className="text-foreground text-2xl font-bold">Growth</h2>
         <p className="text-muted-foreground mt-1 text-sm">
           Ads spend and ROAS for your website
           {hero.storeConnected ? '; Shopify sales when the store is linked.' : '.'}
@@ -207,7 +200,7 @@ export function PortalGrowthDesk({
 
       {tab === 'overview' ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <Stat label="Posts published" value={count(hero.kpis.posts)} />
+          <Stat label="Published from this calendar" value={count(hero.kpis.posts)} note="Posts" />
           <Stat
             label="Waiting on you"
             value={String(hero.kpis.pendingCampaigns + hero.kpis.draftBlogs)}
@@ -216,11 +209,7 @@ export function PortalGrowthDesk({
           {!hero.storeConnected ? (
             <Stat label="Store" value="Not connected" note="Ads and website analytics still show" />
           ) : (
-            <Stat
-              label="Store"
-              value={hero.shopify.shopName ?? 'Shopify'}
-              note="Connected"
-            />
+            <Stat label="Store" value={hero.shopify.shopName ?? 'Shopify'} note="Connected" />
           )}
         </div>
       ) : null}
@@ -234,7 +223,7 @@ export function PortalGrowthDesk({
         <CampaignsPanel
           canAct={canAct}
           onChanged={() => {
-            void reloadOverview(daysForPreset(preset));
+            void reloadOverview(preset);
           }}
         />
       ) : null}
@@ -242,7 +231,7 @@ export function PortalGrowthDesk({
         <BlogsPanel
           canAct={canAct}
           onChanged={() => {
-            void reloadOverview(daysForPreset(preset));
+            void reloadOverview(preset);
           }}
         />
       ) : null}
@@ -262,6 +251,7 @@ function OverviewHero({
 }) {
   const websiteMode = hero.websiteMode;
   const targetCpl = hero.targetCpl;
+  const adCurrency = hero.adCurrency ?? currency;
   const cpl = hero.cpl;
   const roasBar =
     hero.roas == null || hero.targetRoas <= 0
@@ -298,10 +288,10 @@ function OverviewHero({
         {websiteMode ? (
           <>
             <div className="text-xs font-semibold tracking-wider text-white/70 uppercase">
-              Cost per lead vs target ({money(targetCpl, currency)})
+              Cost per lead vs target ({money(targetCpl, adCurrency)})
             </div>
             <div className="mt-1 text-5xl font-bold tabular-nums">
-              {cpl != null ? money(cpl, currency) : '—'}
+              {cpl != null ? money(cpl, adCurrency) : '—'}
             </div>
             <div className="relative mt-3 mb-1 h-3 rounded-full bg-white/20">
               <i
@@ -313,8 +303,10 @@ function OverviewHero({
               {!hero.showSpend
                 ? 'Ad spend is hidden for this portal.'
                 : cpl != null
-                  ? `Website / lead desk · Meta spend ÷ leads.${hero.kpis.spend != null ? ` Spend ${money(hero.kpis.spend, currency)}.` : ''} ${
-                      cpl <= targetCpl ? 'On or under target.' : 'Above target — check ads and form quality.'
+                  ? `Website / lead desk · Meta spend ÷ leads.${hero.kpis.spend != null ? ` Spend ${money(hero.kpis.spend, adCurrency)}.` : ''} ${
+                      cpl <= targetCpl
+                        ? 'On or under target.'
+                        : 'Above target — check ads and form quality.'
                     }`
                   : !hero.hasAds
                     ? 'Ads are not linked for your brand yet.'
@@ -336,11 +328,13 @@ function OverviewHero({
             <div className="text-xs text-white/75">
               {!hero.showSpend
                 ? 'Ad spend is hidden for this portal.'
-                : hero.onTarget == null
-                  ? 'Waiting for sales and spend in this period.'
-                  : hero.onTarget
-                    ? 'On or above target.'
-                    : 'Below target — check ads and offers.'}
+                : hero.hasAds && hero.adCurrency !== currency
+                  ? 'Sales and ad spend are in different currencies, so there is no ROAS.'
+                  : hero.onTarget == null
+                    ? 'Waiting for sales and spend in this period.'
+                    : hero.onTarget
+                      ? 'On or above target. Sales ÷ Meta ad spend.'
+                      : 'Below target. Sales ÷ Meta ad spend.'}
             </div>
           </>
         )}
@@ -352,17 +346,13 @@ function OverviewHero({
             <HeroStat label="Leads" value={count(hero.kpis.leads)} note="From Meta ads" />
             <HeroStat
               label="CPL"
-              value={cpl != null ? money(cpl, currency) : '—'}
-              note={`Target ${money(targetCpl, currency)}`}
+              value={cpl != null ? money(cpl, adCurrency) : '—'}
+              note={`Target ${money(targetCpl, adCurrency)}`}
             />
             <HeroStat
               label="Ad spend"
-              value={hero.showSpend ? money(hero.kpis.spend, currency) : 'Hidden'}
-              note={
-                hero.showSpend && hero.kpis.metaSpend != null
-                  ? `Meta ${money(hero.kpis.metaSpend, currency)}`
-                  : undefined
-              }
+              value={hero.showSpend ? formatMoneyParts(hero.kpis.spendParts) || '—' : 'Hidden'}
+              note={hero.showSpend && hero.hasAds ? 'Meta ads' : undefined}
             />
             <HeroStat
               label="Form / pixel"
@@ -385,12 +375,8 @@ function OverviewHero({
             />
             <HeroStat
               label="Ad spend"
-              value={hero.showSpend ? money(hero.kpis.spend, currency) : 'Hidden'}
-              note={
-                hero.showSpend && hero.kpis.metaSpend != null
-                  ? `Meta ${money(hero.kpis.metaSpend, currency)}`
-                  : undefined
-              }
+              value={hero.showSpend ? formatMoneyParts(hero.kpis.spendParts) || '—' : 'Hidden'}
+              note={hero.showSpend && hero.hasAds ? 'Meta ads' : undefined}
             />
             <HeroStat
               label="Orders"
@@ -417,7 +403,7 @@ function OverviewHero({
               value={count(hero.kpis.leads)}
               note={
                 hero.kpis.leads && hero.kpis.metaSpend
-                  ? `CPL ${money(hero.kpis.metaSpend / hero.kpis.leads, currency)}`
+                  ? `CPL ${money(hero.kpis.metaSpend / hero.kpis.leads, adCurrency)}`
                   : 'From Meta ads'
               }
             />
@@ -471,7 +457,7 @@ function PerformancePanel({
 
       {shopify.connected ? (
         <section>
-          <h3 className="mb-3 text-lg font-semibold text-foreground">Shopify daily</h3>
+          <h3 className="text-foreground mb-3 text-lg font-semibold">Shopify daily</h3>
           <div className="mb-4 grid gap-3 sm:grid-cols-3">
             <Stat label="Orders" value={count(shopify.totals.orders)} />
             <Stat label="Revenue" value={money(shopify.totals.sales, currency)} />
@@ -485,20 +471,20 @@ function PerformancePanel({
             <Empty>No order data in this period yet.</Empty>
           ) : (
             <>
-              <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface sm:hidden">
+              <ul className="divide-border border-border bg-surface divide-y overflow-hidden rounded-xl border sm:hidden">
                 {[...shopify.days].reverse().map((day) => (
                   <li key={day.date} className="flex flex-col gap-1 px-4 py-3">
-                    <p className="text-sm font-medium text-foreground">{day.date}</p>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-foreground text-sm font-medium">{day.date}</p>
+                    <p className="text-muted-foreground text-xs">
                       {day.orders} orders · {money(day.sales, currency)}
                       {shopify.showSpend ? ` · spend ${money(day.spend, currency)}` : ''}
                     </p>
                   </li>
                 ))}
               </ul>
-              <div className="hidden overflow-hidden rounded-xl border border-border bg-surface sm:block">
+              <div className="border-border bg-surface hidden overflow-hidden rounded-xl border sm:block">
                 <table className="w-full text-left text-sm">
-                  <thead className="border-b border-border bg-surface-muted text-xs font-medium text-muted-foreground">
+                  <thead className="border-border bg-surface-muted text-muted-foreground border-b text-xs font-medium">
                     <tr>
                       <th className="px-4 py-3">Date</th>
                       <th className="px-4 py-3">Orders</th>
@@ -506,10 +492,10 @@ function PerformancePanel({
                       {shopify.showSpend ? <th className="px-4 py-3">Ad spend</th> : null}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border">
+                  <tbody className="divide-border divide-y">
                     {[...shopify.days].reverse().map((day) => (
                       <tr key={day.date}>
-                        <td className="px-4 py-2.5 text-foreground">{day.date}</td>
+                        <td className="text-foreground px-4 py-2.5">{day.date}</td>
                         <td className="px-4 py-2.5">{day.orders}</td>
                         <td className="px-4 py-2.5">{money(day.sales, currency)}</td>
                         {shopify.showSpend ? (
@@ -526,7 +512,7 @@ function PerformancePanel({
       ) : null}
 
       <section>
-        <h3 className="mb-3 text-lg font-semibold text-foreground">Ads summary</h3>
+        <h3 className="text-foreground mb-3 text-lg font-semibold">Ads summary</h3>
         {!ads.connected ? (
           <Empty>No ad accounts linked to your brand yet.</Empty>
         ) : (
@@ -534,33 +520,33 @@ function PerformancePanel({
             <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Stat
                 label="Spend"
-                value={data.showSpend ? money(ads.totals.spend, currency) : 'Hidden'}
+                value={data.showSpend ? formatMoneyParts(ads.totals.spendParts) || '—' : 'Hidden'}
               />
               <Stat label="Purchases" value={count(ads.totals.purchases)} />
               <Stat label="Leads" value={count(ads.totals.leads)} />
-              <Stat
-                label="Ads ROAS"
-                value={data.showSpend ? times(ads.totals.roas) : '—'}
-              />
+              <Stat label="Ads ROAS" value={data.showSpend ? times(ads.totals.roas) : '—'} />
             </div>
             {ads.campaigns.length === 0 ? (
               <Empty>No campaign spend in this period.</Empty>
             ) : (
-              <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+              <ul className="divide-border border-border bg-surface divide-y overflow-hidden rounded-xl border">
                 {ads.campaigns.map((c, i) => (
-                  <li key={`${c.name}-${i}`} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <li
+                    key={`${c.name}-${i}`}
+                    className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
                     <div>
-                      <p className="font-medium text-foreground">{c.name}</p>
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-foreground font-medium">{c.name}</p>
+                      <p className="text-muted-foreground text-xs">
                         {c.status}
                         {c.leads ? ` · ${c.leads} leads` : ''}
                         {c.purchases ? ` · ${c.purchases} purchases` : ''}
                       </p>
                     </div>
-                    <div className="text-sm tabular-nums text-foreground">
+                    <div className="text-foreground text-sm tabular-nums">
                       {data.showSpend ? (
                         <>
-                          {money(c.spend, currency)}
+                          {money(c.spend, c.currency)}
                           {c.roas != null ? ` · ${times(c.roas)}` : ''}
                         </>
                       ) : (
@@ -588,7 +574,7 @@ function WebsitePanel({ website }: { website: PortalGrowthOverview['hero']['webs
   }
   return (
     <section>
-      <p className="mb-3 text-sm text-muted-foreground">
+      <p className="text-muted-foreground mb-3 text-sm">
         {website.propertyName ? `${website.propertyName} · ` : ''}
         {website.since && website.until
           ? `${website.since} → ${website.until}`
@@ -629,19 +615,23 @@ function ContentPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {CONTENT_STATES.map((state) => (
-          <Stat key={state} label={PORTAL_POST_STATE_LABEL[state]} value={count(data.counts[state])} />
+          <Stat
+            key={state}
+            label={PORTAL_POST_STATE_LABEL[state]}
+            value={count(data.counts[state])}
+          />
         ))}
       </div>
       {data.items.length === 0 ? (
         <Empty>No posts in the schedule window yet.</Empty>
       ) : (
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+        <ul className="divide-border border-border bg-surface divide-y overflow-hidden rounded-xl border">
           {data.items.map((item) => (
             <li key={item.id} className="px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="font-medium text-foreground">{item.title}</p>
+                <p className="text-foreground font-medium">{item.title}</p>
                 <span
                   className={cn(
                     'rounded-full px-2 py-0.5 text-xs',
@@ -651,7 +641,7 @@ function ContentPanel() {
                   {PORTAL_POST_STATE_LABEL[item.stage]}
                 </span>
               </div>
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p className="text-muted-foreground mt-1 text-xs">
                 {item.channel} · {formatDayTime(data.timeZone, item.publishDate)}
                 {item.url ? (
                   <>
@@ -698,19 +688,19 @@ function ReportsPanel() {
   }
 
   return (
-    <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+    <ul className="divide-border border-border bg-surface divide-y overflow-hidden rounded-xl border">
       {reports.map((report) => (
         <li
           key={`${report.kind}-${report.id}`}
           className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:justify-between"
         >
           <div className="min-w-0">
-            <p className="font-medium text-foreground">{report.title}</p>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-foreground font-medium">{report.title}</p>
+            <p className="text-muted-foreground text-sm">
               {report.periodStart.slice(0, 10)} – {report.periodEnd.slice(0, 10)}
             </p>
             {report.summary ? (
-              <p className="mt-2 text-sm text-muted-foreground line-clamp-3">{report.summary}</p>
+              <p className="text-muted-foreground mt-2 line-clamp-3 text-sm">{report.summary}</p>
             ) : null}
           </div>
           {report.pdfUrl ? (
@@ -718,12 +708,12 @@ function ReportsPanel() {
               href={report.pdfUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex shrink-0 items-center justify-center rounded-lg bg-foreground px-3 py-2 text-sm font-medium text-background hover:opacity-90"
+              className="bg-foreground text-background inline-flex shrink-0 items-center justify-center rounded-lg px-3 py-2 text-sm font-medium hover:opacity-90"
             >
               Download PDF
             </a>
           ) : (
-            <span className="shrink-0 text-sm text-muted-foreground">
+            <span className="text-muted-foreground shrink-0 text-sm">
               {report.kind === 'growth' ? 'Summary' : 'PDF preparing…'}
             </span>
           )}
@@ -751,7 +741,8 @@ function CampaignsPanel({ canAct, onChanged }: { canAct: boolean; onChanged: () 
       try {
         await load();
       } catch (err) {
-        if (!cancelled) setError(err instanceof ApiError ? err.message : 'Could not load campaigns.');
+        if (!cancelled)
+          setError(err instanceof ApiError ? err.message : 'Could not load campaigns.');
       }
     })();
     return () => {
@@ -787,37 +778,45 @@ function CampaignsPanel({ canAct, onChanged }: { canAct: boolean; onChanged: () 
     <div className="space-y-4">
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
       {!canAct ? (
-        <p className="text-sm text-muted-foreground">View only — ask your agency for Can act to approve ads.</p>
+        <p className="text-muted-foreground text-sm">
+          View only — ask your agency for Can act to approve ads.
+        </p>
       ) : null}
       {list.length === 0 ? (
         <Empty>No proposed campaigns yet.</Empty>
       ) : (
         <ul className="space-y-3">
           {(pending.length ? pending : list).map((item) => (
-            <li key={item.id} className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+            <li key={item.id} className="border-border bg-surface rounded-xl border p-4 shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <p className="font-medium text-foreground">{item.adName}</p>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-foreground font-medium">{item.adName}</p>
+                  <p className="text-muted-foreground text-xs">
                     {item.campaignName} → {item.adsetName}
                   </p>
                 </div>
-                <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs text-muted-foreground">
+                <span className="bg-surface-muted text-muted-foreground rounded-full px-2 py-0.5 text-xs">
                   {item.status}
                 </span>
               </div>
-              {item.headline ? <p className="mt-2 text-sm text-foreground">{item.headline}</p> : null}
-              {item.primaryText ? (
-                <p className="mt-1 text-sm text-muted-foreground line-clamp-3">{item.primaryText}</p>
+              {item.headline ? (
+                <p className="text-foreground mt-2 text-sm">{item.headline}</p>
               ) : null}
-              {item.hook ? <p className="mt-1 text-xs text-muted-foreground">Hook: {item.hook}</p> : null}
+              {item.primaryText ? (
+                <p className="text-muted-foreground mt-1 line-clamp-3 text-sm">
+                  {item.primaryText}
+                </p>
+              ) : null}
+              {item.hook ? (
+                <p className="text-muted-foreground mt-1 text-xs">Hook: {item.hook}</p>
+              ) : null}
               {canAct && item.status === 'pending' ? (
                 <div className="mt-3 flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
                   <button
                     type="button"
                     disabled={busyId === item.id}
                     onClick={() => void decide(item.id, 'approved')}
-                    className="min-h-11 w-full rounded-lg bg-foreground px-3 py-2 text-sm font-medium text-background hover:opacity-90 disabled:opacity-50 sm:w-auto"
+                    className="bg-foreground text-background min-h-11 w-full rounded-lg px-3 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50 sm:w-auto"
                   >
                     Approve
                   </button>
@@ -825,7 +824,7 @@ function CampaignsPanel({ canAct, onChanged }: { canAct: boolean; onChanged: () 
                     type="button"
                     disabled={busyId === item.id}
                     onClick={() => void decide(item.id, 'rejected')}
-                    className="min-h-11 w-full rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground hover:bg-surface-muted disabled:opacity-50 sm:w-auto"
+                    className="border-border text-foreground hover:bg-surface-muted min-h-11 w-full rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50 sm:w-auto"
                   >
                     Reject
                   </button>
@@ -836,7 +835,7 @@ function CampaignsPanel({ canAct, onChanged }: { canAct: boolean; onChanged: () 
         </ul>
       )}
       {pending.length > 0 && list.length > pending.length ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-muted-foreground text-xs">
           Showing {pending.length} pending. {list.length - pending.length} other items exist.
         </p>
       ) : null}
@@ -898,23 +897,27 @@ function BlogsPanel({ canAct, onChanged }: { canAct: boolean; onChanged: () => v
     <div className="space-y-4">
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
       {!canAct ? (
-        <p className="text-sm text-muted-foreground">View only — ask your agency for Can act to approve drafts.</p>
+        <p className="text-muted-foreground text-sm">
+          View only — ask your agency for Can act to approve drafts.
+        </p>
       ) : null}
       {list.length === 0 ? (
         <Empty>No blog drafts to review yet.</Empty>
       ) : (
         <ul className="space-y-3">
           {list.map((blog) => (
-            <li key={blog.id} className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+            <li key={blog.id} className="border-border bg-surface rounded-xl border p-4 shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <p className="font-medium text-foreground">{blog.title}</p>
-                <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs text-muted-foreground">
+                <p className="text-foreground font-medium">{blog.title}</p>
+                <span className="bg-surface-muted text-muted-foreground rounded-full px-2 py-0.5 text-xs">
                   {blog.status}
                 </span>
               </div>
-              {blog.angle ? <p className="mt-1 text-sm text-muted-foreground">{blog.angle}</p> : null}
+              {blog.angle ? (
+                <p className="text-muted-foreground mt-1 text-sm">{blog.angle}</p>
+              ) : null}
               {blog.excerpt ? (
-                <p className="mt-2 text-sm text-muted-foreground line-clamp-3">{blog.excerpt}</p>
+                <p className="text-muted-foreground mt-2 line-clamp-3 text-sm">{blog.excerpt}</p>
               ) : null}
               {blog.feedback ? (
                 <p className="mt-2 text-xs text-amber-800">Feedback: {blog.feedback}</p>
@@ -932,7 +935,7 @@ function BlogsPanel({ canAct, onChanged }: { canAct: boolean; onChanged: () => v
               {canAct && ['draft', 'changes'].includes(blog.status) ? (
                 <div className="mt-3 space-y-2">
                   <textarea
-                    className="w-full rounded-lg border border-border px-3 py-2 text-sm"
+                    className="border-border w-full rounded-lg border px-3 py-2 text-sm"
                     rows={2}
                     placeholder="Optional notes / what to change"
                     value={feedback[blog.id] ?? ''}
@@ -945,7 +948,7 @@ function BlogsPanel({ canAct, onChanged }: { canAct: boolean; onChanged: () => v
                       type="button"
                       disabled={busyId === blog.id}
                       onClick={() => void decide(blog.id, 'approve')}
-                      className="min-h-11 w-full rounded-lg bg-foreground px-3 py-2 text-sm font-medium text-background hover:opacity-90 disabled:opacity-50 sm:w-auto"
+                      className="bg-foreground text-background min-h-11 w-full rounded-lg px-3 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50 sm:w-auto"
                     >
                       Approve
                     </button>
@@ -953,7 +956,7 @@ function BlogsPanel({ canAct, onChanged }: { canAct: boolean; onChanged: () => v
                       type="button"
                       disabled={busyId === blog.id}
                       onClick={() => void decide(blog.id, 'changes')}
-                      className="min-h-11 w-full rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground hover:bg-surface-muted disabled:opacity-50 sm:w-auto"
+                      className="border-border text-foreground hover:bg-surface-muted min-h-11 w-full rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50 sm:w-auto"
                     >
                       Ask for changes
                     </button>
@@ -1014,14 +1017,14 @@ function IdeasPanel({ canAct }: { canAct: boolean }) {
   return (
     <div className="space-y-4">
       {canAct ? (
-        <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-          <p className="mb-2 text-sm font-medium text-foreground">Send an idea to your agency</p>
-          <p className="mb-3 text-xs text-muted-foreground">
+        <div className="border-border bg-surface rounded-xl border p-4 shadow-sm">
+          <p className="text-foreground mb-2 text-sm font-medium">Send an idea to your agency</p>
+          <p className="text-muted-foreground mb-3 text-xs">
             No AI runs here — your team will pick it up in the Growth Idea box.
           </p>
           {error ? <p className="mb-2 text-sm text-red-600">{error}</p> : null}
           <textarea
-            className="w-full rounded-lg border border-border px-3 py-2 text-sm"
+            className="border-border w-full rounded-lg border px-3 py-2 text-sm"
             rows={4}
             placeholder="What should we try next?"
             value={ask}
@@ -1031,13 +1034,15 @@ function IdeasPanel({ canAct }: { canAct: boolean }) {
             type="button"
             disabled={saving || ask.trim().length < 3}
             onClick={() => void submit()}
-            className="mt-3 min-h-11 w-full rounded-lg bg-foreground px-3 py-2 text-sm font-medium text-background hover:opacity-90 disabled:opacity-50 sm:w-auto"
+            className="bg-foreground text-background mt-3 min-h-11 w-full rounded-lg px-3 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50 sm:w-auto"
           >
             {saving ? 'Sending…' : 'Send idea'}
           </button>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">View only — ask your agency for Can act to send ideas.</p>
+        <p className="text-muted-foreground text-sm">
+          View only — ask your agency for Can act to send ideas.
+        </p>
       )}
 
       {!ideas ? (
@@ -1045,11 +1050,11 @@ function IdeasPanel({ canAct }: { canAct: boolean }) {
       ) : ideas.length === 0 ? (
         <Empty>No ideas sent yet.</Empty>
       ) : (
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+        <ul className="divide-border border-border bg-surface divide-y overflow-hidden rounded-xl border">
           {ideas.map((idea) => (
             <li key={idea.id} className="px-4 py-3">
-              <p className="text-sm text-foreground whitespace-pre-wrap">{idea.ask}</p>
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p className="text-foreground text-sm whitespace-pre-wrap">{idea.ask}</p>
+              <p className="text-muted-foreground mt-1 text-xs">
                 {new Date(idea.createdAt).toLocaleString()}
               </p>
             </li>

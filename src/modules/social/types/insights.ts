@@ -81,6 +81,16 @@ export interface WebsiteInsight extends InsightSource {
   engagedSessions: number | null;
   purchases: number | null;
   revenue: number | null;
+  /**
+   * From the newest 30-day snapshot, which has its own dates. Null with all clients, or until the
+   * first sync that saves pages and events.
+   */
+  last30Days: {
+    from: string;
+    to: string;
+    formLeads: number;
+    topPages: { path: string; views: number }[];
+  } | null;
 }
 
 export interface BlogsInsight extends InsightSource {

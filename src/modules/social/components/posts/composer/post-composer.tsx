@@ -16,6 +16,7 @@ import {
 import { useAiStatus } from '../../../hooks/use-ai-status';
 import { useBestTimes } from '../../../hooks/use-best-times';
 import { useChannels } from '../../../hooks/use-channels';
+import { usePostRights } from '../../../hooks/use-client-rights';
 import { usePostGroup } from '../../../hooks/use-posts';
 import { useHashtagGroups, useSignatures } from '../../../hooks/use-settings';
 import { generatePosts, splitIntoThread } from '../../../lib/ai.client';
@@ -117,8 +118,7 @@ export function PostComposer({
       ) : (
         <ComposerForm
           key={
-            group ??
-            `new:${defaultDate ?? ''}:${initialItems?.[0]?.content?.slice(0, 64) ?? ''}`
+            group ?? `new:${defaultDate ?? ''}:${initialItems?.[0]?.content?.slice(0, 64) ?? ''}`
           }
           group={group}
           initial={groupData}
@@ -158,6 +158,7 @@ function ComposerForm({
   onCancel,
   onSaved,
 }: ComposerFormProps) {
+  const { canPublish } = usePostRights();
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
     (initial?.posts ?? [])
       .map((post) => post.channel.id)
@@ -335,9 +336,7 @@ function ComposerForm({
   function insertHashtags(hashtags: string) {
     setItems(([first, ...rest]) => {
       if (!first) return [{ ...emptyItem(), content: hashtags }, ...rest];
-      const content = first.content.trim()
-        ? `${first.content.trimEnd()}\n\n${hashtags}`
-        : hashtags;
+      const content = first.content.trim() ? `${first.content.trimEnd()}\n\n${hashtags}` : hashtags;
       return [{ ...first, content }, ...rest];
     });
   }
@@ -345,9 +344,7 @@ function ComposerForm({
   function insertShortLink(shortUrl: string) {
     setItems(([first, ...rest]) => {
       if (!first) return [{ ...emptyItem(), content: shortUrl }, ...rest];
-      const content = first.content.trim()
-        ? `${first.content.trimEnd()}\n${shortUrl}`
-        : shortUrl;
+      const content = first.content.trim() ? `${first.content.trimEnd()}\n${shortUrl}` : shortUrl;
       return [{ ...first, content }, ...rest];
     });
   }
@@ -481,11 +478,7 @@ function ComposerForm({
 
       <div className="grid min-h-0 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
         <div className="space-y-4">
-          <ChannelSelector
-            channels={channels}
-            selectedIds={selectedIds}
-            onToggle={toggleChannel}
-          />
+          <ChannelSelector channels={channels} selectedIds={selectedIds} onToggle={toggleChannel} />
 
           <section className="space-y-3">
             <div className="relative space-y-3">
@@ -599,9 +592,7 @@ function ComposerForm({
                   variant="ai"
                   size="sm"
                   onClick={() => void writeWithAi()}
-                  disabled={
-                    generatingAi || (!aiIdea.trim() && !items[0]?.content.trim())
-                  }
+                  disabled={generatingAi || (!aiIdea.trim() && !items[0]?.content.trim())}
                 >
                   {generatingAi ? 'Writing…' : 'Generate into post'}
                 </Button>
@@ -647,9 +638,7 @@ function ComposerForm({
                   size="sm"
                   className="size-5"
                 />
-                <span className="min-w-0 flex-1 truncate">
-                  {settingsChannel.name} Settings
-                </span>
+                <span className="min-w-0 flex-1 truncate">{settingsChannel.name} Settings</span>
                 <ChevronDown
                   className={cn('size-4 shrink-0 transition', settingsOpen && 'rotate-180')}
                 />
@@ -766,7 +755,9 @@ function ComposerForm({
               size="sm"
               type="button"
               title={`Based on ${bestTimes?.channelName ?? 'channel'} history`}
-              onClick={() => setDate(nextSlotDateTimeLocal(suggestedSlot.weekday, suggestedSlot.hour))}
+              onClick={() =>
+                setDate(nextSlotDateTimeLocal(suggestedSlot.weekday, suggestedSlot.hour))
+              }
               disabled={busy}
             >
               <Clock className="size-3.5" />
@@ -786,14 +777,19 @@ function ComposerForm({
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={saving !== null}>
             Cancel
           </Button>
-          <Button variant="secondary" onClick={() => submit('draft')} disabled={busy}>
+          <Button
+            variant={canPublish ? 'secondary' : 'primary'}
+            onClick={() => submit('draft')}
+            disabled={busy}
+          >
             {saving === 'draft' ? 'Saving…' : 'Save as draft'}
           </Button>
-          {asksClient ? (
+          {canPublish && asksClient && (
             <Button onClick={() => submit('schedule')} disabled={busy}>
               {saving === 'schedule' ? 'Sending…' : 'Send to client for approval'}
             </Button>
-          ) : (
+          )}
+          {canPublish && !asksClient && (
             <>
               <Button variant="ai" onClick={() => submit('now')} disabled={busy}>
                 {saving === 'now' ? 'Queuing…' : 'Post now'}

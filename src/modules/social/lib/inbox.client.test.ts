@@ -8,6 +8,7 @@ import {
   autoRuleProblem,
   autoSettingsProblem,
   buildTimeline,
+  bulkDoneText,
   cleanAutoRule,
   dayLabel,
   defaultComposerMode,
@@ -19,6 +20,7 @@ import {
   limitToPost,
   newAutoRule,
   NO_INBOX_FILTERS,
+  platformName,
   timeLeft,
 } from './inbox.client';
 
@@ -76,6 +78,32 @@ describe('mergePages', () => {
       [thread('b'), thread('c')],
     ]);
     expect(ids.map((item) => item.id)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('bulkDoneText', () => {
+  const members = [{ id: 'user-1', name: 'Riya', email: 'riya@example.com' }];
+  const text = (input: Parameters<typeof bulkDoneText>[0], updated: number, skipped = 0) =>
+    bulkDoneText(input, { updated, skipped }, members);
+
+  it('says what happened to how many chats', () => {
+    expect(text({ action: 'close' }, 3)).toBe('3 chats closed.');
+    expect(text({ action: 'read' }, 1)).toBe('1 chat marked read.');
+    expect(text({ action: 'assign', assigneeId: 'user-1' }, 2)).toBe('2 chats assigned to Riya.');
+    expect(text({ action: 'assign', assigneeId: null }, 2)).toBe('2 chats no longer assigned.');
+    expect(text({ action: 'label', label: 'VIP' }, 2, 1)).toBe(
+      '2 chats labelled “VIP”. 1 skipped.'
+    );
+  });
+});
+
+describe('platformName', () => {
+  it('names every channel of the inbox', () => {
+    expect(['instagram', 'facebook', 'website'].map(platformName)).toEqual([
+      'Instagram',
+      'Facebook',
+      'Website',
+    ]);
   });
 });
 

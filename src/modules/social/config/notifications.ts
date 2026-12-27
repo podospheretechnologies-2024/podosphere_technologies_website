@@ -14,6 +14,8 @@ export const SOCIAL_NOTIFICATION_TYPES = [
   'client_note',
   /** Only shown to staff who may handle that client's requests. */
   'client_request',
+  /** Never holds what the visitor wrote: a notification outlives a deleted chat. */
+  'website_chat',
   /** Legacy / uncategorised alerts from the hourly rules runner. */
   'alert',
 ] as const;
@@ -33,8 +35,14 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
   client_message: 'Client message',
   client_note: 'Client note',
   client_request: 'Client request',
+  website_chat: 'Website chat',
   alert: 'Alert',
 };
+
+/** Opens `link` for one client. Also says which client the notification is about. */
+export function clientLink(link: string, customerId: string): string {
+  return `${link}${link.includes('?') ? '&' : '?'}client=${customerId}`;
+}
 
 /** Opens the client's chat. Also says which client a `client_message` notification is about. */
 export function clientChatLink(customerId: string): string {

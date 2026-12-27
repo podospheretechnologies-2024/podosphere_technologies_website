@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isTimeZone } from '@/shared/lib/time-zone';
 import {
   INBOX_AUTO_COMMENT_MAX,
   INBOX_AUTO_DM_MAX,
@@ -32,15 +33,6 @@ const postExternalId = z.string().trim().min(1).max(191).nullable();
 const INSTAGRAM_DM_BYTES = 1000;
 const fitsInstagram = (text: string) => new TextEncoder().encode(text).length <= INSTAGRAM_DM_BYTES;
 const TOO_LONG_FOR_INSTAGRAM = 'This direct message is too long for Instagram. Make it shorter';
-
-function isTimeZone(value: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: value });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export const saveInboxAutoSettingsSchema = z.object({
   enabled: z.boolean(),

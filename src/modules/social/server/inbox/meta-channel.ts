@@ -4,6 +4,7 @@ import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import { customerIdFilter, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { integrationRepository } from '../integrations/integration.repository';
 import { integrationService } from '../integrations/integration.service';
 import {
   GraphApiError,
@@ -70,10 +71,16 @@ function mapGraphError(error: unknown): never {
   throw error;
 }
 
-export async function callGraph<T>(fn: () => Promise<T>): Promise<T> {
+/** With `channelId`, a dead token also marks that channel, so every screen asks to reconnect it. */
+export async function callGraph<T>(fn: () => Promise<T>, channelId?: string): Promise<T> {
   try {
     return await fn();
   } catch (error) {
+    if (channelId && error instanceof GraphApiError && error.isAuthError) {
+      await integrationRepository
+        .markRefreshNeeded(channelId)
+        .catch((cause) => console.error('[inbox] could not mark the channel', cause));
+    }
     mapGraphError(error);
   }
 }
@@ -150,8 +157,10 @@ export const metaInboxChannel: InboxChannel = {
     const integration = await resolveChannel(scope, thread);
     const token = await integrationService.getAccessToken(integration);
     const edge = thread.platform === 'instagram' ? 'replies' : 'comments';
-    const created = await callGraph(() =>
-      graphPost<{ id?: string }>(graphConfig(), `${commentId}/${edge}`, token, { message: text })
+    const created = await callGraph(
+      () =>
+        graphPost<{ id?: string }>(graphConfig(), `${commentId}/${edge}`, token, { message: text }),
+      integration.id
     );
     return { externalId: created.id ?? null, integration };
   },
@@ -160,12 +169,14 @@ export const metaInboxChannel: InboxChannel = {
     const integration = await resolveChannel(scope, thread);
     const token = await integrationService.getAccessToken(integration);
     const pageId = pageIdForIntegration(integration);
-    const created = await callGraph(() =>
-      graphPost<{ message_id?: string }>(graphConfig(), `${pageId}/messages`, token, {
-        recipient: { id: thread.externalId },
-        messaging_type: 'RESPONSE',
-        message: { text },
-      })
+    const created = await callGraph(
+      () =>
+        graphPost<{ message_id?: string }>(graphConfig(), `${pageId}/messages`, token, {
+          recipient: { id: thread.externalId },
+          messaging_type: 'RESPONSE',
+          message: { text },
+        }),
+      integration.id
     );
     return { externalId: created.message_id ?? null, integration };
   },

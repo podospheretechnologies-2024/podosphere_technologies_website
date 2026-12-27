@@ -2,6 +2,7 @@ import type { NextRequest } from 'next/server';
 import { CSV_IMPORT_MAX_BYTES } from '@/modules/social/config/csv-import';
 import { csvImportPreviewSchema } from '@/modules/social/server/posts/csv-import.schema';
 import { csvImportService } from '@/modules/social/server/posts/csv-import.service';
+import { permissionToSave } from '@/modules/social/server/posts/post-access';
 import { getClientScope } from '@/shared/server/client-scope';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 
@@ -42,7 +43,7 @@ async function readCsvFromRequest(request: NextRequest): Promise<RawCsvRequest> 
 export async function POST(request: NextRequest) {
   try {
     const body = csvImportPreviewSchema.parse(await readCsvFromRequest(request));
-    const scope = await getClientScope(body.mode === 'draft' ? 'draft' : 'publish');
+    const scope = await getClientScope(permissionToSave(body.mode));
     return Response.json(await csvImportService.preview(scope, body));
   } catch (error) {
     return errorResponse(error);

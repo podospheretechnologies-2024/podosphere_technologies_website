@@ -151,7 +151,11 @@ describe('bell for the agency', () => {
 
 describe('bell for a client note on a post', () => {
   const alert = () =>
-    notificationService.clientNote('org-a', { customerName: 'Aroma', group: 'group-12345' });
+    notificationService.clientNote('org-a', {
+      customerId: 'client-a',
+      customerName: 'Aroma',
+      group: 'group-12345',
+    });
 
   it('is in the app only', async () => {
     await alert();

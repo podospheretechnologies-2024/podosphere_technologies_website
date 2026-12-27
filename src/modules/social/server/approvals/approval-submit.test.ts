@@ -37,6 +37,7 @@ vi.mock('@/shared/lib/prisma', () => {
 });
 
 import { prisma } from '@/shared/lib/prisma';
+import { requireClient } from '@/shared/server/access';
 import { notificationService } from '../notifications/notification.service';
 import { publishQueue } from '../publishing/publish.queue';
 import { approvalService } from './approval.service';
@@ -179,5 +180,23 @@ describe('portalDecide', () => {
       })
     ).rejects.toMatchObject({ status: 409 });
     expect(publishQueue.schedule).not.toHaveBeenCalled();
+  });
+});
+
+describe('agencyAction', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it.each([
+    ['submit_internal', ['draft', 'approve']],
+    ['submit_client', 'approve'],
+    ['approve', 'approve'],
+    ['reject', 'approve'],
+  ] as const)("%s checks the right on the post's own client", async (action, needed) => {
+    db.socialPost.findMany.mockResolvedValueOnce([draft('facebook')]);
+    vi.mocked(requireClient).mockRejectedValueOnce(new Error('Not found'));
+    const scope = { organizationId: 'org-a', customerIds: ['client-a'] };
+    await expect(approvalService.agencyAction(scope, 'group-1', action, 'No')).rejects.toThrow();
+    expect(requireClient).toHaveBeenCalledWith('client-a', needed);
+    expect(db.socialPost.updateMany).not.toHaveBeenCalled();
   });
 });

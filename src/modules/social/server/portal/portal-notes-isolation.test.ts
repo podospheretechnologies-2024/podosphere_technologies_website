@@ -85,6 +85,7 @@ describe('portal client notes tenant isolation', () => {
     });
     await vi.waitFor(() =>
       expect(notificationService.clientNote).toHaveBeenCalledWith(ORG, {
+        customerId: 'client-a',
         customerName: 'Aroma',
         group: 'group-a',
       })

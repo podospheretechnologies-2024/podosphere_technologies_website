@@ -167,7 +167,7 @@ export function ReportsTab({ clientName, currency, onChange, nextDue, due }: { c
                 variant="danger-ghost"
                 onClick={async () => {
                   if (!window.confirm('Delete this report?')) return;
-                  await growthCall(`/reports/${r.id}`, 'DELETE').catch(() => undefined);
+                  await growthCall(`/reports/${r.id}`, 'DELETE').catch((e) => setMsg(errorText(e)));
                   void mutate();
                 }}
               >

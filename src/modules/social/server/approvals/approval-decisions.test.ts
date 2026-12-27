@@ -396,6 +396,7 @@ describe('portalApproveMany', () => {
     expect(new Set(results.map((result) => result.publishDate)).size).toBe(3);
     await vi.waitFor(() =>
       expect(notificationService.clientApprovedMany).toHaveBeenCalledWith('org-a', {
+        customerId: session.customerId,
         customerName: 'Brand A',
         approved: 3,
       })

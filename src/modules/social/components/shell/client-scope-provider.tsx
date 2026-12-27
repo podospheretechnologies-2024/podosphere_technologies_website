@@ -9,6 +9,7 @@ import {
   useClientScopeState,
   type ClientScopeState,
 } from '../../hooks/use-client-scope';
+import { replaceQueryParam } from '../../lib/query-param.client';
 
 /** Social keys that belong to the new scope: scope-less string keys, and array keys carrying that scope. */
 function isKeyForScope(scopeKey: string) {
@@ -57,6 +58,8 @@ export function ClientScopeProvider({
           body: JSON.stringify({ clientId }),
         });
         await mutate(next, { revalidate: false });
+        // A channel belongs to one client, so the choice does not carry over to the next one.
+        replaceQueryParam('channel', null);
         // Only the new scope's keys; other scopes' caches are left alone.
         void globalMutate(isKeyForScope(next.selectedClientId ?? 'all'));
       } finally {

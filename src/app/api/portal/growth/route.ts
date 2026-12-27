@@ -1,4 +1,7 @@
-import { portalGrowthService } from '@/modules/social/server/portal/portal-growth.service';
+import {
+  PORTAL_GROWTH_PRESETS,
+  portalGrowthService,
+} from '@/modules/social/server/portal/portal-growth.service';
 import { requirePortalTab } from '@/modules/social/server/portal/portal-guard';
 import { errorResponse } from '@/shared/server/http-error';
 
@@ -6,10 +9,9 @@ import { errorResponse } from '@/shared/server/http-error';
 export async function GET(request: Request) {
   try {
     const session = await requirePortalTab('sales', 'view');
-    const raw = new URL(request.url).searchParams.get('days');
-    const parsed = raw ? Number(raw) : 30;
-    const days = Number.isFinite(parsed) && parsed > 0 && parsed <= 366 ? Math.floor(parsed) : 30;
-    const data = await portalGrowthService.overview(session, { days });
+    const raw = new URL(request.url).searchParams.get('preset');
+    const preset = PORTAL_GROWTH_PRESETS.find((id) => id === raw) ?? '30d';
+    const data = await portalGrowthService.overview(session, { preset });
     return Response.json(data);
   } catch (error) {
     return errorResponse(error);

@@ -6,10 +6,11 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({ get: () => undefined }),
   headers: async () => new Headers(),
 }));
+const member = vi.hoisted(() => ({ permissions: ['reports', 'approve', 'ads_view'] }));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialClientMember: {
-      findMany: async () => [{ customerId: 'client-a', permissions: ['reports', 'approve'] }],
+      findMany: async () => [{ customerId: 'client-a', permissions: member.permissions }],
     },
   },
 }));
@@ -62,6 +63,15 @@ describe('/api/social/growth/reports/[id]/send', () => {
     expect((await post()).status).toBe(403);
     expect(growthReportsService.send).not.toHaveBeenCalled();
     await expect((await listReports()).json()).resolves.toEqual({ reports: [], canSend: false });
+  });
+
+  it('lists the reports, which hold ad numbers, only with the "View ads" right', async () => {
+    signInAs('MEMBER');
+    member.permissions = ['reports', 'approve'];
+    const response = await listReports();
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toContain('View ads');
+    expect(growthReportsService.list).not.toHaveBeenCalled();
   });
 
   it('refuses a signed-out request', async () => {

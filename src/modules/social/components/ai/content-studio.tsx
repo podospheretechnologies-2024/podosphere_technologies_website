@@ -5,10 +5,7 @@ import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Card } from '@/shared/components/ui/card';
 import { Input } from '@/shared/components/ui/input';
-import {
-  SegmentedControl,
-  type SegmentedOption,
-} from '@/shared/components/ui/segmented-control';
+import { SegmentedControl, type SegmentedOption } from '@/shared/components/ui/segmented-control';
 import { cn } from '@/shared/lib/cn';
 import {
   AI_CONTENT_FORMAT_OPTIONS,
@@ -22,16 +19,12 @@ import {
 } from '../../config/ai';
 import type { ContentTemplate } from '../../config/content-templates';
 import { useAiStatus } from '../../hooks/use-ai-status';
-import {
-  generateFromCompetitor,
-  generatePosts,
-  generateReel,
-} from '../../lib/ai.client';
+import { usePostRights } from '../../hooks/use-client-rights';
+import { generateFromCompetitor, generatePosts, generateReel } from '../../lib/ai.client';
 import { revalidatePosts } from '../../lib/posts.client';
 import type { CaptionTonePresetId } from '../../server/ai/presets';
 import type { AiReelScript } from '../../types/ai';
 import { PostComposer, type ComposerInitialItem } from '../posts/composer/post-composer';
-import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { AiReelCard } from './ai-reel-card';
 import { AiVariationCard } from './ai-variation-card';
 import { CaptionTonePicker } from './caption-tone-picker';
@@ -64,7 +57,7 @@ const IDEA_PLACEHOLDER: Record<AiContentFormat, string> = {
 };
 
 export function ContentStudio() {
-  const { canManageCampaigns } = useWorkspaceRole();
+  const { canDraft } = usePostRights();
   const { data: status } = useAiStatus();
   const configured = status?.configured ?? false;
 
@@ -88,7 +81,9 @@ export function ContentStudio() {
 
   async function run(params: RunParams) {
     if (!configured) {
-      setError('AI is switched off for this client. Save a provider API key under AI provider above.');
+      setError(
+        'AI is switched off for this client. Save a provider API key under AI provider above.'
+      );
       return;
     }
     const tone = params.tonePresetId ?? undefined;
@@ -160,11 +155,20 @@ export function ContentStudio() {
     setMode('idea');
     setIdea(seed.topic);
     setTonePresetId(tone);
-    void run({ mode: 'idea', format, tonePresetId: tone, idea: seed.topic, examples, notes, platform, lengthSeconds });
+    void run({
+      mode: 'idea',
+      format,
+      tonePresetId: tone,
+      idea: seed.topic,
+      examples,
+      notes,
+      platform,
+      lengthSeconds,
+    });
   }
 
   function openComposer(items: ComposerInitialItem[]) {
-    if (!canManageCampaigns) {
+    if (!canDraft) {
       return;
     }
     setComposer({ open: true, items });
@@ -190,8 +194,9 @@ export function ContentStudio() {
 
       {!configured && (
         <div className="border-border bg-surface-muted/50 text-muted-foreground rounded-lg border p-3 text-sm">
-          AI text is switched off for this client. Pick the client in the switcher, then set a Gemini /
-          ChatGPT / Claude key under <b>AI provider</b> above (or ask an admin to set a server env key).
+          AI text is switched off for this client. Pick the client in the switcher, then set a
+          Gemini / ChatGPT / Claude key under <b>AI provider</b> above (or ask an admin to set a
+          server env key).
         </div>
       )}
 
@@ -287,8 +292,8 @@ export function ContentStudio() {
                 aria-label="Extra direction"
               />
               <p className="text-muted-foreground text-xs">
-                We study their style only — the result is original content in your brand voice, never
-                a copy.
+                We study their style only — the result is original content in your brand voice,
+                never a copy.
               </p>
             </div>
           )}
@@ -308,7 +313,9 @@ export function ContentStudio() {
 
           {analysis && (
             <div className="border-border bg-surface-muted/50 rounded-lg border p-3">
-              <p className="text-muted-foreground text-xs font-medium">What works in their content</p>
+              <p className="text-muted-foreground text-xs font-medium">
+                What works in their content
+              </p>
               <p className="mt-1 text-sm break-words whitespace-pre-wrap">{analysis}</p>
             </div>
           )}
@@ -316,7 +323,7 @@ export function ContentStudio() {
           {reel && (
             <AiReelCard
               reel={reel}
-              onUseCaption={canManageCampaigns ? () => insertReelCaption(reel) : undefined}
+              onUseCaption={canDraft ? () => insertReelCaption(reel) : undefined}
             />
           )}
 
@@ -327,17 +334,16 @@ export function ContentStudio() {
                   key={index}
                   index={index}
                   posts={posts}
-                  onUse={() =>
-                    openComposer(posts.map((content) => ({ content, media: [] })))
-                  }
+                  onUse={() => openComposer(posts.map((content) => ({ content, media: [] })))}
                 />
               ))}
             </div>
           )}
 
-          {!canManageCampaigns && (reel || (variations && variations.length > 0)) && (
+          {!canDraft && (reel || (variations && variations.length > 0)) && (
             <p className="text-muted-foreground text-xs">
-              Only workspace admins can open this in Create Post. You can still copy it.
+              You need the “Draft posts” right on this client to open this in Create Post. You can
+              still copy it.
             </p>
           )}
         </div>
@@ -345,7 +351,7 @@ export function ContentStudio() {
         <UpcomingOccasions className="h-fit" compact onSelect={pickOccasion} />
       </div>
 
-      {canManageCampaigns && (
+      {canDraft && (
         <PostComposer
           open={composer.open}
           group={null}

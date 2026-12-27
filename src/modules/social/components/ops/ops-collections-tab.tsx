@@ -14,7 +14,7 @@ const BUCKETS = [
     key: 'paid',
     label: 'Paid',
     dot: 'bg-emerald-500',
-    empty: 'Drag a payment here to mark it paid',
+    empty: 'Nothing paid in this month yet',
   },
 ] as const;
 
@@ -23,6 +23,7 @@ type BucketKey = (typeof BUCKETS)[number]['key'];
 export function OpsCollectionsTab({ monthKey }: { monthKey: string }) {
   const { data: payments = [], error, isLoading, mutate } = useOpsPayments(monthKey);
   const [view, setView] = useState<'kanban' | 'list'>('kanban');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const kpis = useMemo(() => {
     const counted = payments.filter((p) => !p.duplicateOfPortal);
@@ -55,8 +56,13 @@ export function OpsCollectionsTab({ monthKey }: { monthKey: string }) {
   }, [payments, monthKey]);
 
   async function markPaid(payment: OpsPayment) {
-    await opsCall(`/payments/${payment.id}`, 'PATCH', { markPaid: true });
-    await mutate();
+    setActionError(null);
+    try {
+      await opsCall(`/payments/${payment.id}`, 'PATCH', { markPaid: true });
+      await mutate();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not mark it paid');
+    }
   }
 
   if (isLoading) return <p className="text-muted-foreground text-sm">Loading collections…</p>;
@@ -64,6 +70,11 @@ export function OpsCollectionsTab({ monthKey }: { monthKey: string }) {
 
   return (
     <div className="space-y-4">
+      {actionError ? (
+        <p role="alert" className="text-sm text-red-600">
+          {actionError}
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="grid flex-1 grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label={`To collect in ${monthLabel(monthKey)}`} value={formatInr(kpis.toCollect)} tone="blue" />
