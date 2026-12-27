@@ -1,5 +1,6 @@
 import 'server-only';
 import type { Prisma, SocialApprovalStep, SocialPostState } from '@/generated/prisma/client';
+import { prisma } from '@/shared/lib/prisma';
 import { lastChangeRequest, readClientNotes, type ClientNote } from '../../lib/client-notes';
 import type { PortalPostState } from '../../types/portal-content';
 
@@ -18,6 +19,45 @@ export const CLIENT_VISIBLE_POSTS = {
     { state: 'DRAFT', settings: { path: '$.clientNotes', array_contains: { kind: 'change' } } },
   ],
 } satisfies Prisma.SocialPostWhereInput;
+
+/** What it takes to know whose yes a scheduled post has: the agency's looks the same on the post. */
+export interface ApprovedRow {
+  group: string;
+  state: SocialPostState;
+  approvalStep: SocialApprovalStep | null;
+  createdAt: Date;
+}
+
+/**
+ * The scheduled posts this client approved themselves: all that are approved, except when the last
+ * yes in the audit log is the agency's own. Only that one has `scheduledFor`; an older yes of the
+ * client can be missing in the log.
+ */
+export async function groupsApprovedByClient(
+  tenant: { organizationId: string; customerId: string },
+  posts: readonly ApprovedRow[]
+): Promise<Set<string>> {
+  const agreed = posts.filter((post) => post.state === 'QUEUE' && post.approvalStep === 'APPROVED');
+  if (agreed.length === 0) return new Set();
+  const decisions = await prisma.auditLog.findMany({
+    where: {
+      organizationId: tenant.organizationId,
+      createdAt: { gte: new Date(Math.min(...agreed.map((post) => post.createdAt.getTime()))) },
+      action: { in: ['approval.client_approve', 'approval.internal_approve'] },
+      targetId: { in: [...new Set(agreed.map((post) => post.group))] },
+    },
+    orderBy: { createdAt: 'asc' },
+    select: { action: true, targetId: true, metadata: true },
+  });
+  const approved = new Set(agreed.map((post) => post.group));
+  for (const { action, targetId, metadata } of decisions) {
+    const { customerId, scheduledFor } = (metadata ?? {}) as Record<string, unknown>;
+    if (!targetId || customerId !== tenant.customerId) continue;
+    if (action === 'approval.client_approve') approved.add(targetId);
+    else if (scheduledFor) approved.delete(targetId);
+  }
+  return approved;
+}
 
 /** `portalDecide` stores this when a client rejects without a reason. */
 const REJECTED_WITHOUT_REASON = 'Changes requested by client';
@@ -43,9 +83,12 @@ export interface ClientView<T> {
 /**
  * Leaves out what the client may not see. The agency can reject a draft as well, with a reason
  * meant for the team: a rejection counts as the client's own only when its reason is one of the
- * notes the client left on that post.
+ * notes the client left on that post. `approved` holds the posts from `groupsApprovedByClient`.
  */
-export function clientView<T extends ClientViewRow>(posts: readonly T[]): ClientView<T>[] {
+export function clientView<T extends ClientViewRow>(
+  posts: readonly T[],
+  approved: ReadonlySet<string> = new Set()
+): ClientView<T>[] {
   // Notes sit on one channel of the post, and count for all of them.
   const notesOf = new Map<string, ClientNote[]>();
   for (const post of posts) {
@@ -63,7 +106,8 @@ export function clientView<T extends ClientViewRow>(posts: readonly T[]): Client
       working = false
     ): ClientView<T>[] => [{ post, state, notes, change, working }];
     if (post.state === 'PUBLISHED') return seen('published');
-    if (post.state === 'QUEUE' || post.state === 'ERROR') return seen('approved');
+    if (post.state === 'ERROR') return seen('delayed');
+    if (post.state === 'QUEUE') return seen(approved.has(post.group) ? 'approved' : 'planned');
     if (post.approvalStep === 'CLIENT') return seen('needs_you');
     if (post.approvalStep === 'REJECTED') {
       const reason = post.error?.trim();

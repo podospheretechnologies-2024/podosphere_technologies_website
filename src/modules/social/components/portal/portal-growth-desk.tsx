@@ -589,7 +589,14 @@ function WebsitePanel({ website }: { website: PortalGrowthOverview['hero']['webs
   );
 }
 
-const CONTENT_STATES = ['needs_you', 'changes_asked', 'approved', 'published'] as const;
+const CONTENT_STATES = [
+  'needs_you',
+  'changes_asked',
+  'approved',
+  'planned',
+  'delayed',
+  'published',
+] as const;
 
 function ContentPanel() {
   const [data, setData] = useState<PortalGrowthContentSummary | null>(null);
@@ -615,7 +622,7 @@ function ContentPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {CONTENT_STATES.map((state) => (
           <Stat
             key={state}

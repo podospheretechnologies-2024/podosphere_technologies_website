@@ -27,7 +27,10 @@ function whenText(item: PortalPostItem, now: string, timeZone: string): string {
     case 'published':
       return `Went out on ${when}.`;
     case 'approved':
+    case 'planned':
       return past ? `Planned for ${when}. It is not out yet.` : `Will go out on ${when}.`;
+    case 'delayed':
+      return `Was planned for ${when}. It is delayed, and your team is on it.`;
     case 'changes_asked':
       return item.working
         ? `${WORKING_ON_CHANGE}. You will see the new version here when they send it.`

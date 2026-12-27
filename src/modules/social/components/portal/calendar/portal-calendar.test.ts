@@ -82,8 +82,24 @@ describe('PostSheet', () => {
     expect(out).toMatch(/>Approve<.*>Ask for a change<.*>Leave a note</);
   });
 
+  it('says that a failed post is delayed and the team is on it', () => {
+    const out = sheet(item('Late', { state: 'delayed', date: '2026-12-24T05:00:00.000Z' }));
+    expect(out).toContain('>Delayed<');
+    expect(out).toContain(
+      'Was planned for Thu 24 Dec, 10:30 am. It is delayed, and your team is on it.'
+    );
+    expect(out).not.toMatch(/>Approve</);
+  });
+
+  it('does not call a post approved that the client was never asked about', () => {
+    const out = sheet(item('Offer', { state: 'planned' }));
+    expect(out).toContain('>Planned<');
+    expect(out).toContain('Will go out on Fri 1 Jan, 12:10 am.');
+    expect(out).not.toContain('Approved');
+  });
+
   it('does not promise a past time for an approved post that is not out', () => {
-    const out = sheet(item('Failed', { state: 'approved', date: '2026-12-24T05:00:00.000Z' }));
+    const out = sheet(item('Not out', { state: 'approved', date: '2026-12-24T05:00:00.000Z' }));
     expect(out).toContain('Planned for Thu 24 Dec, 10:30 am. It is not out yet.');
     expect(out).not.toContain('>Approve<');
   });

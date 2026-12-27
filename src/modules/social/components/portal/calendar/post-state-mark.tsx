@@ -1,4 +1,12 @@
-import { CalendarCheck, CircleAlert, CircleCheck, PencilLine, type LucideIcon } from 'lucide-react';
+import {
+  CalendarCheck,
+  CalendarClock,
+  CircleAlert,
+  CircleCheck,
+  Hourglass,
+  PencilLine,
+  type LucideIcon,
+} from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
 import { PORTAL_POST_STATE_LABEL } from '../../../config/portal-post-states';
 import type { PortalPostState } from '../../../types/portal-content';
@@ -7,6 +15,12 @@ const MARKS: Record<PortalPostState, { icon: LucideIcon; text: string; border: s
   needs_you: { icon: CircleAlert, text: 'text-warning', border: 'border-l-warning' },
   changes_asked: { icon: PencilLine, text: 'text-ai', border: 'border-l-ai' },
   approved: { icon: CalendarCheck, text: 'text-primary', border: 'border-l-primary' },
+  planned: {
+    icon: CalendarClock,
+    text: 'text-muted-foreground',
+    border: 'border-l-muted-foreground',
+  },
+  delayed: { icon: Hourglass, text: 'text-muted-foreground', border: 'border-l-muted-foreground' },
   published: { icon: CircleCheck, text: 'text-success', border: 'border-l-success' },
 };
 

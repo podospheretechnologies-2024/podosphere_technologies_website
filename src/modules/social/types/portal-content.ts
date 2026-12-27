@@ -2,8 +2,12 @@ import type { MediaFormat } from '../config/media';
 import type { ClientNote } from '../lib/client-notes';
 import type { MediaKind } from './media';
 
-/** What a post is for the client. A failed post is `approved`: the team is told, the client is not. */
-export type PortalPostState = 'needs_you' | 'changes_asked' | 'approved' | 'published';
+/**
+ * What a post is for the client. `approved` is their own yes; without it a scheduled post is
+ * `planned`. A failed post is `delayed`: the reason is only told to the team.
+ */
+export type PortalPostState =
+  'needs_you' | 'changes_asked' | 'approved' | 'planned' | 'delayed' | 'published';
 
 export interface PortalPostMedia {
   url: string;

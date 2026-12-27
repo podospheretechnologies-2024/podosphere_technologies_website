@@ -5,7 +5,7 @@ import { dayIn } from '../../lib/portal-calendar';
 import { WORKING_ON_CHANGE } from '../../config/portal-post-states';
 import type { PortalPostState } from '../../types/portal-content';
 import type { PortalSession } from '../approvals/approval.service';
-import { CLIENT_VISIBLE_POSTS, clientView } from './portal-post-visibility';
+import { CLIENT_VISIBLE_POSTS, clientView, groupsApprovedByClient } from './portal-post-visibility';
 
 export type PortalGrowthContentItem = {
   id: string;
@@ -75,26 +75,38 @@ export const portalGrowthContentService = {
           title: true,
           content: true,
           releaseUrl: true,
+          createdAt: true,
           integration: { select: { name: true, providerIdentifier: true } },
         },
       }),
     ]);
     const timeZone = resolveTimeZone(organization?.timeZone);
 
-    const counts = { needs_you: 0, changes_asked: 0, approved: 0, published: 0 };
-    const items = clientView(posts).map(({ post, state, working }): PortalGrowthContentItem => {
-      counts[state] += 1;
-      return {
-        id: post.id,
-        title: working ? WORKING_ON_CHANGE : postTitle(post),
-        stage: state,
-        publishDate: post.publishDate.toISOString(),
-        channel: post.integration.name,
-        provider: post.integration.providerIdentifier,
-        url: state === 'published' ? post.releaseUrl : null,
-        late: state === 'needs_you' && post.publishDate.getTime() < now,
-      };
-    });
+    const approved = await groupsApprovedByClient(session, posts);
+
+    const counts = {
+      needs_you: 0,
+      changes_asked: 0,
+      approved: 0,
+      planned: 0,
+      delayed: 0,
+      published: 0,
+    };
+    const items = clientView(posts, approved).map(
+      ({ post, state, working }): PortalGrowthContentItem => {
+        counts[state] += 1;
+        return {
+          id: post.id,
+          title: working ? WORKING_ON_CHANGE : postTitle(post),
+          stage: state,
+          publishDate: post.publishDate.toISOString(),
+          channel: post.integration.name,
+          provider: post.integration.providerIdentifier,
+          url: state === 'published' ? post.releaseUrl : null,
+          late: state === 'needs_you' && post.publishDate.getTime() < now,
+        };
+      }
+    );
 
     return {
       since: dayIn(timeZone, since),
