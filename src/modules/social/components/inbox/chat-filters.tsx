@@ -1,4 +1,4 @@
-import type { InboxKind, InboxPlatform } from '../../config/inbox';
+import type { InboxFilterPlatform, InboxKind } from '../../config/inbox';
 import { NO_INBOX_FILTERS, type InboxFilters, type InboxMember } from '../../lib/inbox.client';
 import { Select } from './inbox-fields';
 
@@ -27,11 +27,12 @@ export function ChatFilters({
         aria-label="Platform"
         className="h-9 px-2"
         value={filters.platform}
-        onChange={(event) => patch({ platform: event.target.value as InboxPlatform | '' })}
+        onChange={(event) => patch({ platform: event.target.value as InboxFilterPlatform | '' })}
       >
         <option value="">Any platform</option>
         <option value="instagram">Instagram</option>
         <option value="facebook">Facebook</option>
+        <option value="website">Website</option>
       </Select>
       <Select
         aria-label="Comment or direct message"
