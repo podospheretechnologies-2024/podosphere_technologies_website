@@ -190,7 +190,66 @@ describe('fetchPostMetrics when Meta is slow or stops us', () => {
     expect(await waiting).toMatchObject({ metrics: { likes: 3, reach: null }, error: 'timeout' });
   });
 
-  it.each([190, 4])('throws code %i for the sync to handle', async (code) => {
+  describe('after the timeout', () => {
+    let calls: string[];
+    let answerLate: (answer: Answer) => void;
+
+    /** The first call for insights hangs until `answerLate`; everything else is answered at once. */
+    async function timeOut(token: string) {
+      vi.useFakeTimers();
+      calls = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((input: string | URL) => {
+          const { pathname, searchParams } = new URL(input);
+          calls.push(searchParams.get('metric') ?? 'fields');
+          if (!pathname.endsWith('/insights')) {
+            return Promise.resolve(new Response('{"like_count":3,"media_product_type":"FEED"}'));
+          }
+          return new Promise<Response>((resolve) => {
+            answerLate = ({ status, body }) =>
+              resolve(new Response(JSON.stringify(body), { status: status ?? 200 }));
+          });
+        })
+      );
+      const waiting = fetchPostMetrics('instagram', 'm1', token);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect((await waiting).error).toBe('timeout');
+      expect(calls).toHaveLength(2);
+    }
+
+    it.each<[string, Answer]>([
+      ['a refused group', refused(100, 'Invalid metric')],
+      ['numbers', { body: { data: [{ name: 'reach', values: [{ value: 1 }] }] } }],
+    ])('asks Meta nothing more when %s arrives', async (_, answer) => {
+      await timeOut('enc-1');
+      answerLate(answer);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls).toHaveLength(2);
+    });
+
+    it('tells the next post of the channel about a late rate limit, once', async () => {
+      await timeOut('enc-2');
+      answerLate(refused(80002, 'too many calls'));
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(fetchPostMetrics('instagram', 'm2', 'enc-2')).rejects.toMatchObject({
+        code: 80002,
+      });
+      expect(calls).toHaveLength(2);
+      const next = fetchPostMetrics('instagram', 'm2', 'enc-2');
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect((await next).metrics.likes).toBe(3);
+    });
+  });
+
+  it('does not ask one by one when Meta has a problem of its own', async () => {
+    refuse = refused(2, 'Service temporarily unavailable');
+    post = { media_product_type: 'FEED' };
+    await fetchPostMetrics('instagram', 'm1', 'enc');
+    expect(asked).toHaveLength(1);
+  });
+
+  it.each([190, 4, 613, 80002])('throws code %i for the sync to handle', async (code) => {
     refuse = refused(code);
     post = { media_product_type: 'FEED' };
     await expect(fetchPostMetrics('instagram', 'm1', 'enc')).rejects.toBeInstanceOf(GraphApiError);

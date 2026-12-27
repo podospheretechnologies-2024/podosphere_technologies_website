@@ -72,6 +72,11 @@ export function isPermissionProblem(error: unknown): error is GraphApiError {
   return error instanceof GraphApiError && error.isPermissionError && !isTooFewPeople(error);
 }
 
+/** Meta doesn't know one of the metrics, or not for this object. Only then can the others still work. */
+export function isBadMetric(error: unknown): boolean {
+  return error instanceof GraphApiError && error.code === 100;
+}
+
 /** Dead tokens and rate limits stop a sync: every further request would fail the same way. */
 export function stopsSync(error: unknown): error is GraphApiError {
   return error instanceof GraphApiError && (error.isAuthError || error.isRateLimitError);
