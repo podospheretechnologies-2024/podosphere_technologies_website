@@ -1,3 +1,4 @@
+import { readChannelOptions } from '../../config/channel-options';
 import { threadPublishProblem } from '../../config/publish-rules';
 import type { PostMedia } from '../../types/post';
 
@@ -7,6 +8,8 @@ export interface PublishableRow {
   content: string;
   /** `SocialPost.media` as stored (JSON). */
   media: unknown;
+  /** `SocialPost.settings` as stored (JSON). */
+  settings?: unknown;
   integration: { providerIdentifier: string; name: string };
 }
 
@@ -28,6 +31,7 @@ export function groupPublishProblem(
       root.integration.providerIdentifier,
       thread.map((row) => ({
         content: row.content,
+        options: row === root ? readChannelOptions(row.settings) : undefined,
         media: storedMedia(row.media).map((item) => ({
           type: item.type,
           format: item.format,

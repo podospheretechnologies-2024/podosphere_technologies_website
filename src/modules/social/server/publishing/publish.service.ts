@@ -1,8 +1,11 @@
 import 'server-only';
 import { UnrecoverableError } from 'bullmq';
 import { getServerEnv } from '@/shared/lib/env';
+import { optionsForProvider, readChannelOptions } from '../../config/channel-options';
+import { supportsFirstComment } from '../../config/channel-traits';
 import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import type { MediaFormat } from '../../config/media';
+import type { PostMedia } from '../../types/post';
 import { waitsForClientApproval } from '../approvals/client-approval';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import {
@@ -13,6 +16,7 @@ import {
   TransientProviderError,
 } from '../integrations/core/provider.errors';
 import type {
+  PublishItem,
   PublishMedia,
   PublishResult,
   SocialProvider,
@@ -20,6 +24,7 @@ import type {
 import { integrationRepository } from '../integrations/integration.repository';
 import { integrationService } from '../integrations/integration.service';
 import { mediaRepository } from '../media/media.repository';
+import { thumbnailProblem } from '../media/thumbnail';
 import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { recurrenceService } from '../posts/recurrence.service';
@@ -39,39 +44,56 @@ export type PublishOutcome = 'published' | 'failed' | 'skipped' | 'held';
 
 type PublishablePost = NonNullable<Awaited<ReturnType<typeof publishRepository.findPost>>>;
 
-// Media is referenced by id so files deleted after scheduling are detected.
-async function loadMedia(provider: SocialProvider, post: PublishablePost): Promise<PublishMedia[]> {
+// Media is referenced by id so files deleted after scheduling are detected. Channel options are only
+// part of the item when there are any, so a post without them is sent as it always was.
+async function loadItem(provider: SocialProvider, post: PublishablePost): Promise<PublishItem> {
   const items = readMedia(post.media);
-  if (items.length === 0) {
-    return [];
+  const options = post.parentPostId
+    ? undefined
+    : optionsForProvider(readChannelOptions(post.settings), provider.identifier);
+  const thumbnailId = options?.youtube?.thumbnailMediaId;
+  const ids = [...items.map((item) => item.id), ...(thumbnailId ? [thumbnailId] : [])];
+  if (ids.length === 0) {
+    return { content: post.content, media: [], ...(options ? { options } : {}) };
   }
 
-  const rows = await mediaRepository.findManyByIds(
-    post.organizationId,
-    items.map((item) => item.id)
-  );
+  const rows = await mediaRepository.findManyByIds(post.organizationId, ids);
   const rowById = new Map(rows.map((row) => [row.id, row]));
   const storage = getStorage();
   const appUrl = getServerEnv().APP_URL;
 
-  return items.map((item) => {
-    const row = rowById.get(item.id);
+  function toMedia({ id, type, alt }: Pick<PostMedia, 'id' | 'type' | 'alt'>): PublishMedia {
+    const row = rowById.get(id);
     if (!row) {
       throw new BadBodyError(provider.identifier, 'An attached media file was deleted');
     }
     return {
-      type: item.type,
+      type,
       format: row.format.toLowerCase() as MediaFormat,
       mimeType: row.mimeType ?? 'application/octet-stream',
-      alt: item.alt,
+      alt,
       url: new URL(row.path, appUrl).toString(),
       read: () => storage.read(row.name),
     };
-  });
-}
+  }
 
-/** Providers whose `comment()` API posts a follow-up under the main post. */
-const FIRST_COMMENT_PROVIDERS = new Set(['facebook', 'instagram', 'linkedin']);
+  const media = items.map(toMedia);
+  if (thumbnailId) {
+    // Checked when it was saved, but the post or the file may belong to someone else by now.
+    const problem = thumbnailProblem(
+      rowById.get(thumbnailId),
+      post.customerId,
+      items.map((item) => rowById.get(item.id)!)
+    );
+    if (problem) throw new BadBodyError(provider.identifier, problem);
+  }
+  return {
+    content: post.content,
+    media,
+    ...(options ? { options } : {}),
+    ...(thumbnailId ? { thumbnail: toMedia({ id: thumbnailId, type: 'image', alt: null }) } : {}),
+  };
+}
 
 function blockedReason(post: PublishablePost, provider: SocialProvider | undefined) {
   const { integration } = post;
@@ -97,7 +119,7 @@ async function publishFirstComment(
   releaseId: string
 ): Promise<void> {
   const message = post.firstComment?.trim();
-  if (!message || post.parentPostId || !FIRST_COMMENT_PROVIDERS.has(provider.identifier)) {
+  if (!message || post.parentPostId || !supportsFirstComment(provider.identifier)) {
     return;
   }
 
@@ -138,7 +160,7 @@ async function publishToProvider(
     accessToken: await integrationService.getAccessToken(post.integration),
     settings: integrationSettings(post.integration.additionalSettings),
   };
-  const item = { content: post.content, media: await loadMedia(provider, post) };
+  const item = await loadItem(provider, post);
 
   if (!post.parentPostId) {
     return provider.post(target, item);
