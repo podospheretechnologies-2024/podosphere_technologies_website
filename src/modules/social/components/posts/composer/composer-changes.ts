@@ -36,3 +36,15 @@ export function composerChanged(
   const items = untouched ? [{ ...first, content: opened.items[0]!.content }, ...rest] : now.items;
   return snapshot(opened) !== snapshot({ ...now, items });
 }
+
+/**
+ * While a save runs, the post may be scheduled or sent any moment: closing would hide the outcome,
+ * and saying that the changes are lost would be untrue. So the dialog waits for it.
+ */
+export function mayCloseComposer(
+  { saving, changed }: { saving: boolean; changed: boolean },
+  ask: () => boolean
+): boolean {
+  if (saving) return false;
+  return !changed || ask();
+}

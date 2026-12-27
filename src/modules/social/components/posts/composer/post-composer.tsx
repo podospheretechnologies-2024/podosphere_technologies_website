@@ -37,7 +37,12 @@ import { CaptionTonePicker } from '../../ai/caption-tone-picker';
 import { ProviderMark } from '../../channels/provider-mark';
 import { ClientNotesList } from '../client-notes-list';
 import { ChannelSelector, relatedChannels } from './channel-selector';
-import { CLOSE_QUESTION, composerChanged, type ComposerContent } from './composer-changes';
+import {
+  CLOSE_QUESTION,
+  composerChanged,
+  mayCloseComposer,
+  type ComposerContent,
+} from './composer-changes';
 import { HashtagSelect } from './hashtag-select';
 import { PostPreview } from './post-preview';
 import {
@@ -113,7 +118,7 @@ export function PostComposer({
   const { data: signatures, error: signaturesError } = useSignatures();
   const loadError = channelsError ?? groupError;
   const formRef = useRef<ComposerHandle>(null);
-  const mayClose = () => !formRef.current?.hasChanges() || window.confirm(CLOSE_QUESTION);
+  const mayClose = () => formRef.current?.mayClose() ?? true;
   const title = group ? 'Edit post' : copyFrom ? 'Duplicate post' : 'Create Post';
 
   return (
@@ -147,9 +152,9 @@ export function PostComposer({
   );
 }
 
-/** Lets the dialog around the form ask before it closes. */
+/** Asked by the dialog around the form before it closes. */
 interface ComposerHandle {
-  hasChanges: () => boolean;
+  mayClose: () => boolean;
 }
 
 interface ComposerFormProps {
@@ -218,9 +223,16 @@ function ComposerForm({
   const busy = saving !== null || splitting || generatingAi;
   const lastSheetAutoContentRef = useRef<string | null>(null);
   useImperativeHandle(ref, () => ({
-    hasChanges: () =>
-      composerChanged(opened, content, lastSheetAutoContentRef.current) ||
-      Boolean(aiIdea.trim() && aiIdea !== items[0]?.content),
+    mayClose: () =>
+      mayCloseComposer(
+        {
+          saving: saving !== null,
+          changed:
+            composerChanged(opened, content, lastSheetAutoContentRef.current) ||
+            Boolean(aiIdea.trim() && aiIdea !== items[0]?.content),
+        },
+        () => window.confirm(CLOSE_QUESTION)
+      ),
   }));
   const skipSheetAuto = Boolean(initial || initialItems?.length);
   const bestTimesChannelId = selectedIds[0] ?? null;
