@@ -3,13 +3,21 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { GoogleAdsReport, GoogleAdsReportView } from '../../types/google-ads';
 import type { AdsChangeLogItem } from '../../types/ads';
+import { googleAdsReportUrl, isGoogleAdsReportOf } from '../../hooks/use-google-ads';
 import { budgetChangeText, excludeText, statusChangeText } from './ads-change-dialog';
 import { AdsChangeTable } from './ads-change-log';
 import { effectText, GoogleAdsReportTable, shareText } from './google-ads-reports';
 
 const numbers = { spend: 50, impressions: 9, clicks: 4, conversions: 2, costPerConversion: 25 };
 const place = { campaignId: '10', campaignName: 'Diwali', adGroupId: '20', adGroupName: 'Sweets' };
-const term = { ...numbers, ...place, term: 'free sweets', keyword: 'sweets', matchType: 'BROAD' };
+const term = {
+  ...numbers,
+  ...place,
+  term: 'free sweets',
+  keyword: 'sweets',
+  matchType: 'BROAD',
+  moreKeywords: 0,
+};
 
 const html = <V extends GoogleAdsReportView>(
   view: V,
@@ -34,6 +42,29 @@ describe('Google tables', () => {
     expect(html('search_terms', open)).not.toContain('>Exclude<');
     const done = [{ ...term, status: 'EXCLUDED' }];
     expect(html('search_terms', done, () => {})).not.toContain('>Exclude<');
+  });
+
+  it('says how many more keywords brought a search', () => {
+    const row = { ...term, status: 'NONE' };
+    expect(html('search_terms', [{ ...row, moreKeywords: 2 }])).toContain('Broad, and 2 more');
+    expect(html('search_terms', [row])).not.toContain('more');
+  });
+
+  it('reads suggestions and form answers once, whatever dates are chosen', () => {
+    const week = { mode: 'range', since: '2026-12-01', until: '2026-12-07' } as const;
+    expect(googleAdsReportUrl('1', 'leads', week)).toMatch(/\/1\/report\?view=leads$/);
+    expect(googleAdsReportUrl('1', 'recommendations', week)).not.toContain('since');
+    expect(googleAdsReportUrl('1', 'devices', week)).toContain('&since=2026-12-01');
+  });
+
+  it('finds every table of the changed account, and only those', () => {
+    const date = { mode: 'preset', datePreset: 'last_7d' } as const;
+    const isOf = isGoogleAdsReportOf('1');
+    expect(isOf([googleAdsReportUrl('1', 'keywords', date), 'scope'])).toBe(true);
+    expect(isOf([googleAdsReportUrl('1', 'leads', date), 'scope'])).toBe(true);
+    expect(isOf([googleAdsReportUrl('12', 'keywords', date), 'scope'])).toBe(false);
+    expect(isOf(['/api/social/ads/google/accounts/1/change-log', 'scope'])).toBe(false);
+    expect(isOf(undefined)).toBe(false);
   });
 
   it('names the campaign of a suggestion and has no button to apply it', () => {

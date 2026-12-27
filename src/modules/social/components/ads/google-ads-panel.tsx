@@ -19,6 +19,7 @@ import {
   assignGoogleAdsAccount,
   disconnectGoogleAds,
   GOOGLE_ADS_ACCOUNTS_API_ROUTE,
+  isGoogleAdsReportOf,
   startGoogleAdsConnect,
   syncGoogleAdsAccounts,
   useGoogleAdsOverview,
@@ -360,6 +361,8 @@ export function GoogleAdsPanel() {
           Array.isArray(key) &&
           key[0] === `${GOOGLE_ADS_ACCOUNTS_API_ROUTE}/${accountId}/change-log`
       );
+      // The extra tables are only read again when they are empty: the open one now, others later.
+      if (accountId) void mutate(isGoogleAdsReportOf(accountId), undefined);
     }
   };
 
@@ -653,7 +656,15 @@ export function GoogleAdsPanel() {
               role="alert"
               className="border-danger/40 bg-danger/10 text-danger rounded-xl border px-3 py-2.5 text-sm"
             >
-              {overview.error.message}
+              {overview.error.message}{' '}
+              <button
+                type="button"
+                className="underline"
+                disabled={overview.isValidating}
+                onClick={() => void overview.mutate()}
+              >
+                {overview.isValidating ? 'Loading…' : 'Try again'}
+              </button>
             </p>
           )}
           {tab === 'overview' && !overview.data && !overview.error && (

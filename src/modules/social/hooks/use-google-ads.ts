@@ -35,8 +35,26 @@ export function useGoogleAdsOverview(accountId: string | null, date: AdsOverview
   const url = accountId ? `${GOOGLE_ADS_API_ROUTE}/accounts/${accountId}?${dateQuery(date)}` : null;
   return useSWR<GoogleAdsOverview>(url ? [url, scopeKey] : null, ([path]) => fetcher(path), {
     revalidateOnFocus: false,
+    // One read is five Google calls, and Google counts the failed ones as well.
+    shouldRetryOnError: false,
   });
 }
+
+/** Google gives these as they are now, so other dates are not another read. */
+const VIEWS_WITHOUT_DATES: GoogleAdsReportView[] = ['recommendations', 'leads'];
+
+const reportsRoute = (accountId: string) => `${GOOGLE_ADS_ACCOUNTS_API_ROUTE}/${accountId}/report?`;
+
+export const googleAdsReportUrl = (
+  accountId: string,
+  view: GoogleAdsReportView,
+  date: AdsOverviewDateInput
+) =>
+  `${reportsRoute(accountId)}view=${view}${VIEWS_WITHOUT_DATES.includes(view) ? '' : `&${dateQuery(date)}`}`;
+
+/** The SWR keys of every extra table of this account, whatever view and dates. */
+export const isGoogleAdsReportOf = (accountId: string) => (key: unknown) =>
+  Array.isArray(key) && String(key[0]).startsWith(reportsRoute(accountId));
 
 /** One extra table. Not read again on focus or on a second look: Google counts every call. */
 export function useGoogleAdsReport<V extends GoogleAdsReportView>(
@@ -46,10 +64,7 @@ export function useGoogleAdsReport<V extends GoogleAdsReportView>(
 ) {
   const scopeKey = useClientScopeKey();
   return useSWR<GoogleAdsReport<V>>(
-    [
-      `${GOOGLE_ADS_ACCOUNTS_API_ROUTE}/${accountId}/report?view=${view}&${dateQuery(date)}`,
-      scopeKey,
-    ],
+    [googleAdsReportUrl(accountId, view, date), scopeKey],
     ([path]) => fetcher(path),
     {
       revalidateOnFocus: false,
