@@ -43,11 +43,11 @@ describe('GA4 parsers', () => {
     const out = parseAccountSummaries({
       accountSummaries: [
         {
-          displayName: 'Siyara',
+          displayName: 'Sample',
           propertySummaries: [
             {
               property: 'properties/123',
-              displayName: 'Siyara Store',
+              displayName: 'Sample Store',
               propertyType: 'PROPERTY_TYPE_ORDINARY',
             },
             {
@@ -61,8 +61,8 @@ describe('GA4 parsers', () => {
       ],
     });
     expect(out).toEqual([
-      { propertyId: '123', displayName: 'Siyara Store', accountName: 'Siyara' },
-      { propertyId: '789', displayName: '789', accountName: 'Siyara' },
+      { propertyId: '123', displayName: 'Sample Store', accountName: 'Sample' },
+      { propertyId: '789', displayName: '789', accountName: 'Sample' },
     ]);
   });
 
