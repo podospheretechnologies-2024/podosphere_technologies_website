@@ -63,7 +63,8 @@ export function PlatformMark({ platform, className }: { platform: string; classN
         'ring-surface flex size-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white ring-2',
         platform === 'instagram' && 'bg-pink-600',
         platform === 'facebook' && 'bg-blue-600',
-        platform !== 'instagram' && platform !== 'facebook' && 'bg-zinc-600',
+        platform === 'website' && 'rounded-[4px] bg-teal-700',
+        !['instagram', 'facebook', 'website'].includes(platform) && 'bg-zinc-600',
         className
       )}
     >

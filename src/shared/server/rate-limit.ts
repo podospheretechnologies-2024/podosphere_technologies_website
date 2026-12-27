@@ -35,13 +35,19 @@ export function emailRateKey(email: string): string {
 }
 
 /** Counts one attempt for `key` and throws 429 after `limit` attempts in 15 minutes. */
-export async function assertRateLimit(
+export function assertRateLimit(key: string, message: string, limit = RATE_LIMIT): Promise<void> {
+  return assertRateLimitOf(key, limit, RATE_WINDOW_SECONDS, message);
+}
+
+/** Counts one attempt for `key` and throws 429 after `limit` attempts in `windowSeconds`. */
+export async function assertRateLimitOf(
   key: string,
-  message: string,
-  limit = RATE_LIMIT
+  limit: number,
+  windowSeconds: number,
+  message: string
 ): Promise<void> {
   try {
-    const used = await withTimeout(redis.eval(COUNT_SCRIPT, 1, key, RATE_WINDOW_SECONDS));
+    const used = await withTimeout(redis.eval(COUNT_SCRIPT, 1, key, windowSeconds));
     if (Number(used) > limit) {
       throw new HttpError(429, message);
     }
