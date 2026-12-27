@@ -55,58 +55,98 @@ export type SubscribeResult = WebhookTargetResult;
 
 type GraphErrorBody = { error?: { message?: string; code?: number } };
 
-type CallResult = { ok: true } | { ok: false; detail: string; aboutFields: boolean };
+type Refusal = { ok: false; detail: string; aboutFields: boolean };
+type CallResult = { ok: true; body: unknown } | Refusal;
 
-/** One subscribe call. Never throws, and keeps the token out of what it returns. */
-async function call(url: string, token: string, init: RequestInit): Promise<CallResult> {
+/** One call about subscriptions. Never throws, and keeps the token out of what it returns. */
+async function call(url: string, token: string, init: RequestInit = {}): Promise<CallResult> {
   const clean = (text: string) => (token ? text.replaceAll(token, '[token]') : text);
   try {
     const response = await fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
-    if (response.ok) return { ok: true };
-    const { error } = (await response.json().catch(() => ({}))) as GraphErrorBody;
+    const body: unknown = await response.json().catch(() => null);
+    if (response.ok) return { ok: true, body };
+    const { error } = (body ?? {}) as GraphErrorBody;
     return {
       ok: false,
       detail: clean(error?.message ?? `HTTP ${response.status}`),
       aboutFields: response.status < 500 && !NOT_ABOUT_FIELDS.has(error?.code ?? 0),
     };
   } catch (error) {
-    const detail = clean(error instanceof Error ? error.message : 'subscribe failed');
+    const detail = clean(error instanceof Error ? error.message : 'Meta could not be reached');
     return { ok: false, detail, aboutFields: false };
   }
 }
 
+type CurrentFields = { ok: true; fields: string[] } | Refusal;
+
+/** The fields that `matches` has now. Meta gives them as names, or as objects with a name. */
+async function readCurrentFields(
+  url: string,
+  token: string,
+  list: 'subscribed_fields' | 'fields',
+  matches: (item: Record<string, unknown>) => boolean
+): Promise<CurrentFields> {
+  const result = await call(url, token, { headers: { Authorization: `Bearer ${token}` } });
+  if (!result.ok) return result;
+  const { data } = (result.body ?? {}) as { data?: Record<string, unknown>[] };
+  const lists = (data ?? []).filter(matches).map((item) => item[list]);
+  if (!lists.every(Array.isArray)) {
+    return { ok: false, detail: 'Meta did not say which fields are on now', aboutFields: false };
+  }
+  return {
+    ok: true,
+    fields: lists
+      .flat()
+      .map((field) => (typeof field === 'string' ? field : (field as { name?: unknown })?.name))
+      .filter((name): name is string => typeof name === 'string'),
+  };
+}
+
 /**
- * Subscribes to `core` and as many of the `extras` as Meta allows. A refused call changes nothing
- * at Meta, and `core` goes along in every call, so messages, comments and leads never stop.
+ * Subscribes to `core` and as many of the `extras` as Meta allows. Each call replaces the whole
+ * list, so every call also holds the fields that are there now: some may be set by hand, or with
+ * a login that has more permissions. A refused call changes nothing at Meta. Fields are only left
+ * out when Meta refuses them, never because of a time-out or a rate limit.
  */
 async function subscribeFields(
   target: string,
   core: readonly string[],
   extras: string[][],
+  readCurrent: () => Promise<CurrentFields>,
   send: (fields: string[]) => Promise<CallResult>
 ): Promise<SubscribeResult> {
-  const all = extras.flat();
+  const wantedFields = [...core, ...extras.flat()];
+  const now = await readCurrent();
+  // Not knowing what is there, a new list could only make it worse.
+  if (!now.ok) return { ok: false, target, detail: now.detail };
+  const current = now.fields;
   const done = (accepted: string[]): SubscribeResult => ({
     ok: true,
     target,
     detail: `fields=${accepted.join(',')}`,
     accepted,
-    refused: all.filter((field) => !accepted.includes(field)),
+    refused: wantedFields.filter((field) => !accepted.includes(field)),
   });
+  const failed = (detail: string): SubscribeResult => ({ ...done(current), ok: false, detail });
 
-  let result = await send([...core, ...all]);
-  if (result.ok) return done([...core, ...all]);
+  const base = [...new Set([...core, ...current])];
+  let groups = extras
+    .map((group) => group.filter((field) => !base.includes(field)))
+    .filter((group) => group.length > 0);
+  const missing = groups.flat();
 
-  let groups = extras;
+  let result = await send([...base, ...missing]);
+  if (result.ok) return done([...base, ...missing]);
+
   if (result.aboutFields) {
     // Often the message names the field: "To subscribe to the message_reads field, ...".
     const { detail } = result;
-    const named = all.filter((field) => new RegExp(`\\b${field}\\b`).test(detail));
+    const named = missing.filter((field) => new RegExp(`\\b${field}\\b`).test(detail));
     if (named.length > 0 && named.length <= MAX_NAMED_FIELDS) {
-      groups = extras
+      groups = groups
         .map((group) => group.filter((field) => !named.includes(field)))
         .filter((group) => group.length > 0);
-      const rest = [...core, ...groups.flat()];
+      const rest = [...base, ...groups.flat()];
       if (groups.length > 0) {
         result = await send(rest);
         if (result.ok) return done(rest);
@@ -117,18 +157,17 @@ async function subscribeFields(
   let accepted: string[] | null = null;
   for (const group of groups) {
     if (!result.ok && !result.aboutFields) break;
-    const wanted: string[] = [...(accepted ?? core), ...group];
+    const wanted: string[] = [...(accepted ?? base), ...group];
     result = await send(wanted);
     if (result.ok) accepted = wanted;
   }
   if (accepted) return done(accepted);
-
-  if (core.length > 0) {
-    result = await send([...core]);
-    if (result.ok) return done([...core]);
+  // Without extra fields: only when Meta refused those, and there is something else to ask for.
+  if (!result.ok && result.aboutFields && missing.length > 0 && base.length > 0) {
+    result = await send(base);
+    if (result.ok) return done(base);
   }
-  const detail = result.ok ? undefined : result.detail;
-  return { ok: false, target, detail, accepted: [], refused: [...core, ...all] };
+  return failed(result.ok ? 'refused' : result.detail);
 }
 
 /** Keeps what Meta took and refused with the channel. Never throws. */
@@ -137,11 +176,13 @@ async function saveWebhookState(
   result: SubscribeResult
 ): Promise<void> {
   const now = new Date();
-  // Refused extra fields are no sync error; no messages and comments at all is one.
+  const { accepted, refused = [] } = result;
+  // Refused extra fields are no sync error; no messages, comments and leads is one.
+  const works = PAGE_WEBHOOK_FIELDS.every((field) => accepted?.includes(field));
   const state = {
-    cursor: JSON.stringify({ accepted: result.accepted ?? [], refused: result.refused ?? [] }),
+    ...(accepted ? { cursor: JSON.stringify({ accepted, refused }) } : {}),
     lastRunAt: now,
-    lastError: result.ok ? null : (result.detail ?? 'refused').slice(0, 500),
+    lastError: works ? null : (result.detail ?? 'refused').slice(0, 500),
     ...(result.ok ? { lastSuccessAt: now } : {}),
   };
   const key = { integrationId: channel.id, kind: WEBHOOK_STATE_KIND };
@@ -204,14 +245,17 @@ export async function subscribeAppPageAndInstagramWebhooks(): Promise<SubscribeR
     { object: 'ad_account', core: [], extras: AD_ACCOUNT_FIELDS },
   ];
 
+  const subscriptions = `https://graph.facebook.com/${graphVersion()}/${env.META_APP_ID}/subscriptions`;
   const results: SubscribeResult[] = [];
   for (const { object, core, extras } of objects) {
     results.push(
-      await subscribeFields(`app:${object}`, core, extras, (fields) =>
-        call(
-          `https://graph.facebook.com/${graphVersion()}/${env.META_APP_ID}/subscriptions`,
-          token,
-          {
+      await subscribeFields(
+        `app:${object}`,
+        core,
+        extras,
+        () => readCurrentFields(subscriptions, token, 'fields', (item) => item.object === object),
+        (fields) =>
+          call(subscriptions, token, {
             method: 'POST',
             headers: {
               Authorization: `Bearer ${token}`,
@@ -223,8 +267,7 @@ export async function subscribeAppPageAndInstagramWebhooks(): Promise<SubscribeR
               verify_token: env.META_WEBHOOK_VERIFY_TOKEN ?? '',
               fields: fields.join(','),
             }),
-          }
-        )
+          })
       )
     );
   }
@@ -239,18 +282,27 @@ export function subscribePageApps(
   pageId: string,
   pageAccessToken: string
 ): Promise<SubscribeResult> {
-  return subscribeFields(`page:${pageId}`, PAGE_WEBHOOK_FIELDS, PAGE_EXTRA_FIELDS, (fields) =>
-    call(
-      `https://graph.facebook.com/${graphVersion()}/${pageId}/subscribed_apps`,
-      pageAccessToken,
-      {
+  const url = `https://graph.facebook.com/${graphVersion()}/${pageId}/subscribed_apps`;
+  const appId = getServerEnv().META_APP_ID;
+  return subscribeFields(
+    `page:${pageId}`,
+    PAGE_WEBHOOK_FIELDS,
+    PAGE_EXTRA_FIELDS,
+    () =>
+      readCurrentFields(
+        url,
+        pageAccessToken,
+        'subscribed_fields',
+        (item) => !appId || !item.id || item.id === appId
+      ),
+    (fields) =>
+      call(url, pageAccessToken, {
         method: 'POST',
         body: new URLSearchParams({
           subscribed_fields: fields.join(','),
           access_token: pageAccessToken,
         }),
-      }
-    )
+      })
   );
 }
 
@@ -385,28 +437,16 @@ export async function unsubscribePageApps(
   pageId: string,
   pageAccessToken: string
 ): Promise<SubscribeResult> {
-  try {
-    const params = new URLSearchParams({ access_token: pageAccessToken });
-    const response = await fetch(
-      `https://graph.facebook.com/${graphVersion()}/${pageId}/subscribed_apps?${params}`,
-      { method: 'DELETE' }
-    );
-    if (!response.ok) {
-      const body = (await response.json().catch(() => ({}))) as GraphErrorBody;
-      return {
-        ok: false,
-        target: `page:${pageId}`,
-        detail: body.error?.message ?? `HTTP ${response.status}`,
-      };
-    }
-    return { ok: true, target: `page:${pageId}`, detail: 'unsubscribed' };
-  } catch (error) {
-    return {
-      ok: false,
-      target: `page:${pageId}`,
-      detail: error instanceof Error ? error.message : 'unsubscribe_apps failed',
-    };
-  }
+  const target = `page:${pageId}`;
+  const params = new URLSearchParams({ access_token: pageAccessToken });
+  const result = await call(
+    `https://graph.facebook.com/${graphVersion()}/${pageId}/subscribed_apps?${params}`,
+    pageAccessToken,
+    { method: 'DELETE' }
+  );
+  return result.ok
+    ? { ok: true, target, detail: 'unsubscribed' }
+    : { ok: false, target, detail: result.detail };
 }
 
 /** Best-effort subscribe after a Page/IG connect; never throws into the OAuth callback. */
