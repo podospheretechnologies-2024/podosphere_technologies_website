@@ -25,7 +25,7 @@ vi.mock('../whatsapp/lead-whatsapp.service', () => ({
   leadWhatsAppService: { onNewLead: vi.fn() },
 }));
 vi.mock('../podocrm/podocrm-lead-sync.service', () => ({
-  podoCrmLeadSyncService: { takesLeadsOf: async () => false },
+  podoCrmLeadSyncService: { mayAutoPush: async () => false },
 }));
 const leadCreated = vi.fn();
 vi.mock('../ops-portal/portal-events.service', () => ({
