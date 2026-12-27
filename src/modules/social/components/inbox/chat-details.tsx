@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { INBOX_LABEL_MAX, INBOX_LABELS_PER_THREAD } from '../../config/inbox';
 import { formatDateTime, kindName, platformName } from '../../lib/inbox.client';
 import type { InboxThreadDetail } from '../../types/inbox';
+import { ChatAdSource } from './chat-ad-source';
 import { Chip } from './inbox-fields';
 import { TagInput } from './tag-input';
 
@@ -49,6 +50,7 @@ export function ChatDetails({
           )}
         </Detail>
       </dl>
+      <ChatAdSource chat={chat} />
       <TagInput
         label="Labels"
         values={chat.labels}
