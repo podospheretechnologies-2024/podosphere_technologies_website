@@ -18,6 +18,7 @@ import type {
   SocialInsight,
   WebsiteInsight,
 } from '../../types/insights';
+import { DAILY_NUMBER_PROVIDERS } from '../../config/channel-traits';
 import { contactEvents } from '../../lib/ga4-contacts';
 import { ADS_HIDDEN } from '../../lib/insights';
 import type { Ga4EventRow, Ga4PageRow } from '../growth/ga4.client';
@@ -25,8 +26,6 @@ import { dayToDate, roas, shiftDay } from '../growth/growth-metrics';
 import { sourceState } from './source-state';
 
 const NO_ROWS = 'No numbers saved for these dates yet.';
-/** Channels the daily insights sync covers (see analytics.worker.ts). */
-const SOCIAL_PROVIDERS = ['facebook', 'instagram'];
 /** How far back to look for the newest saved rows, so old history is not read each time. */
 const RECENT_DAYS = 90;
 const SUMMED_METRICS = ['reach', 'impressions', 'profile_views', 'website_clicks'];
@@ -145,7 +144,7 @@ export async function insightsSummary(
     prisma.socialIntegration.findMany({
       where: {
         ...owned,
-        providerIdentifier: { in: SOCIAL_PROVIDERS },
+        providerIdentifier: { in: [...DAILY_NUMBER_PROVIDERS] },
         deletedAt: null,
         disabled: false,
         inBetweenSteps: false,

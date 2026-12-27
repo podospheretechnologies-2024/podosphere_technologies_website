@@ -1,4 +1,5 @@
 import { dayRangeLabel, instantDayLabel } from '@/shared/lib/day-label';
+import { providerLabel } from '@/modules/social/lib/portal-calendar';
 import { portalAnalyticsService } from '@/modules/social/server/portal/portal-analytics.service';
 
 export async function PortalAnalyticsPanel({
@@ -41,7 +42,9 @@ export async function PortalAnalyticsPanel({
                   )}
                   <div>
                     <div className="font-semibold text-foreground">{channel.name}</div>
-                    <div className="text-xs text-muted-foreground capitalize">{channel.provider}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {providerLabel(channel.provider)}
+                    </div>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3 text-sm">

@@ -1,12 +1,11 @@
 'use client';
 
 import { dayRangeLabel } from '@/shared/lib/day-label';
+import { providerLabel } from '../../lib/portal-calendar';
 import type { ClientInsights, InsightsResponse } from '../../types/insights';
 import { count, money, pct, times, useGrowth, type Overview } from '../growth/growth-api';
 import { Empty, ErrorLine } from '../growth/growth-ui';
 import { SourceSection, StatGrid, savedFromText } from './source-section';
-
-const PROVIDER_LABELS: Record<string, string> = { instagram: 'Instagram', facebook: 'Facebook' };
 
 /** Google Ads numbers are not stored, so they are read live, and only when an account is linked. */
 function GoogleAdsNumbers({
@@ -102,7 +101,7 @@ export function ClientInsightsView({
               <p className="text-sm font-medium break-words">
                 {c.name}{' '}
                 <span className="text-muted-foreground font-normal">
-                  {PROVIDER_LABELS[c.provider] ?? c.provider}
+                  {providerLabel(c.provider)}
                   {c.needsReconnect ? ' · reconnect needed' : ''}
                   {c.savedFrom && c.savedFrom !== social.savedFrom
                     ? ` · ${savedFromText(c.savedFrom)}`

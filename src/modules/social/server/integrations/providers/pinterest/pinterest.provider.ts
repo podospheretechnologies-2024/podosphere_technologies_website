@@ -62,6 +62,8 @@ export class PinterestProvider extends SocialProviderBase {
   ] as const;
   readonly requiredEnv = ['PINTEREST_CLIENT_ID', 'PINTEREST_CLIENT_SECRET'] as const;
   override readonly refreshWait = true;
+  /** The board people picked for this channel; a login always suggests the first one. */
+  readonly keptSettings = ['boardId'] as const;
 
   maxLength() {
     return DESCRIPTION_MAX;

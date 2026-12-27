@@ -1,4 +1,5 @@
 import 'server-only';
+import type { ChannelOptions } from '../../../config/channel-options';
 
 export interface GeneratedAuthUrl {
   url: string;
@@ -23,7 +24,10 @@ export interface AuthTokenDetails {
   refreshToken?: string;
   /** Seconds until the access token expires. */
   expiresIn?: number;
+  /** Merged into the channel's `additionalSettings`; see `keptSettings`. */
   metadata?: Record<string, unknown>;
+  /** What the person allowed, stored as `additionalSettings.grantedScopes`. */
+  grantedScopes?: readonly string[];
 }
 
 export interface PublishMedia {
@@ -41,6 +45,13 @@ export interface PublishMedia {
 export interface PublishItem {
   content: string;
   media: PublishMedia[];
+  /**
+   * Channel options, only set on the first item of a thread and only when somebody filled any in.
+   * Without them the post must go out exactly as it did before options existed.
+   */
+  options?: ChannelOptions;
+  /** The picture behind `options.youtube.thumbnailMediaId`, already checked. */
+  thumbnail?: PublishMedia;
 }
 
 /** The connected account a post is published as. */
@@ -58,6 +69,11 @@ export interface PublishThread {
   parentReleaseId: string;
 }
 
+/** A channel that is being removed. */
+export interface DisconnectTarget extends PublishTarget {
+  refreshToken: string | null;
+}
+
 export interface PublishResult {
   releaseId: string;
   releaseUrl: string;
@@ -73,6 +89,11 @@ export interface SocialProvider {
   readonly isBetweenSteps: boolean;
   /** Refresh the token shortly before it expires instead of on failure. */
   readonly refreshWait: boolean;
+  /**
+   * Keys of `additionalSettings` that people choose in the app (e.g. the Pinterest board). A
+   * reconnect keeps their value instead of taking the one from `metadata`.
+   */
+  readonly keptSettings?: readonly string[];
   /** Environment variables that must be set for the provider to be usable. */
   readonly requiredEnv: readonly string[];
 
@@ -89,4 +110,10 @@ export interface SocialProvider {
   post(target: PublishTarget, item: PublishItem): Promise<PublishResult>;
   /** Publishes a follow-up item (comment / reply) of an already published thread. */
   comment(target: PublishTarget, thread: PublishThread, item: PublishItem): Promise<PublishResult>;
+  /**
+   * Called once before a channel is removed, e.g. to revoke its token. Best effort: an error or a
+   * slow answer never stops the removal. One login can be behind several channels, so do not revoke
+   * what the others still need.
+   */
+  onDisconnect?(target: DisconnectTarget): Promise<void>;
 }
