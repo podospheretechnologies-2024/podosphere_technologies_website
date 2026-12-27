@@ -548,16 +548,31 @@ model SocialNotification {
   type           String    @default("alert") @db.VarChar(40)
   content        String    @db.Text
   link           String?   @db.VarChar(2048)
+  /// Read by the whole workspace, from before reads were kept per person. Not written any more.
   readAt         DateTime?
   createdAt      DateTime  @default(now())
   deletedAt      DateTime?
 
   organization Organization @relation(fields: [organizationId], references: [id])
+  reads        SocialNotificationRead[]
 
   @@index([organizationId, readAt])
   @@index([organizationId, createdAt])
   @@index([organizationId, type])
   @@map("social_notifications")
+}
+
+// One person has read one alert.
+model SocialNotificationRead {
+  notificationId String
+  userId         String
+  readAt         DateTime @default(now())
+
+  notification SocialNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, userId])
+  @@index([userId])
+  @@map("social_notification_reads")
 }
 
 // Raw provider error captured when publishing fails.

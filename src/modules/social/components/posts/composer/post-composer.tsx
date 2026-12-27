@@ -21,6 +21,7 @@ import { usePostGroup } from '../../../hooks/use-posts';
 import { useHashtagGroups, useSignatures } from '../../../hooks/use-settings';
 import { generatePosts, splitIntoThread } from '../../../lib/ai.client';
 import { fetchGoogleSheetsContent } from '../../../lib/google-sheets.client';
+import { copyOfPost } from '../../../lib/post-copy';
 import {
   nextPostSlot,
   nextSlotDateTimeLocal,
@@ -75,6 +76,8 @@ interface PostComposerProps {
   defaultDate?: string;
   /** Pre-filled thread for new posts, e.g. a variation from the AI Studio. */
   initialItems?: ComposerInitialItem[];
+  /** Group id of a post to copy into a new one. The original is only read. */
+  copyOf?: string | null;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -108,30 +111,40 @@ export function PostComposer({
   group,
   defaultDate,
   initialItems,
+  copyOf = null,
   onClose,
   onSaved,
 }: PostComposerProps) {
   const { data: channelsData, error: channelsError } = useChannels();
-  const { data: groupData, error: groupError } = usePostGroup(open ? group : null);
+  const { data: groupData, error: groupError } = usePostGroup(open ? (group ?? copyOf) : null);
   // Signatures are optional: if they fail to load the composer still opens.
   const { data: signatures, error: signaturesError } = useSignatures();
   const loadError = channelsError ?? groupError;
 
   return (
-    <Modal open={open} size="xl" title={group ? 'Edit post' : 'Create Post'} onClose={onClose}>
+    <Modal
+      open={open}
+      size="xl"
+      title={group ? 'Edit post' : copyOf ? 'Copy of a post' : 'Create Post'}
+      onClose={onClose}
+    >
       {!open ? null : loadError ? (
         <p className="text-danger text-sm">
           {loadError instanceof Error ? loadError.message : 'Could not load the post'}
         </p>
-      ) : !channelsData || (group && !groupData) || (!signatures && !signaturesError) ? (
+      ) : !channelsData ||
+        ((group ?? copyOf) && !groupData) ||
+        (!signatures && !signaturesError) ? (
         <p className="text-muted-foreground text-sm">Loading…</p>
       ) : (
         <ComposerForm
           key={
-            group ?? `new:${defaultDate ?? ''}:${initialItems?.[0]?.content?.slice(0, 64) ?? ''}`
+            group ??
+            copyOf ??
+            `new:${defaultDate ?? ''}:${initialItems?.[0]?.content?.slice(0, 64) ?? ''}`
           }
           group={group}
-          initial={groupData}
+          initial={group ? groupData : groupData && copyOfPost(groupData)}
           defaultDate={defaultDate}
           initialItems={initialItems}
           channels={channelsData.channels}
@@ -207,7 +220,7 @@ function ComposerForm({
   const { data: aiStatus } = useAiStatus();
   const busy = saving !== null || splitting || generatingAi;
   const lastSheetAutoContentRef = useRef<string | null>(null);
-  const skipSheetAuto = Boolean(group || initialItems?.length);
+  const skipSheetAuto = Boolean(initial || initialItems?.length);
   const bestTimesChannelId = selectedIds[0] ?? null;
   const { data: bestTimes } = useBestTimes(bestTimesChannelId);
   const suggestedSlot = bestTimes?.suggested[0] ?? null;

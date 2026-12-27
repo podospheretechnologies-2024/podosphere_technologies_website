@@ -19,6 +19,7 @@ interface TimeGridViewProps {
   posts: PostListItem[];
   onOpen: (post: PostListItem) => void;
   onDelete?: (post: PostListItem) => void;
+  onDuplicate?: (post: PostListItem) => void;
   onMove?: (post: DraggedPost, date: Dayjs) => void;
   onCreate?: (date: Dayjs) => void;
   /** False for a post: its chip is view only (no drag, edit or delete). */
@@ -31,6 +32,7 @@ export function TimeGridView({
   posts,
   onOpen,
   onDelete,
+  onDuplicate,
   onMove,
   onCreate,
   canChange,
@@ -149,6 +151,7 @@ export function TimeGridView({
                       post={post}
                       onOpen={onOpen}
                       onDelete={onDelete}
+                      onDuplicate={onDuplicate}
                       canManage={canChange(post)}
                       variant={isDayView ? 'day' : 'compact'}
                     />

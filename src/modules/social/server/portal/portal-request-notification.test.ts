@@ -24,8 +24,10 @@ vi.mock('@/shared/lib/prisma', () => {
         findMany: vi.fn().mockResolvedValue([]),
         findFirst: vi.fn().mockResolvedValue(null),
         count: vi.fn().mockResolvedValue(0),
-        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
+      socialNotificationRead: { createMany: vi.fn() },
+      socialClientMember: { findMany: vi.fn().mockResolvedValue([]) },
+      socialPost: { findFirst: vi.fn().mockResolvedValue(null) },
     },
   };
 });
@@ -86,6 +88,7 @@ describe('who sees a client request or chat notification', () => {
 
   // May answer requests of client B, and chat with client C.
   const member = { requests: ['client-b'], chats: ['client-c'], clients: ['client-b', 'client-c'] };
+  const reader = { id: 'user-1', createdAt: new Date('2026-01-01T00:00:00Z') };
   const onlyTheirs = {
     OR: [
       {
@@ -107,16 +110,18 @@ describe('who sees a client request or chat notification', () => {
   };
 
   it('limits a member to their own clients when reading and marking as read', async () => {
-    await notificationService.list('org-a', member);
-    await notificationService.markRead('org-a', member, 'n-1');
-    await notificationService.markAllRead('org-a', member);
-    for (const call of [
-      db.socialNotification.findMany,
-      db.socialNotification.count,
-      db.socialNotification.findFirst,
-      db.socialNotification.updateMany,
-    ]) {
-      expect(call.mock.calls[0]?.[0].where).toMatchObject({
+    await notificationService.list('org-a', member, reader);
+    await notificationService.markRead('org-a', member, reader, 'n-1');
+    await notificationService.markAllRead('org-a', member, reader);
+    const wheres = [
+      ...db.socialNotification.findMany.mock.calls,
+      ...db.socialNotification.count.mock.calls,
+      ...db.socialNotification.findFirst.mock.calls,
+    ].map(([args]) => args.where);
+    // The list, its count, one alert, all alerts.
+    expect(wheres).toHaveLength(4);
+    for (const where of wheres) {
+      expect(where).toMatchObject({
         organizationId: 'org-a',
         ...onlyTheirs,
       });
@@ -125,7 +130,12 @@ describe('who sees a client request or chat notification', () => {
 
   it('names the client in the link of an alert, so its members can see it', async () => {
     await notificationService.postFailed('org-a', 'client-b', 'instagram', 'No image');
-    await notificationService.slaBreached('org-a', 'Late', '/dashboard/social/inbox?thread=t1', 'client-b');
+    await notificationService.slaBreached(
+      'org-a',
+      'Late',
+      '/dashboard/social/inbox?thread=t1',
+      'client-b'
+    );
     await notificationService.clientApprovedMany('org-a', {
       customerId: 'client-b',
       customerName: 'B',
@@ -142,13 +152,17 @@ describe('who sees a client request or chat notification', () => {
       '/dashboard/social/calendar?client=client-b',
       '/dashboard/social/inbox?thread=t1&client=client-b',
       '/dashboard/social/calendar?client=client-b',
-      '/dashboard/social/calendar?client=client-b',
+      '/dashboard/social/calendar?post=group-1&client=client-b',
       '/dashboard/social/ads',
     ]);
   });
 
   it('shows every client to owners and admins', async () => {
-    await notificationService.list('org-a', { requests: 'all', chats: 'all', clients: 'all' });
+    await notificationService.list(
+      'org-a',
+      { requests: 'all', chats: 'all', clients: 'all' },
+      reader
+    );
     expect(db.socialNotification.findMany.mock.calls[0]?.[0].where).toEqual({
       organizationId: 'org-a',
       deletedAt: null,

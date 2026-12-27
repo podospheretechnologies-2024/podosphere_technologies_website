@@ -1,18 +1,20 @@
 'use client';
 
 import dayjs, { type Dayjs } from 'dayjs';
+import { useSearchParams } from 'next/navigation';
 import { ChevronLeft, ChevronRight, FileSpreadsheet, Megaphone, Plus, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { UNASSIGNED_CLIENT_SCOPE } from '@/shared/config/client-scope';
 import { cn } from '@/shared/lib/cn';
 import { CALENDAR_VIEW_LABELS, CALENDAR_VIEWS, type CalendarView } from '../../config/calendar';
+import { POST_STATUS, type PostStatus } from '../../config/post-status';
 import { useCampaignThemes } from '../../hooks/use-campaign-themes';
 import { useChannelFilter } from '../../hooks/use-channel-filter';
 import { useChannels } from '../../hooks/use-channels';
 import { usePostRights } from '../../hooks/use-client-rights';
 import { useClientScope } from '../../hooks/use-client-scope';
-import { useCalendarPosts } from '../../hooks/use-posts';
+import { useCalendarPosts, usePostGroup } from '../../hooks/use-posts';
 import {
   daysInRange,
   formatRangeLabel,
@@ -28,6 +30,7 @@ import {
   deletePostGroup,
   toDateTimeLocal,
 } from '../../lib/posts.client';
+import { replaceQueryParam } from '../../lib/query-param.client';
 import type { CampaignThemeItem } from '../../types/campaign-theme';
 import type { PostListItem } from '../../types/post';
 import { UpcomingOccasions, type OccasionSeed } from '../ai/upcoming-occasions';
@@ -39,21 +42,19 @@ import { CsvImportDialog } from '../posts/csv-import-dialog';
 import { PostComposer, type ComposerInitialItem } from '../posts/composer/post-composer';
 import { PostsList } from '../posts/posts-list';
 import { SuccessToast } from '../shell/success-toast';
+import { ClientApprovalLine } from './client-approval-line';
 import { MonthView } from './month-view';
+import { PostViewModal } from './post-view-modal';
 import { TimeGridView } from './time-grid-view';
 
-const STATE_LEGEND = [
-  { label: 'Scheduled', className: 'bg-primary' },
-  { label: 'Published', className: 'bg-success' },
-  { label: 'Failed', className: 'bg-danger' },
-  { label: 'Draft', className: 'bg-muted-foreground' },
-];
+const LEGEND: PostStatus[] = ['draft', 'team', 'client', 'change', 'scheduled', 'published'];
 
 type ComposerState =
   | { open: false }
   | {
       open: true;
       group: string | null;
+      copyOf?: string;
       defaultDate?: string;
       initialItems?: ComposerInitialItem[];
     };
@@ -71,7 +72,37 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   const [campaign, setCampaign] = useState<{ month?: string } | null>(null);
   /** With its client, because another client has other tags. */
   const [tagPick, setTagPick] = useState<{ client: string | null; id: string; name: string }>();
-  const { selectedClientId, clients } = useClientScope();
+  const { selectedClientId, clients, scopeKey, setSelectedClientId } = useClientScope();
+  const client = clients.find((entry) => entry.id === scopeKey) ?? null;
+  /** A post opened to look at, because it cannot be changed. */
+  const [viewed, setViewed] = useState<string | null>(null);
+
+  // `?post=<group>&client=<id>`, from a notification or its email: opens that post, once the
+  // calendar shows that client.
+  const params = useSearchParams();
+  const linkedGroup = params.get('post');
+  const linkedClient = linkedGroup ? params.get('client') : null;
+  const isLinkedClient = !linkedClient || linkedClient === scopeKey;
+  const mustSwitch = !isLinkedClient && clients.some((entry) => entry.id === linkedClient);
+  const { data: linkedPost, error: linkedError } = usePostGroup(
+    isLinkedClient ? linkedGroup : null
+  );
+  const editsLinked =
+    linkedPost && linkedPost.state !== 'published' && canChangePost(rights, linkedPost.state);
+
+  useEffect(() => {
+    if (!mustSwitch) return;
+    setSelectedClientId(linkedClient).catch(() =>
+      setActionError('Could not switch to the client of this post. Pick it at the top.')
+    );
+  }, [mustSwitch, linkedClient, setSelectedClientId]);
+
+  function closeLinked() {
+    if (!linkedGroup) return;
+    if (linkedPost) setCursor(dayjs(linkedPost.publishDate));
+    replaceQueryParam('post', null);
+    replaceQueryParam('client', null);
+  }
   const campaignClient =
     canDraft && selectedClientId !== UNASSIGNED_CLIENT_SCOPE ? selectedClientId : null;
   // Undefined without the permission to make drafts for this client; the button is hidden then.
@@ -186,9 +217,17 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
       return;
     }
     if (!canChangePost(rights, post.state)) {
+      setViewed(post.group);
       return;
     }
     setComposer({ open: true, group: post.group });
+  }
+
+  /** The composer opens with a copy; saving it makes a new post. */
+  function duplicatePost(group: string) {
+    setViewed(null);
+    closeLinked();
+    setComposer({ open: true, group: null, copyOf: group });
   }
 
   function createAt(date: Dayjs) {
@@ -260,6 +299,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
     posts: visiblePosts,
     onOpen: openPost,
     onDelete: canDraft ? deletePost : undefined,
+    onDuplicate: canDraft ? (post: PostListItem) => duplicatePost(post.group) : undefined,
     onMove: canDraft ? movePost : undefined,
     onCreate: canDraft ? createAt : undefined,
     canChange: (post: PostListItem) => canChangePost(rights, post.state),
@@ -489,10 +529,10 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
 
         <div className="ml-auto flex flex-wrap items-center gap-4">
           <div className="text-muted-foreground hidden items-center gap-3 text-xs lg:flex">
-            {STATE_LEGEND.map((item) => (
-              <span key={item.label} className="flex items-center gap-1.5">
-                <span className={cn('size-2 rounded-full', item.className)} />
-                {item.label}
+            {LEGEND.map((status) => (
+              <span key={status} className="flex items-center gap-1.5">
+                <span className={cn('size-2 rounded-full', POST_STATUS[status].fill)} />
+                {POST_STATUS[status].label}
               </span>
             ))}
           </div>
@@ -518,6 +558,15 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
         </div>
       </div>
 
+      {canDraft && client && <ClientApprovalLine clientId={client.id} clientName={client.name} />}
+
+      {linkedGroup && (linkedError || (!isLinkedClient && !mustSwitch)) && (
+        <p role="alert" className="text-danger text-sm">
+          This post cannot be opened. It may have been deleted, or it belongs to a client you do not
+          work for.
+        </p>
+      )}
+
       {(actionError || (error && view !== 'list')) && (
         <div
           role="alert"
@@ -540,10 +589,12 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
         <div className="min-w-0">
           {view === 'list' ? (
             <PostsList
-              key={channelFilter}
+              key={`${scopeKey}:${channelFilter}`}
+              client={client}
               channel={selectedChannel ?? null}
               onShowAllChannels={() => setChannelFilter('all')}
               onEdit={canDraft ? (group) => setComposer({ open: true, group }) : undefined}
+              onDuplicate={canDraft ? duplicatePost : undefined}
             />
           ) : view === 'month' ? (
             <MonthView
@@ -563,16 +614,30 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
         />
       </div>
 
+      <PostViewModal
+        group={viewed ?? (linkedPost && !editsLinked ? linkedGroup : null)}
+        onDuplicate={canDraft ? duplicatePost : undefined}
+        onClose={() => {
+          setViewed(null);
+          closeLinked();
+        }}
+      />
+
       {canDraft ? (
         <>
           <PostComposer
-            open={composer.open}
-            group={composer.open ? composer.group : null}
+            open={composer.open || Boolean(editsLinked)}
+            group={composer.open ? composer.group : linkedGroup}
+            copyOf={composer.open ? composer.copyOf : undefined}
             defaultDate={composer.open ? composer.defaultDate : undefined}
             initialItems={composer.open ? composer.initialItems : undefined}
-            onClose={() => setComposer({ open: false })}
+            onClose={() => {
+              setComposer({ open: false });
+              closeLinked();
+            }}
             onSaved={() => {
               setComposer({ open: false });
+              closeLinked();
               setToast('Added successfully');
               void revalidatePosts();
             }}

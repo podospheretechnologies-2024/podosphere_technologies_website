@@ -20,7 +20,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
-import { CLIENT_SCOPE_API_ROUTE, useClientScopeKey } from '@/modules/social/hooks/use-client-scope';
+import { CLIENT_SCOPE_API_ROUTE, useClientScope } from '@/modules/social/hooks/use-client-scope';
+import { useWorkspaceRole } from '@/modules/social/components/shell/workspace-role-context';
 import { ConfirmMoveModal } from '@/modules/social/components/clients/confirm-move-modal';
 import { PortalAccessModal } from '@/modules/social/components/clients/portal-access-modal';
 import { movesToConfirm } from '@/modules/social/lib/clients.client';
@@ -154,7 +155,12 @@ function ChipList({ items }: { items: { id: string; label: string }[] }) {
 }
 
 export default function ClientsPage() {
-  const scopeKey = useClientScopeKey();
+  const { scopeKey, clients: myClients } = useClientScope();
+  const { role } = useWorkspaceRole();
+  const isAdmin = role !== 'MEMBER';
+  /** Portal logins and links need the approve right on that client. The API checks it again. */
+  const mayOpenPortal = (clientId: string) =>
+    isAdmin || Boolean(myClients.find((client) => client.id === clientId)?.rights.approve);
   const { mutate: globalMutate } = useSWRConfig();
   const {
     data: clients,
@@ -162,11 +168,11 @@ export default function ClientsPage() {
     mutate,
   } = useSWR<ClientRow[]>(['/api/social/clients', scopeKey], ([url]) => apiFetch(url));
   const { data: templates, mutate: mutateTemplates } = useSWR<ClientTemplateListItem[]>(
-    ['/api/social/client-templates', scopeKey],
+    isAdmin ? ['/api/social/client-templates', scopeKey] : null,
     ([url]) => apiFetch(url)
   );
   const { data: assignable, mutate: mutateAssignable } = useSWR<AssignableResponse>(
-    ['/api/social/clients/assignable', scopeKey],
+    isAdmin ? ['/api/social/clients/assignable', scopeKey] : null,
     async ([url]) => {
       try {
         return await apiFetch<AssignableResponse>(url);
@@ -511,39 +517,43 @@ export default function ClientsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Client Management</h1>
           <p className="text-muted-foreground mt-1">
-            Manage your agency clients and approval portals.
+            {isAdmin
+              ? 'Manage your agency clients and approval portals.'
+              : 'The clients you work for. An admin adds clients and links their channels.'}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Link
-            href="/dashboard/social/clients/sort"
-            className="border-border bg-surface hover:bg-surface-muted flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition"
-          >
-            <Shuffle className="size-4" /> Sort channels
-            {unassignedCount > 0 && (
-              <span className="bg-primary text-primary-foreground rounded-full px-1.5 text-xs">
-                {unassignedCount}
-              </span>
-            )}
-          </Link>
-          <button
-            onClick={() => {
-              setFormError(null);
-              setIsFromTemplate(true);
-              setIsAdding(false);
-              setEditingClient(null);
-            }}
-            className="border-border bg-surface hover:bg-surface-muted flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition"
-          >
-            <LayoutTemplate className="size-4" /> Create from template
-          </button>
-          <button
-            onClick={openAdd}
-            className="bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition"
-          >
-            <Plus className="size-4" /> Add Client
-          </button>
-        </div>
+        {isAdmin && (
+          <div className="flex items-center gap-2">
+            <Link
+              href="/dashboard/social/clients/sort"
+              className="border-border bg-surface hover:bg-surface-muted flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition"
+            >
+              <Shuffle className="size-4" /> Sort channels
+              {unassignedCount > 0 && (
+                <span className="bg-primary text-primary-foreground rounded-full px-1.5 text-xs">
+                  {unassignedCount}
+                </span>
+              )}
+            </Link>
+            <button
+              onClick={() => {
+                setFormError(null);
+                setIsFromTemplate(true);
+                setIsAdding(false);
+                setEditingClient(null);
+              }}
+              className="border-border bg-surface hover:bg-surface-muted flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition"
+            >
+              <LayoutTemplate className="size-4" /> Create from template
+            </button>
+            <button
+              onClick={openAdd}
+              className="bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition"
+            >
+              <Plus className="size-4" /> Add Client
+            </button>
+          </div>
+        )}
       </div>
 
       {isFromTemplate && (
@@ -766,7 +776,9 @@ export default function ClientsPage() {
             ) : clients.length === 0 ? (
               <tr>
                 <td colSpan={5} className="text-muted-foreground p-8 text-center">
-                  No clients added yet.
+                  {isAdmin
+                    ? 'No clients added yet.'
+                    : 'No client is given to you yet. Ask an admin.'}
                 </td>
               </tr>
             ) : (
@@ -810,69 +822,85 @@ export default function ClientsPage() {
                   </td>
                   <td className="px-6 py-4 text-right">
                     <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                      <button
-                        onClick={() => openEdit(client)}
-                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
-                      >
-                        <Pencil className="size-3.5" /> Edit links
-                      </button>
-                      <button
-                        onClick={() => setPortalAccessClient({ id: client.id, name: client.name })}
-                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
-                        title="Manage client portal email/password logins"
-                      >
-                        <KeyRound className="size-3.5" /> Portal access
-                      </button>
-                      <Link
-                        href={`/dashboard/social/clients/${client.id}/portal`}
-                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
-                        title="Choose the tabs this client sees, what they can do, and WhatsApp reminders"
-                      >
-                        <SlidersHorizontal className="size-3.5" /> Portal control
-                      </Link>
-                      <Link
-                        href={`/dashboard/social/clients/${client.id}/onboarding`}
-                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
-                      >
-                        <Wand2 className="size-3.5" /> Onboard
-                      </Link>
-                      <button
-                        onClick={() =>
-                          void runAction('Could not save the template.', () =>
-                            saveAsTemplate(client)
-                          )
-                        }
-                        disabled={savingTemplateId === client.id}
-                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition disabled:opacity-60"
-                      >
-                        {savedTemplateId === client.id ? (
-                          <>
-                            <Check className="size-3.5 text-green-500" /> Saved
-                          </>
-                        ) : (
-                          <>
-                            <BookmarkPlus className="size-3.5" />
-                            {savingTemplateId === client.id ? 'Saving…' : 'Save as template'}
-                          </>
-                        )}
-                      </button>
-                      <button
-                        onClick={() =>
-                          void runAction('Could not copy the link.', () => generateLink(client.id))
-                        }
-                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
-                      >
-                        {copiedId === client.id ? (
-                          <>
-                            <Check className="size-3.5 text-green-500" /> Copied!
-                          </>
-                        ) : (
-                          <>
-                            <LinkIcon className="size-3.5" /> Copy Magic Link
-                          </>
-                        )}
-                      </button>
-                      {client.approvers?.[0] ? (
+                      {isAdmin && (
+                        <button
+                          onClick={() => openEdit(client)}
+                          className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
+                        >
+                          <Pencil className="size-3.5" /> Edit links
+                        </button>
+                      )}
+                      {mayOpenPortal(client.id) && (
+                        <>
+                          <button
+                            onClick={() =>
+                              setPortalAccessClient({ id: client.id, name: client.name })
+                            }
+                            className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
+                            title="Manage client portal email/password logins"
+                          >
+                            <KeyRound className="size-3.5" /> Portal access
+                          </button>
+                          <Link
+                            href={`/dashboard/social/clients/${client.id}/portal`}
+                            className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
+                            title="Choose the tabs this client sees, what they can do, and WhatsApp reminders"
+                          >
+                            <SlidersHorizontal className="size-3.5" /> Portal control
+                          </Link>
+                        </>
+                      )}
+                      {isAdmin && (
+                        <>
+                          <Link
+                            href={`/dashboard/social/clients/${client.id}/onboarding`}
+                            className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
+                          >
+                            <Wand2 className="size-3.5" /> Onboard
+                          </Link>
+                          <button
+                            onClick={() =>
+                              void runAction('Could not save the template.', () =>
+                                saveAsTemplate(client)
+                              )
+                            }
+                            disabled={savingTemplateId === client.id}
+                            className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition disabled:opacity-60"
+                          >
+                            {savedTemplateId === client.id ? (
+                              <>
+                                <Check className="size-3.5 text-green-500" /> Saved
+                              </>
+                            ) : (
+                              <>
+                                <BookmarkPlus className="size-3.5" />
+                                {savingTemplateId === client.id ? 'Saving…' : 'Save as template'}
+                              </>
+                            )}
+                          </button>
+                        </>
+                      )}
+                      {mayOpenPortal(client.id) && (
+                        <button
+                          onClick={() =>
+                            void runAction('Could not copy the link.', () =>
+                              generateLink(client.id)
+                            )
+                          }
+                          className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
+                        >
+                          {copiedId === client.id ? (
+                            <>
+                              <Check className="size-3.5 text-green-500" /> Copied!
+                            </>
+                          ) : (
+                            <>
+                              <LinkIcon className="size-3.5" /> Copy Magic Link
+                            </>
+                          )}
+                        </button>
+                      )}
+                      {client.approvers?.[0] && mayOpenPortal(client.id) ? (
                         <>
                           <button
                             onClick={() =>
@@ -909,17 +937,21 @@ export default function ClientsPage() {
                           </button>
                         </>
                       ) : null}
-                      <button
-                        onClick={() =>
-                          void runAction('Could not delete the client.', () => deleteClient(client))
-                        }
-                        disabled={deletingId === client.id}
-                        className="bg-surface inline-flex items-center gap-1.5 rounded-md border border-red-500/40 px-3 py-1.5 text-xs font-medium text-red-600 shadow-sm transition hover:bg-red-500/10 disabled:opacity-60"
-                        title="Admin only: remove this client from the list"
-                      >
-                        <Trash2 className="size-3.5" />
-                        {deletingId === client.id ? 'Deleting…' : 'Delete'}
-                      </button>
+                      {isAdmin && (
+                        <button
+                          onClick={() =>
+                            void runAction('Could not delete the client.', () =>
+                              deleteClient(client)
+                            )
+                          }
+                          disabled={deletingId === client.id}
+                          className="bg-surface inline-flex items-center gap-1.5 rounded-md border border-red-500/40 px-3 py-1.5 text-xs font-medium text-red-600 shadow-sm transition hover:bg-red-500/10 disabled:opacity-60"
+                          title="Admin only: remove this client from the list"
+                        >
+                          <Trash2 className="size-3.5" />
+                          {deletingId === client.id ? 'Deleting…' : 'Delete'}
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
