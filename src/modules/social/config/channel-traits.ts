@@ -45,8 +45,7 @@ const SAVES_DAILY_NUMBERS: Record<string, boolean> = {
   facebook: true,
   instagram: true,
   youtube: true,
-  // Switch on together with server/analytics/linkedin-sync.ts.
-  'linkedin-page': false,
+  'linkedin-page': true,
 };
 
 export const DAILY_NUMBER_PROVIDERS: readonly string[] = Object.keys(SAVES_DAILY_NUMBERS).filter(
