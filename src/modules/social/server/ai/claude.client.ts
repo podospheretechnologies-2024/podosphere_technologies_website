@@ -215,6 +215,11 @@ function systemParts(brandKit: BrandKit): string[] {
   return [INSTRUCTIONS, `<brand_kit>\n${kit}\n</brand_kit>`];
 }
 
+/** The same instructions as text, for work that is done outside the app (post-helper.service). */
+export async function brandInstructions(scope: ClientScope): Promise<string> {
+  return systemParts(await resolveBrandKit(scope)).join('\n\n');
+}
+
 /** Claude-native system blocks (used by the copilot agent runner via prepareClaudeSession). */
 function systemPrompt(brandKit: BrandKit): BetaTextBlockParam[] {
   const parts = systemParts(brandKit);

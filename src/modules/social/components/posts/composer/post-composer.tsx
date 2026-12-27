@@ -37,6 +37,7 @@ import { ProviderMark } from '../../channels/provider-mark';
 import { ClientNotesList } from '../client-notes-list';
 import { ChannelSelector, relatedChannels } from './channel-selector';
 import { HashtagSelect } from './hashtag-select';
+import { PostHelper } from './post-helper';
 import { PostPreview } from './post-preview';
 import {
   RecurrencePicker,
@@ -598,6 +599,31 @@ function ComposerForm({
                 </Button>
               </div>
             )}
+
+            <PostHelper
+              group={group}
+              channels={selectedChannels}
+              content={items[0].content}
+              media={items[0].media}
+              firstComment={firstComment}
+              supportsFirstComment={supportsFirstComment}
+              disabled={busy}
+              onContent={(content) =>
+                setItems(([first, ...rest]) => [{ ...first, content }, ...rest])
+              }
+              onFirstComment={setFirstComment}
+              onAlt={(mediaId, alt) =>
+                setItems(([first, ...rest]) => [
+                  {
+                    ...first,
+                    media: first.media.map((entry) =>
+                      entry.id === mediaId ? { ...entry, alt } : entry
+                    ),
+                  },
+                  ...rest,
+                ])
+              }
+            />
 
             {supportsFirstComment && (
               <label className="border-border bg-surface block space-y-1.5 rounded-lg border p-3">
