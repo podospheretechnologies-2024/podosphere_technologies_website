@@ -1,0 +1,76 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PostGroup } from '../../../types/post';
+
+const channel = {
+  id: 'ig',
+  name: 'Shop',
+  picture: null,
+  providerIdentifier: 'instagram',
+  providerName: 'Instagram',
+};
+const saved: PostGroup = {
+  group: 'g1',
+  state: 'published',
+  approvalStep: 'APPROVED',
+  agreed: true,
+  publishDate: '2026-12-01T05:00:00.000Z',
+  tags: [],
+  recurrence: null,
+  clientNotes: [{ at: '2026-11-30T05:00:00.000Z', text: 'Looks good to me' }],
+  posts: [
+    {
+      channel,
+      firstComment: '#winter',
+      values: [{ content: 'Winter sale starts today', media: [], delay: 0 }],
+    },
+  ],
+};
+
+const usePostGroup = vi.hoisted(() => vi.fn());
+vi.mock('../../../hooks/use-posts', () => ({ usePostGroup, POSTS_API_ROUTE: '/posts' }));
+vi.mock('../../../hooks/use-channels', () => ({
+  useChannels: () => ({
+    data: {
+      channels: [{ ...channel, clientApproval: true, customer: { id: 'c', name: 'Client' } }],
+      providers: [{ identifier: 'instagram', maxLength: 2200 }],
+    },
+  }),
+}));
+vi.mock('../../../hooks/use-settings', async (load) => ({
+  ...(await load<object>()),
+  useSignatures: () => ({ data: [] }),
+}));
+vi.mock('../../../hooks/use-client-rights', () => ({
+  usePostRights: () => ({ canDraft: true, canPublish: true, canApprove: true }),
+}));
+
+import { PostComposer } from './post-composer';
+
+const composer = (props: { group: string | null; copyFrom?: string }) =>
+  renderToStaticMarkup(
+    createElement(PostComposer, { open: true, onClose: () => {}, onSaved: () => {}, ...props })
+  );
+
+beforeEach(() => {
+  usePostGroup.mockImplementation((group: string | null) => ({ data: group ? saved : undefined }));
+});
+
+describe('PostComposer', () => {
+  it('opens a copy as a new post that has to be approved again', () => {
+    const out = composer({ group: null, copyFrom: 'g1' });
+    expect(usePostGroup).toHaveBeenLastCalledWith('g1');
+    expect(out).toContain('Duplicate post');
+    expect(out).toContain('Winter sale starts today');
+    expect(out).toContain('#winter');
+    expect(out).toContain('Send to client for approval');
+    expect(out).not.toMatch(/>Update<|Looks good to me/);
+  });
+
+  it('still edits the post itself', () => {
+    const out = composer({ group: 'g1' });
+    expect(out).toContain('Edit post');
+    expect(out).toContain('>Update<');
+  });
+});
