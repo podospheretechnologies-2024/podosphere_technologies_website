@@ -1,7 +1,8 @@
 import 'server-only';
-import type { Prisma } from '@/generated/prisma/client';
+import type { Prisma, SocialIntegration, SocialLead } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { computeLeadScore, scoreReasonsToJson } from '../inbox/lead-score';
+import { metaTime } from '../inbox/store-inbound';
 import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { podoCrmLeadSyncService } from '../podocrm/podocrm-lead-sync.service';
@@ -14,6 +15,7 @@ import { errorText, getLeadFields, readLeadData, type GraphLead } from './lead-g
 const SOURCE = 'facebook';
 /** A lead older than this is history: nobody is messaged or told about it any more. */
 const NEW_LEAD_MS = 24 * 60 * 60 * 1000;
+const READ_LIMIT_MS = 8_000;
 
 interface LeadBase {
   organizationId: string;
@@ -25,7 +27,7 @@ interface LeadBase {
 export type IngestLeadInput =
   | (LeadBase & { mode: 'webhook'; webhookValue?: Record<string, unknown> })
   /** `lead` comes from the form's list, so it is not read again. */
-  | (LeadBase & { mode: 'catchup'; lead: GraphLead; formName: string; createdAt: Date });
+  | (CatchUpInput & { mode: 'catchup' });
 
 export interface IngestedLead {
   leadId: string;
@@ -103,10 +105,43 @@ function leadFields(
   };
 }
 
+const isDuplicate = (error: unknown) => (error as { code?: unknown } | null)?.code === 'P2002';
+const isFresh = (createdAt: Date) => Date.now() - createdAt.getTime() < NEW_LEAD_MS;
+
+/** When the person sent the form: the first time Meta gives that makes sense, else now. */
+function sentAt(...times: unknown[]): Date {
+  for (const time of times) {
+    const date = metaTime(time) ?? new Date(typeof time === 'string' ? time : NaN);
+    if (date.getTime() <= Date.now()) return date;
+  }
+  return new Date();
+}
+
+/** Meta waits for our answer to the webhook, so all tries together get READ_LIMIT_MS. */
+async function readInTime(
+  organizationId: string,
+  page: SocialIntegration | null,
+  leadgenId: string
+): Promise<LeadDetails | null> {
+  const signal = AbortSignal.timeout(READ_LIMIT_MS);
+  const timeIsUp = new Promise<never>((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('Meta took too long')), { once: true });
+  });
+  try {
+    const read = readLeadData(organizationId, page, (token) =>
+      getLeadFields<GraphLead>(leadgenId, token, {}, signal)
+    );
+    return readLead(await Promise.race([read, timeIsUp]));
+  } catch (error) {
+    console.error(`[leads] could not read lead ${leadgenId}: ${errorText(error)}`);
+    return null;
+  }
+}
+
 /**
  * Meta's leadgen webhook only carries ids. The person's answers (name, phone, email) have to be
- * read from the lead itself (needs the leads_retrieval permission). A lead we may not read is
- * still saved, without contact details.
+ * read from the lead itself (needs the leads_retrieval permission). A lead we may not read, or not
+ * in time, is still saved, without contact details; the catch-up fills them in later.
  */
 async function ingestFromWebhook(
   input: LeadBase & { webhookValue?: Record<string, unknown> }
@@ -115,55 +150,53 @@ async function ingestFromWebhook(
   const page = await prisma.socialIntegration.findFirst({
     where: { organizationId, internalId: pageId, providerIdentifier: 'facebook', deletedAt: null },
   });
-  let details: LeadDetails | null = null;
-  try {
-    details = readLead(
-      await readLeadData(organizationId, page, (token) =>
-        getLeadFields<GraphLead>(leadgenId, token)
-      )
-    );
-  } catch (error) {
-    console.error(`[leads] could not read lead ${leadgenId}: ${errorText(error)}`);
-  }
+  const details = await readInTime(organizationId, page, leadgenId);
   const formId = details?.extra.form_id ?? webhookValue.form_id;
-  const formName = page && formId ? await leadFormService.formName(page, String(formId)) : null;
+  const formName = page && formId ? await leadFormService.knownName(page.id, String(formId)) : null;
+  if (page && formId && !formName) void leadFormService.learnForm(page, String(formId));
   const { contact, rest, reasons } = leadFields(input, webhookValue, details, formName);
 
-  const existing = await prisma.socialLead.findFirst({
-    where: { organizationId, source: SOURCE, externalId: leadgenId },
-    select: { id: true, catchUpAt: true, createdAt: true },
-  });
-  const lead = await prisma.socialLead.upsert({
-    where: {
-      organizationId_source_externalId: { organizationId, source: SOURCE, externalId: leadgenId },
-    },
-    create: {
-      organizationId,
-      customerId,
-      source: SOURCE,
-      externalId: leadgenId,
-      stage: 'new',
-      ...contact,
-      ...rest,
-    },
-    update: {
-      ...rest,
-      // A repeat that could not be read must not wipe what we know.
-      ...Object.fromEntries(Object.entries(contact).filter(([, known]) => known)),
-    },
-  });
+  const key = { organizationId, source: SOURCE, externalId: leadgenId };
+  const createdAt = sentAt(details?.extra.created_time, webhookValue.created_time);
+  let created = true;
+  let lead: SocialLead;
+  try {
+    lead = await prisma.socialLead.create({
+      data: {
+        ...key,
+        customerId,
+        stage: 'new',
+        ...contact,
+        ...rest,
+        createdAt,
+        // A webhook that comes a day late brings history, like the catch-up.
+        catchUpAt: isFresh(createdAt) ? null : new Date(),
+      },
+    });
+  } catch (error) {
+    if (!isDuplicate(error)) throw error;
+    created = false;
+    lead = await prisma.socialLead.update({
+      where: { organizationId_source_externalId: key },
+      data: {
+        // A repeat that could not be read must not wipe what we know.
+        ...(details ? rest : {}),
+        ...Object.fromEntries(Object.entries(contact).filter(([, known]) => known)),
+      },
+    });
+  }
 
-  let isNew = !existing;
-  if (existing?.catchUpAt) {
+  if (!isFresh(lead.createdAt)) return { leadId: lead.id, created };
+  let isNew = created;
+  if (lead.catchUpAt) {
     // The catch-up was first, and told nobody. Whoever clears the mark does it now, once.
-    if (Date.now() - existing.createdAt.getTime() < NEW_LEAD_MS) {
-      const claimed = await prisma.socialLead.updateMany({
-        where: { id: existing.id, catchUpAt: { not: null } },
-        data: { catchUpAt: null },
-      });
-      isNew = claimed.count > 0;
-    }
-    if (!isNew) return { leadId: lead.id, created: false };
+    const claimed = await prisma.socialLead.updateMany({
+      where: { id: lead.id, catchUpAt: { not: null } },
+      data: { catchUpAt: null },
+    });
+    if (claimed.count === 0) return { leadId: lead.id, created };
+    lead = { ...lead, catchUpAt: null };
+    isNew = true;
   }
 
   // None of these hold up the answer to Meta.
@@ -176,53 +209,72 @@ async function ingestFromWebhook(
     void portalEvents.leadCreated(organizationId, lead.id, pageId);
   }
   if (!lead.crmSyncedAt) void pushToCrm(lead, reasons);
-  return { leadId: lead.id, created: !existing };
+  return { leadId: lead.id, created };
 }
 
-/** When PodoCRM is set to get this client's leads. A failed push is tried again by retryFailedPushes. */
-async function pushToCrm(
-  lead: Awaited<ReturnType<typeof prisma.socialLead.upsert>>,
-  scoreReasons: string[]
-): Promise<void> {
+/** When PodoCRM is set to get this lead. A failed push is tried again by retryFailedPushes. */
+async function pushToCrm(lead: SocialLead, scoreReasons: string[]): Promise<void> {
   try {
-    if (!(await podoCrmLeadSyncService.takesLeadsOf(lead.organizationId, lead.customerId))) return;
-    const pushed = await podoCrmLeadSyncService.pushLead({
-      organizationId: lead.organizationId,
-      lead: { ...lead, scoreReasons },
-    });
-    await prisma.socialLead.update({
-      where: { id: lead.id },
-      data: {
-        crmSyncedAt: new Date(),
-        ...(pushed.crmExternalId ? { crmExternalId: pushed.crmExternalId } : {}),
-      },
-    });
+    if (!(await podoCrmLeadSyncService.mayAutoPush(lead.organizationId, lead))) return;
+    await podoCrmLeadSyncService.pushOnce(lead, scoreReasons);
   } catch (error) {
     console.error(`[leads] CRM push failed: ${errorText(error)}`);
   }
 }
 
-const isDuplicate = (error: unknown) => (error as { code?: unknown } | null)?.code === 'P2002';
+type CatchUpInput = LeadBase & { lead: GraphLead; formName: string; createdAt: Date };
+
+/** What the webhook could not read of a lead, from the form's list. Never changes what is there. */
+async function fillGaps(
+  lead: SocialLead,
+  { contact, rest }: ReturnType<typeof leadFields>
+): Promise<void> {
+  const known = lead.payload as Prisma.JsonObject;
+  const payload = { ...rest.payload, ...known } as Prisma.InputJsonObject;
+  const gaps = {
+    ...(lead.name ? {} : { name: contact.name }),
+    ...(lead.email ? {} : { email: contact.email }),
+    ...(lead.phone ? {} : { phone: contact.phone, waId: contact.waId }),
+    ...(lead.formId ? {} : { formId: contact.formId }),
+  };
+  const nothingNew =
+    Object.keys(payload).length === Object.keys(known).length &&
+    Object.values(gaps).every((value) => !value);
+  if (nothingNew) return;
+  const { name, email, phone, stage } = { ...lead, ...gaps };
+  const { score, reasons } = computeLeadScore({ stage, name, email, phone, payload });
+  await prisma.socialLead.update({
+    where: { id: lead.id },
+    data: {
+      ...gaps,
+      payload,
+      score,
+      scoreReasons: scoreReasonsToJson(reasons),
+      scoredAt: new Date(),
+    },
+  });
+}
 
 /**
  * Only saves the lead. Nobody is told, and nothing goes to WhatsApp, the portal or PodoCRM: the
  * person filled the form some time ago. `catchUpAt` keeps the CRM retry away from it too.
  */
-async function ingestFromCatchUp(
-  input: LeadBase & { lead: GraphLead; formName: string; createdAt: Date }
-): Promise<IngestedLead> {
+async function ingestFromCatchUp(input: CatchUpInput): Promise<IngestedLead> {
   const { organizationId, customerId, leadgenId, createdAt } = input;
   const key = { organizationId, source: SOURCE, externalId: leadgenId };
-  const findLead = () =>
-    prisma.socialLead.findUnique({
+  const value = { leadgen_id: leadgenId };
+  const fields = leadFields(input, value, readLead(input.lead), input.formName);
+  const { contact, rest } = fields;
+  const findLead = async () => {
+    const lead = await prisma.socialLead.findUnique({
       where: { organizationId_source_externalId: key },
-      select: { id: true },
     });
+    if (lead) await fillGaps(lead, fields);
+    return lead;
+  };
   const existing = await findLead();
   if (existing) return { leadId: existing.id, created: false };
 
-  const value = { leadgen_id: leadgenId };
-  const { contact, rest } = leadFields(input, value, readLead(input.lead), input.formName);
   try {
     const lead = await prisma.socialLead.create({
       data: {

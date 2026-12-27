@@ -173,6 +173,46 @@ describe('saving webhook events', () => {
   });
 });
 
+describe('other people’s words', () => {
+  it('are not saved with a mention, a review or a live comment, only ids, type and time', () => {
+    const payloads = [
+      change('page', 'mention', {
+        from: { id: 'u1', name: 'Ravi' },
+        post_id: 'p1',
+        item: 'post',
+        verb: 'add',
+        message: 'secret',
+        created_time: 1_790_000_000,
+      }),
+      change('page', 'ratings', {
+        item: 'rating',
+        verb: 'add',
+        rating: 4,
+        reviewer_id: 'u2',
+        reviewer_name: 'Ravi',
+        review_text: 'secret',
+      }),
+      change('instagram', 'live_comments', {
+        id: 'c1',
+        text: 'secret',
+        from: { id: 'u3', username: 'Ravi' },
+        media: { id: 'm1' },
+      }),
+    ].flatMap((payload) => parseMetaEvents(payload).map((event) => event.payload));
+    expect(payloads).toEqual([
+      {
+        from: { id: 'u1' },
+        post_id: 'p1',
+        item: 'post',
+        verb: 'add',
+        created_time: 1_790_000_000,
+      },
+      { item: 'rating', verb: 'add', rating: 4, reviewer_id: 'u2' },
+      { id: 'c1', from: { id: 'u3' }, media: { id: 'm1' } },
+    ]);
+  });
+});
+
 describe('handling them', () => {
   it('tells the client’s team about a mention, without a name or a quote', async () => {
     await receive(change('instagram', 'mentions', { media_id: '1', comment_id: '2' }));

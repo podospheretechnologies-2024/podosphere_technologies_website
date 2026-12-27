@@ -14,7 +14,7 @@ export async function GET() {
     const scope = await getClientScope('view');
 
     const integrations = await prisma.socialIntegration.findMany({
-      where: { ...scopeWhere(scope), deletedAt: null },
+      where: { ...scopeWhere(scope), deletedAt: null, disabled: false },
       select: {
         id: true,
         name: true,

@@ -3,6 +3,7 @@ ALTER TABLE `social_external_posts` ADD COLUMN `extra_metrics` JSON NULL;
 
 -- AlterTable
 ALTER TABLE `social_leads` ADD COLUMN `catch_up_at` DATETIME(3) NULL,
+    ADD COLUMN `crm_pushing_at` DATETIME(3) NULL,
     ADD COLUMN `form_id` VARCHAR(64) NULL;
 
 -- CreateTable
@@ -53,6 +54,8 @@ CREATE TABLE `social_lead_forms` (
     `status` VARCHAR(24) NULL,
     `leads_count` INTEGER NULL,
     `catch_up_cursor` DATETIME(3) NULL,
+    `catch_up_after` TEXT NULL,
+    `catch_up_until` DATETIME(3) NULL,
     `last_catch_up_at` DATETIME(3) NULL,
     `last_error` VARCHAR(500) NULL,
     `updatedAt` DATETIME(3) NOT NULL,

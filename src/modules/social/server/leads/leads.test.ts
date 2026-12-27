@@ -8,11 +8,9 @@ vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialIntegration: { findFirst: vi.fn(), findMany: vi.fn() },
     socialLead: {
-      findFirst: vi.fn(),
       findUnique: vi.fn(),
       findMany: vi.fn(),
       create: vi.fn(),
-      upsert: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
     },
@@ -83,18 +81,20 @@ const graphLead = (id: string, createdAt: Date) => ({
 });
 
 type Lead = Record<string, unknown> & { id: string; createdAt: Date };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Where = Record<string, any>;
 let leads: Lead[] = [];
 let form: Record<string, unknown>;
 const pushLead = vi.spyOn(podoCrmLeadSyncService, 'pushLead');
-const takesLeadsOf = vi.spyOn(podoCrmLeadSyncService, 'takesLeadsOf');
+const mayAutoPush = vi.spyOn(podoCrmLeadSyncService, 'mayAutoPush');
 
 const base = { organizationId: 'org-a', customerId: 'c1', pageId: 'page-1' };
-const webhook = (leadgenId: string) =>
+const webhook = (leadgenId: string, value: Record<string, unknown> = {}) =>
   ingestLead({
     ...base,
     leadgenId,
     mode: 'webhook',
-    webhookValue: { leadgen_id: leadgenId, form_id: 'f1', page_id: 'page-1' },
+    webhookValue: { leadgen_id: leadgenId, form_id: 'f1', page_id: 'page-1', ...value },
   });
 /** Lets the work that nobody waits for run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -111,46 +111,46 @@ beforeEach(() => {
   form = { id: 'lf-1', formId: 'f1', name: 'Diwali offer', status: 'ACTIVE' };
   newLead.mockResolvedValue(null);
   notify.mockResolvedValue(null);
-  takesLeadsOf.mockResolvedValue(true);
+  mayAutoPush.mockResolvedValue(true);
   pushLead.mockResolvedValue({ ok: true, crmExternalId: 'crm-1' });
 
-  const byKey = (externalId: string) =>
-    leads.find((lead) => lead.externalId === externalId) ?? null;
+  const find = ({ id, organizationId_source_externalId: key }: Where) =>
+    leads.find((lead) => (key ? lead.externalId === key.externalId : lead.id === id));
   const add = (data: Record<string, unknown>) => {
     const lead = {
       id: `lead-${leads.length + 1}`,
       createdAt: new Date(),
+      stage: 'new',
       crmSyncedAt: null,
+      crmPushingAt: null,
       catchUpAt: null,
       ...data,
     } as Lead;
+    if (leads.some((item) => item.externalId === lead.externalId)) throw { code: 'P2002' };
     leads.push(lead);
-    return lead;
+    return { ...lead };
   };
   db.socialIntegration.findFirst.mockResolvedValue(page);
   db.socialIntegration.findMany.mockResolvedValue([page]);
-  db.socialLead.findFirst.mockImplementation(async ({ where }) => {
-    const lead = byKey(where.externalId);
-    return lead && { ...lead };
+  db.socialLead.findUnique.mockImplementation(async ({ where }) => {
+    const lead = find(where);
+    return lead ? { ...lead } : null;
   });
-  db.socialLead.findUnique.mockImplementation(async ({ where }) =>
-    byKey(where.organizationId_source_externalId.externalId)
-  );
   db.socialLead.create.mockImplementation(async ({ data }) => add(data));
-  db.socialLead.upsert.mockImplementation(async ({ where, create, update }) => {
-    const lead = byKey(where.organizationId_source_externalId.externalId);
-    return lead ? Object.assign(lead, update) : add(create);
-  });
-  db.socialLead.update.mockImplementation(async ({ where, data }) =>
-    Object.assign(
-      leads.find((lead) => lead.id === where.id)!,
-      data
-    )
-  );
+  db.socialLead.update.mockImplementation(async ({ where, data }) => ({
+    ...Object.assign(find(where)!, data),
+  }));
+  const fits = (lead: Lead, where: Where): boolean =>
+    Object.entries(where).every(([key, wanted]) => {
+      if (key === 'OR') return wanted.some((option: Where) => fits(lead, option));
+      if (wanted?.not === null) return lead[key] !== null;
+      if (wanted?.lt) return lead[key] !== null && (lead[key] as Date) < wanted.lt;
+      return lead[key] === wanted;
+    });
   db.socialLead.updateMany.mockImplementation(async ({ where, data }) => {
-    const lead = leads.find((item) => item.id === where.id && item.catchUpAt);
-    if (lead) Object.assign(lead, data);
-    return { count: lead ? 1 : 0 };
+    const found = leads.filter((lead) => fits(lead, where));
+    for (const lead of found) Object.assign(lead, data);
+    return { count: found.length };
   });
   db.socialLeadForm.findUnique.mockImplementation(async () => form);
   db.socialLeadForm.upsert.mockImplementation(async () => form);
@@ -187,6 +187,65 @@ describe('a lead from the webhook', () => {
     expect(await webhook('l1')).toEqual({ leadId: 'lead-1', created: false });
     await settle();
     expect(effects()).toEqual([1, 1, 1, 1]);
+  });
+
+  it('has the time the person sent the form', async () => {
+    const createdAt = ago(2 * HOUR);
+    graphGet.mockImplementation(async (_config, path: string) => graphLead(path, createdAt));
+    await webhook('l1');
+    expect(leads[0]).toMatchObject({ createdAt, catchUpAt: null });
+    graphGet.mockRejectedValue(new Error('permission'));
+    await webhook('l2', { created_time: createdAt.getTime() / 1000 });
+    expect(leads[1]).toMatchObject({ createdAt, catchUpAt: null });
+  });
+
+  it('is saved quietly when it is over a day old, also when Meta delivers it again', async () => {
+    graphGet.mockImplementation(async (_config, path: string) => graphLead(path, ago(25 * HOUR)));
+    expect(await webhook('l1')).toEqual({ leadId: 'lead-1', created: true });
+    await webhook('l1');
+    await settle();
+    expect(leads[0]!.catchUpAt).toBeInstanceOf(Date);
+    expect(effects()).toEqual([0, 0, 0, 0]);
+  });
+
+  it('is told about once when two deliveries come at the same moment', async () => {
+    await Promise.all([webhook('l1'), webhook('l1')]);
+    await settle();
+    expect(leads).toHaveLength(1);
+    expect(effects()).toEqual([1, 1, 1, 1]);
+  });
+
+  it('is saved when Meta does not answer in time, without waiting for the form’s name', async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+    db.socialLeadForm.findUnique.mockResolvedValue(null);
+    graphGet.mockReturnValue(new Promise(() => undefined));
+    const saving = webhook('l1');
+    await settle();
+    expect(leads).toHaveLength(0);
+    limit.abort();
+    expect(await saving).toEqual({ leadId: 'lead-1', created: true });
+    expect(timeout).toHaveBeenCalledWith(8_000);
+    expect(graphGet.mock.calls[0]![4]).toBe(limit.signal);
+    timeout.mockRestore();
+  });
+
+  it('keeps what we know when a repeat cannot be read', async () => {
+    await webhook('l1');
+    graphGet.mockRejectedValue(new Error('permission'));
+    await webhook('l1');
+    expect(leads[0]).toMatchObject({ name: 'Asha', payload: { answers: { full_name: 'Asha' } } });
+  });
+
+  it('goes to PodoCRM with a repeat when the first push failed', async () => {
+    pushLead.mockRejectedValueOnce(new Error('CRM down'));
+    await webhook('l1');
+    await settle();
+    expect(leads[0]).toMatchObject({ crmSyncedAt: null, crmPushingAt: null });
+    await webhook('l1');
+    await settle();
+    expect(pushLead).toHaveBeenCalledTimes(2);
+    expect(leads[0]!.crmSyncedAt).toBeInstanceOf(Date);
   });
 
   it('is asked for with today’s fields when Meta does not know the new ones', async () => {
@@ -249,12 +308,46 @@ describe('the lead catch-up', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it('fills in what the webhook could not read, and tells nobody', async () => {
+    const answer = graphGet.getMockImplementation()!;
+    graphGet.mockRejectedValue(new Error('permission'));
+    db.socialLeadForm.findUnique.mockResolvedValueOnce(null);
+    await webhook('l1', { created_time: ago(2 * HOUR).getTime() / 1000 });
+    await settle();
+    const before = effects();
+    Object.assign(leads[0]!, { email: 'typed@example.com', stage: 'qualified' });
+    const score = leads[0]!.score as number;
+
+    graphGet.mockImplementation(answer);
+    formLeads = [graphLead('l1', ago(2 * HOUR))];
+    expect(await catchUpLeads()).toEqual({ recovered: 0 });
+    await settle();
+    expect(leads[0]).toMatchObject({
+      name: 'Asha',
+      phone: '+919800000000',
+      waId: '919800000000',
+      email: 'typed@example.com',
+      stage: 'qualified',
+      payload: { form_name: 'Diwali offer', answers: { full_name: 'Asha' } },
+    });
+    expect(leads[0]!.score as number).toBeGreaterThan(score);
+    expect(effects()).toEqual(before);
+    expect(notify).not.toHaveBeenCalled();
+
+    db.socialLead.update.mockClear();
+    form.catchUpCursor = null;
+    await catchUpLeads();
+    expect(db.socialLead.update).not.toHaveBeenCalled();
+  });
+
   it('lets a late webhook tell about a fresh lead, once', async () => {
     formLeads = [graphLead('l1', ago(2 * HOUR))];
     await catchUpLeads();
     expect(await webhook('l1')).toEqual({ leadId: 'lead-1', created: false });
     await webhook('l1');
     await settle();
+    // Its mark is gone by then, or PodoCRM would never get it.
+    expect(mayAutoPush.mock.calls[0]![1].catchUpAt).toBeNull();
     expect(leads).toHaveLength(1);
     expect(effects()).toEqual([1, 1, 1, 1]);
   });
@@ -288,7 +381,7 @@ describe('the lead catch-up', () => {
     expect(since().value).toBe(Math.floor((now.getTime() - 30 * 24 * HOUR) / 1000));
   });
 
-  it('keeps its place when Meta fails or has more than it may read', async () => {
+  it('keeps its place when Meta fails', async () => {
     graphGet.mockImplementation(async (_config, path: string) => {
       if (path === 'page-1/leadgen_forms') return { data: [{ id: 'f1' }] };
       throw new GraphApiError('Try later', 500, 2);
@@ -296,17 +389,50 @@ describe('the lead catch-up', () => {
     await catchUpLeads();
     expect(form).toMatchObject({ lastError: 'Try later' });
     expect(form.catchUpCursor).toBeUndefined();
+  });
 
-    graphGet.mockImplementation(async (_config, path: string) =>
-      path === 'page-1/leadgen_forms'
-        ? { data: [{ id: 'f1' }] }
-        : { data: [graphLead('l1', ago(HOUR))], paging: { next: 'more', cursors: { after: 'x' } } }
-    );
-    graphGet.mockClear();
-    await catchUpLeads();
-    expect(graphGet).toHaveBeenCalledTimes(4);
-    expect(form.catchUpCursor).toBeUndefined();
-    expect(form.lastError).toContain('not all were read');
+  describe('of a form with more leads than one run may read', () => {
+    const PAGES = 5;
+    const start = new Date();
+    const later = new Date(start.getTime() + 6 * HOUR);
+    const reads = () => graphGet.mock.calls.filter((call) => call[1] === 'f1/leads');
+
+    beforeEach(() => {
+      graphGet.mockImplementation(async (_config, path: string, _token, params) => {
+        if (path === 'page-1/leadgen_forms') return { data: [{ id: 'f1' }] };
+        if (params.after === 'lost') throw new GraphApiError('Invalid cursor', 400, 100);
+        const at = Number(params.after ?? 0);
+        const next = at + 1 < PAGES ? { next: 'more', cursors: { after: String(at + 1) } } : {};
+        return { data: [graphLead(`l${at}`, ago(2 * HOUR))], paging: next };
+      });
+    });
+
+    it('goes on where the last run stopped, until every lead is read', async () => {
+      expect(await catchUpLeads(start)).toEqual({ recovered: 3 });
+      const since = new Date(start.getTime() - 7 * 24 * HOUR);
+      expect(form).toMatchObject({ catchUpAfter: '3', catchUpCursor: since });
+      expect(form.lastError).toContain('the next run reads on');
+
+      expect(await catchUpLeads(later)).toEqual({ recovered: 2 });
+      expect(leads.map((lead) => lead.externalId)).toEqual(['l0', 'l1', 'l2', 'l3', 'l4']);
+      // Both runs read the same list.
+      expect(new Set(reads().map((call) => call[3].filtering)).size).toBe(1);
+      // Leads that came in between the two runs are for the next list.
+      expect(form).toMatchObject({
+        catchUpCursor: new Date(start.getTime() - HOUR / 2),
+        catchUpAfter: null,
+        catchUpUntil: null,
+        lastError: null,
+      });
+    });
+
+    it('starts the list again when Meta no longer knows the place', async () => {
+      await catchUpLeads(start);
+      const { catchUpCursor } = form;
+      form.catchUpAfter = 'lost';
+      await catchUpLeads(later);
+      expect(form).toMatchObject({ catchUpAfter: null, catchUpUntil: null, catchUpCursor });
+    });
   });
 
   it('reads a Page for the workspace that gets its webhooks, and not when that one is off', async () => {

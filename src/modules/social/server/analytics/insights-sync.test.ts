@@ -68,6 +68,7 @@ beforeEach(() => {
   );
   db.socialIntegration.findMany.mockResolvedValue([account]);
   db.socialAudienceSnapshot.findFirst.mockResolvedValue(null);
+  vi.mocked(fetchAccountInsightsDetailed).mockReset();
   vi.mocked(fetchAccountInsightsDetailed).mockResolvedValue({ values: {}, errors: [] });
   vi.mocked(fetchAudienceDemographics).mockResolvedValue({ snapshots: [], errors: [] });
 });
@@ -89,8 +90,10 @@ describe('daily insights', () => {
     vi.mocked(fetchAccountInsightsDetailed).mockResolvedValue({
       values: {},
       errors: [{ metric: 'reach', code: 10, message: '(#10) No permission' }],
+      refused: true,
     });
     await daily();
+    expect(fetchAccountInsightsDetailed).toHaveBeenCalledTimes(1);
     expect(saved()).toEqual({ followers: 480 });
     expect(state().create).toMatchObject({
       organizationId: 'org-a',
@@ -101,12 +104,59 @@ describe('daily insights', () => {
   });
 
   it('asks for a reconnect on a dead token, without saving the token', async () => {
-    vi.mocked(fetchAccountInsightsDetailed).mockRejectedValue(
-      new GraphApiError('Expired access_token=EAAsecretsecret', 400, 190)
-    );
+    vi.mocked(fetchAccountInsightsDetailed).mockResolvedValue({
+      values: {},
+      errors: [],
+      stopped: new GraphApiError('Expired access_token=EAAsecretsecret', 400, 190),
+    });
     await daily();
     expect(integrationRepository.markRefreshNeeded).toHaveBeenCalledWith('ig');
     expect(state().create.lastError).toBe('Expired access_token=***');
+  });
+
+  /** Two channels; `answer` says what Meta gives for a channel's main or further numbers. */
+  function twoChannels(answer: (id: string, part: string) => object) {
+    db.socialIntegration.findMany.mockResolvedValue([
+      account,
+      { ...account, id: 'ig-2', internalId: '18' },
+    ]);
+    vi.mocked(fetchAccountInsightsDetailed).mockImplementation(
+      async (_config, _provider, id, _token, part) => ({
+        values: {},
+        errors: [],
+        ...answer(id, part),
+      })
+    );
+  }
+  const savedRows = () =>
+    db.socialInsightDaily.upsert.mock.calls
+      .map(([{ create }]) => `${create.integrationId} ${create.metric}`)
+      .filter((row) => !row.endsWith('followers'));
+
+  it('saves the main numbers of all channels before Meta stops the further ones', async () => {
+    const stopped = new GraphApiError('slow down', 400, 4);
+    twoChannels((_, part) =>
+      part === 'main' ? { values: { reach: 1 } } : { values: { likes: 2 }, stopped }
+    );
+    await expect(daily()).resolves.toBeUndefined();
+    expect(savedRows()).toEqual(['ig reach', 'ig-2 reach', 'ig likes']);
+    expect(fetchAccountInsightsDetailed).toHaveBeenCalledTimes(3);
+  });
+
+  it('goes on with the other channels when only one is over its own limit', async () => {
+    const stopped = new GraphApiError('too many calls to this account', 400, 80002);
+    twoChannels((id) =>
+      id === '17' ? { values: { reach: 1 }, stopped } : { values: { reach: 5 } }
+    );
+    await daily();
+    expect(savedRows()).toEqual(['ig reach', 'ig-2 reach', 'ig-2 reach']);
+  });
+
+  it('tries the job again when Meta stops the main numbers, and keeps what came', async () => {
+    const stopped = new GraphApiError('slow down', 400, 4);
+    twoChannels(() => ({ values: { reach: 1 }, stopped }));
+    await expect(daily()).rejects.toBe(stopped);
+    expect(savedRows()).toEqual(['ig reach']);
   });
 
   it('still finishes when the note cannot be saved', async () => {
@@ -169,5 +219,17 @@ describe('post numbers', () => {
       reach: 90,
       extraMetrics: { follows: 2, skipRate: 40 },
     });
+  });
+
+  it('leaves the other posts of a channel over its own limit for the next run', async () => {
+    const post = { integrationId: 'ig', type: 'video', publishedAt: new Date() };
+    db.socialExternalPost.findMany.mockResolvedValue([
+      { ...post, id: 'p1', externalId: 'm1' },
+      { ...post, id: 'p2', externalId: 'm2' },
+    ]);
+    vi.mocked(fetchPostMetrics).mockClear();
+    vi.mocked(fetchPostMetrics).mockRejectedValue(new GraphApiError('slow down', 400, 80002));
+    await processJob({ name: ANALYTICS_JOB.syncPostMetrics, data: {} });
+    expect(fetchPostMetrics).toHaveBeenCalledTimes(1);
   });
 });

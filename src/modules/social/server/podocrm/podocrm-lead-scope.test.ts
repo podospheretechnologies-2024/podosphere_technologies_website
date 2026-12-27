@@ -7,7 +7,7 @@ vi.mock('../whatsapp/whatsapp-chat.repository', () => ({ whatsappChatRepository:
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialPodoCrmWhatsAppSync: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
-    socialLead: { findMany: vi.fn(), update: vi.fn() },
+    socialLead: { findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     socialCustomer: { findFirst: vi.fn() },
   },
 }));
@@ -45,6 +45,12 @@ const lead = (customerId: string | null) => ({
   payload: {},
   createdAt: new Date(),
 });
+const stored = (customerId: string | null, createdAt = new Date(CHOSEN.getTime() + 1000)) => ({
+  customerId,
+  createdAt,
+  crmSyncedAt: null,
+  catchUpAt: null as Date | null,
+});
 const fetchMock = vi.fn();
 
 beforeEach(() => {
@@ -65,7 +71,7 @@ describe('whose leads PodoCRM gets', () => {
     ['all', null, true],
   ])('choice %s, lead of client %s: %s', async (scope, customerId, goes) => {
     db.socialPodoCrmWhatsAppSync.findUnique.mockResolvedValue(link(scope));
-    expect(await podoCrmLeadSyncService.takesLeadsOf('org-a', customerId)).toBe(goes);
+    expect(await podoCrmLeadSyncService.mayAutoPush('org-a', stored(customerId))).toBe(goes);
     const push = podoCrmLeadSyncService.pushLead({
       organizationId: 'org-a',
       lead: lead(customerId),
@@ -77,11 +83,52 @@ describe('whose leads PodoCRM gets', () => {
 
   it('is nobody when PodoCRM is not linked', async () => {
     db.socialPodoCrmWhatsAppSync.findUnique.mockResolvedValue(null);
-    expect(await podoCrmLeadSyncService.takesLeadsOf('org-a', 'c1')).toBe(false);
+    expect(await podoCrmLeadSyncService.mayAutoPush('org-a', stored('c1'))).toBe(false);
+  });
+
+  it('leaves leads from before the choice to the Push CRM button', async () => {
+    db.socialPodoCrmWhatsAppSync.findUnique.mockResolvedValue(link('c1'));
+    const old = stored('c1', new Date(CHOSEN.getTime() - 1000));
+    expect(await podoCrmLeadSyncService.mayAutoPush('org-a', old)).toBe(false);
+    const recovered = { ...stored('c1'), catchUpAt: CHOSEN };
+    expect(await podoCrmLeadSyncService.mayAutoPush('org-a', recovered)).toBe(false);
+    // One that someone sent by hand keeps getting its stage changes.
+    const sent = { ...old, crmSyncedAt: CHOSEN };
+    expect(await podoCrmLeadSyncService.mayAutoPush('org-a', sent)).toBe(true);
+    await expect(
+      podoCrmLeadSyncService.pushLead({ organizationId: 'org-a', lead: lead('c1') })
+    ).resolves.toMatchObject({ ok: true });
   });
 });
 
 describe('the retry of failed pushes', () => {
+  it('leaves out a lead that is being sent, and gives one back that fails', async () => {
+    db.socialPodoCrmWhatsAppSync.findMany.mockResolvedValue([link('all')]);
+    db.socialPodoCrmWhatsAppSync.findUnique.mockResolvedValue(link('all'));
+    db.socialLead.findMany.mockResolvedValue([{ ...lead('c1'), organizationId: 'org-a' }]);
+    db.socialLead.updateMany.mockResolvedValueOnce({ count: 0 });
+    expect(await podoCrmLeadSyncService.retryFailedPushes()).toEqual({ pushed: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(db.socialLead.updateMany.mock.calls[0]![0].where).toMatchObject({
+      crmSyncedAt: null,
+      catchUpAt: null,
+      OR: [{ crmPushingAt: null }, { crmPushingAt: { lt: expect.any(Date) } }],
+    });
+
+    db.socialLead.updateMany.mockResolvedValue({ count: 1 });
+    fetchMock.mockResolvedValueOnce(Response.json({ success: false }, { status: 500 }));
+    expect(await podoCrmLeadSyncService.retryFailedPushes()).toEqual({ pushed: 0 });
+    expect(db.socialLead.updateMany.mock.calls.at(-1)![0].data).toEqual({ crmPushingAt: null });
+    expect(db.socialLead.update).not.toHaveBeenCalled();
+
+    expect(await podoCrmLeadSyncService.retryFailedPushes()).toEqual({ pushed: 1 });
+    expect(db.socialLead.update.mock.calls[0]![0].data).toEqual({
+      crmSyncedAt: expect.any(Date),
+      crmPushingAt: null,
+      crmExternalId: 'crm-1',
+    });
+  });
+
   it('asks for nothing while nobody has chosen', async () => {
     db.socialPodoCrmWhatsAppSync.findMany.mockResolvedValue([link(null, null)]);
     expect(await podoCrmLeadSyncService.retryFailedPushes()).toEqual({ pushed: 0 });

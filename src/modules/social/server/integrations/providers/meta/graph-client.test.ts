@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { GraphApiError, graphPost } from './graph-client';
+import { GraphApiError, graphGet, graphPost } from './graph-client';
 
 /** The real payload behind the `(#10)` backfill failures in the prod worker logs. */
 function pagesReadUserContentError(): GraphApiError {
@@ -22,9 +22,16 @@ describe('GraphApiError classification', () => {
   });
 
   it('treats throttle codes as retryable rate limits', () => {
-    for (const code of [4, 17, 32]) {
+    for (const code of [4, 17, 32, 613, 80000, 80001, 80002, 80014]) {
       expect(new GraphApiError('rate limited', 400, code).isRateLimitError).toBe(true);
     }
+  });
+
+  it('tells the limit of one account from the limit of the whole app', () => {
+    const codes = [4, 613, 79999, 80000, 80014, 80015];
+    expect(codes.filter((code) => new GraphApiError('', 400, code).isAccountLimitError)).toEqual([
+      80000, 80014,
+    ]);
   });
 
   it('treats an unapproved permission or feature as a permission error', () => {
@@ -65,4 +72,18 @@ it("keeps Meta's explanation for people next to the technical message", async ()
     userMessage: 'The name is too long.',
   });
   vi.unstubAllGlobals();
+});
+
+it('does not pause for high usage when the caller has a time limit', async () => {
+  const { signal } = new AbortController();
+  const fetchMock = vi.fn(async () =>
+    Response.json({ id: '1' }, { headers: { 'x-app-usage': '{"call_count":95}' } })
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  const pause = vi.spyOn(globalThis, 'setTimeout');
+  expect(await graphGet({ version: 'v1' }, '1', 'token', {}, signal)).toEqual({ id: '1' });
+  expect(pause).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledWith(expect.any(URL), expect.objectContaining({ signal }));
+  vi.unstubAllGlobals();
+  pause.mockRestore();
 });

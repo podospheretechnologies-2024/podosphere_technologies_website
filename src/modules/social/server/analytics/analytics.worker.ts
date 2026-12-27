@@ -36,15 +36,21 @@ import {
 } from './competitor-media';
 import { competitorHandle, competitorService } from './competitor.service';
 
+import { INSIGHTS_KIND } from '../../config/daily-metrics';
 import { fetchAccountInsightsDetailed, fetchAudienceDemographics } from './account-insights';
 import { mergedExtra } from './extra-metrics';
-import { graphErrorText } from './insight-rows';
+import { graphErrorText, stopsSync } from './insight-rows';
 import { fetchPostMetrics } from './post-metrics';
 import { backfillInboxContactNames } from '../inbox/inbox.service';
 
-/** Rethrow rate limits so BullMQ exponential backoff retries the job. */
+/** A rate limit that holds for every channel, not only for the one that was asked. */
+function limitsEveryChannel(error: unknown): boolean {
+  return error instanceof GraphApiError && error.isRateLimitError && !error.isAccountLimitError;
+}
+
+/** Rethrow rate limits so BullMQ exponential backoff retries the job. One busy account doesn't stop the others. */
 function rethrowIfRetryable(error: unknown): void {
-  if (error instanceof GraphApiError && error.isRateLimitError) throw error;
+  if (limitsEveryChannel(error)) throw error;
 }
 
 /**
@@ -68,8 +74,6 @@ const CAPTURE_STORIES_EVERY_MS = 4 * 60 * 60 * 1000;
 const SYNC_DAILY_INSIGHTS_EVERY_MS = 24 * 60 * 60 * 1000;
 const BACKFILL_DAYS = 90;
 const BACKFILL_KIND = 'backfill';
-/** Sync state of the account's daily numbers; its `lastError` tells the page why they are missing. */
-export const INSIGHTS_KIND = 'insights';
 /** Meta builds the audience once a day, so "Sync now" pressed again doesn't ask again. */
 const AUDIENCE_FRESH_MS = 12 * 60 * 60 * 1000;
 const STORY_LIFE_MS = 24 * 60 * 60 * 1000;
@@ -295,10 +299,11 @@ async function syncPostMetrics({ organizationId }: AnalyticsSyncJobData) {
   const integrationMap = new Map<string, any>(integrations.map((i: any) => [i.id, i]));
 
   const explained = new Set<string>();
+  const limited = new Set<string>();
 
   for (const post of recentPosts) {
     const integration = integrationMap.get(post.integrationId);
-    if (!integration) continue;
+    if (!integration || limited.has(integration.id)) continue;
     // Meta drops a story's numbers after a day; captureStories saved the last ones.
     const isStory = post.type === 'story';
     if (isStory && post.publishedAt.getTime() < Date.now() - STORY_LIFE_MS) continue;
@@ -343,6 +348,7 @@ async function syncPostMetrics({ organizationId }: AnalyticsSyncJobData) {
         continue;
       }
       rethrowIfRetryable(e);
+      if (e instanceof GraphApiError && e.isAccountLimitError) limited.add(integration.id);
       logGraphFailure(`Failed syncing metrics for post ${post.id}`, e);
     }
   }
@@ -684,7 +690,8 @@ async function backfillIntegration(integrationId: string): Promise<void> {
       );
       return;
     }
-    rethrowIfRetryable(e);
+    // Mostly a job of this one channel, so its own limit repeats it too.
+    if (e instanceof GraphApiError && e.isRateLimitError) throw e;
     await markBackfillRun(integration, {
       lastError: e instanceof Error ? e.message : String(e),
       failures: (existing?.failures ?? 0) + 1,
@@ -774,6 +781,7 @@ async function syncDailyInsights({ organizationId }: AnalyticsSyncJobData) {
     },
   });
   const config = getGraphConfig();
+  const answering: typeof integrations = [];
 
   for (const integration of integrations) {
     if (!integration.internalId) continue;
@@ -798,8 +806,7 @@ async function syncDailyInsights({ organizationId }: AnalyticsSyncJobData) {
           res.followers_count ?? res.fan_count
         );
       } catch (error) {
-        rethrowIfRetryable(error);
-        if (error instanceof GraphApiError && error.isAuthError) throw error;
+        if (stopsSync(error)) throw error;
         console.warn(
           `[analytics-worker] Followers unavailable for integration ${integration.id}: ${
             error instanceof Error ? error.message : String(error)
@@ -807,20 +814,23 @@ async function syncDailyInsights({ organizationId }: AnalyticsSyncJobData) {
         );
       }
 
-      const { values, errors } = await fetchAccountInsightsDetailed(
+      const { values, errors, refused, stopped } = await fetchAccountInsightsDetailed(
         config,
         provider === 'instagram' ? 'instagram' : 'facebook',
         objectId,
-        token
+        token,
+        'main'
       );
       for (const [metric, value] of Object.entries(values)) {
         await upsertDailyMetric(integration.id, today, metric, value);
       }
+      if (stopped) throw stopped;
       const reason = errors.find((error) => error.code === 10 || error.code === 200) ?? errors[0];
       await markInsightsRun(integration, {
         hasNumbers: Object.keys(values).length > 0,
         error: reason?.message,
       });
+      if (!refused) answering.push(integration);
     } catch (e) {
       if (e instanceof GraphApiError && e.isAuthError) {
         await integrationRepository.markRefreshNeeded(integration.id);
@@ -833,6 +843,45 @@ async function syncDailyInsights({ organizationId }: AnalyticsSyncJobData) {
       rethrowIfRetryable(e);
       await markInsightsRun(integration, { hasNumbers: false, error: graphErrorText(e) });
       logGraphFailure(`Failed syncing daily insights for integration ${integration.id}`, e);
+    }
+  }
+  await syncMoreInsights(config, answering);
+}
+
+/**
+ * The further daily numbers, only after every channel has its main ones: they cost more calls, so
+ * Meta may stop us here. Then the rest waits for tomorrow; a repeated job would ask for all again.
+ */
+async function syncMoreInsights(
+  config: GraphConfig,
+  integrations: {
+    id: string;
+    organizationId: string;
+    providerIdentifier: string;
+    internalId: string;
+    accessToken: string;
+  }[]
+): Promise<void> {
+  for (const integration of integrations) {
+    try {
+      const { values, stopped } = await fetchAccountInsightsDetailed(
+        config,
+        integration.providerIdentifier === 'instagram' ? 'instagram' : 'facebook',
+        integration.internalId,
+        decrypt(integration.accessToken),
+        'more'
+      );
+      const today = utcDateOnly();
+      for (const [metric, value] of Object.entries(values)) {
+        await upsertDailyMetric(integration.id, today, metric, value);
+      }
+      if (Object.keys(values).length > 0) await markInsightsRun(integration, { hasNumbers: true });
+      if (stopped) throw stopped;
+    } catch (error) {
+      console.warn(
+        `[analytics-worker] Further numbers of ${integration.id} not read: ${graphErrorText(error)}`
+      );
+      if (limitsEveryChannel(error)) return;
     }
   }
 }
@@ -887,7 +936,7 @@ async function syncAudience({ organizationId }: AnalyticsSyncJobData) {
       console.warn(
         `[analytics-worker] Audience of ${integration.id} not read: ${graphErrorText(error)}`
       );
-      if (error instanceof GraphApiError && error.isRateLimitError) return;
+      if (limitsEveryChannel(error)) return;
     }
   }
 }
