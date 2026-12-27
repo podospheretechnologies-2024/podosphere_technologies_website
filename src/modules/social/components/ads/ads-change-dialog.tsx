@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
@@ -167,6 +167,13 @@ export function AdsChangeDialog({
   const [match, setMatch] = useState<GoogleAdsExcludeMatch>('EXACT');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function save(run: () => Promise<string>) {
     if (busy) return;
@@ -174,7 +181,8 @@ export function AdsChangeDialog({
     setError(null);
     try {
       await onRun(run);
-      onClose();
+      // Closed meanwhile: `onClose` would now close the dialog of another change.
+      if (mounted.current) onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not make this change');
       setBusy(false);
