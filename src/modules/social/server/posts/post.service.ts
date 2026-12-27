@@ -15,6 +15,7 @@ import { POST_CONTENT_MAX_LENGTH, POSTS_PAGE_SIZE } from '../../config/posts';
 import { hasHold, HOLD_MESSAGE, isOnHold } from '../../config/hold';
 import { threadPublishProblem } from '../../config/publish-rules';
 import { readClientNotes, type ClientNote } from '../../lib/client-notes';
+import { withPostFormat } from '../../lib/post-media';
 import type {
   PostChannel,
   PostGroup,
@@ -201,7 +202,6 @@ async function buildGroupData(
     if (item.customerId == null) return true;
     return scope.customerIds.includes(item.customerId);
   });
-  const mimeTypeById = new Map(mediaInScope.map((item) => [item.id, item.mimeType]));
   const mediaById = new Map<string, PostMedia>(
     mediaInScope.map((item) => [
       item.id,
@@ -211,6 +211,10 @@ async function buildGroupData(
         type: item.type === 'VIDEO' ? 'video' : 'image',
         format: item.format === 'REEL' ? 'reel' : item.format === 'STORY' ? 'story' : 'post',
         alt: item.alt,
+        mimeType: item.mimeType,
+        width: item.width,
+        height: item.height,
+        fileSize: item.fileSize,
       },
     ])
   );
@@ -265,24 +269,17 @@ async function buildGroupData(
       }
       return {
         content,
-        media: value.mediaIds.map((id) => mediaById.get(id)!),
+        media: withPostFormat(
+          value.mediaIds.map((id) => {
+            const item = mediaById.get(id)!;
+            return { ...item, format: value.mediaFormats?.[id] ?? item.format };
+          })
+        ),
         delay: index === 0 ? 0 : value.delay,
       };
     });
 
-    const problem = isDraft
-      ? null
-      : threadPublishProblem(
-          integration.providerIdentifier,
-          values.map((value) => ({
-            content: value.content,
-            media: value.media.map((item) => ({
-              type: item.type,
-              format: item.format,
-              mimeType: mimeTypeById.get(item.id),
-            })),
-          }))
-        );
+    const problem = isDraft ? null : threadPublishProblem(integration.providerIdentifier, values);
     if (problem) {
       refused ??= `${integration.name}: ${problem}`;
       if (checkRules) throw new HttpError(400, refused);

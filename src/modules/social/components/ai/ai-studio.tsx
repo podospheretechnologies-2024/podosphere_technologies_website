@@ -537,7 +537,7 @@ export function AiStudio() {
 
         <MediaPicker
           open={pickerOpen}
-          alreadySelected={attached.length}
+          alreadySelected={attached}
           onClose={() => setPickerOpen(false)}
           onInsert={(media) =>
             setAttached((current) => [

@@ -591,6 +591,10 @@ export const csvImportService = {
           type: uploaded.type,
           format: uploaded.format,
           alt: uploaded.alt,
+          mimeType: uploaded.mimeType,
+          width: uploaded.width,
+          height: uploaded.height,
+          fileSize: uploaded.fileSize,
         });
       } catch (error) {
         if (!isDraft) throw error;

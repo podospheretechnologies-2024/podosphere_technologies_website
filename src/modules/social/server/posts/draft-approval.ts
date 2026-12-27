@@ -1,9 +1,11 @@
 import type { SocialApprovalStep } from '@/generated/prisma/client';
+import type { MediaFormat } from '../../config/media';
+import { withPostFormat } from '../../lib/post-media';
 
 export interface DraftThread {
   integrationId: string;
   firstComment: string | null;
-  values: { content: string; media: { id: string }[] }[];
+  values: { content: string; media: { id: string; type?: string; format?: MediaFormat }[] }[];
 }
 
 // What the client sees when reviewing. Moving the date or changing a tag is not a new version.
@@ -13,7 +15,11 @@ export function contentKey(threads: DraftThread[]): string {
       .map((thread) => [
         thread.integrationId,
         thread.firstComment?.trim() || null,
-        thread.values.map((value) => [value.content.trim(), value.media.map((item) => item.id)]),
+        thread.values.map((value) => [
+          value.content.trim(),
+          // A picture as a story is not the same post as that picture in the feed.
+          withPostFormat(value.media).map((item) => [item.id, item.format]),
+        ]),
       ])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
   );

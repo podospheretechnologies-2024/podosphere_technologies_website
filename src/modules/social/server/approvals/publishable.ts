@@ -1,4 +1,5 @@
-import { threadPublishProblem } from '../../config/publish-rules';
+import { threadPublishProblem, type PublishRuleMedia } from '../../config/publish-rules';
+import { withPostFormat } from '../../lib/post-media';
 import type { PostMedia } from '../../types/post';
 
 export interface PublishableRow {
@@ -17,7 +18,8 @@ export function storedMedia(value: unknown): PostMedia[] {
 /** First reason a channel of this post group would refuse it, or null when it can be published. */
 export function groupPublishProblem(
   rows: readonly PublishableRow[],
-  mimeTypeById: ReadonlyMap<string, string | null>
+  /** What the library knows about each file, by media id. */
+  fileById: ReadonlyMap<string, Omit<PublishRuleMedia, 'type' | 'format'>>
 ): string | null {
   for (const root of rows.filter((row) => !row.parentPostId)) {
     const thread = [
@@ -28,10 +30,10 @@ export function groupPublishProblem(
       root.integration.providerIdentifier,
       thread.map((row) => ({
         content: row.content,
-        media: storedMedia(row.media).map((item) => ({
+        media: withPostFormat(storedMedia(row.media)).map((item) => ({
+          ...fileById.get(item.id),
           type: item.type,
           format: item.format,
-          mimeType: mimeTypeById.get(item.id),
         })),
       }))
     );

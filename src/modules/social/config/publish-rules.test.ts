@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { publishProblem, threadPublishProblem, type PublishRuleMedia } from './publish-rules';
+import {
+  publishNotes,
+  publishProblem,
+  threadPublishNotes,
+  threadPublishProblem,
+  type PublishRuleMedia,
+} from './publish-rules';
 
 const image: PublishRuleMedia = { type: 'image', format: 'post', mimeType: 'image/jpeg' };
 const video: PublishRuleMedia = { type: 'video', format: 'post', mimeType: 'video/mp4' };
@@ -32,6 +38,77 @@ describe('publishProblem', () => {
     expect(publishProblem('instagram', { content: '', media: [video, image] })).toBeNull();
     const story: PublishRuleMedia = { ...image, format: 'story' };
     expect(publishProblem('instagram', { content: '', media: [story, image] })).toMatch(/story/);
+  });
+});
+
+describe('Instagram file limits', () => {
+  const MB = 1024 * 1024;
+  const instagram = (...media: PublishRuleMedia[]) =>
+    publishProblem('instagram', { content: '', media });
+  const sized = (width: number, height: number): PublishRuleMedia => ({ ...image, width, height });
+
+  it.each([
+    [1080, 1350, true],
+    [1080, 1351, true],
+    [1080, 1080, true],
+    [1200, 628, true],
+    [1080, 1440, false],
+    [1080, 1920, false],
+    [2400, 1000, false],
+  ])('takes a feed picture of %i x %i: %s', (width, height, fits) => {
+    const problem = instagram(sized(width, height));
+    if (fits) expect(problem).toBeNull();
+    else expect(problem).toMatch(`${width} x ${height}`);
+    // A story has no such limit, and Facebook neither.
+    expect(instagram({ ...sized(width, height), format: 'story' })).toBeNull();
+    expect(publishProblem('facebook', { content: '', media: [sized(width, height)] })).toBeNull();
+  });
+
+  it('checks the size of pictures and videos', () => {
+    expect(instagram({ ...image, fileSize: 9 * MB })).toMatch(/9 MB.*up to 8 MB/);
+    expect(instagram({ ...image, mimeType: 'image/png', fileSize: 9 * MB })).toBeNull();
+    expect(instagram(image, { ...image, fileSize: 9 * MB })).toMatch(/^Slide 2 is 9 MB/);
+    expect(instagram({ ...video, fileSize: 200 * MB })).toBeNull();
+    expect(instagram({ ...video, fileSize: 301 * MB })).toMatch(/up to 300 MB/);
+    expect(instagram({ ...video, format: 'story', fileSize: 101 * MB })).toMatch(/up to 100 MB/);
+  });
+
+  it('checks the length of a video when it is known', () => {
+    const long = (durationSeconds: number, format: 'reel' | 'story' = 'reel') =>
+      instagram({ ...video, format, durationSeconds });
+    expect(long(2)).toMatch(/too short/);
+    expect(long(60.4, 'story')).toBeNull();
+    expect(long(75, 'story')).toMatch(/60 seconds/);
+    expect(long(75)).toBeNull();
+    expect(long(16 * 60)).toMatch(/15 minutes/);
+  });
+});
+
+describe('publishNotes', () => {
+  const sized = (width: number, height: number): PublishRuleMedia => ({ ...image, width, height });
+  const notes = (provider: string, media: PublishRuleMedia[], content = '') =>
+    publishNotes(provider, { content, media });
+
+  it('says that a story loses its text', () => {
+    const story: PublishRuleMedia = { ...image, format: 'story' };
+    expect(notes('instagram', [story], 'Sale')[0]).toMatch(/without the text/);
+    expect(notes('facebook', [story], 'Sale')).toHaveLength(1);
+    expect(notes('instagram', [story])).toEqual([]);
+    expect(notes('linkedin', [story], 'Sale')).toEqual([]);
+  });
+
+  it('warns about slides Instagram crops or may refuse, without stopping them', () => {
+    const square = sized(1080, 1080);
+    expect(notes('instagram', [square, square])).toEqual([]);
+    expect(notes('instagram', [square, sized(1080, 1350)])[0]).toMatch(/same shape/);
+    expect(notes('instagram', [square, sized(1080, 1920)])[0]).toMatch(/^Slide 2:/);
+    expect(
+      publishProblem('instagram', { content: '', media: [square, sized(1080, 1920)] })
+    ).toBeNull();
+    expect(notes('instagram', [square, { ...video, durationSeconds: 90 }])[0]).toMatch(
+      /longer than 60 seconds/
+    );
+    expect(threadPublishNotes('instagram', [])).toEqual([]);
   });
 });
 

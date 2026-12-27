@@ -180,7 +180,7 @@ async function assertPublishable(
   const media = mediaIds.length
     ? await prisma.socialMedia.findMany({
         where: { organizationId, id: { in: mediaIds }, deletedAt: null },
-        select: { id: true, mimeType: true },
+        select: { id: true, mimeType: true, width: true, height: true, fileSize: true },
       })
     : [];
   if (media.length !== mediaIds.length) {
@@ -196,7 +196,7 @@ async function assertPublishable(
       );
     }
   }
-  const problem = groupPublishProblem(rows, new Map(media.map((row) => [row.id, row.mimeType])));
+  const problem = groupPublishProblem(rows, new Map(media.map((row) => [row.id, row])));
   if (problem) {
     throw new HttpError(400, `${refusal} ${problem}`);
   }

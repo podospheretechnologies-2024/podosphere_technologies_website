@@ -16,15 +16,16 @@ import {
   Video,
   Wand2,
 } from 'lucide-react';
-import Image from 'next/image';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { MEDIA_FORMAT_OPTIONS, type MediaFormat } from '../../../config/media';
 import { POST_MAX_MEDIA } from '../../../config/posts';
+import { withPostFormat } from '../../../lib/post-media';
 import type { PostMedia } from '../../../types/post';
 import { ProviderMark } from '../../channels/provider-mark';
 import { GeneratePostFromSheetsDialog } from './generate-post-from-sheets-dialog';
 import { MediaPicker } from './media-picker';
+import { MediaStrip } from './media-strip';
 
 export interface ThreadItemDraft {
   key: string;
@@ -48,9 +49,13 @@ interface ThreadItemEditorProps {
   channelLimits?: ChannelLimitRow[];
   /** Posting date (datetime-local) used to auto-match Google Sheets rows. */
   postDate?: string;
+  /** Uploads belong to this client. */
+  clientId?: string | null;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
   onChange: (item: ThreadItemDraft) => void;
+  /** Tells how long a video is, once the browser has read it. */
+  onVideoLength?: (mediaId: string, seconds: number) => void;
   onRemove?: () => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
@@ -270,9 +275,11 @@ export function ThreadItemEditor({
   maxLength,
   channelLimits = [],
   postDate,
+  clientId,
   canMoveUp,
   canMoveDown,
   onChange,
+  onVideoLength,
   onRemove,
   onMoveUp,
   onMoveDown,
@@ -295,14 +302,11 @@ export function ThreadItemEditor({
   const length = item.content.trim().length;
   const overLimit = maxLength !== null && length > maxLength;
   const withinLimit = maxLength === null || length <= maxLength;
-  const mediaFormat: MediaFormat =
-    item.media.find((entry) => entry.format)?.format ?? 'post';
+  const isCarousel = item.media.length > 1;
+  const mediaFormat: MediaFormat = withPostFormat(item.media)[0]?.format ?? 'post';
   const hasVideo = item.media.some((entry) => entry.type === 'video');
 
   function setMediaFormat(format: MediaFormat) {
-    if (format === 'reel' && !hasVideo) {
-      return;
-    }
     onChange({
       ...item,
       media: item.media.map((entry) => ({ ...entry, format })),
@@ -405,17 +409,22 @@ export function ThreadItemEditor({
               className="bg-surface-muted/50 flex w-fit flex-wrap gap-1 rounded-lg p-1"
             >
               {MEDIA_FORMAT_OPTIONS.map((option) => {
-                const disabled = option.value === 'reel' && !hasVideo;
+                const reason =
+                  option.value === 'post'
+                    ? null
+                    : isCarousel
+                      ? 'Several files go out as one carousel post.'
+                      : option.value === 'reel' && !hasVideo
+                        ? 'Reels need a video. Add a video first.'
+                        : null;
                 return (
                   <button
                     key={option.value}
                     type="button"
                     role="radio"
                     aria-checked={mediaFormat === option.value}
-                    disabled={disabled}
-                    title={
-                      disabled ? 'Reels need a video. Add a video first.' : option.label
-                    }
+                    disabled={reason !== null}
+                    title={reason ?? option.label}
                     onClick={() => setMediaFormat(option.value)}
                     className={cn(
                       'rounded-md px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40',
@@ -429,45 +438,17 @@ export function ThreadItemEditor({
                 );
               })}
             </div>
-            <div className="flex flex-wrap gap-2">
-              {item.media.map((media) => (
-                <div
-                  key={media.id}
-                  className="bg-surface-muted group relative size-16 overflow-hidden rounded-md"
-                >
-                  {media.type === 'video' ? (
-                    <video
-                      src={media.url}
-                      className="h-full w-full object-cover"
-                      muted
-                      preload="metadata"
-                    />
-                  ) : (
-                    <Image
-                      src={media.url}
-                      alt=""
-                      fill
-                      unoptimized
-                      sizes="64px"
-                      className="object-cover"
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChange({
-                        ...item,
-                        media: item.media.filter((entry) => entry.id !== media.id),
-                      })
-                    }
-                    aria-label="Remove media"
-                    className="absolute top-0.5 right-0.5 flex size-5 items-center justify-center rounded-full bg-black/70 text-xs text-white"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-            </div>
+            {isCarousel && (
+              <p className="text-muted-foreground text-xs">
+                Carousel, {item.media.length} of {POST_MAX_MEDIA} slides. Use the arrows to change
+                the order.
+              </p>
+            )}
+            <MediaStrip
+              media={item.media}
+              onChange={(media) => onChange({ ...item, media: withPostFormat(media) })}
+              onVideoLength={onVideoLength}
+            />
           </div>
         )}
 
@@ -714,7 +695,8 @@ export function ThreadItemEditor({
 
       <MediaPicker
         open={pickerOpen}
-        alreadySelected={item.media.length}
+        alreadySelected={item.media}
+        clientId={clientId}
         onClose={() => setPickerOpen(false)}
         onInsert={(media) => {
           const additions = media.filter(
@@ -723,11 +705,8 @@ export function ThreadItemEditor({
           if (additions.length === 0) {
             return;
           }
-          const format = additions[0].format ?? mediaFormat;
-          onChange({
-            ...item,
-            media: [...item.media, ...additions].map((entry) => ({ ...entry, format })),
-          });
+          // One file keeps the format picked with it; more than one is a carousel.
+          onChange({ ...item, media: withPostFormat([...item.media, ...additions]) });
         }}
       />
 

@@ -20,8 +20,14 @@ export interface PostMedia {
   id: string;
   url: string;
   type: MediaKind;
+  /** How this post shows the file; the library format is only the first suggestion. */
   format?: MediaFormat;
   alt: string | null;
+  /** What the checks before scheduling need. Left out on posts saved before they were kept. */
+  mimeType?: string | null;
+  width?: number | null;
+  height?: number | null;
+  fileSize?: number;
 }
 
 export interface PostChannel {
@@ -95,6 +101,12 @@ export interface SavePostInput {
   posts: {
     integrationId: string;
     firstComment?: string;
-    values: { content: string; mediaIds: string[]; delay: number }[];
+    values: {
+      content: string;
+      mediaIds: string[];
+      /** Chosen format by media id; left out, the format in the library is used. */
+      mediaFormats?: Record<string, MediaFormat>;
+      delay: number;
+    }[];
   }[];
 }

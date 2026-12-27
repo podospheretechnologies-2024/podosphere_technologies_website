@@ -1,6 +1,24 @@
-import { DEFAULT_MEDIA_FORMAT, MEDIA_FORMATS } from '../config/media';
+import { DEFAULT_MEDIA_FORMAT, MEDIA_FORMATS, type MediaFormat } from '../config/media';
 import type { PortalPostMedia } from '../types/portal-content';
 import { isSafeFileUrl } from './safe-url';
+
+/** A format as stored or sent, or undefined when there is none. */
+export function readMediaFormat(value: unknown): MediaFormat | undefined {
+  return MEDIA_FORMATS.find((format) => format === value);
+}
+
+/**
+ * The format each file of one post really goes out in. Several files are always one carousel in the
+ * feed, whatever each file was uploaded as, and only a video can be a reel.
+ */
+export function withPostFormat<T extends { type?: string; format?: MediaFormat }>(
+  media: readonly T[]
+): (T & { format: MediaFormat })[] {
+  return media.map((item) => {
+    const format = media.length > 1 ? DEFAULT_MEDIA_FORMAT : (item.format ?? DEFAULT_MEDIA_FORMAT);
+    return { ...item, format: format === 'reel' && item.type !== 'video' ? 'post' : format };
+  });
+}
 
 /** Reads `SocialPost.media` as stored (JSON) and leaves out anything that is not a file address. */
 export function readPostMedia(value: unknown): PortalPostMedia[] {

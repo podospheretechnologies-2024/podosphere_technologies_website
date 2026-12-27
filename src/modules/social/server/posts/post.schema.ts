@@ -1,5 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
+import { MEDIA_FORMATS } from '../../config/media';
 import {
   POST_CONTENT_MAX_LENGTH,
   POST_LIST_FILTER_VALUES,
@@ -30,6 +31,8 @@ const recurrenceSchema = z
 const threadItemSchema = z.object({
   content: z.string().max(POST_CONTENT_MAX_LENGTH, 'Post is too long'),
   mediaIds: z.array(z.string().min(1)).max(POST_MAX_MEDIA, 'Too many media files').default([]),
+  /** Post, reel or story, by media id. Left out, the format in the library is used. */
+  mediaFormats: z.record(z.string(), z.enum(MEDIA_FORMATS)).optional(),
   delay: z.number().int().min(0).max(10_080).default(0),
 });
 

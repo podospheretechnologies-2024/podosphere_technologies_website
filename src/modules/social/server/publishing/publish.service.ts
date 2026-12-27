@@ -3,6 +3,7 @@ import { UnrecoverableError } from 'bullmq';
 import { getServerEnv } from '@/shared/lib/env';
 import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import type { MediaFormat } from '../../config/media';
+import { readMediaFormat, withPostFormat } from '../../lib/post-media';
 import { waitsForClientApproval } from '../approvals/client-approval';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import {
@@ -54,20 +55,23 @@ async function loadMedia(provider: SocialProvider, post: PublishablePost): Promi
   const storage = getStorage();
   const appUrl = getServerEnv().APP_URL;
 
-  return items.map((item) => {
+  const media = items.map((item) => {
     const row = rowById.get(item.id);
     if (!row) {
       throw new BadBodyError(provider.identifier, 'An attached media file was deleted');
     }
     return {
       type: item.type,
-      format: row.format.toLowerCase() as MediaFormat,
+      // What was picked for this post, and what the client said yes to. Posts from before this was
+      // kept go out in the format of the library.
+      format: readMediaFormat(item.format) ?? (row.format.toLowerCase() as MediaFormat),
       mimeType: row.mimeType ?? 'application/octet-stream',
       alt: item.alt,
       url: new URL(row.path, appUrl).toString(),
       read: () => storage.read(row.name),
     };
   });
+  return withPostFormat(media);
 }
 
 /** Providers whose `comment()` API posts a follow-up under the main post. */

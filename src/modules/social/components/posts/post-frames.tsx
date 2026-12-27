@@ -4,6 +4,7 @@ import { Globe, Heart, MessageCircle, Repeat2, Send, ThumbsUp } from 'lucide-rea
 import { useState, type ReactNode } from 'react';
 import { cn } from '@/shared/lib/cn';
 import type { MediaFormat } from '../../config/media';
+import { withPostFormat } from '../../lib/post-media';
 import type { MediaItem } from '../../types/media';
 import type { PostMedia } from '../../types/post';
 import { ChannelAvatar } from '../channels/channel-avatar';
@@ -53,8 +54,9 @@ export function ChannelPostFrame(props: PostFrameProps) {
   return <Frame {...props} />;
 }
 
+/** Several files are a carousel, so every slide shows even when the first one is a reel. */
 export function mediaFormat(media: PostMedia[]): MediaFormat {
-  return media[0]?.format ?? 'post';
+  return withPostFormat(media)[0]?.format ?? 'post';
 }
 
 function toFrameMedia(media: PostMedia, format: MediaFormat): MediaItem {

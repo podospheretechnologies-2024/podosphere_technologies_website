@@ -45,3 +45,35 @@ describe('ChannelPostFrame for clients', () => {
     expect(html('instagram', 'post', false)).toContain('Be the first to like this');
   });
 });
+
+describe('a carousel whose first file is a reel in the library', () => {
+  it.each([
+    ['instagram', /1\/3/],
+    ['facebook', /a\.mp4[^]*b\.jpg[^]*c\.jpg/],
+    ['linkedin', /a\.mp4[^]*b\.jpg[^]*c\.jpg/],
+  ])('shows all slides on %s', (provider, expected) => {
+    const out = renderToStaticMarkup(
+      createElement(ChannelPostFrame, {
+        channel: {
+          name: 'Aroma Shop',
+          username: null,
+          picture: null,
+          providerIdentifier: provider,
+          providerName: provider,
+        },
+        main: {
+          key: 'main',
+          content: 'Three looks',
+          media: [
+            { id: 'a', url: '/a.mp4', type: 'video', format: 'reel', alt: null },
+            { id: 'b', url: '/b.jpg', type: 'image', format: 'post', alt: null },
+            { id: 'c', url: '/c.jpg', type: 'image', format: 'post', alt: null },
+          ],
+        },
+        comments: [],
+        plain: true,
+      })
+    );
+    expect(out).toMatch(expected);
+  });
+});
