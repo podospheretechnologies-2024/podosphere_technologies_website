@@ -160,8 +160,8 @@ function ChipList({ items }: { items: { id: string; label: string }[] }) {
 export default function ClientsPage() {
   const scopeKey = useClientScopeKey();
   const { clients: myClients } = useClientScope();
-  /** The magic link needs the "approve" right on that client, also on the server. */
-  const mayShareLink = (id: string) =>
+  /** Making, revoking and using the client's way in needs the "approve" right on that client. */
+  const mayUsePortalLink = (id: string) =>
     myClients.some((client) => client.id === id && client.rights.approve);
   const { mutate: globalMutate } = useSWRConfig();
   const {
@@ -864,7 +864,7 @@ export default function ClientsPage() {
                           </>
                         )}
                       </button>
-                      {mayShareLink(client.id) ? (
+                      {mayUsePortalLink(client.id) ? (
                         <button
                           onClick={() =>
                             void runAction('Could not copy the link.', () =>
@@ -884,7 +884,7 @@ export default function ClientsPage() {
                           )}
                         </button>
                       ) : null}
-                      {client.approvers?.[0] ? (
+                      {client.approvers?.[0] && mayUsePortalLink(client.id) ? (
                         <>
                           <button
                             onClick={() =>

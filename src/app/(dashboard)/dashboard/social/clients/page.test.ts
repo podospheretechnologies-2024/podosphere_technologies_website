@@ -43,13 +43,13 @@ describe('Clients page', () => {
   const page = renderToStaticMarkup(createElement(ClientsPage));
   const rows = page.split('<tr').slice(2);
 
-  it('offers the magic link only for clients this person may approve for', () => {
-    expect(
-      rows.map((row) => [row.includes('Edit links'), row.includes('Copy Magic Link')])
-    ).toEqual([
-      [true, true],
-      [true, false],
+  it('offers the client’s way in only for clients this person may approve for', () => {
+    const buttons = ['Copy Magic Link', 'Login as client', 'Revoke link'];
+    expect(rows.map((row) => buttons.filter((label) => row.includes(label)))).toEqual([
+      buttons,
+      [],
     ]);
+    expect(rows.every((row) => row.includes('Edit links'))).toBe(true);
   });
 
   it('lets a narrow screen scroll sideways to the buttons', () => {
