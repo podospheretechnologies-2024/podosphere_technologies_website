@@ -20,6 +20,10 @@ export function setChannelDisabled(id: string, disabled: boolean): Promise<void>
   });
 }
 
+export function deleteChannelWarning(name: string): string {
+  return `Delete ${name}? Its posts, drafts and saved numbers are deleted for good, and connecting it again does not bring them back.\n\nIf the channel only stopped working, press Cancel and use Reconnect: that keeps everything.`;
+}
+
 export function deleteChannel(id: string): Promise<void> {
   return apiFetch<void>(`${INTEGRATIONS_API_ROUTE}/${id}`, { method: 'DELETE' });
 }

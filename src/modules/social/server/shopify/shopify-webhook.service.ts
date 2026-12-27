@@ -107,6 +107,14 @@ function passesOnlyIf(
   return true;
 }
 
+/**
+ * A flow whose blanks were never set up gets the name, as most templates start with it. A saved
+ * flow without blanks sends none: Meta refuses values that the template has no place for.
+ */
+function orUnmappedName(savedMap: unknown, variables: string[], name: string | null): string[] {
+  return variables.length > 0 || savedMap ? variables : [name || 'there'];
+}
+
 async function hasOptedOut(organizationId: string, phoneDigits: string): Promise<boolean> {
   const conversation = await prisma.whatsAppConversation.findFirst({
     where: { organizationId, waId: phoneDigits, optedOutAt: { not: null } },
@@ -202,27 +210,28 @@ async function scheduleOrSend(input: {
       });
       return 'skipped';
     }
-    if (stopIf.onStopReply !== false && (await hasOptedOut(input.store.organizationId, phone))) {
-      await orderFlowRepository.createMessage({
-        organizationId: input.store.organizationId,
-        customerId: input.store.customerId,
-        storeId: input.store.id,
-        flowId: flow.id,
-        flowKey: input.flowKey,
-        status: 'skipped',
-        statusReason: 'stop_reply',
-        phone,
-        customerName: extractCustomerName(input.payload),
-        orderLabel: orderLabelFrom(input.payload),
-        orderId: input.orderId ?? null,
-        checkoutToken: input.checkoutToken ?? null,
-        cartTotal: cartTotalFromPayload(input.payload),
-        currency: typeof input.payload.currency === 'string' ? input.payload.currency : null,
-        dedupeKey,
-        dueAt: new Date(),
-      });
-      return 'skipped';
-    }
+  }
+
+  if (stopIf.onStopReply !== false && (await hasOptedOut(input.store.organizationId, phone))) {
+    await orderFlowRepository.createMessage({
+      organizationId: input.store.organizationId,
+      customerId: input.store.customerId,
+      storeId: input.store.id,
+      flowId: flow.id,
+      flowKey: input.flowKey,
+      status: 'skipped',
+      statusReason: 'stop_reply',
+      phone,
+      customerName: extractCustomerName(input.payload),
+      orderLabel: orderLabelFrom(input.payload),
+      orderId: input.orderId ?? null,
+      checkoutToken: input.checkoutToken ?? null,
+      cartTotal: cartTotalFromPayload(input.payload),
+      currency: typeof input.payload.currency === 'string' ? input.payload.currency : null,
+      dedupeKey,
+      dueAt: new Date(),
+    });
+    return 'skipped';
   }
 
   const waitMs = input.forceImmediate
@@ -278,7 +287,7 @@ async function scheduleOrSend(input: {
     to: phone,
     templateName: flow.templateName,
     language: flow.templateLanguage,
-    variables: variables.length ? variables : [extractCustomerName(input.payload) || 'there'],
+    variables: orUnmappedName(flow.variableMap, variables, extractCustomerName(input.payload)),
     buttonUrlParams,
   });
   return result.ok ? 'sent' : 'skipped';
@@ -665,7 +674,8 @@ export async function sendDueOrderFlowMessage(messageId: string): Promise<void> 
     return;
   }
 
-  if (def?.marketingHours && (await hasOptedOut(store.organizationId, message.phone))) {
+  const stops = def?.marketingHours || parseStopIf(flow.stopIf).onStopReply !== false;
+  if (stops && (await hasOptedOut(store.organizationId, message.phone))) {
     await orderFlowRepository.updateMessage(message.id, {
       status: 'skipped',
       statusReason: 'stop_reply',
@@ -687,9 +697,11 @@ export async function sendDueOrderFlowMessage(messageId: string): Promise<void> 
     to: message.phone,
     templateName: flow.templateName,
     language: flow.templateLanguage,
-    variables: variables.length
-      ? variables
-      : [message.customerName?.split(' ')[0] || 'there'],
+    variables: orUnmappedName(
+      flow.variableMap,
+      variables,
+      message.customerName?.split(' ')[0] ?? null
+    ),
     buttonUrlParams,
   });
 }

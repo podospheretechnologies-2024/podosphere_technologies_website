@@ -25,6 +25,7 @@ vi.mock('@/shared/lib/prisma', () => {
 });
 
 import { prisma } from '@/shared/lib/prisma';
+import { stopLeadSharing } from '../ops-portal/lead-sharing';
 import { portalTabsService } from './portal-tabs.service';
 
 const ORG = 'org-a';
@@ -99,7 +100,9 @@ describe('portal tabs tenant isolation', () => {
     });
     db.socialCustomer.updateMany.mockResolvedValueOnce({ count: 1 });
 
-    const result = await portalTabsService.copySettings(ORG, CLIENT_A, [CLIENT_A, CLIENT_B]);
+    const result = await portalTabsService.copySettings(ORG, CLIENT_A, [CLIENT_A, CLIENT_B], {
+      copyConnectNew: true,
+    });
 
     expect(result).toEqual({ updated: 1 });
     expect(db.socialCustomer.updateMany.mock.calls[0]?.[0]).toEqual({
@@ -168,6 +171,67 @@ describe('portal tabs tenant isolation', () => {
   });
 });
 
+describe('sharing leads with the Operations portal', () => {
+  const SHARING = { tabs: { ads: 'view' }, shareLeadsWithOpsPortal: true };
+  const saved = () => db.socialCustomer.update.mock.calls[0]?.[0].data.portalTabs;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db.socialCustomer.findFirst.mockReset().mockResolvedValue(null);
+    db.socialCustomer.findMany.mockResolvedValue([]);
+  });
+
+  it('is off until an admin switches it on for a linked client', async () => {
+    db.socialCustomer.findFirst.mockResolvedValue({ portalTabs: null, opsPortalClientId: null });
+    expect(await portalTabsService.getSettings(ORG, CLIENT_A)).toMatchObject({
+      opsPortalLinked: false,
+      shareLeadsWithOpsPortal: false,
+    });
+    await expect(
+      portalTabsService.updateSettings(ORG, CLIENT_A, { shareLeadsWithOpsPortal: true })
+    ).rejects.toThrow(/Link this client/);
+    expect(db.socialCustomer.update).not.toHaveBeenCalled();
+
+    db.socialCustomer.findFirst.mockResolvedValue({ portalTabs: null, opsPortalClientId: '7' });
+    await portalTabsService.updateSettings(ORG, CLIENT_A, { shareLeadsWithOpsPortal: true });
+    expect(saved()).toEqual({ shareLeadsWithOpsPortal: true });
+  });
+
+  it('survives other changes to the tabs', async () => {
+    db.socialCustomer.findFirst.mockResolvedValue({ portalTabs: SHARING, opsPortalClientId: '7' });
+    await portalTabsService.updateSettings(ORG, CLIENT_A, { tabs: { ads: 'off' } });
+    expect(saved()).toEqual({ tabs: { ads: 'off' }, shareLeadsWithOpsPortal: true });
+  });
+
+  it('is not copied to other clients, who keep their own choice, or to new ones', async () => {
+    db.socialCustomer.findFirst.mockResolvedValue({ portalTabs: SHARING });
+    db.socialCustomer.findMany.mockResolvedValue([{ id: 'client-c' }]);
+    db.socialCustomer.updateMany.mockResolvedValue({ count: 1 });
+    await portalTabsService.copySettings(ORG, CLIENT_A, [CLIENT_B, 'client-c'], {
+      copyConnectNew: true,
+    });
+    expect(
+      db.socialCustomer.updateMany.mock.calls.map(([call]) => [call.where.id.in, call.data.portalTabs])
+    ).toEqual([
+      [[CLIENT_B], { tabs: { ads: 'view' } }],
+      [['client-c'], SHARING],
+    ]);
+
+    db.organization.findFirst.mockResolvedValue({ id: ORG });
+    await portalTabsService.saveClientAsOrgDefaults(ORG, CLIENT_A);
+    expect(db.organization.update.mock.calls[0]?.[0].data.portalTabDefaults).toEqual({
+      tabs: { ads: 'view' },
+    });
+  });
+
+  it('goes off when the client is unlinked', async () => {
+    db.socialCustomer.findMany.mockResolvedValue([{ id: CLIENT_A, portalTabs: SHARING }]);
+    await stopLeadSharing(ORG, CLIENT_A);
+    expect(whereOf(db.socialCustomer.findMany)).toMatchObject({ organizationId: ORG, id: CLIENT_A });
+    expect(saved()).toEqual({ tabs: { ads: 'view' } });
+  });
+});
+
 describe('portal tab access levels', () => {
   beforeEach(() => vi.resetAllMocks());
 
@@ -186,6 +250,31 @@ describe('portal tab access levels', () => {
     await expect(portalTabsService.requireLevel(ORG, CLIENT_A, 'requests', 'act')).rejects.toThrow(
       /only view/
     );
+  });
+
+  it('lets a client add new accounts only after the agency switched it on', async () => {
+    for (const tabs of [
+      null,
+      { tabs: { channels: 'act' } },
+      { tabs: { channels: 'view' }, connectNewChannels: true },
+    ]) {
+      storedTabs(tabs);
+      await expect(portalTabsService.requireConnectNew(ORG, CLIENT_A)).rejects.toMatchObject({
+        status: 403,
+      });
+    }
+    storedTabs(null);
+    await expect(
+      portalTabsService.requireLevel(ORG, CLIENT_A, 'channels', 'act')
+    ).resolves.toBeUndefined();
+    await portalTabsService.updateSettings(ORG, CLIENT_A, { connectNewChannels: true });
+    const saved = db.socialCustomer.update.mock.calls[0]?.[0].data.portalTabs;
+    expect(saved).toEqual({ connectNewChannels: true });
+    storedTabs(saved);
+    await expect(portalTabsService.requireConnectNew(ORG, CLIENT_A)).resolves.toBeUndefined();
+    expect(await portalTabsService.getSettings(ORG, CLIENT_A)).toMatchObject({
+      connectNewChannels: true,
+    });
   });
 
   it('blocks reads of a hidden tab', async () => {

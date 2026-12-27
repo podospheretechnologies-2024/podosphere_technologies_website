@@ -41,12 +41,10 @@ async function appAccessToken(): Promise<string | null> {
  * App-level webhook subscriptions (Meta App Dashboard equivalent via Graph).
  * Points page + Instagram objects at `/api/webhooks/meta`. Missing env → graceful failure.
  */
-export async function subscribeAppPageAndInstagramWebhooks(
-  callbackUrl?: string
-): Promise<SubscribeResult[]> {
+export async function subscribeAppPageAndInstagramWebhooks(): Promise<SubscribeResult[]> {
   const env = getServerEnv();
   const results: SubscribeResult[] = [];
-  const url = callbackUrl ?? `${env.APP_URL.replace(/\/$/, '')}/api/webhooks/meta`;
+  const url = `${env.APP_URL.replace(/\/$/, '')}/api/webhooks/meta`;
 
   if (!env.META_APP_ID || !env.META_APP_SECRET || !env.META_WEBHOOK_VERIFY_TOKEN) {
     return [

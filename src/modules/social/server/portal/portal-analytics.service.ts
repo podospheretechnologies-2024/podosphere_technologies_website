@@ -1,5 +1,7 @@
 import 'server-only';
+import { lastDays } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import type { PortalSession } from '../approvals/approval.service';
 
 export type PortalAnalyticsChannel = {
@@ -37,10 +39,8 @@ export const portalAnalyticsService = {
     session: Pick<PortalSession, 'organizationId' | 'customerId'>,
     days = 30
   ): Promise<PortalAnalyticsDto> {
-    const until = new Date();
-    const since = new Date();
-    since.setDate(since.getDate() - days);
-    since.setHours(0, 0, 0, 0);
+    const window = lastDays(days, await orgTimeZone(session.organizationId));
+    const publishedAt = { gte: window.fromAt, lt: window.until };
 
     const integrations = await prisma.socialIntegration.findMany({
       where: {
@@ -60,8 +60,8 @@ export const portalAnalyticsService = {
     const integrationIds = integrations.map((row) => row.id);
     if (integrationIds.length === 0) {
       return {
-        since: since.toISOString().slice(0, 10),
-        until: until.toISOString().slice(0, 10),
+        since: window.fromDay,
+        until: window.toDay,
         channels: [],
         bestPosts: [],
       };
@@ -77,7 +77,7 @@ export const portalAnalyticsService = {
       prisma.socialInsightDaily.findMany({
         where: {
           integrationId: { in: integrationIds },
-          date: { gte: since },
+          date: { gte: window.from, lte: window.to },
           metric: { in: ['reach', 'impressions'] },
         },
         select: { integrationId: true, metric: true, value: true },
@@ -86,14 +86,14 @@ export const portalAnalyticsService = {
         by: ['integrationId'],
         where: {
           integrationId: { in: integrationIds },
-          publishedAt: { gte: since },
+          publishedAt,
         },
         _count: { _all: true },
       }),
       prisma.socialExternalPost.findMany({
         where: {
           integrationId: { in: integrationIds },
-          publishedAt: { gte: since },
+          publishedAt,
         },
         orderBy: [{ likes: 'desc' }, { publishedAt: 'desc' }],
         take: 8,
@@ -146,8 +146,8 @@ export const portalAnalyticsService = {
     }));
 
     return {
-      since: since.toISOString().slice(0, 10),
-      until: until.toISOString().slice(0, 10),
+      since: window.fromDay,
+      until: window.toDay,
       channels,
       bestPosts,
     };

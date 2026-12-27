@@ -87,11 +87,10 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/shared/lib/prisma', () => ({ prisma }));
 vi.mock('@/shared/lib/redis', () => ({
   redis: {
-    incr: vi.fn(async (key: string) => {
+    eval: vi.fn(async (_script: string, _keys: number, key: string) => {
       counters.set(key, (counters.get(key) ?? 0) + 1);
       return counters.get(key);
     }),
-    expire: vi.fn(),
   },
 }));
 vi.mock('@/shared/server/mailer', () => ({ sendNotificationEmail: vi.fn() }));
@@ -308,7 +307,7 @@ describe('start', () => {
       expect.objectContaining({
         type: 'website_chat',
         content: 'A website visitor is waiting for an answer.',
-        link: `/dashboard/social/inbox?thread=${tables.threads[0].id}`,
+        link: `/dashboard/social/inbox?thread=${tables.threads[0].id}&client=client-a`,
       }),
     ]);
     expect(sendNotificationEmail).not.toHaveBeenCalled();

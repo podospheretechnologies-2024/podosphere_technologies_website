@@ -5,12 +5,9 @@ import Link from 'next/link';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { lastChangeRequest } from '../../lib/client-notes';
+import type { approvalButtons } from '../../lib/post-rights';
 import { approveConfirmText, formatPostDate } from '../../lib/posts.client';
-import type {
-  ApprovalStep,
-  PostListItem as PostListItemData,
-  PostState,
-} from '../../types/post';
+import type { ApprovalStep, PostListItem as PostListItemData, PostState } from '../../types/post';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { TagChip } from '../settings/tag-chip';
 import { ClientNotesList } from './client-notes-list';
@@ -35,7 +32,9 @@ interface PostListItemProps {
   onEdit?: (group: string) => void;
   onDelete?: (post: PostListItemData) => void;
   onRetry?: (post: PostListItemData) => void;
-  onApprovalAction?: (
+  /** Review buttons this user may press on this post. */
+  approval: ReturnType<typeof approvalButtons>;
+  onApprovalAction: (
     post: PostListItemData,
     action: 'submit_internal' | 'submit_client' | 'approve' | 'reject'
   ) => void;
@@ -47,6 +46,7 @@ export function PostListItem({
   onEdit,
   onDelete,
   onRetry,
+  approval: buttons,
   onApprovalAction,
 }: PostListItemProps) {
   const state = stateStyles[post.state];
@@ -56,26 +56,11 @@ export function PostListItem({
     post.commentsCount > 0 && `${post.commentsCount} comment${post.commentsCount === 1 ? '' : 's'}`,
   ].filter(Boolean);
 
-  const canSendInternal =
-    post.state === 'draft' &&
-    post.customerId &&
-    (!post.approvalStep || post.approvalStep === 'REJECTED');
-  const canSendClient =
-    post.state === 'draft' &&
-    post.customerId &&
-    (!post.approvalStep ||
-      post.approvalStep === 'INTERNAL' ||
-      post.approvalStep === 'REJECTED');
-  const canInternalDecide = post.state === 'draft' && post.approvalStep === 'INTERNAL';
-  // A post that waited for the client when their approval was switched off.
-  const canTakeOver =
-    post.state === 'draft' && post.approvalStep === 'CLIENT' && !post.clientApproval;
   const [approveText, setApproveText] = useState<string | null>(null);
   const changeRequest =
     post.state === 'draft' && post.approvalStep !== 'REJECTED'
       ? lastChangeRequest(post.clientNotes)
       : null;
-
   return (
     <li className="border-border bg-surface flex gap-4 rounded-xl border p-4">
       <ChannelAvatar name={post.channel.name} picture={post.channel.picture} />
@@ -138,9 +123,9 @@ export function PostListItem({
             View published post
           </a>
         )}
-        {onApprovalAction && (canSendInternal || canSendClient || canInternalDecide || canTakeOver) && (
+        {(buttons.sendInternal || buttons.sendClient || buttons.approve || buttons.reject) && (
           <div className="flex flex-wrap gap-1 pt-1">
-            {canSendInternal && (
+            {buttons.sendInternal && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -150,7 +135,7 @@ export function PostListItem({
                 Send for internal review
               </Button>
             )}
-            {canSendClient && (
+            {buttons.sendClient && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -160,7 +145,7 @@ export function PostListItem({
                 Send to client
               </Button>
             )}
-            {(canInternalDecide || canTakeOver) && (
+            {buttons.approve && (
               <Button
                 size="sm"
                 disabled={busy || approveText !== null}
@@ -169,7 +154,7 @@ export function PostListItem({
                 {post.clientApproval ? 'Approve and send to client' : 'Approve and schedule'}
               </Button>
             )}
-            {canInternalDecide && (
+            {buttons.reject && (
               <Button
                 variant="danger-ghost"
                 size="sm"
@@ -181,7 +166,7 @@ export function PostListItem({
             )}
           </div>
         )}
-        {onApprovalAction && approveText && (canInternalDecide || canTakeOver) && (
+        {approveText && buttons.approve && (
           <div role="status" className="flex flex-wrap items-center gap-2 pt-1 text-xs">
             <span>{approveText}</span>
             <Button

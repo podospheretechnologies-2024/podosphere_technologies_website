@@ -7,12 +7,28 @@ export const OPS_PORTAL_QUEUE_NAME = 'social-ops-portal';
 export const OPS_PORTAL_JOB_ATTEMPTS = 12;
 export const OPS_PORTAL_BACKOFF_MS = 45 * 1000;
 
-export interface DeliverPortalEventJobData {
+interface PortalEventJob {
   organizationId: string;
   eventId: string;
-  /** Exact JSON sent on every attempt; the signature is made fresh each time. */
-  body: string;
 }
+
+/** A lead is queued by its ids and read when it is sent (see lead-event.ts). */
+export interface DeliverLeadJobData extends PortalEventJob {
+  lead: {
+    id: string;
+    pageId?: string;
+    sentAt: string;
+    /** The portal connection and client it was queued for. */
+    linkId: string;
+    portalBaseUrl: string;
+    opsPortalClientId: string;
+  };
+}
+
+export type DeliverPortalEventJobData =
+  | DeliverLeadJobData
+  /** `body` is the exact JSON sent on every attempt; the signature is made fresh each time. */
+  | (PortalEventJob & { body: string });
 
 const globalForQueue = globalThis as unknown as { socialOpsPortalQueue?: Queue };
 

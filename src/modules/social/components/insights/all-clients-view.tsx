@@ -1,7 +1,13 @@
 'use client';
 
 import type { ClientInsights, InsightSourceKey } from '../../types/insights';
-import { SOURCE_DETAILS, isSourceExpected, sourceFix, sourceLabel, INSIGHT_SOURCES } from '../../lib/insights';
+import {
+  SOURCE_DETAILS,
+  isSourceExpected,
+  sourceFix,
+  sourceLabel,
+  INSIGHT_SOURCES,
+} from '../../lib/insights';
 import { count, money, times } from '../growth/growth-api';
 import { Panel } from '../growth/growth-ui';
 import { SourceLinkButton } from './source-link-button';
@@ -13,7 +19,10 @@ interface Column {
 }
 
 /** Adds up what is known over a client's channels; a dash when none has the number. */
-function channelSum(client: ClientInsights, key: 'followers' | 'reach' | 'impressions' | 'websiteClicks'): string {
+function channelSum(
+  client: ClientInsights,
+  key: 'followers' | 'reach' | 'impressions' | 'websiteClicks'
+): string {
   const known = client.social.channels.map((c) => c[key]).filter((v): v is number => v != null);
   return count(known.length ? known.reduce((a, b) => a + b, 0) : null);
 }
@@ -29,7 +38,7 @@ function metaMoney(client: ClientInsights): string {
 const COLUMNS: Record<InsightSourceKey, Column[]> = {
   metaAds: [
     { label: 'Spend', value: metaMoney },
-    { label: 'Leads', value: (c) => count(c.metaAds.leads) },
+    { label: 'Leads (Meta)', value: (c) => count(c.metaAds.leads) },
     { label: 'Purchases', value: (c) => count(c.metaAds.purchases) },
     { label: 'ROAS', value: (c) => times(c.metaAds.roas) },
     { label: 'Clicks', value: (c) => count(c.metaAds.clicks) },
@@ -62,7 +71,13 @@ const COLUMNS: Record<InsightSourceKey, Column[]> = {
   ],
 };
 
-function SourceTable({ sourceKey, clients }: { sourceKey: InsightSourceKey; clients: ClientInsights[] }) {
+function SourceTable({
+  sourceKey,
+  clients,
+}: {
+  sourceKey: InsightSourceKey;
+  clients: ClientInsights[];
+}) {
   const columns = COLUMNS[sourceKey];
   return (
     <Panel title={sourceLabel(sourceKey)}>
@@ -82,7 +97,8 @@ function SourceTable({ sourceKey, clients }: { sourceKey: InsightSourceKey; clie
               const source = client[sourceKey];
               const fix = source.state === 'error' || source.state === 'not_connected';
               // A lead or website client without a store is fine as it is.
-              const optional = source.state === 'not_connected' && !isSourceExpected(client, sourceKey);
+              const optional =
+                source.state === 'not_connected' && !isSourceExpected(client, sourceKey);
               const synced = syncedText(source.lastSyncedAt);
               return (
                 <tr key={client.id} className="border-border border-b align-top last:border-0">
@@ -96,7 +112,9 @@ function SourceTable({ sourceKey, clients }: { sourceKey: InsightSourceKey; clie
                       <p className="text-muted-foreground mt-1 text-xs">{source.reason}</p>
                     )}
                     {synced && <p className="text-muted-foreground mt-1 text-xs">{synced}</p>}
-                    {source.savedFrom && <p className="mt-1 text-xs">{savedFromText(source.savedFrom)}</p>}
+                    {source.savedFrom && (
+                      <p className="mt-1 text-xs">{savedFromText(source.savedFrom)}</p>
+                    )}
                   </td>
                   {columns.map((column) => (
                     <td key={column.label} className="px-3 py-2">

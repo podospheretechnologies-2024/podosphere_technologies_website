@@ -36,7 +36,7 @@ export async function chatClientScope(): Promise<ClientScope> {
   try {
     return await getClientScope('inbox');
   } catch (error) {
-    if (!(error instanceof HttpError && error.status === 404)) throw error;
+    if (!(error instanceof HttpError && [403, 404].includes(error.status))) throw error;
     return { organizationId: (await getAccess()).organization.id, customerIds: [] };
   }
 }

@@ -39,6 +39,11 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
   alert: 'Alert',
 };
 
+/** Opens `link` for one client. Also says which client the notification is about. */
+export function clientLink(link: string, customerId: string): string {
+  return `${link}${link.includes('?') ? '&' : '?'}client=${customerId}`;
+}
+
 /** Opens the client's chat. Also says which client a `client_message` notification is about. */
 export function clientChatLink(customerId: string): string {
   return `/dashboard/social/client-chat?chat=${customerId}`;

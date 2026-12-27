@@ -13,9 +13,17 @@ const oauthStateSchema = z.object({
   customerId: z.string().optional(),
   /** Started from the client portal (redirect back there, no Page picker). */
   fromPortal: z.boolean().optional(),
+  /** Who pressed Connect (see `startedByUser` / `startedByClient`): only they can finish it. */
+  startedBy: z.string(),
 });
 
 export type OAuthState = z.infer<typeof oauthStateSchema>;
+
+export const startedByUser = (userId: string) => `user:${userId}`;
+
+/** Staff who look at a client's portal are not that client. */
+export const startedByClient = (session: { approverId: string; agencyPreview?: boolean }) =>
+  `${session.agencyPreview ? 'preview' : 'portal'}:${session.approverId}`;
 
 export const oauthStateStore = {
   async save(state: string, data: OAuthState): Promise<void> {

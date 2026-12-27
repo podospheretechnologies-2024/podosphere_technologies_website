@@ -127,6 +127,8 @@ model SocialCustomer {
   autoPlanImages         Boolean @default(false) @map("auto_plan_images")
   /// Client approval: null = off. A post made after this moment is only published once it is APPROVED.
   clientApprovalSince    DateTime? @map("client_approval_since")
+  /// Off = the client's WhatsApp keyword rules answer nobody. The rules stay stored.
+  whatsappAutoReplyEnabled Boolean @default(false) @map("whatsapp_auto_reply_enabled")
   /// Client id in the agency's Operations portal when the two are linked (unique per organization).
   opsPortalClientId String? @db.VarChar(64)
   createdAt      DateTime  @default(now())

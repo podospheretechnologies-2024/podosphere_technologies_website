@@ -5,6 +5,7 @@ import { Button } from '@/shared/components/ui/button';
 import { EmptyState } from '@/shared/components/ui/empty-state';
 import { Input } from '@/shared/components/ui/input';
 import { cn } from '@/shared/lib/cn';
+import { dayRangeLabel } from '@/shared/lib/day-label';
 import { useClientScope } from '../../hooks/use-client-scope';
 import { useInsights } from '../../hooks/use-insights';
 import type { InsightsPreset } from '../../types/insights';
@@ -18,10 +19,6 @@ const PRESETS: { id: InsightsPreset; label: string }[] = [
   { id: 'month', label: 'This month' },
   { id: 'custom', label: 'Custom' },
 ];
-
-function dayLabel(day: string): string {
-  return new Date(`${day}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-}
 
 export function InsightsPage() {
   const { selectedClientId } = useClientScope();
@@ -56,9 +53,21 @@ export function InsightsPage() {
         </div>
         {preset === 'custom' && (
           <div className="flex flex-wrap items-center gap-2">
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-8 w-40" aria-label="From date" />
+            <Input
+              type="date"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              className="h-8 w-40"
+              aria-label="From date"
+            />
             <span className="text-muted-foreground text-sm">to</span>
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-8 w-40" aria-label="To date" />
+            <Input
+              type="date"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              className="h-8 w-40"
+              aria-label="To date"
+            />
             <Button size="sm" disabled={!from || !to} onClick={() => setApplied({ from, to })}>
               Apply
             </Button>
@@ -66,7 +75,7 @@ export function InsightsPage() {
         )}
         {data && (
           <span className="text-muted-foreground text-sm">
-            {dayLabel(data.range.from)} to {dayLabel(data.range.to)}
+            {dayRangeLabel(data.range.from, data.range.to)}
           </span>
         )}
       </div>
@@ -83,7 +92,11 @@ export function InsightsPage() {
 
       {data && data.clients.length === 0 && (
         <EmptyState
-          title={selectedClientId === 'unassigned' ? 'These channels have no client yet' : 'No clients yet'}
+          title={
+            selectedClientId === 'unassigned'
+              ? 'These channels have no client yet'
+              : 'No clients yet'
+          }
           description={
             selectedClientId === 'unassigned'
               ? 'Insights are shown per client. Give the channels to a client on the Clients page first.'
@@ -92,7 +105,9 @@ export function InsightsPage() {
         />
       )}
       {client && data && <ClientInsightsView key={client.id} client={client} range={data.range} />}
-      {data && data.mode === 'all' && data.clients.length > 0 && <AllClientsView clients={data.clients} />}
+      {data && data.mode === 'all' && data.clients.length > 0 && (
+        <AllClientsView clients={data.clients} />
+      )}
     </div>
   );
 }

@@ -1,8 +1,10 @@
 import 'server-only';
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
+import { lastDays } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { analyticsService } from '../../analytics/analytics.service';
 import { inboxService } from '../../inbox/inbox.service';
 import { customerIdFromScope } from '../claude.client';
@@ -151,8 +153,14 @@ export function buildAgentTools(ctx: AgentToolContext) {
       'Queue a post draft for human approval. Does NOT publish. Returns a pending action id.',
     inputSchema: z.object({
       content: z.string().min(1).max(10000),
-      integrationId: z.string().optional().describe('Channel id when known; otherwise first channel is used on approve'),
-      scheduledAt: z.string().optional().describe('Optional ISO datetime suggestion for scheduling'),
+      integrationId: z
+        .string()
+        .optional()
+        .describe('Channel id when known; otherwise first channel is used on approve'),
+      scheduledAt: z
+        .string()
+        .optional()
+        .describe('Optional ISO datetime suggestion for scheduling'),
     }),
     run: async (args) => {
       const action = await prisma.socialAiAction.create({
@@ -225,13 +233,14 @@ export async function gatherClientAgentContext(
   { forClient }: { forClient: boolean }
 ): Promise<string> {
   const now = new Date();
-  const start = new Date(now.getTime() - 30 * DAY_MS);
+  // The same 30 days as Home and the Analytics page.
+  const window = lastDays(30, await orgTimeZone(scope.organizationId), now);
   const end = new Date(now.getTime() + 30 * DAY_MS);
 
   const [summary, scheduled, leads] = await Promise.all([
     analyticsService.summary(
       scope.organizationId,
-      { startDate: start.toISOString(), endDate: now.toISOString() },
+      { startDate: window.fromAt.toISOString(), endDate: window.until.toISOString() },
       scope.customerIds
     ),
     prisma.socialPost.findMany({
@@ -255,6 +264,8 @@ export async function gatherClientAgentContext(
 
   return compactJson({
     analyticsLast30Days: {
+      from: window.fromDay,
+      to: window.toDay,
       ...publishingFacts(summary, forClient),
       channels: summary.channels.map((c) => channelFacts(c, forClient)),
       topPosts: summary.posts.slice(0, 8).map((p) => ({

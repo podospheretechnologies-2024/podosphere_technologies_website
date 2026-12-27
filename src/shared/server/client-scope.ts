@@ -1,7 +1,7 @@
 import 'server-only';
 import { cookies, headers } from 'next/headers';
-import { UNASSIGNED_CLIENT_SCOPE } from '@/shared/config/client-scope';
-import { getAccess, type AccessContext, type ClientPermission } from './access';
+import { UNASSIGNED_CLIENT_SCOPE, type ClientRights } from '@/shared/config/client-scope';
+import { getAccess, type AccessContext, type PermissionNeed } from './access';
 import { HttpError } from './http-error';
 
 export { UNASSIGNED_CLIENT_SCOPE };
@@ -44,24 +44,49 @@ export function customerIdAllowed(scope: ClientScope, customerId: string | null)
   return customerId !== null && scope.customerIds.includes(customerId);
 }
 
-/** Clients the switcher may list. OWNER/ADMIN → `'all'`; MEMBER → assigned ids they can `permission`. */
+/** Clients the switcher may list. OWNER/ADMIN → `'all'`; MEMBER → assigned ids where they hold `permission` (any one of a list). */
 export function listableClientIds(
   ctx: AccessContext,
-  permission: ClientPermission = 'view'
+  permission: PermissionNeed = 'view'
 ): 'all' | string[] {
-  return ctx.clientIds === 'all' ? 'all' : ctx.clientIds.filter((id) => ctx.can(permission, id));
+  const needs = [permission].flat();
+  return ctx.clientIds === 'all'
+    ? 'all'
+    : ctx.clientIds.filter((id) => needs.some((need) => ctx.can(need, id)));
+}
+
+/** OWNER/ADMIN always; a MEMBER only with the "View ads" right on every client of the scope. */
+export function canViewAds(ctx: AccessContext, scope: ClientScope): boolean {
+  return (
+    ctx.role !== 'MEMBER' ||
+    (isConcreteCustomerIds(scope.customerIds) &&
+      scope.customerIds.length > 0 &&
+      scope.customerIds.every((id) => ctx.can('ads_view', id)))
+  );
+}
+
+/** What the signed-in user may do on one client, for the screens. The API checks it again. */
+export function clientRights(ctx: AccessContext, customerId: string): ClientRights {
+  return {
+    draft: ctx.can('draft', customerId),
+    publish: ctx.can('publish', customerId),
+    approve: ctx.can('approve', customerId),
+    adsView: ctx.can('ads_view', customerId),
+  };
 }
 
 /**
  * Pure: builds the scope from an already-loaded access context.
  * `selectedClientId` is the client picked in the switcher (cookie or `?client=`). A MEMBER only gets the
  * clients where they hold `permission`; asking for any other client gives 404, the same as `requireClient()`.
- * A MEMBER with no pick is pinned to their first assigned client so Instagram/Facebook lists never mix.
+ * For a client they do see, the message says that the right is missing, so the screen can show it.
+ * A MEMBER with no pick is pinned to their first assigned client so Instagram/Facebook lists never mix;
+ * holding `permission` on no client at all gives 403 (`view` gives an empty scope, for empty lists).
  */
 export function scopeFromAccess(
   ctx: AccessContext,
   selectedClientId?: string | null,
-  permission: ClientPermission = 'view'
+  permission: PermissionNeed = 'view'
 ): ClientScope {
   const organizationId = ctx.organization.id;
   const allowed = listableClientIds(ctx, permission);
@@ -77,9 +102,20 @@ export function scopeFromAccess(
     const ids = allowed === 'all' ? [] : allowed;
     if (selectedClientId) {
       if (!ids.includes(selectedClientId)) {
+        const seesClient = ctx.clientIds !== 'all' && ctx.clientIds.includes(selectedClientId);
+        if (seesClient && ctx.can('view', selectedClientId)) {
+          throw new HttpError(
+            404,
+            'You do not have permission for this on this client. Ask a workspace admin.'
+          );
+        }
         throw new HttpError(404, 'Not found');
       }
       return { organizationId, customerIds: [selectedClientId] };
+    }
+    // Without this a member would act on workspace-level rows (customerId null).
+    if (ids.length === 0 && permission !== 'view') {
+      throw new HttpError(403, 'You do not have permission to perform this action');
     }
     return { organizationId, customerIds: ids[0] ? [ids[0]] : [] };
   }
@@ -130,7 +166,7 @@ export async function resolveSelectedClientId(): Promise<string | null> {
 
 /** Request-time helper for route handlers. Workers and webhooks build a ClientScope from job data instead. */
 export async function getClientScope(
-  permission: ClientPermission = 'view',
+  permission: PermissionNeed = 'view',
   selectedClientId?: string | null
 ): Promise<ClientScope> {
   const resolved =
@@ -170,7 +206,9 @@ export type ScopeCustomerIds = ClientScope['customerIds'];
  * `customerId` filter for a NULLABLE column (integrations, posts, threads, leads, media).
  * `'all'` → no filter, `'unassigned'` → `null`, list → `{ in }`.
  */
-export function customerIdFilter(ids: ScopeCustomerIds = 'all'): { in: string[] } | null | undefined {
+export function customerIdFilter(
+  ids: ScopeCustomerIds = 'all'
+): { in: string[] } | null | undefined {
   if (ids === 'all') return undefined;
   if (ids === 'unassigned') return null;
   return { in: ids };
@@ -180,7 +218,9 @@ export function customerIdFilter(ids: ScopeCustomerIds = 'all'): { in: string[] 
  * `customerId` filter for a REQUIRED column (rows that always belong to a client).
  * Unassigned can never match such a row, so it becomes an empty list.
  */
-export function requiredCustomerIdFilter(ids: ScopeCustomerIds = 'all'): { in: string[] } | undefined {
+export function requiredCustomerIdFilter(
+  ids: ScopeCustomerIds = 'all'
+): { in: string[] } | undefined {
   if (ids === 'all') return undefined;
   if (ids === 'unassigned') return { in: [] };
   return { in: ids };
@@ -192,7 +232,9 @@ export function scopeWhereRequired(scope: ClientScope): {
   customerId?: { in: string[] };
 } {
   const filter = requiredCustomerIdFilter(scope.customerIds);
-  return filter ? { organizationId: scope.organizationId, customerId: filter } : { organizationId: scope.organizationId };
+  return filter
+    ? { organizationId: scope.organizationId, customerId: filter }
+    : { organizationId: scope.organizationId };
 }
 
 /** Concrete client ids in scope (unassigned → none). `'all'` stays `'all'`. */

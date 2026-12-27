@@ -75,6 +75,13 @@ describe('social menu', () => {
     expect(visibleNavGroups('MEMBER').some((group) => group.items.length === 0)).toBe(false);
   });
 
+  it('shows Ads, not Client desk, to a member with the "View ads" right', () => {
+    const keys = visibleNavGroups('MEMBER', true).flatMap((group) =>
+      group.items.map((item) => item.key)
+    );
+    expect(items.map((item) => item.key).filter((key) => !keys.includes(key))).toEqual(['ops']);
+  });
+
   it.each([
     ['/growth', 'growth'],
     ['/growth?tab=today', 'growth'],

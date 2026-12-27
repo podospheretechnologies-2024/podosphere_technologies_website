@@ -7,6 +7,7 @@ import { CHAT_ALERT_MINUTES } from '../../config/client-chat';
 import {
   NOTIFICATION_TYPE_LABELS,
   clientChatLink,
+  clientLink,
   clientRequestsLink,
   type SocialNotificationType,
 } from '../../config/notifications';
@@ -14,12 +15,15 @@ import type { BellClients } from './bell-clients';
 
 const LIST_LIMIT = 30;
 const DEDUPE_HOURS = 24;
+const ADS_LINK = '/dashboard/social/ads';
 
 export type CreateNotificationInput = {
   organizationId: string;
   type: SocialNotificationType;
   content: string;
   link?: string | null;
+  /** The client it is about. Without one, only owners and admins see it. */
+  customerId?: string | null;
   /** When true (default), email OWNER/ADMIN if RESEND_API_KEY is set. Soft-fails. */
   email?: boolean;
   /** Skip create when the same type was already written recently (default false). */
@@ -96,18 +100,39 @@ function toDto(row: {
 
 /**
  * Notifications belong to the whole organization, except client requests and chat messages:
- * those are only for staff who may open that client's requests or chat.
+ * those are only for staff who may open that client's requests or chat. Campaign budget alerts
+ * are for owners and admins, like the Ads page.
  */
-function visibleWhere({ requests, chats }: BellClients): Prisma.SocialNotificationWhereInput {
+function visibleWhere({
+  requests,
+  chats,
+  clients,
+}: BellClients): Prisma.SocialNotificationWhereInput {
   if (requests === 'all' && chats === 'all') return {};
   const linkOf = (clientIds: 'all' | string[], link: (customerId: string) => string) =>
     clientIds === 'all' ? {} : { link: { in: clientIds.map(link) } };
   return {
     OR: [
-      { type: { notIn: ['client_request', 'client_message'] } },
+      {
+        type: { notIn: ['client_request', 'client_message'] },
+        NOT: { type: 'budget_80', link: ADS_LINK },
+      },
       { type: 'client_request', ...linkOf(requests, clientRequestsLink) },
       { type: 'client_message', ...linkOf(chats, clientChatLink) },
     ],
+    // Every other alert: only when it names one of this member's clients.
+    ...(clients === 'all'
+      ? {}
+      : {
+          AND: [
+            {
+              OR: [
+                { type: { in: ['client_request', 'client_message'] } },
+                ...clients.map((id) => ({ link: { contains: clientLink('', id).slice(1) } })),
+              ],
+            },
+          ],
+        }),
   };
 }
 
@@ -133,12 +158,16 @@ export const notificationService = {
       if (exists) return null;
     }
 
+    const link =
+      input.link && input.customerId
+        ? clientLink(input.link, input.customerId)
+        : (input.link ?? null);
     const row = await prisma.socialNotification.create({
       data: {
         organizationId: input.organizationId,
         type: input.type,
         content: input.content,
-        link: input.link ?? null,
+        link,
       },
     });
 
@@ -152,7 +181,7 @@ export const notificationService = {
             subject: `[Podo Social] ${label}`,
             title: label,
             body: input.content,
-            actionUrl: absoluteLink(input.link),
+            actionUrl: absoluteLink(link),
           });
         }
       } catch (err) {
@@ -213,10 +242,7 @@ export const notificationService = {
     return toDto(updated);
   },
 
-  async markAllRead(
-    organizationId: string,
-    clients: BellClients
-  ): Promise<{ updated: number }> {
+  async markAllRead(organizationId: string, clients: BellClients): Promise<{ updated: number }> {
     const result = await prisma.socialNotification.updateMany({
       where: { organizationId, deletedAt: null, readAt: null, ...visibleWhere(clients) },
       data: { readAt: new Date() },
@@ -226,29 +252,37 @@ export const notificationService = {
 
   /** Convenience helpers used at hook points. */
 
-  approvalNeeded(organizationId: string, group: string, step: 'INTERNAL' | 'CLIENT') {
+  approvalNeeded(
+    organizationId: string,
+    customerId: string,
+    group: string,
+    step: 'INTERNAL' | 'CLIENT'
+  ) {
     const who = step === 'INTERNAL' ? 'internal review' : 'client approval';
     return this.create({
       organizationId,
       type: 'approval_needed',
       content: `A post is waiting for ${who} (group ${group.slice(0, 8)}…).`,
       link: `/dashboard/social/calendar`,
+      customerId,
     });
   },
 
-  postFailed(organizationId: string, postId: string, platform: string, message: string) {
+  postFailed(organizationId: string, customerId: string | null, platform: string, message: string) {
     return this.create({
       organizationId,
       type: 'post_failed',
       content: `Publish failed on ${platform}: ${message.slice(0, 280)}`,
       link: `/dashboard/social/calendar`,
+      customerId,
     });
   },
 
   tokenExpired(
     organizationId: string,
     channelName: string,
-    link = '/dashboard/social/channels'
+    link = '/dashboard/social/channels',
+    customerId?: string | null
   ) {
     const content = `Reconnect required: "${channelName}" token expired or was revoked.`;
     return this.create({
@@ -256,22 +290,20 @@ export const notificationService = {
       type: 'token_expired',
       content,
       link,
+      customerId,
       dedupeHours: DEDUPE_HOURS,
       // Per channel: a second channel that expires the same day needs its own alert.
       dedupePrefix: content,
     });
   },
 
-  slaBreached(
-    organizationId: string,
-    content: string,
-    link: string
-  ) {
+  slaBreached(organizationId: string, content: string, link: string, customerId: string | null) {
     return this.create({
       organizationId,
       type: 'sla_breached',
       content,
       link,
+      customerId,
     });
   },
 
@@ -299,14 +331,47 @@ export const notificationService = {
     });
   },
 
-  newLead(organizationId: string, source: string, leadId?: string) {
+  /**
+   * Campaigns of one ad account that reached 80% of their daily budget. In the app only. `subject`
+   * starts the text and names the account and its day, so a day gets one bell: a later call for the
+   * same day updates the text, also when the bell was already read.
+   */
+  async campaignBudgets80(
+    organizationId: string,
+    subject: string,
+    content: string
+  ): Promise<NotificationDto | null> {
+    const today = await prisma.socialNotification.findFirst({
+      where: {
+        organizationId,
+        type: 'budget_80',
+        link: ADS_LINK,
+        content: { startsWith: subject },
+      },
+      select: { id: true, content: true },
+    });
+    if (today) {
+      if (today.content !== content) {
+        await prisma.socialNotification.update({ where: { id: today.id }, data: { content } });
+      }
+      return null;
+    }
+    return this.create({
+      organizationId,
+      type: 'budget_80',
+      content,
+      link: ADS_LINK,
+      email: false,
+    });
+  },
+
+  newLead(organizationId: string, customerId: string | null, source: string, leadId?: string) {
     return this.create({
       organizationId,
       type: 'new_lead',
       content: `New lead from ${source}.`,
-      link: leadId
-        ? `/dashboard/social/leads?lead=${leadId}`
-        : '/dashboard/social/leads',
+      link: leadId ? `/dashboard/social/leads?lead=${leadId}` : '/dashboard/social/leads',
+      customerId,
     });
   },
 
@@ -314,6 +379,7 @@ export const notificationService = {
   async planReady(
     organizationId: string,
     plan: {
+      customerId: string;
       customerName: string;
       created: number;
       needMedia: number;
@@ -330,7 +396,9 @@ export const notificationService = {
     ];
     if (plan.sentToClient > 0) parts.push(`${plan.sentToClient} sent to the client for approval.`);
     if (plan.needMedia > 0) {
-      parts.push(`${plan.needMedia} need${plan.needMedia === 1 ? 's' : ''} an image or video first.`);
+      parts.push(
+        `${plan.needMedia} need${plan.needMedia === 1 ? 's' : ''} an image or video first.`
+      );
     }
     if (plan.learned) parts.push(`${plan.learned}.`);
     if (plan.newRules) {
@@ -341,27 +409,34 @@ export const notificationService = {
       type: 'plan_ready',
       content: parts.join(' '),
       link: '/dashboard/social/calendar',
+      customerId: plan.customerId,
     });
   },
 
   /** "Draft the month" is done. In the app only, no email. */
-  campaignDrafted(organizationId: string, customerName: string, title: string) {
+  campaignDrafted(organizationId: string, customer: { id: string; name: string }, title: string) {
     return this.create({
       organizationId,
       type: 'plan_ready',
-      content: `${customerName}: the month is drafted on the theme "${title}". The drafts wait in the calendar to be checked.`,
+      content: `${customer.name}: the month is drafted on the theme "${title}". The drafts wait in the calendar to be checked.`,
       link: '/dashboard/social/calendar',
+      customerId: customer.id,
       email: false,
     });
   },
 
   /** The daily run made drafts from a client's content sheet. In the app only, no email. */
-  sheetDraftsReady(organizationId: string, customerName: string, created: number) {
+  sheetDraftsReady(
+    organizationId: string,
+    customer: { id: string; name: string },
+    created: number
+  ) {
     return this.create({
       organizationId,
       type: 'sheet_drafts',
-      content: `${customerName}: ${created} new draft${created === 1 ? '' : 's'} from the content sheet to review.`,
+      content: `${customer.name}: ${created} new draft${created === 1 ? '' : 's'} from the content sheet to review.`,
       link: '/dashboard/social/calendar',
+      customerId: customer.id,
       email: false,
     });
   },
@@ -370,6 +445,7 @@ export const notificationService = {
   clientDecided(
     organizationId: string,
     decision: {
+      customerId: string;
       customerName: string;
       decision: 'approved' | 'rejected';
       reason?: string | null;
@@ -384,13 +460,14 @@ export const notificationService = {
         `${decision.customerName} ${decision.decision} a post (group ${decision.group.slice(0, 8)}…).` +
         (reason ? ` Reason: ${reason.slice(0, 280)}` : ''),
       link: '/dashboard/social/calendar',
+      customerId: decision.customerId,
     });
   },
 
   /** A client approved several posts at once: one message instead of one per post. */
   clientApprovedMany(
     organizationId: string,
-    decision: { customerName: string; approved: number }
+    decision: { customerId: string; customerName: string; approved: number }
   ) {
     const count = `${decision.approved} post${decision.approved === 1 ? '' : 's'}`;
     return this.create({
@@ -398,13 +475,19 @@ export const notificationService = {
       type: 'client_decided',
       content: `${decision.customerName} approved ${count}. The calendar shows when each one goes out.`,
       link: '/dashboard/social/calendar',
+      customerId: decision.customerId,
     });
   },
 
   /** A scheduled post was held back: not approved by the client, or not finished. */
   publishHeld(
     organizationId: string,
-    post: { customerName: string; group: string; reason: 'not_approved' | 'open_hold' }
+    post: {
+      customerId: string | null;
+      customerName: string;
+      group: string;
+      reason: 'not_approved' | 'open_hold';
+    }
   ) {
     const why =
       post.reason === 'open_hold'
@@ -415,6 +498,7 @@ export const notificationService = {
       type: 'approval_needed',
       content: `A post for ${post.customerName} was not published, ${why} (group ${post.group.slice(0, 8)}…). It is back in internal review.`,
       link: '/dashboard/social/calendar',
+      customerId: post.customerId,
     });
   },
 
@@ -454,7 +538,7 @@ export const notificationService = {
    */
   async clientNote(
     organizationId: string,
-    note: { customerName: string; group: string }
+    note: { customerId: string; customerName: string; group: string }
   ): Promise<NotificationDto | null> {
     const type = 'client_note';
     const content = `${note.customerName} left a note on a post (group ${note.group.slice(0, 8)}…). Open it in the Calendar.`;
@@ -468,6 +552,7 @@ export const notificationService = {
       type,
       content,
       link: '/dashboard/social/calendar',
+      customerId: note.customerId,
       email: false,
     });
   },

@@ -5,6 +5,7 @@ import { HttpError } from '@/shared/server/http-error';
 import { planService } from '../billing/plan.service';
 import { portalTabsFromOrgDefaults } from '../customers/customer.service';
 import { toWaId } from '../whatsapp/wa-id';
+import { stopLeadSharing } from './lead-sharing';
 import type { LinkClientBody, UpdateClientBody } from './ops-portal.schema';
 
 const summarySelect = {
@@ -180,5 +181,6 @@ export const portalClientsService = {
       data: { opsPortalClientId: null },
     });
     if (updated.count === 0) throw new HttpError(404, 'Client not found');
+    await stopLeadSharing(organizationId, customerId);
   },
 };

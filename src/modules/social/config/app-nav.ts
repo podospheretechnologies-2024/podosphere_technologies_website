@@ -54,6 +54,8 @@ export interface SocialNavItem extends SocialAppNavItem {
   match?: SocialNavMatch;
   /** Hides the entry from members. The page keeps its own check. */
   adminOnly?: boolean;
+  /** Shown to a MEMBER only with the "View ads" right. */
+  needsAdsView?: boolean;
 }
 
 export interface SocialNavGroup {
@@ -107,7 +109,7 @@ export const socialNavGroups: SocialNavGroup[] = [
         label: 'Meta Ads',
         icon: Megaphone,
         match: { param: 'platform', value: 'meta', default: true },
-        adminOnly: true,
+        needsAdsView: true,
       }),
       navItem('ads', {
         key: 'google-ads',
@@ -115,7 +117,7 @@ export const socialNavGroups: SocialNavGroup[] = [
         label: 'Google Ads',
         icon: Search,
         match: { param: 'platform', value: 'google' },
-        adminOnly: true,
+        needsAdsView: true,
       }),
     ],
   },
@@ -226,11 +228,20 @@ export function getSocialAppNavItem(pathname: string): SocialAppNavItem | undefi
   return socialAppNav.find((item) => isOnPath(pathname, item.href));
 }
 
-/** Menu groups for a workspace role. Empty groups are left out. */
-export function visibleNavGroups(role: 'OWNER' | 'ADMIN' | 'MEMBER'): SocialNavGroup[] {
+/**
+ * Menu groups for a workspace role. Empty groups are left out. A MEMBER sees the ads pages only
+ * with the "View ads" right on the client on screen.
+ */
+export function visibleNavGroups(
+  role: 'OWNER' | 'ADMIN' | 'MEMBER',
+  canViewAds = false
+): SocialNavGroup[] {
   if (role !== 'MEMBER') return socialNavGroups;
   return socialNavGroups
-    .map((group) => ({ ...group, items: group.items.filter((item) => !item.adminOnly) }))
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => !item.adminOnly && (!item.needsAdsView || canViewAds)),
+    }))
     .filter((group) => group.items.length > 0);
 }
 

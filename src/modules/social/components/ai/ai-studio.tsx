@@ -19,6 +19,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { useAiStatus } from '../../hooks/use-ai-status';
+import { usePostRights } from '../../hooks/use-client-rights';
 import { generateImage, generatePosts } from '../../lib/ai.client';
 import { revalidateMediaLibrary } from '../../lib/media.client';
 import { revalidatePosts } from '../../lib/posts.client';
@@ -26,7 +27,6 @@ import type { CaptionTonePresetId } from '../../server/ai/presets';
 import type { PostMedia } from '../../types/post';
 import { MediaPicker } from '../posts/composer/media-picker';
 import { PostComposer, type ComposerInitialItem } from '../posts/composer/post-composer';
-import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { CaptionTonePicker } from './caption-tone-picker';
 
 type ComposerState = { open: false } | { open: true; items: ComposerInitialItem[] };
@@ -97,12 +97,20 @@ function MessageActions({ onCopy, onRetry }: { onCopy: () => void; onRetry?: () 
         }}
         className="hover:bg-surface-muted rounded-md p-1.5 transition"
       >
-        {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+        {copied ? <Check className="text-success size-3.5" /> : <Copy className="size-3.5" />}
       </button>
-      <button type="button" title="Helpful" className="hover:bg-surface-muted rounded-md p-1.5 transition">
+      <button
+        type="button"
+        title="Helpful"
+        className="hover:bg-surface-muted rounded-md p-1.5 transition"
+      >
         <ThumbsUp className="size-3.5" />
       </button>
-      <button type="button" title="Not helpful" className="hover:bg-surface-muted rounded-md p-1.5 transition">
+      <button
+        type="button"
+        title="Not helpful"
+        className="hover:bg-surface-muted rounded-md p-1.5 transition"
+      >
         <ThumbsDown className="size-3.5" />
       </button>
     </div>
@@ -110,7 +118,7 @@ function MessageActions({ onCopy, onRetry }: { onCopy: () => void; onRetry?: () 
 }
 
 export function AiStudio() {
-  const { canManageCampaigns } = useWorkspaceRole();
+  const { canDraft } = usePostRights();
   const { data: status, error: statusError } = useAiStatus();
   const configured = status?.configured ?? false;
   const [input, setInput] = useState('');
@@ -132,7 +140,7 @@ export function AiStudio() {
   }
 
   function openComposer(items: ComposerInitialItem[]) {
-    if (!canManageCampaigns) {
+    if (!canDraft) {
       return;
     }
     setComposer({ open: true, items });
@@ -296,264 +304,261 @@ export function AiStudio() {
     <div className="grid gap-4">
       {/* PS-20a: "Upcoming occasions" is shown once, by ContentStudio above on the same page. */}
       <div className="flex h-[calc(100vh-8.5rem)] min-h-[28rem] flex-col">
-      {(statusError || error) && (
-        <div
-          role="alert"
-          className="border-danger/40 bg-danger/10 text-danger mb-3 shrink-0 rounded-lg border p-3 text-sm"
-        >
-          {error ??
-            (statusError instanceof Error ? statusError.message : 'Could not load AI settings')}
-        </div>
-      )}
-
-      <div ref={listRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
-        {messages.length === 0 && (
-          <div className="text-muted-foreground mx-auto max-w-xl space-y-3 pt-10 text-center text-sm leading-relaxed">
-            <p className="text-foreground text-base font-medium">
-              Ask the agent to schedule posts, generate media, or draft copy for your channels.
-            </p>
-            <p>
-              Try: “Schedule a post for tomorrow about the importance of social media” or attach a
-              picture and ask for a caption.
-            </p>
+        {(statusError || error) && (
+          <div
+            role="alert"
+            className="border-danger/40 bg-danger/10 text-danger mb-3 shrink-0 rounded-lg border p-3 text-sm"
+          >
+            {error ??
+              (statusError instanceof Error ? statusError.message : 'Could not load AI settings')}
           </div>
         )}
 
-        {messages.map((message) => (
-          <div
-            key={message.id}
-            className={cn(
-              'flex flex-col gap-2',
-              message.role === 'user' ? 'items-end' : 'items-start'
-            )}
-          >
+        <div ref={listRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
+          {messages.length === 0 && (
+            <div className="text-muted-foreground mx-auto max-w-xl space-y-3 pt-10 text-center text-sm leading-relaxed">
+              <p className="text-foreground text-base font-medium">
+                Ask the agent to schedule posts, generate media, or draft copy for your channels.
+              </p>
+              <p>
+                Try: “Schedule a post for tomorrow about the importance of social media” or attach a
+                picture and ask for a caption.
+              </p>
+            </div>
+          )}
+
+          {messages.map((message) => (
             <div
+              key={message.id}
               className={cn(
-                'max-w-[min(100%,40rem)] rounded-2xl px-4 py-3 text-sm leading-relaxed',
-                message.role === 'user'
-                  ? 'bg-surface-muted text-foreground'
-                  : 'border-border bg-surface border'
+                'flex flex-col gap-2',
+                message.role === 'user' ? 'items-end' : 'items-start'
               )}
             >
-              <p className="whitespace-pre-wrap">{message.text}</p>
+              <div
+                className={cn(
+                  'max-w-[min(100%,40rem)] rounded-2xl px-4 py-3 text-sm leading-relaxed',
+                  message.role === 'user'
+                    ? 'bg-surface-muted text-foreground'
+                    : 'border-border bg-surface border'
+                )}
+              >
+                <p className="whitespace-pre-wrap">{message.text}</p>
 
-              {message.media && message.media.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {message.media.map((media) => (
-                    <div
-                      key={media.id}
-                      className="bg-surface-muted relative size-24 overflow-hidden rounded-lg"
-                    >
-                      {media.type === 'video' ? (
-                        <video
-                          src={media.url}
-                          className="h-full w-full object-cover"
-                          muted
-                          preload="metadata"
-                        />
-                      ) : (
-                        <Image
-                          src={media.url}
-                          alt=""
-                          fill
-                          unoptimized
-                          sizes="96px"
-                          className="object-cover"
-                        />
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
+                {message.media && message.media.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {message.media.map((media) => (
+                      <div
+                        key={media.id}
+                        className="bg-surface-muted relative size-24 overflow-hidden rounded-lg"
+                      >
+                        {media.type === 'video' ? (
+                          <video
+                            src={media.url}
+                            className="h-full w-full object-cover"
+                            muted
+                            preload="metadata"
+                          />
+                        ) : (
+                          <Image
+                            src={media.url}
+                            alt=""
+                            fill
+                            unoptimized
+                            sizes="96px"
+                            className="object-cover"
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
 
-              {message.summary && (
-                <ul className="border-border text-muted-foreground mt-3 space-y-1 border-t pt-3 text-xs">
-                  <li>
-                    <span className="text-foreground font-medium">Platform:</span>{' '}
-                    {message.summary.platform}
-                  </li>
-                  <li>
-                    <span className="text-foreground font-medium">Date &amp; Time:</span>{' '}
-                    {message.summary.dateHint}
-                  </li>
-                  <li>
-                    <span className="text-foreground font-medium">Attachment:</span>{' '}
-                    {message.summary.attachment}
-                  </li>
-                </ul>
-              )}
+                {message.summary && (
+                  <ul className="border-border text-muted-foreground mt-3 space-y-1 border-t pt-3 text-xs">
+                    <li>
+                      <span className="text-foreground font-medium">Platform:</span>{' '}
+                      {message.summary.platform}
+                    </li>
+                    <li>
+                      <span className="text-foreground font-medium">Date &amp; Time:</span>{' '}
+                      {message.summary.dateHint}
+                    </li>
+                    <li>
+                      <span className="text-foreground font-medium">Attachment:</span>{' '}
+                      {message.summary.attachment}
+                    </li>
+                  </ul>
+                )}
 
-              {message.posts && message.posts.length > 0 && (
-                <div className="border-border mt-3 space-y-2 border-t pt-3">
-                  <p className="text-xs font-medium">Preview of your post content:</p>
-                  {message.posts.map((post, index) => (
-                    <div
-                      key={`${message.id}-${index}`}
-                      className="bg-surface-muted/60 rounded-xl p-3 text-sm whitespace-pre-wrap"
-                    >
-                      {post}
-                    </div>
-                  ))}
-                  {canManageCampaigns ? (
-                    <Button
-                      size="sm"
-                      className="mt-1"
-                      onClick={() =>
-                        openComposer(
-                          message.posts!.map((content, index) => ({
-                            content,
-                            media: index === 0 ? (message.media ?? []) : [],
-                          }))
-                        )
-                      }
-                    >
-                      Open in Create Post
-                    </Button>
-                  ) : (
-                    <p className="text-muted-foreground mt-1 text-xs">
-                      Only workspace admins can open this in Create Post.
-                    </p>
-                  )}
-                </div>
+                {message.posts && message.posts.length > 0 && (
+                  <div className="border-border mt-3 space-y-2 border-t pt-3">
+                    <p className="text-xs font-medium">Preview of your post content:</p>
+                    {message.posts.map((post, index) => (
+                      <div
+                        key={`${message.id}-${index}`}
+                        className="bg-surface-muted/60 rounded-xl p-3 text-sm whitespace-pre-wrap"
+                      >
+                        {post}
+                      </div>
+                    ))}
+                    {canDraft ? (
+                      <Button
+                        size="sm"
+                        className="mt-1"
+                        onClick={() =>
+                          openComposer(
+                            message.posts!.map((content, index) => ({
+                              content,
+                              media: index === 0 ? (message.media ?? []) : [],
+                            }))
+                          )
+                        }
+                      >
+                        Open in Create Post
+                      </Button>
+                    ) : (
+                      <p className="text-muted-foreground mt-1 text-xs">
+                        You need the “Draft posts” right on this client to open this in Create Post.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {message.role === 'assistant' && (
+                <MessageActions
+                  onCopy={() => {
+                    const text = [message.text, ...(message.posts ?? [])].join('\n\n');
+                    void navigator.clipboard.writeText(text);
+                  }}
+                  onRetry={
+                    lastPrompt
+                      ? () => void runGenerate(lastPrompt, message.media ?? [], lastTone)
+                      : undefined
+                  }
+                />
               )}
             </div>
+          ))}
 
-            {message.role === 'assistant' && (
-              <MessageActions
-                onCopy={() => {
-                  const text = [message.text, ...(message.posts ?? [])].join('\n\n');
-                  void navigator.clipboard.writeText(text);
-                }}
-                onRetry={
-                  lastPrompt
-                    ? () => void runGenerate(lastPrompt, message.media ?? [], lastTone)
-                    : undefined
-                }
-              />
-            )}
-          </div>
-        ))}
-
-        {busy && (
-          <p className="text-muted-foreground text-sm">Agent is working…</p>
-        )}
-      </div>
-
-      <div className="border-border mt-4 shrink-0 space-y-3 border-t pt-4">
-        <div className="flex flex-wrap gap-2">
-          <ToolChip
-            label="Insert Media"
-            icon={<ImagePlus className="size-3.5" />}
-            onClick={() => setPickerOpen(true)}
-            disabled={busy}
-          />
-          <ToolChip label="Design Media" icon={<Wand2 className="size-3.5" />} disabled />
-          <ToolChip label="Integrations" icon={<Plug className="size-3.5" />} disabled />
-          <ToolChip
-            label="AI Image"
-            icon={<Sparkles className="size-3.5" />}
-            onClick={() => void generateAiImage()}
-            disabled={busy || !configured}
-          />
-          <ToolChip label="AI Video" icon={<Video className="size-3.5" />} disabled />
+          {busy && <p className="text-muted-foreground text-sm">Agent is working…</p>}
         </div>
 
-        {attached.length > 0 && (
+        <div className="border-border mt-4 shrink-0 space-y-3 border-t pt-4">
           <div className="flex flex-wrap gap-2">
-            {attached.map((media) => (
-              <div key={media.id} className="bg-surface-muted relative size-14 overflow-hidden rounded-lg">
-                {media.type === 'video' ? (
-                  <video src={media.url} className="h-full w-full object-cover" muted />
-                ) : (
-                  <Image
-                    src={media.url}
-                    alt=""
-                    fill
-                    unoptimized
-                    sizes="56px"
-                    className="object-cover"
-                  />
-                )}
-                <button
-                  type="button"
-                  aria-label="Remove"
-                  onClick={() =>
-                    setAttached((current) => current.filter((item) => item.id !== media.id))
-                  }
-                  className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-black/70 text-[10px] text-white"
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
+            <ToolChip
+              label="Insert Media"
+              icon={<ImagePlus className="size-3.5" />}
+              onClick={() => setPickerOpen(true)}
+              disabled={busy}
+            />
+            <ToolChip label="Design Media" icon={<Wand2 className="size-3.5" />} disabled />
+            <ToolChip label="Integrations" icon={<Plug className="size-3.5" />} disabled />
+            <ToolChip
+              label="AI Image"
+              icon={<Sparkles className="size-3.5" />}
+              onClick={() => void generateAiImage()}
+              disabled={busy || !configured}
+            />
+            <ToolChip label="AI Video" icon={<Video className="size-3.5" />} disabled />
           </div>
-        )}
 
-        <CaptionTonePicker
-          value={tonePresetId}
-          onChange={setTonePresetId}
-          disabled={busy}
-        />
+          {attached.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {attached.map((media) => (
+                <div
+                  key={media.id}
+                  className="bg-surface-muted relative size-14 overflow-hidden rounded-lg"
+                >
+                  {media.type === 'video' ? (
+                    <video src={media.url} className="h-full w-full object-cover" muted />
+                  ) : (
+                    <Image
+                      src={media.url}
+                      alt=""
+                      fill
+                      unoptimized
+                      sizes="56px"
+                      className="object-cover"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Remove"
+                    onClick={() =>
+                      setAttached((current) => current.filter((item) => item.id !== media.id))
+                    }
+                    className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-black/70 text-[10px] text-white"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
-        <div className="border-border bg-surface-muted/40 relative flex items-end gap-2 rounded-xl border px-3 py-2">
-          <textarea
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault();
-                void send();
-              }
-            }}
-            placeholder="Type a message..."
-            rows={2}
-            disabled={busy}
-            className="placeholder:text-muted-foreground max-h-40 min-h-12 w-full resize-none bg-transparent py-2 text-sm outline-none"
-          />
-          <button
-            type="button"
-            title="Emoji"
-            disabled
-            className="text-muted-foreground mb-1.5 hidden size-8 items-center justify-center rounded-md sm:flex"
-          >
-            <Smile className="size-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void send()}
-            disabled={busy || (!input.trim() && attached.length === 0)}
-            aria-label="Send"
-            className="bg-primary text-primary-foreground mb-1.5 flex size-9 shrink-0 items-center justify-center rounded-lg transition disabled:opacity-40"
-          >
-            <SendHorizontal className="size-4" />
-          </button>
+          <CaptionTonePicker value={tonePresetId} onChange={setTonePresetId} disabled={busy} />
+
+          <div className="border-border bg-surface-muted/40 relative flex items-end gap-2 rounded-xl border px-3 py-2">
+            <textarea
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+              placeholder="Type a message..."
+              rows={2}
+              disabled={busy}
+              className="placeholder:text-muted-foreground max-h-40 min-h-12 w-full resize-none bg-transparent py-2 text-sm outline-none"
+            />
+            <button
+              type="button"
+              title="Emoji"
+              disabled
+              className="text-muted-foreground mb-1.5 hidden size-8 items-center justify-center rounded-md sm:flex"
+            >
+              <Smile className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void send()}
+              disabled={busy || (!input.trim() && attached.length === 0)}
+              aria-label="Send"
+              className="bg-primary text-primary-foreground mb-1.5 flex size-9 shrink-0 items-center justify-center rounded-lg transition disabled:opacity-40"
+            >
+              <SendHorizontal className="size-4" />
+            </button>
+          </div>
         </div>
-      </div>
 
-      <MediaPicker
-        open={pickerOpen}
-        alreadySelected={attached.length}
-        onClose={() => setPickerOpen(false)}
-        onInsert={(media) =>
-          setAttached((current) => [
-            ...current,
-            ...media.filter((entry) => !current.some((item) => item.id === entry.id)),
-          ])
-        }
-      />
-
-      {canManageCampaigns ? (
-        <PostComposer
-          open={composer.open}
-          group={null}
-          initialItems={composer.open ? composer.items : undefined}
-          onClose={() => setComposer({ open: false })}
-          onSaved={() => {
-            setComposer({ open: false });
-            void revalidatePosts();
-          }}
+        <MediaPicker
+          open={pickerOpen}
+          alreadySelected={attached.length}
+          onClose={() => setPickerOpen(false)}
+          onInsert={(media) =>
+            setAttached((current) => [
+              ...current,
+              ...media.filter((entry) => !current.some((item) => item.id === entry.id)),
+            ])
+          }
         />
-      ) : null}
+
+        {canDraft ? (
+          <PostComposer
+            open={composer.open}
+            group={null}
+            initialItems={composer.open ? composer.items : undefined}
+            onClose={() => setComposer({ open: false })}
+            onSaved={() => {
+              setComposer({ open: false });
+              void revalidatePosts();
+            }}
+          />
+        ) : null}
       </div>
     </div>
   );

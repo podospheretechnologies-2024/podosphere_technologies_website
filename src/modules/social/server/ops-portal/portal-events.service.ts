@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { prisma } from '@/shared/lib/prisma';
 import { toWaId } from '../whatsapp/wa-id';
 import { agencyPhoneNumberId } from '../whatsapp/agency-number';
+import { leadJob } from './lead-event';
 import { opsPortalQueue } from './portal-events.queue';
 
 export type PortalEventName =
@@ -11,7 +12,8 @@ export type PortalEventName =
   | 'post.failed'
   | 'post.changes_requested'
   | 'post.approved'
-  | 'whatsapp.message.received';
+  | 'whatsapp.message.received'
+  | 'lead.created';
 
 async function activeLink(organizationId: string): Promise<boolean> {
   const link = await prisma.socialOpsPortalLink.findUnique({
@@ -161,6 +163,17 @@ export const portalEvents = {
           by,
         },
       });
+    });
+  },
+
+  /**
+   * A lead from a Facebook / Instagram form or a WhatsApp ad was saved. Sent only for a client whose
+   * "Share new leads" switch is on. `pageId` is the Page the form belongs to, when known.
+   */
+  leadCreated(organizationId: string, leadId: string, pageId?: string): Promise<void> {
+    return safely(organizationId, 'lead.created', async () => {
+      const job = await leadJob(organizationId, leadId, pageId);
+      if (job) await opsPortalQueue.deliver(job);
     });
   },
 

@@ -43,6 +43,11 @@ export function gstStateCode(value: string | null | undefined): string | null {
   return null;
 }
 
+/** Format of an Indian GST number: state code, PAN, entity, Z, check character. */
+export function isGstin(value: string): boolean {
+  return /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(value);
+}
+
 /** Estimated Meta template message cost in paise (default ₹0.80 = 80 paise). */
 export function whatsappBroadcastRatePaise(): number {
   const raw = Number(process.env.WHATSAPP_BROADCAST_RATE_PAISE ?? '80');

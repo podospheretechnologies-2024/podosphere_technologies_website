@@ -222,6 +222,7 @@ export const websitePublicService = {
       'notify the team',
       notificationService.create({
         organizationId: channel.organizationId,
+        customerId: channel.customerId,
         type: 'website_chat',
         // Nothing of the visitor in here: notifications stay when a chat is deleted.
         content: 'A website visitor is waiting for an answer.',

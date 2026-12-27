@@ -6,7 +6,7 @@ export type WorkspaceRole = 'OWNER' | 'ADMIN' | 'MEMBER';
 
 interface WorkspaceRoleValue {
   role: WorkspaceRole;
-  /** OWNER/ADMIN: connect channels, create/edit posts, full Ads. */
+  /** OWNER/ADMIN: connect channels, manage Ads and settings. For posts use `usePostRights`. */
   canManageCampaigns: boolean;
 }
 
@@ -26,9 +26,7 @@ export function WorkspaceRoleProvider({
     role,
     canManageCampaigns: role === 'OWNER' || role === 'ADMIN',
   };
-  return (
-    <WorkspaceRoleContext.Provider value={value}>{children}</WorkspaceRoleContext.Provider>
-  );
+  return <WorkspaceRoleContext.Provider value={value}>{children}</WorkspaceRoleContext.Provider>;
 }
 
 export function useWorkspaceRole(): WorkspaceRoleValue {
