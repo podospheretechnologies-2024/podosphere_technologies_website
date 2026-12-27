@@ -103,7 +103,9 @@ export function formatInr(amount: number | null | undefined, compact = false): s
     const text = lakhs >= 10 ? lakhs.toFixed(0) : lakhs.toFixed(1).replace(/\.0$/, '');
     return `₹${text}L`;
   }
-  return `₹${amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+  // Paise only when there are some, so 1,500.50 is not shown as 1,501.
+  const digits = Number.isInteger(amount) ? 0 : 2;
+  return `₹${amount.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 }
 
 export function useOpsClients() {

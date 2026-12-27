@@ -9,7 +9,9 @@ import { cn } from '@/shared/lib/cn';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useChannels } from '../../hooks/use-channels';
 import { useClientScope } from '../../hooks/use-client-scope';
+import { channelListFilters } from '../../lib/channel-filter';
 import { startChannelConnect } from '../../lib/integrations.client';
+import { replaceQueryParam } from '../../lib/query-param.client';
 import type { AvailableProvider, ChannelItem } from '../../types/integration';
 import { AddChannelDialog } from '../channels/add-channel-dialog';
 import { ChannelAvatar } from '../channels/channel-avatar';
@@ -66,7 +68,9 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
 
   const channels = data?.channels ?? [];
   const providers = data?.providers ?? [];
-  const selectedId = searchParams.get('channel');
+  // Elsewhere (AI assistant, Audience tab) nothing is filtered by channel, so a row is not a button.
+  const canFilter = channelListFilters(pathname, searchParams.get('tab'));
+  const selectedId = canFilter ? searchParams.get('channel') : null;
   const filteredChannels = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) {
@@ -102,14 +106,7 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
   }
 
   function selectChannel(id: string) {
-    const params = new URLSearchParams(searchParams.toString());
-    if (params.get('channel') === id) {
-      params.delete('channel');
-    } else {
-      params.set('channel', id);
-    }
-    const query = params.toString();
-    router.replace(`${pathname}${query ? `?${query}` : ''}`);
+    replaceQueryParam('channel', selectedId === id ? null : id);
   }
 
   return (
@@ -122,11 +119,7 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
       >
         <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
           <div className="flex items-center gap-2">
-            {!collapsed && (
-              <h2 className="flex-1 text-lg font-semibold">
-                {isAgent ? 'Select Channels' : 'Channels'}
-              </h2>
-            )}
+            {!collapsed && <h2 className="flex-1 text-lg font-semibold">Channels</h2>}
             <button
               type="button"
               onClick={() => setCollapsed((value) => !value)}
@@ -140,17 +133,19 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
             </button>
           </div>
 
-          {!isAgent && canManageCampaigns && (
+          {!isAgent && (canManageCampaigns || onCreatePost) && (
             <div className={cn('flex flex-col gap-2', collapsed && 'items-center')}>
-              <Button
-                variant="secondary"
-                className={cn('w-full justify-start', collapsed && 'size-11 justify-center px-0')}
-                onClick={() => setDialogOpen(true)}
-                title="Add Channel"
-              >
-                <Plus className="size-4" />
-                {!collapsed && 'Add Channel'}
-              </Button>
+              {canManageCampaigns && (
+                <Button
+                  variant="secondary"
+                  className={cn('w-full justify-start', collapsed && 'size-11 justify-center px-0')}
+                  onClick={() => setDialogOpen(true)}
+                  title="Add Channel"
+                >
+                  <Plus className="size-4" />
+                  {!collapsed && 'Add Channel'}
+                </Button>
+              )}
               <div className={cn('flex gap-2', collapsed && 'flex-col')}>
                 <Button
                   className={cn('flex-1 justify-start', collapsed && 'size-11 justify-center px-0')}
@@ -173,7 +168,8 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
           )}
           {!isAgent && !canManageCampaigns && !collapsed && (
             <p className="text-muted-foreground text-xs leading-relaxed">
-              Only workspace admins can connect channels and create posts.
+              Only workspace admins can connect channels.
+              {!onCreatePost && ' Creating posts needs the “Draft posts” right on this client.'}
             </p>
           )}
 
@@ -220,125 +216,125 @@ export function ChannelsPanel({ onCreatePost }: ChannelsPanelProps) {
               )}
 
               {filteredChannels.length === 0 && !collapsed ? (
-                <p className="text-muted-foreground px-1 text-sm">
-                  No channels match “{search}”.
-                </p>
+                <p className="text-muted-foreground px-1 text-sm">No channels match “{search}”.</p>
               ) : (
                 groups.map((group) => {
-                const groupCollapsed = collapsedGroups[group.key];
-                return (
-                  <div key={group.key}>
-                    {!collapsed && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCollapsedGroups((current) => ({
-                            ...current,
-                            [group.key]: !current[group.key],
-                          }))
-                        }
-                        className="text-muted-foreground hover:text-foreground mb-1 flex w-full items-center gap-1 px-1 text-xs font-semibold tracking-wide uppercase"
-                      >
-                        <ChevronDown
-                          className={cn(
-                            'size-3.5 transition',
-                            groupCollapsed && '-rotate-90'
-                          )}
-                        />
-                        {group.label}
-                      </button>
-                    )}
-                    {!groupCollapsed && (
-                      <ul className="flex flex-col gap-1">
-                        {group.channels.map((channel) => {
-                          const active = selectedId === channel.id;
-                          return (
-                            <li key={channel.id} className="relative">
-                              <div
-                                className={cn(
-                                  'hover:bg-surface-muted relative flex w-full items-center gap-2 rounded-lg py-2 pr-1 pl-2 transition',
-                                  active &&
-                                    'bg-surface-muted before:bg-foreground before:absolute before:top-2 before:bottom-2 before:left-0 before:w-0.5 before:rounded-full',
-                                  collapsed && 'justify-center px-0'
-                                )}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => selectChannel(channel.id)}
-                                  title={channel.name}
+                  const groupCollapsed = collapsedGroups[group.key];
+                  return (
+                    <div key={group.key}>
+                      {!collapsed && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollapsedGroups((current) => ({
+                              ...current,
+                              [group.key]: !current[group.key],
+                            }))
+                          }
+                          className="text-muted-foreground hover:text-foreground mb-1 flex w-full items-center gap-1 px-1 text-xs font-semibold tracking-wide uppercase"
+                        >
+                          <ChevronDown
+                            className={cn('size-3.5 transition', groupCollapsed && '-rotate-90')}
+                          />
+                          {group.label}
+                        </button>
+                      )}
+                      {!groupCollapsed && (
+                        <ul className="flex flex-col gap-1">
+                          {group.channels.map((channel) => {
+                            const active = selectedId === channel.id;
+                            return (
+                              <li key={channel.id} className="relative">
+                                <div
                                   className={cn(
-                                    'flex min-w-0 flex-1 items-center gap-3 text-left',
-                                    collapsed && 'justify-center'
+                                    'relative flex w-full items-center gap-2 rounded-lg py-2 pr-1 pl-2 transition',
+                                    canFilter && 'hover:bg-surface-muted',
+                                    active &&
+                                      'bg-surface-muted before:bg-foreground before:absolute before:top-2 before:bottom-2 before:left-0 before:w-0.5 before:rounded-full',
+                                    collapsed && 'justify-center px-0'
                                   )}
                                 >
-                                  <div className="relative shrink-0">
-                                    <ChannelAvatar
-                                      name={channel.name}
-                                      picture={channel.picture}
-                                      size="sm"
-                                    />
-                                    <ProviderMark
-                                      identifier={channel.providerIdentifier}
-                                      name={channel.providerName}
-                                      size="sm"
-                                      className="ring-surface absolute -right-1 -bottom-1 size-3.5 text-[7px] ring-2"
-                                    />
-                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => selectChannel(channel.id)}
+                                    disabled={!canFilter}
+                                    aria-pressed={canFilter ? active : undefined}
+                                    title={canFilter ? `Show only ${channel.name}` : channel.name}
+                                    className={cn(
+                                      'flex min-w-0 flex-1 items-center gap-3 text-left',
+                                      collapsed && 'justify-center'
+                                    )}
+                                  >
+                                    <div className="relative shrink-0">
+                                      <ChannelAvatar
+                                        name={channel.name}
+                                        picture={channel.picture}
+                                        size="sm"
+                                      />
+                                      <ProviderMark
+                                        identifier={channel.providerIdentifier}
+                                        name={channel.providerName}
+                                        size="sm"
+                                        className="ring-surface absolute -right-1 -bottom-1 size-3.5 text-[7px] ring-2"
+                                      />
+                                    </div>
+                                    {!collapsed && (
+                                      <span className="min-w-0 flex-1">
+                                        <span className="block truncate text-sm font-medium">
+                                          {channel.name}
+                                        </span>
+                                        <span className="text-muted-foreground block truncate text-xs">
+                                          {channel.providerName}
+                                        </span>
+                                      </span>
+                                    )}
+                                  </button>
                                   {!collapsed && (
-                                    <span className="min-w-0 flex-1">
-                                      <span className="block truncate text-sm font-medium">
-                                        {channel.name}
-                                      </span>
-                                      <span className="text-muted-foreground block truncate text-xs">
-                                        {channel.providerName}
-                                      </span>
-                                    </span>
+                                    <button
+                                      type="button"
+                                      aria-label={`Options for ${channel.name}`}
+                                      onClick={() =>
+                                        setMenuId((current) =>
+                                          current === channel.id ? null : channel.id
+                                        )
+                                      }
+                                      className="text-muted-foreground hover:text-foreground rounded p-1"
+                                    >
+                                      <MoreVertical className="size-4" />
+                                    </button>
                                   )}
-                                </button>
-                                {!collapsed && (
-                                  <button
-                                    type="button"
-                                    aria-label={`Options for ${channel.name}`}
-                                    onClick={() =>
-                                      setMenuId((current) =>
-                                        current === channel.id ? null : channel.id
-                                      )
-                                    }
-                                    className="text-muted-foreground hover:text-foreground rounded p-1"
-                                  >
-                                    <MoreVertical className="size-4" />
-                                  </button>
-                                )}
-                              </div>
-                              {menuId === channel.id && !collapsed && (
-                                <div className="border-border bg-surface absolute top-10 right-2 z-20 min-w-36 rounded-lg border py-1 text-sm shadow-lg">
-                                  <button
-                                    type="button"
-                                    className="hover:bg-surface-muted w-full px-3 py-1.5 text-left"
-                                    onClick={() => {
-                                      selectChannel(channel.id);
-                                      setMenuId(null);
-                                    }}
-                                  >
-                                    Select
-                                  </button>
-                                  <Link
-                                    href={`${SOCIAL_BASE_PATH}/channels`}
-                                    className="hover:bg-surface-muted block px-3 py-1.5"
-                                    onClick={() => setMenuId(null)}
-                                  >
-                                    Manage
-                                  </Link>
                                 </div>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </div>
-                );
-              })
+                                {menuId === channel.id && !collapsed && (
+                                  <div className="border-border bg-surface absolute top-10 right-2 z-20 min-w-36 rounded-lg border py-1 text-sm shadow-lg">
+                                    {canFilter && (
+                                      <button
+                                        type="button"
+                                        className="hover:bg-surface-muted w-full px-3 py-1.5 text-left"
+                                        onClick={() => {
+                                          selectChannel(channel.id);
+                                          setMenuId(null);
+                                        }}
+                                      >
+                                        {active ? 'Show all channels' : 'Show only this channel'}
+                                      </button>
+                                    )}
+                                    <Link
+                                      href={`${SOCIAL_BASE_PATH}/channels`}
+                                      className="hover:bg-surface-muted block px-3 py-1.5"
+                                      onClick={() => setMenuId(null)}
+                                    >
+                                      Manage
+                                    </Link>
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })
               )}
             </div>
           )}

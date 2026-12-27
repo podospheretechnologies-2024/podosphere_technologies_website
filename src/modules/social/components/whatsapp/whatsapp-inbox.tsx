@@ -15,6 +15,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { cn } from '@/shared/lib/cn';
 import { fetcher } from '@/shared/lib/fetcher';
+import { isWhatsAppUserId, whatsAppNumberLabel } from '../../config/whatsapp';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
 import { WHATSAPP_API_ROUTE } from '../../hooks/use-whatsapp';
 import { sendWhatsAppMessage } from '../../lib/whatsapp.client';
@@ -294,7 +295,7 @@ export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
   }
 
   async function reply() {
-    if (!detail || !draft.trim() || sending) {
+    if (!detail || numberHidden || !draft.trim() || sending) {
       return;
     }
     setSending(true);
@@ -315,6 +316,7 @@ export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
     }
   }
 
+  const numberHidden = Boolean(detail && isWhatsAppUserId(detail.conversation.waId));
   const remaining = detail ? windowRemaining(detail.conversation.lastInboundAt) : null;
 
   return (
@@ -438,7 +440,7 @@ export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
                       <span className="border-border min-w-0 flex-1 border-b pb-2.5">
                         <span className="flex items-baseline gap-2">
                           <span className="min-w-0 flex-1 truncate text-[15px] font-medium">
-                            {item.contactName || `+${item.waId}`}
+                            {item.contactName || whatsAppNumberLabel(item.waId)}
                           </span>
                           {item.adHeadline && (
                             <span
@@ -530,10 +532,11 @@ export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
                 />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">
-                    {detail.conversation.contactName || `+${detail.conversation.waId}`}
+                    {detail.conversation.contactName ||
+                      whatsAppNumberLabel(detail.conversation.waId)}
                   </p>
                   <p className="text-muted-foreground truncate text-xs">
-                    +{detail.conversation.waId}
+                    {whatsAppNumberLabel(detail.conversation.waId)}
                   </p>
                 </div>
                 <span
@@ -586,7 +589,13 @@ export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
               </div>
 
               <footer className="border-border bg-surface border-t px-3 py-2.5">
-                {!remaining && (
+                {numberHidden && (
+                  <p className="mb-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-600">
+                    WhatsApp hides the phone number of this person, so messages cannot be sent from
+                    here yet.
+                  </p>
+                )}
+                {!remaining && !numberHidden && (
                   <p className="mb-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-600">
                     The 24h window is closed, so a free-form reply will likely fail. Send an
                     approved template from Compose below instead.
@@ -631,7 +640,7 @@ export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
                   />
                   <button
                     type="submit"
-                    disabled={sending || !draft.trim()}
+                    disabled={sending || numberHidden || !draft.trim()}
                     title="Send (Enter)"
                     className="bg-wa-accent text-wa-accent-foreground flex size-[42px] shrink-0 items-center justify-center rounded-full shadow-sm transition hover:brightness-110 disabled:opacity-40"
                   >

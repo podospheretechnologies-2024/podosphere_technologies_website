@@ -8,6 +8,7 @@ import { EmptyState } from '@/shared/components/ui/empty-state';
 import { Input } from '@/shared/components/ui/input';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { cn } from '@/shared/lib/cn';
+import { apiFetch } from '@/shared/lib/fetcher';
 import {
   ANALYTICS_DEFAULT_RANGE,
   ANALYTICS_MAX_RANGE_DAYS,
@@ -15,14 +16,17 @@ import {
   type AnalyticsRange,
 } from '../../config/analytics';
 import { useAnalytics } from '../../hooks/use-analytics';
+import { useChannelFilter } from '../../hooks/use-channel-filter';
 import { downloadAnalyticsReport } from '../../lib/analytics-download';
-import type { AnalyticsActivity, AnalyticsSummary } from '../../types/analytics';
+import { filterSummary } from '../../lib/analytics-filter';
+import type { AnalyticsActivity } from '../../types/analytics';
 import { ActivityChart } from './activity-chart';
 import { AnalyticsChannelPicker } from './analytics-channel-picker';
 import { BestTimesHeatmap } from './best-times-heatmap';
 import { ChannelBreakdown } from './channel-breakdown';
 import { PostPerformance } from './post-performance';
 import { PostTimeline } from './post-timeline';
+import { useWorkspaceRole } from '../shell/workspace-role-context';
 
 interface SparklineCardProps {
   label: string;
@@ -136,39 +140,31 @@ function dailySeries(
   return buckets;
 }
 
-function filterSummary(data: AnalyticsSummary, channelId: string): AnalyticsSummary {
-  if (channelId === 'all') return data;
-
-  const channels = data.channels.filter((channel) => channel.id === channelId);
-  const channel = channels[0];
-  const posts = data.posts.filter((post) => post.channel.id === channelId);
-  const activity = data.activity.filter((item) => item.channelId === channelId);
-  const published = channel?.published ?? 0;
-  const failed = channel?.failed ?? 0;
-  const attempted = published + failed;
-
-  return {
-    ...data,
-    totals: {
-      published,
-      failed,
-      scheduled: data.totals.scheduled,
-      drafts: data.totals.drafts,
-    },
-    successRate: attempted > 0 ? Math.round((published / attempted) * 100) : null,
-    channels,
-    activity,
-    posts,
-  };
-}
-
 export function AnalyticsPanel() {
+  const { canManageCampaigns: isAdmin } = useWorkspaceRole();
   const [rangeValue, setRangeValue] = useState<AnalyticsRange>(ANALYTICS_DEFAULT_RANGE);
   const [customStart, setCustomStart] = useState(() =>
     dayjs().subtract(29, 'day').format('YYYY-MM-DD')
   );
   const [customEnd, setCustomEnd] = useState(() => dayjs().format('YYYY-MM-DD'));
-  const [channelFilter, setChannelFilter] = useState<string>('all');
+  const [channelFilter, setChannelFilter] = useChannelFilter();
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
+
+  async function startSync() {
+    setSyncing(true);
+    setSyncNote(null);
+    try {
+      await apiFetch('/api/social/analytics/sync', { method: 'POST' });
+      setSyncNote('Sync started. It runs in the background and can take a few minutes.');
+    } catch (syncError) {
+      setSyncNote(
+        `The sync did not start: ${syncError instanceof Error ? syncError.message : 'unknown error'}`
+      );
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   const range = useMemo(() => {
     const endExclusive = dayjs().add(1, 'day').startOf('day');
@@ -227,7 +223,9 @@ export function AnalyticsPanel() {
     rangeValue === 'custom' &&
     (!dayjs(customStart).isValid() ||
       !dayjs(customEnd).isValid() ||
-      !dayjs(customEnd).startOf('day').isAfter(dayjs(customStart).startOf('day').subtract(1, 'day')) ||
+      !dayjs(customEnd)
+        .startOf('day')
+        .isAfter(dayjs(customStart).startOf('day').subtract(1, 'day')) ||
       dayjs(customEnd).startOf('day').diff(dayjs(customStart).startOf('day'), 'day') + 1 >
         ANALYTICS_MAX_RANGE_DAYS);
 
@@ -276,32 +274,32 @@ export function AnalyticsPanel() {
         <div className="flex items-center gap-2">
           <Button
             variant="secondary"
-            onClick={async () => {
-              try {
-                const res = await fetch('/api/social/analytics/sync', { method: 'POST' });
-                if (res.ok) {
-                  alert('Live sync started! Data will update in the background shortly.');
-                } else {
-                  alert('Failed to start live sync.');
-                }
-              } catch (e) {
-                alert('Failed to start live sync.');
-              }
-            }}
+            hidden={!isAdmin}
+            disabled={syncing}
+            onClick={() => void startSync()}
           >
-            <RefreshCw className="size-4 mr-2" />
-            Sync Live
+            <RefreshCw className={`mr-2 size-4 ${syncing ? 'animate-spin' : ''}`} />
+            {syncing ? 'Starting…' : 'Sync now'}
           </Button>
           <Button
             variant="secondary"
-            disabled={!data || isLoading}
-            onClick={() => data && downloadAnalyticsReport(data, range)}
+            disabled={!view || isLoading}
+            onClick={() => view && downloadAnalyticsReport(view, range)}
           >
-            <Download className="size-4 mr-2" />
+            <Download className="mr-2 size-4" />
             Download report
           </Button>
         </div>
       </div>
+
+      {syncNote && (
+        <p role="status" className="text-muted-foreground text-sm">
+          {syncNote}{' '}
+          <button type="button" className="underline" onClick={() => void mutate()}>
+            Reload the numbers
+          </button>
+        </p>
+      )}
 
       {error && !data ? (
         <EmptyState
@@ -332,16 +330,8 @@ export function AnalyticsPanel() {
               series={failedSeries}
               accent="danger"
             />
-            <SparklineCard
-              label="Scheduled"
-              value={view.totals.scheduled}
-              accent="primary"
-            />
-            <SparklineCard
-              label="Drafts"
-              value={view.totals.drafts}
-              accent="muted"
-            />
+            <SparklineCard label="Scheduled" value={view.totals.scheduled} accent="primary" />
+            <SparklineCard label="Drafts" value={view.totals.drafts} accent="muted" />
             <SparklineCard
               label="Total Activity"
               value={view.totals.published + view.totals.failed}

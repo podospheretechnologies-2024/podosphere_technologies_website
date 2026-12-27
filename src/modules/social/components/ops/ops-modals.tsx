@@ -191,6 +191,7 @@ export function AddClientModal({
             <input
               type="number"
               min={0}
+              step="0.01"
               value={monthlyFee}
               onChange={(e) => setMonthlyFee(e.target.value)}
               className="border-border bg-background w-full rounded-lg border px-3 py-2"
@@ -380,6 +381,7 @@ export function AddPaymentModal({
           <input
             type="number"
             min={0}
+            step="0.01"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             className="border-border bg-background w-full rounded-lg border px-3 py-2"

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
+import { isWhatsAppUserId, whatsAppNumberLabel } from '../../config/whatsapp';
 import type {
   PortalWhatsAppAutomation,
   PortalWhatsAppBroadcastRow,
@@ -13,6 +14,10 @@ import type {
 } from '@/modules/social/server/portal/portal-whatsapp.service';
 
 type Section = 'overview' | 'chats' | 'templates' | 'broadcasts' | 'automation';
+
+function contactNumber(contactId: string): string {
+  return isWhatsAppUserId(contactId) ? whatsAppNumberLabel(contactId) : contactId;
+}
 
 function formatInr(value: number): string {
   return new Intl.NumberFormat('en-IN', {
@@ -656,7 +661,7 @@ export function PortalWhatsAppPanel({
                       >
                         <div className="flex items-start justify-between gap-3">
                           <p className="truncate text-sm font-medium text-foreground">
-                            {conversation.contactName || conversation.contactPhone}
+                            {conversation.contactName || contactNumber(conversation.contactPhone)}
                           </p>
                           <span className="shrink-0 text-xs text-muted-foreground">
                             {formatWhen(conversation.lastMessageAt)}
@@ -705,9 +710,12 @@ export function PortalWhatsAppPanel({
                     <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-foreground">
-                          {detail.conversation.contactName || detail.conversation.contactPhone}
+                          {detail.conversation.contactName ||
+                            contactNumber(detail.conversation.contactPhone)}
                         </p>
-                        <p className="text-xs text-muted-foreground">{detail.conversation.contactPhone}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {contactNumber(detail.conversation.contactPhone)}
+                        </p>
                       </div>
                       <button
                         type="button"

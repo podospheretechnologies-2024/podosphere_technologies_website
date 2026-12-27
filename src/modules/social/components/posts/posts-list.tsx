@@ -9,19 +9,24 @@ import {
   POST_LIST_FILTER_VALUES,
   type PostListFilter,
 } from '../../config/posts';
+import { usePostRights } from '../../hooks/use-client-rights';
 import { usePostsList } from '../../hooks/use-posts';
+import { approvalButtons, canChangePost } from '../../lib/post-rights';
 import {
   deletePostGroup,
+  formatPostDate,
   postApprovalAction,
   retryFailedPosts,
   revalidatePosts,
   type ApprovalAction,
 } from '../../lib/posts.client';
 import type { PostListItem as PostListItemData } from '../../types/post';
-import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { PostListItem } from './post-list-item';
 
 interface PostsListProps {
+  /** Show only this channel's posts. */
+  channel?: { id: string; name: string } | null;
+  onShowAllChannels?: () => void;
   onEdit?: (group: string) => void;
 }
 
@@ -33,14 +38,15 @@ const emptyMessages: Record<PostListFilter, string> = {
   error: 'No failed posts. Nice!',
 };
 
-export function PostsList({ onEdit }: PostsListProps) {
-  const { canManageCampaigns } = useWorkspaceRole();
+export function PostsList({ onEdit, channel, onShowAllChannels }: PostsListProps) {
+  const rights = usePostRights();
   const [filter, setFilter] = useState<PostListFilter>('all');
   const [page, setPage] = useState(1);
   const [busyGroup, setBusyGroup] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const { data, error, isLoading, mutate } = usePostsList(page, filter);
+  const { data, error, isLoading, mutate } = usePostsList(page, filter, channel?.id);
   const pages = data?.pages ?? 0;
 
   function changeFilter(next: PostListFilter) {
@@ -49,7 +55,7 @@ export function PostsList({ onEdit }: PostsListProps) {
   }
 
   async function handleDelete(post: PostListItemData) {
-    if (!canManageCampaigns) {
+    if (!canChangePost(rights, post.state)) {
       return;
     }
     if (
@@ -104,12 +110,23 @@ export function PostsList({ onEdit }: PostsListProps) {
     }
 
     setActionError(null);
+    setNotice(null);
     setBusyGroup(post.group);
     try {
-      await postApprovalAction(post.group, action, reason);
+      const result = await postApprovalAction(post.group, action, reason);
+      if (result.publishDate) {
+        const when = formatPostDate(result.publishDate);
+        setNotice(
+          result.movedTo
+            ? `Approved. Its planned time had passed, so it goes out on ${when}.`
+            : `Approved. It goes out on ${when}.`
+        );
+      }
       await revalidatePosts();
     } catch (approvalError) {
-      setActionError(approvalError instanceof Error ? approvalError.message : 'Approval action failed');
+      setActionError(
+        approvalError instanceof Error ? approvalError.message : 'Approval action failed'
+      );
     } finally {
       setBusyGroup(null);
     }
@@ -137,6 +154,14 @@ export function PostsList({ onEdit }: PostsListProps) {
             </button>
           ))}
         </div>
+        {channel && (
+          <p className="text-muted-foreground flex items-center gap-2 text-sm">
+            Only {channel.name}
+            <Button size="sm" variant="secondary" onClick={onShowAllChannels}>
+              Show all channels
+            </Button>
+          </p>
+        )}
       </div>
 
       {actionError && (
@@ -146,6 +171,12 @@ export function PostsList({ onEdit }: PostsListProps) {
         >
           {actionError}
         </div>
+      )}
+
+      {notice && (
+        <p role="status" className="text-success text-sm">
+          {notice}
+        </p>
       )}
 
       {error && !data ? (
@@ -165,9 +196,10 @@ export function PostsList({ onEdit }: PostsListProps) {
               key={post.id}
               post={post}
               busy={busyGroup === post.group}
-              onEdit={canManageCampaigns ? onEdit : undefined}
-              onDelete={canManageCampaigns ? handleDelete : undefined}
-              onRetry={canManageCampaigns ? handleRetry : undefined}
+              onEdit={canChangePost(rights, post.state) ? onEdit : undefined}
+              onDelete={canChangePost(rights, post.state) ? handleDelete : undefined}
+              onRetry={rights.canPublish ? handleRetry : undefined}
+              approval={approvalButtons(rights, post)}
               onApprovalAction={handleApproval}
             />
           ))}

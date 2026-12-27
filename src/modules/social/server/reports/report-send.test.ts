@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   assertFeature: vi.fn(),
   monthlyReportTarget: vi.fn(),
   sendMonthlyReport: vi.fn(),
+  brandKit: vi.fn(),
   db: {
     socialClientReport: { findFirst: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
     clientApprover: { findMany: vi.fn() },
@@ -27,7 +28,7 @@ const mocks = vi.hoisted(() => ({
     organization: { findUnique: vi.fn() },
     socialIntegration: { findMany: vi.fn() },
     adAccount: { findMany: vi.fn() },
-    adInsightDaily: { aggregate: vi.fn() },
+    adInsightDaily: { groupBy: vi.fn() },
     socialPost: { count: vi.fn() },
     socialLead: { count: vi.fn() },
     socialInboxThread: { count: vi.fn() },
@@ -45,12 +46,13 @@ vi.mock('../ai/ai-settings.service', () => ({
   aiSettingsService: { isTextConfigured: vi.fn().mockResolvedValue(false) },
 }));
 vi.mock('../ai/claude.client', () => ({ askClaude: vi.fn() }));
+vi.mock('../ai/brand-kit.service', () => ({ brandKitService: { get: mocks.brandKit } }));
 vi.mock('../storage/storage.factory', () => ({
   getStorage: () => ({ save: vi.fn().mockResolvedValue({ url: '/api/social/media/files/a.pdf' }) }),
 }));
 vi.mock('./report.queue', () => ({ getReportQueue: vi.fn(), REPORT_JOB: {} }));
-vi.mock('./report-pdf', () => ({
-  renderMonthlyClientReport: vi.fn().mockResolvedValue(Buffer.from('pdf')),
+vi.mock('./report-pdf.process', () => ({
+  renderReportPdf: vi.fn().mockResolvedValue(Buffer.from('pdf')),
 }));
 vi.mock('../whatsapp/agency-whatsapp.service', () => ({
   agencyWhatsAppService: {
@@ -61,6 +63,7 @@ vi.mock('../whatsapp/agency-whatsapp.service', () => ({
 
 import { Prisma } from '@/generated/prisma/client';
 import type { ClientScope } from '@/shared/server/client-scope';
+import { emptyBrandKit } from '../../config/brand-kit';
 import { reportService } from './report.service';
 
 const { db, sendEmail } = mocks;
@@ -109,6 +112,8 @@ beforeEach(() => {
     { email: 'one@client.example' },
     { email: 'two@client.example ' },
   ]);
+  db.organization.findUnique.mockResolvedValue({ name: 'Agency', slug: 'agency' });
+  mocks.brandKit.mockResolvedValue(emptyBrandKit());
   sendEmail.mockResolvedValue({ ok: true, id: 'mail-1' });
   mocks.monthlyReportTarget.mockResolvedValue(null);
 });
@@ -123,8 +128,8 @@ describe('making a report', () => {
       model.count.mockResolvedValue(0);
     }
     db.socialClientReport.create.mockImplementation(async ({ data }) => ({ id: 'new', ...data }));
-    const { renderMonthlyClientReport } = await import('./report-pdf');
-    vi.mocked(renderMonthlyClientReport).mockResolvedValue(Buffer.from('pdf'));
+    const { renderReportPdf } = await import('./report-pdf.process');
+    vi.mocked(renderReportPdf).mockResolvedValue(Buffer.from('pdf'));
 
     const staleJob = { organizationId: 'org-a', customerId: 'client-a', deliverEmail: true };
     await reportService.generateMonthlyPdf(staleJob);
@@ -169,6 +174,32 @@ describe('sending a report', () => {
       status: 409,
     });
     expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the logo and colour of that client's own brand kit", async () => {
+    mocks.brandKit.mockResolvedValue({
+      ...emptyBrandKit(),
+      logo_url: 'https://client.example/logo.png',
+      primary_colour: '#C2410C',
+    });
+    await reportService.send(scope, 'report-1', 'user-1');
+    expect(mocks.brandKit).toHaveBeenCalledWith({
+      organizationId: 'org-a',
+      customerIds: ['client-a'],
+    });
+    const { html } = sendEmail.mock.calls[0][0];
+    expect(html).toContain('https://client.example/logo.png');
+    expect(html).toContain('#C2410C');
+    expect(html).toContain('Sent by Agency');
+  });
+
+  it('still goes out, without the logo, when the brand kit cannot be read', async () => {
+    mocks.brandKit.mockRejectedValue(new Error('db'));
+    await reportService.send(scope, 'report-1', 'user-1');
+    const { html } = sendEmail.mock.calls[0][0];
+    expect(html).toContain('Client A');
+    expect(html).not.toContain('<img');
+    expect(row.sentAt).toBeInstanceOf(Date);
   });
 
   it('a double press sends one email', async () => {
@@ -241,8 +272,10 @@ describe('sending a report', () => {
       mocks.monthlyReportTarget.mockResolvedValue({ to: '919999999999' });
       mocks.sendMonthlyReport.mockResolvedValue('919999999999');
       db.socialLead.count.mockResolvedValue(4);
-      db.adAccount.findMany.mockResolvedValue([{ id: 'ad-1' }]);
-      db.adInsightDaily.aggregate.mockResolvedValue({ _sum: { spend: 1000, leads: 9 } });
+      db.adAccount.findMany.mockResolvedValue([{ id: 'ad-1', currency: 'INR' }]);
+      db.adInsightDaily.groupBy.mockResolvedValue([
+        { adAccountId: 'ad-1', _sum: { spend: 1000, leads: 9 } },
+      ]);
     });
 
     it("states the numbers of the report's own month and client", async () => {
@@ -251,12 +284,16 @@ describe('sending a report', () => {
       expect(db.socialLead.count.mock.calls[0][0].where).toEqual({
         organizationId: 'org-a',
         customerId: { in: ['client-a'] },
-        createdAt: { gte: row.periodStart, lte: row.periodEnd },
+        // January 2027 from midnight to midnight in India.
+        createdAt: {
+          gte: new Date('2026-12-31T18:30:00.000Z'),
+          lt: new Date('2027-01-31T18:30:00.000Z'),
+        },
       });
       expect(mocks.sendMonthlyReport.mock.calls[0][0]).toMatchObject({
         leads: 4,
-        spend: 1000,
-        costPerLead: 250,
+        spend: [{ currency: 'INR', amount: 1000 }],
+        costPerLead: [{ currency: 'INR', amount: 250 }],
       });
     });
 

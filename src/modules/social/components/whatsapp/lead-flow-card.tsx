@@ -37,14 +37,15 @@ function TemplateSelect({
 }: {
   label: string;
   hint?: string;
-  templates: WhatsAppTemplate[];
+  /** Null while the list of the number is not known. */
+  templates: WhatsAppTemplate[] | null;
   name: string | null;
   language: string | null;
   onChange: (name: string | null, language: string | null) => void;
 }) {
   const value = templateKey(name, language);
-  const missing = value && !templates.some((item) => templateKey(item.name, item.language) === value);
-  const selected = templates.find((item) => templateKey(item.name, item.language) === value);
+  const missing = value && !templates?.some((item) => templateKey(item.name, item.language) === value);
+  const selected = templates?.find((item) => templateKey(item.name, item.language) === value);
   return (
     <label className="block space-y-1">
       <span className="text-sm font-medium">{label}</span>
@@ -57,8 +58,8 @@ function TemplateSelect({
         }}
       >
         <option value="">Do not send</option>
-        {missing && <option value={value}>{name} (not approved any more)</option>}
-        {templates.map((item) => (
+        {missing && <option value={value}>{templates ? `${name} (not approved any more)` : name}</option>}
+        {templates?.map((item) => (
           <option key={item.id} value={templateKey(item.name, item.language)}>
             {item.name} ({item.language}, {item.category.toLowerCase()})
           </option>
@@ -80,6 +81,8 @@ function HoursInput({
   value: number;
   onChange: (hours: number) => void;
 }) {
+  // What is being typed. Emptying the field to type a new number must not put a 1 in it.
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <label className="block space-y-1">
       <span className="text-sm font-medium">Send after (hours)</span>
@@ -88,8 +91,13 @@ function HoursInput({
         min={1}
         max={720}
         className={fieldClass}
-        value={value}
-        onChange={(event) => onChange(Math.max(1, Math.round(Number(event.target.value) || 1)))}
+        value={draft ?? value}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          const hours = Math.round(Number(event.target.value));
+          if (hours >= 1) onChange(hours);
+        }}
+        onBlur={() => setDraft(null)}
       />
     </label>
   );
@@ -98,8 +106,10 @@ function HoursInput({
 export function LeadFlowCard() {
   const scopeKey = useClientScopeKey();
   const whatsapp = useWhatsApp();
+  // Also when Meta does not answer (a dead token): the messages must still be there to switch off.
+  const shown = Boolean(whatsapp.data?.configured || whatsapp.error);
   const { data, error, mutate } = useSWR<WhatsAppLeadFlow>(
-    whatsapp.data?.configured ? [LEAD_FLOW_ROUTE, scopeKey] : null,
+    shown ? [LEAD_FLOW_ROUTE, scopeKey] : null,
     ([url]: [string, string]) => fetcher<WhatsAppLeadFlow>(url),
     { revalidateOnFocus: false }
   );
@@ -112,11 +122,11 @@ export function LeadFlowCard() {
     setMessage(null);
   }, [data]);
 
-  if (!whatsapp.data?.configured) {
+  if (!shown) {
     return null;
   }
 
-  const templates = sendableTemplates(whatsapp.data.templates);
+  const templates = whatsapp.data ? sendableTemplates(whatsapp.data.templates) : null;
   const set = (patch: Partial<WhatsAppLeadFlow>) => {
     setForm((current) => (current ? { ...current, ...patch } : current));
     setMessage(null);

@@ -85,6 +85,7 @@ export function WhatsAppGrowthTools() {
   const [health, setHealth] = useState<AccountHealth | null>(null);
   const [webhookUrl, setWebhookUrl] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [clients, setClients] = useState<{ id: string; name: string }[]>([]);
 
   const connected = Boolean(config?.connection);
@@ -93,8 +94,11 @@ export function WhatsAppGrowthTools() {
     setLoading(true);
     void Promise.all([
       fetch('/api/social/whatsapp/embedded-signup')
-        .then((response) => response.json())
-        .then((data: SignupConfig) => setConfig(data)),
+        .then(async (response) => {
+          const data = (await response.json()) as SignupConfig & { error?: string };
+          setLoadError(response.ok ? null : (data.error ?? 'Could not load WhatsApp'));
+          if (response.ok) setConfig(data);
+        }),
       fetch('/api/social/whatsapp/broadcasts')
         .then((response) => response.json())
         .then((data: BroadcastRow[]) => setBroadcasts(Array.isArray(data) ? data : [])),
@@ -438,6 +442,17 @@ export function WhatsAppGrowthTools() {
       <div className="border-border bg-surface text-muted-foreground rounded-2xl border p-8 text-sm">
         Checking WhatsApp connection…
       </div>
+    );
+  }
+
+  if (loadError && !config) {
+    return (
+      <p
+        role="alert"
+        className="border-border bg-surface text-muted-foreground rounded-2xl border p-6 text-sm"
+      >
+        {loadError}
+      </p>
     );
   }
 

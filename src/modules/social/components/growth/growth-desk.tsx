@@ -13,6 +13,9 @@ import {
   type GrowthTab,
 } from '../../config/growth-tabs';
 import { useClientScope } from '../../hooks/use-client-scope';
+import { DEFAULT_TARGET_CPL } from '../../server/growth/growth-metrics';
+import { ADS_HIDDEN } from '../../lib/insights';
+import { formatMoneyParts, type MoneyPart } from '../../lib/money-parts';
 import { replaceQueryParam } from '../../lib/query-param.client';
 import { count, money, pct, times, useGrowth, type Overview } from './growth-api';
 import { Empty, ErrorLine, Pill } from './growth-ui';
@@ -53,7 +56,9 @@ export function GrowthDesk() {
         hasClients={clients.length > 0}
       />
     );
-  return <ClientDesk key={selectedClientId} initialTab={wantedTab ?? startTab} wantedTab={wantedTab} />;
+  return (
+    <ClientDesk key={selectedClientId} initialTab={wantedTab ?? startTab} wantedTab={wantedTab} />
+  );
 }
 
 interface SummaryRow {
@@ -61,13 +66,15 @@ interface SummaryRow {
   name: string;
   storeConnected: boolean;
   storeStatus: string | null;
+  storeCurrency: string | null;
   clientType: string | null;
   lastError: string | null;
   lastSyncedAt: string | null;
+  adsVisible: boolean;
   hasAds: boolean;
   sales7d: number | null;
   orders7d: number | null;
-  spend7d: number | null;
+  spend7d: MoneyPart[] | null;
   roas7d: number | null;
   metaRoas7d: number | null;
   targetRoas: number;
@@ -88,11 +95,13 @@ function ClientsSummary({
   // Name the tab the way the menu entry that was clicked does ("Shopify sales").
   const menuItem = findActiveNavItem(usePathname(), useSearchParams());
   const connectedCount = data?.filter((row) => row.storeConnected).length ?? 0;
-  const storeClients = data?.filter((row) => row.clientType === 'store' || row.storeConnected).length ?? 0;
+  const storeClients =
+    data?.filter((row) => row.clientType === 'store' || row.storeConnected).length ?? 0;
   return (
     <div className="space-y-3">
       <p className="text-muted-foreground text-sm">
-        Website and lead clients use CPL on the desk; Shopify is only for stores. Assign Meta/Google ads on Ads, GA4 in Setup. Last 7 days
+        Website and lead clients use CPL on the desk; Shopify is only for stores. Assign Meta/Google
+        ads on Ads, GA4 in Setup. Last 7 days
         {/* PS-16b: ratio counts only clients typed 'store' (or already linked); others have no store to link. */}
         {data && data.length > 0
           ? storeClients > 0
@@ -101,7 +110,9 @@ function ClientsSummary({
           : ''}
         .
       </p>
-      <p className="text-muted-foreground text-xs">Client missing? Add it on Clients, then assign its ad account on Ads.</p>
+      <p className="text-muted-foreground text-xs">
+        Client missing? Add it on Clients, then assign its ad account on Ads.
+      </p>
       {wantedTab && wantedTab !== 'today' && hasClients && (
         <p role="status" className="text-sm font-semibold">
           Pick a client to open{' '}
@@ -116,7 +127,19 @@ function ClientsSummary({
           <table className="w-full text-sm tabular-nums">
             <thead className="text-muted-foreground text-xs">
               <tr className="border-border border-b">
-                {['Client', 'Store', 'Sales 7d', 'Orders', 'Ad spend 7d', 'ROAS', 'Meta ROAS', 'Target', 'Open tasks', 'To review', ''].map((h) => (
+                {[
+                  'Client',
+                  'Store',
+                  'Sales 7d',
+                  'Orders',
+                  'Meta spend 7d',
+                  'ROAS',
+                  'Meta ROAS',
+                  'Target',
+                  'Open tasks',
+                  'To review',
+                  '',
+                ].map((h) => (
                   <th key={h} className="px-3 py-2 text-left font-medium">
                     {h}
                   </th>
@@ -128,20 +151,47 @@ function ClientsSummary({
                 <tr key={row.id} className="border-border border-b last:border-0">
                   <td className="px-3 py-2 font-medium">{row.name}</td>
                   <td className="px-3 py-2">
-                    {row.storeConnected ? <Pill tone={row.storeStatus === 'error' ? 'bad' : 'good'}>{row.storeStatus === 'error' ? 'Error' : 'Shopify'}</Pill> : <Pill>Not connected</Pill>}
+                    {row.storeConnected ? (
+                      <Pill tone={row.storeStatus === 'error' ? 'bad' : 'good'}>
+                        {row.storeStatus === 'error' ? 'Error' : 'Shopify'}
+                      </Pill>
+                    ) : (
+                      <Pill>Not connected</Pill>
+                    )}
                   </td>
                   <td className="px-3 py-2">
-                    {money(row.sales7d)}
+                    {money(row.sales7d, row.storeCurrency ?? 'INR')}
                     {row.storeConnected && (row.lastSyncedAt || row.lastError) ? (
-                      <div className={cn('text-[10px] font-normal', row.lastError ? 'text-danger' : 'text-muted-foreground')}>
-                        {row.lastSyncedAt ? `as of ${new Date(row.lastSyncedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : ''}
+                      <div
+                        className={cn(
+                          'text-[10px] font-normal',
+                          row.lastError ? 'text-danger' : 'text-muted-foreground'
+                        )}
+                      >
+                        {row.lastSyncedAt
+                          ? `as of ${new Date(row.lastSyncedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`
+                          : ''}
                         {row.lastError ? ` · sync failing: ${row.lastError.slice(0, 80)}` : ''}
                       </div>
                     ) : null}
                   </td>
                   <td className="px-3 py-2">{count(row.orders7d)}</td>
-                  <td className="px-3 py-2">{row.hasAds ? money(row.spend7d) : <Pill>No ad account linked</Pill>}</td>
-                  <td className={cn('px-3 py-2 font-semibold', row.roas7d != null && (row.roas7d >= row.targetRoas ? 'text-success' : 'text-danger'))}>
+                  <td className="px-3 py-2">
+                    {!row.adsVisible ? (
+                      <Pill>Needs “View ads”</Pill>
+                    ) : row.spend7d ? (
+                      formatMoneyParts(row.spend7d)
+                    ) : (
+                      <Pill>{row.hasAds ? 'Google only, open desk' : 'No ad account linked'}</Pill>
+                    )}
+                  </td>
+                  <td
+                    className={cn(
+                      'px-3 py-2 font-semibold',
+                      row.roas7d != null &&
+                        (row.roas7d >= row.targetRoas ? 'text-success' : 'text-danger')
+                    )}
+                  >
                     {times(row.roas7d)}
                   </td>
                   <td className="px-3 py-2">{times(row.metaRoas7d)}</td>
@@ -150,11 +200,19 @@ function ClientsSummary({
                   <td className="px-3 py-2">{row.reviewTasks}</td>
                   <td className="px-3 py-2">
                     <div className="flex gap-2 whitespace-nowrap">
-                      <Button size="sm" variant={row.hasAds ? 'secondary' : undefined} onClick={() => onPick(row.id)}>
+                      <Button
+                        size="sm"
+                        variant={row.hasAds ? 'secondary' : undefined}
+                        onClick={() => onPick(row.id)}
+                      >
                         Open desk
                       </Button>
                       {!row.storeConnected && (
-                        <Button size="sm" variant="secondary" onClick={() => onPick(row.id, 'settings')}>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => onPick(row.id, 'settings')}
+                        >
                           {row.hasAds ? 'Shopify optional' : 'Setup'}
                         </Button>
                       )}
@@ -194,16 +252,45 @@ function ClientDesk({
   }
 
   const query =
-    preset === 'custom' && applied ? `?preset=custom&from=${applied.from}&to=${applied.to}` : `?preset=${preset === 'custom' ? '7d' : preset}`;
-  const { data, error, mutate } = useGrowth<Overview>(`/overview${query}`);
+    preset === 'custom' && applied
+      ? `?preset=custom&from=${applied.from}&to=${applied.to}`
+      : `?preset=${preset === 'custom' ? '7d' : preset}`;
+  // The open tab stays on screen while other dates load; the dates printed are the data's own.
+  const { data, error, mutate } = useGrowth<Overview>(`/overview${query}`, {
+    keepPreviousData: true,
+  });
 
-  if (error) return <ErrorLine error={error.message} />;
-  if (!data) return <Empty>Loading the desk…</Empty>;
+  if (!data) return error ? <ErrorLine error={error.message} /> : <Empty>Loading the desk…</Empty>;
 
   const currency = data.store.currency ?? 'INR';
+  const ads = data.adsVisible;
+  const adCurrency = data.adCurrency ?? data.metaCurrency ?? currency;
+  const spendText = data.hasAds
+    ? data.totals.spendParts.length
+      ? formatMoneyParts(data.totals.spendParts)
+      : money(0, adCurrency)
+    : '–';
+  const spendNote = !data.hasAds
+    ? 'Assign on Ads page'
+    : data.hasMetaAds && data.metaCurrency == null
+      ? 'Different currencies, not added up'
+      : [
+          data.hasMetaAds
+            ? `Meta ${money(data.totals.metaSpend, data.metaCurrency ?? currency)}`
+            : null,
+          data.hasGoogleAds
+            ? data.googleError
+              ? 'Google could not be read'
+              : `Google ${money(data.totals.googleSpend, data.googleCurrency ?? currency)}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(' · ');
   const t = data.totals;
   const target = data.settings.targetRoas;
-  const leadObjective = data.campaigns.some((c) => (c.objective ?? '').toUpperCase().includes('LEAD'));
+  const leadObjective = data.campaigns.some((c) =>
+    (c.objective ?? '').toUpperCase().includes('LEAD')
+  );
   const clientType = data.client.clientType ?? null;
   const websiteMode =
     clientType === 'website' || clientType === 'leads'
@@ -212,28 +299,50 @@ function ClientDesk({
         ? false
         : !data.store.connected && (leadObjective || (t.metaLeads ?? 0) > 0 || data.hasAds);
   const cpl =
-    t.metaLeads && t.metaSpend && t.metaLeads > 0 ? Math.round((t.metaSpend / t.metaLeads) * 100) / 100 : null;
-  const targetCpl = data.settings.targetCpl ?? 200;
+    t.metaLeads && t.metaSpend && t.metaLeads > 0
+      ? Math.round((t.metaSpend / t.metaLeads) * 100) / 100
+      : null;
+  const targetCpl = data.settings.targetCpl ?? DEFAULT_TARGET_CPL;
   const roasPct = t.roas == null ? 0 : Math.min(100, (t.roas / target) * 100);
   // CPL bar: on target when CPL is at/under goal (lower is better).
   const cplPct =
-    cpl == null || targetCpl <= 0 ? 0 : Math.min(100, Math.max(8, (targetCpl / Math.max(cpl, 0.01)) * 100));
+    cpl == null || targetCpl <= 0
+      ? 0
+      : Math.min(100, Math.max(8, (targetCpl / Math.max(cpl, 0.01)) * 100));
   const c = data.counts;
 
   const needs: { label: string; hot: boolean; go: GrowthTab }[] = [
-    { label: `${c.pendingAds} ad${c.pendingAds === 1 ? '' : 's'} waiting for approval`, hot: c.pendingAds > 0, go: 'campaigns' },
+    {
+      label: `${c.pendingAds} ad${c.pendingAds === 1 ? '' : 's'} waiting for approval`,
+      hot: c.pendingAds > 0,
+      go: 'campaigns',
+    },
     { label: `${c.approvedAds} approved, to build`, hot: c.approvedAds > 0, go: 'campaigns' },
-    { label: `${c.openTasks} task${c.openTasks === 1 ? '' : 's'} open`, hot: c.openTasks > 0, go: 'today' },
+    {
+      label: `${c.openTasks} task${c.openTasks === 1 ? '' : 's'} open`,
+      hot: c.openTasks > 0,
+      go: 'today',
+    },
     { label: `${c.reviewTasks} to review`, hot: c.reviewTasks > 0, go: 'review' },
-    { label: `${c.draftBlogs} blog draft${c.draftBlogs === 1 ? '' : 's'}`, hot: c.draftBlogs > 0, go: 'blogs' },
+    {
+      label: `${c.draftBlogs} blog draft${c.draftBlogs === 1 ? '' : 's'}`,
+      hot: c.draftBlogs > 0,
+      go: 'blogs',
+    },
   ];
   if (c.reportDue) needs.push({ label: 'Report is due', hot: true, go: 'reports' });
-  if (!data.hasAds) needs.unshift({ label: 'Link ads on Ads page', hot: true, go: 'performance' });
-  else if (!data.store.connected && !websiteMode) {
+  if (ads && !data.hasAds)
+    needs.unshift({ label: 'Link ads on Ads page', hot: true, go: 'performance' });
+  else if (!data.store.connected && !websiteMode && data.hasAds) {
     needs.push({ label: 'Connect Shopify (optional)', hot: false, go: 'settings' });
   }
 
-  const badge: Partial<Record<GrowthTab, number>> = { today: c.openTasks, review: c.reviewTasks, campaigns: c.pendingAds, blogs: c.draftBlogs };
+  const badge: Partial<Record<GrowthTab, number>> = {
+    today: c.openTasks,
+    review: c.reviewTasks,
+    campaigns: c.pendingAds,
+    blogs: c.draftBlogs,
+  };
   const usingShopifyRoas = data.store.connected && t.shopifyRoas != null;
 
   return (
@@ -248,7 +357,9 @@ function ClientDesk({
               onClick={() => setPreset(p.id)}
               className={cn(
                 'rounded-full px-3 py-1 text-sm',
-                preset === p.id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-muted'
+                preset === p.id
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:bg-surface-muted'
               )}
             >
               {p.label}
@@ -257,9 +368,21 @@ function ClientDesk({
         </div>
         {preset === 'custom' && (
           <div className="flex items-center gap-2">
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-8 w-40" aria-label="From date" />
+            <Input
+              type="date"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              className="h-8 w-40"
+              aria-label="From date"
+            />
             <span className="text-muted-foreground text-sm">to</span>
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-8 w-40" aria-label="To date" />
+            <Input
+              type="date"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              className="h-8 w-40"
+              aria-label="To date"
+            />
             <Button size="sm" disabled={!from || !to} onClick={() => setApplied({ from, to })}>
               Apply
             </Button>
@@ -268,16 +391,21 @@ function ClientDesk({
         <span className="text-muted-foreground text-sm">
           {data.range.from} to {data.range.to}
         </span>
+        {error && <ErrorLine error={error.message} />}
       </div>
 
       <section className="grid gap-5 rounded-2xl bg-gradient-to-br from-[#3d2163] to-[#7a3f8f] p-5 text-white md:grid-cols-[1.1fr_1.4fr]">
         <div>
-          {websiteMode ? (
+          {!ads ? (
+            <p className="text-sm text-white/75">{ADS_HIDDEN}</p>
+          ) : websiteMode ? (
             <>
               <div className="text-xs font-semibold tracking-wider text-white/70 uppercase">
-                Cost per lead vs target ({money(targetCpl, currency)})
+                Cost per lead vs target ({money(targetCpl, adCurrency)})
               </div>
-              <div className="mt-1 text-5xl font-bold tabular-nums">{cpl != null ? money(cpl, currency) : '—'}</div>
+              <div className="mt-1 text-5xl font-bold tabular-nums">
+                {cpl != null ? money(cpl, adCurrency) : '—'}
+              </div>
               <div className="relative mt-3 mb-1 h-3 rounded-full bg-white/20">
                 <i
                   className="absolute inset-y-0 left-0 rounded-full bg-white"
@@ -286,12 +414,16 @@ function ClientDesk({
               </div>
               <div className="text-xs text-white/75">
                 {cpl != null
-                  ? `Website / lead desk · Meta spend ÷ leads.${t.spend != null ? ` Spend ${money(t.spend, currency)}.` : ''} ${
-                      cpl <= targetCpl ? 'On or under target.' : 'Above target — check ads and form quality.'
+                  ? `Website / lead desk · Meta spend ÷ leads.${t.spend != null ? ` Spend ${spendText}.` : ''} ${
+                      cpl <= targetCpl
+                        ? 'On or under target.'
+                        : 'Above target — check ads and form quality.'
                     }`
                   : !data.hasAds
                     ? 'Assign a Meta or Google ad account on the Ads page.'
-                    : 'Waiting for Meta leads in this date range. Open Performance after the next ads sync.'}
+                    : data.hasMetaAds && data.metaCurrency == null
+                      ? 'The ad accounts are in different currencies, so there is no single cost per lead.'
+                      : 'Waiting for Meta leads in this date range. Open Performance after the next ads sync.'}
               </div>
             </>
           ) : (
@@ -301,18 +433,24 @@ function ClientDesk({
               </div>
               <div className="mt-1 text-5xl font-bold tabular-nums">{times(t.roas)}</div>
               <div className="relative mt-3 mb-1 h-3 rounded-full bg-white/20">
-                <i className="absolute inset-y-0 left-0 rounded-full bg-white" style={{ width: `${roasPct}%`, minWidth: 4 }} />
+                <i
+                  className="absolute inset-y-0 left-0 rounded-full bg-white"
+                  style={{ width: `${roasPct}%`, minWidth: 4 }}
+                />
               </div>
               <div className="text-xs text-white/75">
                 {t.roas != null
                   ? usingShopifyRoas
                     ? `Shopify sales ÷ ad spend (Meta${data.hasGoogleAds ? ' + Google' : ''}).${t.metaRoas != null ? ` Meta-reported: ${times(t.metaRoas)}.` : ''}`
-                    : `Meta purchase value ÷ Meta spend.${t.spend != null ? ` Spend ${money(t.spend, currency)}.` : ''}`
+                    : `Meta purchase value ÷ Meta spend.${t.metaSpend != null ? ` Spend ${money(t.metaSpend, adCurrency)}.` : ''}`
                   : !data.hasAds
                     ? 'Assign a Meta or Google ad account on the Ads page — Growth works for every website client.'
-                    : t.spend != null && t.spend > 0
-                      ? 'Spend is in; Meta has no purchase value yet for these dates.'
-                      : 'No ad spend for these dates yet. Open Performance after the next ads sync.'}
+                    : data.adCurrency == null ||
+                        (data.store.connected && data.adCurrency !== currency)
+                      ? 'Sales and ad spend are in different currencies, so there is no ROAS.'
+                      : t.spend != null && t.spend > 0
+                        ? 'Spend is in; Meta has no purchase value yet for these dates.'
+                        : 'No ad spend for these dates yet. Open Performance after the next ads sync.'}
               </div>
             </>
           )}
@@ -320,32 +458,32 @@ function ClientDesk({
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {websiteMode ? (
             <>
-              <Stat
-                label="Leads"
-                value={count(t.metaLeads)}
-                note={t.googleConversions ? `Google conv. ${count(t.googleConversions)}` : 'From Meta ads'}
-              />
-              <Stat
-                label="CPL"
-                value={cpl != null ? money(cpl, currency) : '—'}
-                note={`Target ${money(targetCpl, currency)}`}
-              />
-              <Stat
-                label="Ad spend"
-                value={money(t.spend, currency)}
-                note={
-                  !data.hasAds
-                    ? 'Assign on Ads page'
-                    : [data.hasMetaAds ? `Meta ${money(t.metaSpend, currency)}` : null, data.hasGoogleAds ? `Google ${money(t.googleSpend, currency)}` : null]
-                        .filter(Boolean)
-                        .join(' · ')
-                }
-              />
-              <Stat
-                label="Form / pixel"
-                value={count(t.metaPurchases)}
-                note={t.metaPurchases ? 'Rare on lead ads' : 'Purchases N/A for lead ads'}
-              />
+              {ads && (
+                <Stat
+                  label="Leads"
+                  value={count(t.metaLeads)}
+                  note={
+                    t.googleConversions
+                      ? `Google conv. ${count(t.googleConversions)}`
+                      : 'From Meta ads'
+                  }
+                />
+              )}
+              {ads && (
+                <Stat
+                  label="CPL"
+                  value={cpl != null ? money(cpl, adCurrency) : '—'}
+                  note={`Target ${money(targetCpl, adCurrency)}`}
+                />
+              )}
+              {ads && <Stat label="Ad spend" value={spendText} note={spendNote} />}
+              {ads && (
+                <Stat
+                  label="Form / pixel"
+                  value={count(t.metaPurchases)}
+                  note={t.metaPurchases ? 'Rare on lead ads' : 'Purchases N/A for lead ads'}
+                />
+              )}
               <Stat
                 label="Sessions"
                 value={count(t.sessions)}
@@ -355,50 +493,60 @@ function ClientDesk({
             </>
           ) : (
             <>
-              <Stat label="Sales" value={money(t.sales, currency)} note={data.store.connected ? 'Shopify' : 'Shopify optional'} />
               <Stat
-                label="Ad spend"
-                value={money(t.spend, currency)}
-                note={
-                  !data.hasAds
-                    ? 'Assign on Ads page'
-                    : [data.hasMetaAds ? `Meta ${money(t.metaSpend, currency)}` : null, data.hasGoogleAds ? `Google ${money(t.googleSpend, currency)}` : null]
-                        .filter(Boolean)
-                        .join(' · ')
-                }
+                label="Sales"
+                value={money(t.sales, currency)}
+                note={data.store.connected ? 'Shopify' : 'Shopify optional'}
               />
+              {ads && <Stat label="Ad spend" value={spendText} note={spendNote} />}
               <Stat
                 label="Orders"
                 value={count(t.orders)}
-                note={t.aov != null ? `AOV ${money(t.aov, currency)}` : data.store.connected ? '' : 'Shopify optional'}
+                note={
+                  t.aov != null
+                    ? `AOV ${money(t.aov, currency)}`
+                    : data.store.connected
+                      ? ''
+                      : 'Shopify optional'
+                }
               />
               <Stat
                 label="Sessions"
                 value={count(t.sessions)}
-                note={t.sessions ? `Order rate ${pct(t.orders, t.sessions)}` : data.store.connected ? 'Needs read_reports' : 'Shopify / GA4 optional'}
-              />
-              <Stat
-                label="Leads"
-                value={count(t.metaLeads)}
                 note={
-                  t.metaLeads && t.metaSpend
-                    ? `CPL ${money(t.metaSpend / t.metaLeads, currency)}`
-                    : t.googleConversions
-                      ? `Google conv. ${count(t.googleConversions)}`
-                      : 'From Meta ads'
+                  t.sessions
+                    ? `Order rate ${pct(t.orders, t.sessions)}`
+                    : data.store.connected
+                      ? 'Needs read_reports'
+                      : 'Shopify / GA4 optional'
                 }
               />
-              <Stat
-                label="Meta purchases"
-                value={count(t.metaPurchases)}
-                note={
-                  t.metaPurchases
-                    ? `CPP ${money((t.metaSpend ?? 0) / t.metaPurchases, currency)}`
-                    : t.metaRevenue
-                      ? `Revenue ${money(t.metaRevenue, currency)}`
-                      : 'Pixel purchases'
-                }
-              />
+              {ads && (
+                <Stat
+                  label="Leads"
+                  value={count(t.metaLeads)}
+                  note={
+                    t.metaLeads && t.metaSpend
+                      ? `CPL ${money(t.metaSpend / t.metaLeads, adCurrency)}`
+                      : t.googleConversions
+                        ? `Google conv. ${count(t.googleConversions)}`
+                        : 'From Meta ads'
+                  }
+                />
+              )}
+              {ads && (
+                <Stat
+                  label="Meta purchases"
+                  value={count(t.metaPurchases)}
+                  note={
+                    t.metaPurchases
+                      ? `CPP ${money(t.metaSpend == null ? null : t.metaSpend / t.metaPurchases, adCurrency)}`
+                      : t.metaRevenue
+                        ? `Revenue ${money(t.metaRevenue, adCurrency)}`
+                        : 'Pixel purchases'
+                  }
+                />
+              )}
             </>
           )}
         </div>
@@ -410,19 +558,27 @@ function ClientDesk({
               onClick={() => openTab(n.go)}
               className={cn(
                 'rounded-lg border px-3 py-1 text-sm',
-                n.hot ? 'border-white bg-white font-semibold text-[#3d2163]' : 'border-white/30 bg-white/10 text-white'
+                n.hot
+                  ? 'border-white bg-white font-semibold text-[#3d2163]'
+                  : 'border-white/30 bg-white/10 text-white'
               )}
             >
               {n.label}
             </button>
           ))}
-          <span className="self-center text-xs text-white/70">
-            Daily budget {money(data.settings.dailyBudget, currency)} · cap {money(data.settings.budgetCap, currency)}
-          </span>
+          {ads && (
+            <span className="self-center text-xs text-white/70">
+              Daily budget {money(data.settings.dailyBudget, adCurrency)} · cap{' '}
+              {money(data.settings.budgetCap, adCurrency)}
+            </span>
+          )}
         </div>
       </section>
 
-      <nav aria-label="Desk sections" className="bg-background sticky top-0 z-10 -mx-1 flex gap-1 overflow-x-auto px-1 py-1">
+      <nav
+        aria-label="Desk sections"
+        className="bg-background sticky top-0 z-10 -mx-1 flex gap-1 overflow-x-auto px-1 py-1"
+      >
         {GROWTH_TABS.map((item) => (
           <button
             key={item.id}
@@ -431,28 +587,53 @@ function ClientDesk({
             onClick={() => openTab(item.id)}
             className={cn(
               'border-border rounded-full border px-3 py-1.5 text-sm whitespace-nowrap',
-              tab === item.id ? 'bg-foreground text-background' : 'bg-surface hover:bg-surface-muted'
+              tab === item.id
+                ? 'bg-foreground text-background'
+                : 'bg-surface hover:bg-surface-muted'
             )}
           >
             {item.label}
-            {badge[item.id] ? <span className="bg-danger ml-1.5 rounded-full px-1.5 text-xs text-white">{badge[item.id]}</span> : null}
+            {badge[item.id] ? (
+              <span className="bg-danger ml-1.5 rounded-full px-1.5 text-xs text-white">
+                {badge[item.id]}
+              </span>
+            ) : null}
           </button>
         ))}
       </nav>
 
-      {tab === 'today' && <TodayTab onChange={() => void mutate()} />}
+      {tab === 'today' && (
+        <TodayTab
+          adsVisible={ads}
+          adAdvice={ads && data.settings.adAdviceEnabled}
+          onChange={() => void mutate()}
+        />
+      )}
       {tab === 'review' && <ReviewTab onChange={() => void mutate()} />}
       {tab === 'performance' && <PerformanceTab data={data} />}
       {tab === 'campaigns' && <CampaignPlanTab onChange={() => void mutate()} />}
       {tab === 'content' && <ContentTab canReview={data.canReview} />}
-      {tab === 'blogs' && <BlogsTab onChange={() => void mutate()} storeConnected={data.store.connected} />}
+      {tab === 'blogs' && (
+        <BlogsTab onChange={() => void mutate()} storeConnected={data.store.connected} />
+      )}
       {tab === 'images' && <ImagesTab brand={data.client.name} />}
-      {tab === 'website' && <WebsiteTab />}
+      {tab === 'website' && <WebsiteTab query={query} websiteMode={websiteMode} />}
       {tab === 'ideas' && <IdeasTab />}
       {tab === 'ask' && <IdeaBoxTab onChange={() => void mutate()} />}
       {tab === 'log' && <ChangeLogTab />}
-      {tab === 'reports' && <ReportsTab currency={currency} onChange={() => void mutate()} nextDue={c.nextReportDue} due={c.reportDue} />}
-      {tab === 'settings' && <SettingsTab canReview={data.canReview} onChange={() => void mutate()} />}
+      {tab === 'reports' && !ads && <Empty>These reports hold ad numbers. {ADS_HIDDEN}</Empty>}
+      {tab === 'reports' && ads && (
+        <ReportsTab
+          clientName={data.client.name}
+          currency={currency}
+          onChange={() => void mutate()}
+          nextDue={c.nextReportDue}
+          due={c.reportDue}
+        />
+      )}
+      {tab === 'settings' && (
+        <SettingsTab canReview={data.canReview} onChange={() => void mutate()} />
+      )}
     </div>
   );
 }
@@ -460,7 +641,9 @@ function ClientDesk({
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div className="min-w-0 rounded-xl bg-white/12 px-3 py-2">
-      <div className="text-[11px] font-semibold tracking-wider text-white/70 uppercase">{label}</div>
+      <div className="text-[11px] font-semibold tracking-wider text-white/70 uppercase">
+        {label}
+      </div>
       <div className="truncate text-xl font-semibold tabular-nums">{value}</div>
       <div className="truncate text-xs text-white/70">{note}</div>
     </div>

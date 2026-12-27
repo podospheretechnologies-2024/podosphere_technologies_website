@@ -13,7 +13,9 @@ export async function POST(request: NextRequest, props: { params: Promise<{ id: 
     const body = copyPortalTabsSchema.parse(await request.json());
     // Only clients this user may manage; anything else is dropped silently.
     const targets = body.targetClientIds.filter((clientId) => ctx.can('approve', clientId));
-    const result = await portalTabsService.copySettings(ctx.organization.id, id, targets);
+    const result = await portalTabsService.copySettings(ctx.organization.id, id, targets, {
+      copyConnectNew: ctx.role !== 'MEMBER',
+    });
     await logAudit({
       action: 'copy_portal_tabs',
       targetType: 'SocialCustomer',

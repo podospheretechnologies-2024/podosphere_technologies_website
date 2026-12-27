@@ -4,19 +4,21 @@ import { allowPrivatePortalUrl } from '@/shared/lib/env';
 import { buildSignature } from '@/shared/lib/podo-signature';
 import { prisma } from '@/shared/lib/prisma';
 import { fetchPublicUrl } from '@/shared/server/public-fetch';
+import { leadEventBody } from './lead-event';
 import type { DeliverPortalEventJobData } from './portal-events.queue';
 
 export const PORTAL_WEBHOOK_PATH = '/api/integrations/podo-social/webhook';
 const TIMEOUT_MS = 10_000;
 
 /** Runs in the worker. Anything but 2xx throws so the queue retries. */
-export async function deliverPortalEvent({
-  organizationId,
-  eventId,
-  body,
-}: DeliverPortalEventJobData): Promise<{ status: number } | 'skipped'> {
+export async function deliverPortalEvent(
+  job: DeliverPortalEventJobData
+): Promise<{ status: number } | 'skipped'> {
+  const { organizationId, eventId } = job;
   const link = await prisma.socialOpsPortalLink.findUnique({ where: { organizationId } });
   if (!link || link.status !== 'active') return 'skipped';
+  const body = 'lead' in job ? await leadEventBody(job, link) : job.body;
+  if (!body) return 'skipped';
 
   const record = (data: { lastEventAt?: Date; lastError: string | null }) =>
     prisma.socialOpsPortalLink.updateMany({ where: { organizationId }, data });

@@ -41,6 +41,7 @@ export function OpsClientsTab({
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | OpsClientStatus>('all');
   const [editing, setEditing] = useState<OpsClient | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     return clients.filter((c) => {
@@ -75,8 +76,13 @@ export function OpsClientsTab({
   }, [clients]);
 
   async function setStatus(client: OpsClient, status: OpsClientStatus) {
-    await opsCall(`/clients/${client.id}`, 'PATCH', { status });
-    await mutate();
+    setActionError(null);
+    try {
+      await opsCall(`/clients/${client.id}`, 'PATCH', { status });
+      await mutate();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not change the status');
+    }
   }
 
   if (isLoading) return <p className="text-muted-foreground text-sm">Loading clients…</p>;
@@ -84,6 +90,11 @@ export function OpsClientsTab({
 
   return (
     <div className="space-y-4">
+      {actionError ? (
+        <p role="alert" className="text-sm text-red-600">
+          {actionError}
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <FilterChip active={serviceFilter === 'all'} onClick={() => setServiceFilter('all')}>
           All services
@@ -161,7 +172,7 @@ export function OpsClientsTab({
                 <div className="flex flex-1 flex-col gap-2 overflow-y-auto px-2 pb-3" style={{ maxHeight: '60vh' }}>
                   {col.length === 0 ? (
                     <p className="text-muted-foreground px-2 py-6 text-center text-xs">
-                      Drag a client here
+                      No clients
                     </p>
                   ) : (
                     col.map((client) => (
@@ -233,7 +244,7 @@ export function OpsClientsTab({
 
       {filtered.length === 0 ? (
         <div className="text-muted-foreground py-8 text-center text-sm">
-          No clients yet.{' '}
+          {clients.length === 0 ? 'No clients yet.' : 'No client matches these filters.'}{' '}
           <button type="button" className="text-blue-600 font-medium" onClick={onAddClient}>
             Add client
           </button>

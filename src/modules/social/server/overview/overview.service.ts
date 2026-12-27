@@ -1,8 +1,10 @@
 import 'server-only';
-import { last30Days, resolveTimeZone } from '@/shared/lib/metric-window';
+import { lastDays } from '@/shared/lib/metric-window';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, socialCustomerIdWhere, type ClientScope } from '@/shared/server/client-scope';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
+import { moneyParts } from '../../lib/money-parts';
 import type { AgencyOverview } from '../../types/overview';
 
 export type { AgencyOverview };
@@ -10,7 +12,7 @@ export type { AgencyOverview };
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const overviewService = {
-  async summarize(scope: ClientScope): Promise<AgencyOverview> {
+  async summarize(scope: ClientScope, opts: { includeAds: boolean }): Promise<AgencyOverview> {
     // R3: under "All clients" the totals are the clients' totals; Unassigned rows are reported
     // separately (admin-only line) and never mixed in.
     const allClients = scope.customerIds === 'all';
@@ -19,11 +21,7 @@ export const overviewService = {
       : scopeWhere(scope);
     const now = new Date();
     const weekAhead = new Date(now.getTime() + 7 * DAY_MS);
-    const org = await prisma.organization.findUnique({
-      where: { id: scope.organizationId },
-      select: { timeZone: true },
-    });
-    const window = last30Days(resolveTimeZone(org?.timeZone), now);
+    const window = lastDays(30, await orgTimeZone(scope.organizationId), now);
 
     const [postsDue, drafts, leads, clients, integrations, adAccounts] = await Promise.all([
       prisma.socialPost.count({
@@ -53,18 +51,19 @@ export const overviewService = {
       }),
       prisma.adAccount.findMany({
         where: { ...where, isAgencyAccount: false },
-        select: { id: true },
+        select: { id: true, currency: true },
       }),
     ]);
 
     const integrationIds = integrations.map((row) => row.id);
     const adAccountIds = adAccounts.map((row) => row.id);
 
-    const [inboxWaiting, syncErrors, spendAgg, followerRows] = await Promise.all([
+    const [inboxWaiting, syncErrors, spendRows, followerRows] = await Promise.all([
       countInboxWaiting(where),
       countSyncErrors(scope.organizationId, integrationIds, adAccountIds),
-      adAccountIds.length
-        ? prisma.adInsightDaily.aggregate({
+      opts.includeAds && adAccountIds.length
+        ? prisma.adInsightDaily.groupBy({
+            by: ['adAccountId'],
             where: {
               adAccountId: { in: adAccountIds },
               level: 'campaign',
@@ -72,7 +71,7 @@ export const overviewService = {
             },
             _sum: { spend: true },
           })
-        : Promise.resolve({ _sum: { spend: null } }),
+        : Promise.resolve([]),
       integrationIds.length
         ? prisma.socialInsightDaily.findMany({
             where: { integrationId: { in: integrationIds }, metric: 'followers' },
@@ -83,17 +82,26 @@ export const overviewService = {
         : Promise.resolve([]),
     ]);
 
-    const spend = spendAgg._sum.spend;
     const followersTotal = followerRows.reduce((sum, row) => sum + Number(row.value), 0);
     const unassigned = allClients ? await summarizeUnassigned(scope.organizationId) : null;
 
     return {
+      range: { from: window.fromDay, to: window.toDay },
       postsDue,
       drafts,
       leads,
       inboxWaiting,
       syncErrors,
-      spend30d: spend != null ? Number(spend) : adAccountIds.length ? 0 : null,
+      spend30d:
+        opts.includeAds && adAccounts.length
+          ? moneyParts(
+              adAccounts.map(({ id, currency }) => ({
+                currency,
+                amount: Number(spendRows.find((row) => row.adAccountId === id)?._sum.spend ?? 0),
+              }))
+            )
+          : null,
+      adsHidden: !opts.includeAds,
       followers: integrationIds.length ? followersTotal : null,
       clients,
       unassigned,
@@ -106,6 +114,7 @@ async function countInboxWaiting(where: Prisma.SocialInboxThreadWhereInput): Pro
     where: {
       ...where,
       lastDirection: 'inbound',
+      status: 'open',
       closedAt: null,
       hiddenAt: null,
     },
@@ -113,9 +122,7 @@ async function countInboxWaiting(where: Prisma.SocialInboxThreadWhereInput): Pro
 }
 
 /** Admin-only "N Pages not mapped" line (R3). */
-async function summarizeUnassigned(
-  organizationId: string
-): Promise<AgencyOverview['unassigned']> {
+async function summarizeUnassigned(organizationId: string): Promise<AgencyOverview['unassigned']> {
   const channels = await prisma.socialIntegration.findMany({
     where: { organizationId, customerId: null, deletedAt: null },
     select: { id: true },

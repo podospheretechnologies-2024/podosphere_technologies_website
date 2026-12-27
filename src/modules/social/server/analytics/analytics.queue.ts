@@ -12,6 +12,9 @@ export const ANALYTICS_JOB = {
   inboxNamesBackfill: 'inbox.names.backfill',
 };
 
+/** Only this workspace; left out by the timed jobs, which sync every workspace. */
+export type AnalyticsSyncJobData = { organizationId?: string };
+
 let queue: Queue | undefined;
 
 export function getAnalyticsQueue() {

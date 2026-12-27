@@ -1,20 +1,18 @@
-import { portalAdsService } from '@/modules/social/server/portal/portal-ads.service';
+import { dayRangeLabel } from '@/shared/lib/day-label';
+import { formatMoneyParts } from '@/modules/social/lib/money-parts';
+import {
+  portalAdsService,
+  type PortalAdsCampaign,
+} from '@/modules/social/server/portal/portal-ads.service';
 
 function CampaignTable({
   rows,
   showSpend,
-  currency,
 }: {
-  rows: { name: string; spend: number | null; impressions: number; clicks: number; leads: number }[];
+  rows: PortalAdsCampaign[];
   showSpend: boolean;
-  currency: string;
 }) {
-  const nf = new Intl.NumberFormat();
-  const money = new Intl.NumberFormat(undefined, {
-    style: 'currency',
-    currency,
-    maximumFractionDigits: 0,
-  });
+  const nf = new Intl.NumberFormat('en-IN');
   if (rows.length === 0) {
     return (
       <div className="rounded-xl border border-border bg-surface p-8 text-center text-muted-foreground">
@@ -25,14 +23,14 @@ function CampaignTable({
   return (
     <>
       <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface sm:hidden">
-        {rows.map((row) => (
-          <li key={row.name} className="space-y-2 px-4 py-3">
+        {rows.map((row, i) => (
+          <li key={`${row.name}-${i}`} className="space-y-2 px-4 py-3">
             <p className="text-sm font-medium text-foreground">{row.name}</p>
             <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-muted-foreground">
               {showSpend && row.spend != null ? (
                 <>
                   <dt>Spend</dt>
-                  <dd className="text-right tabular-nums text-foreground">{money.format(row.spend)}</dd>
+                  <dd className="text-right tabular-nums text-foreground">{formatMoneyParts([{ currency: row.currency, amount: row.spend }])}</dd>
                 </>
               ) : null}
               <dt>Impressions</dt>
@@ -57,11 +55,11 @@ function CampaignTable({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
-              <tr key={row.name} className="border-b border-border last:border-0">
+            {rows.map((row, i) => (
+              <tr key={`${row.name}-${i}`} className="border-b border-border last:border-0">
                 <td className="px-4 py-3 font-medium text-foreground">{row.name}</td>
                 {showSpend && row.spend != null ? (
-                  <td className="px-4 py-3">{money.format(row.spend)}</td>
+                  <td className="px-4 py-3">{formatMoneyParts([{ currency: row.currency, amount: row.spend }])}</td>
                 ) : null}
                 <td className="px-4 py-3">{nf.format(row.impressions)}</td>
                 <td className="px-4 py-3">{nf.format(row.clicks)}</td>
@@ -83,15 +81,15 @@ export async function PortalAdsPanel({
   customerId: string;
 }) {
   const ads = await portalAdsService.summary({ organizationId, customerId });
-  const nf = new Intl.NumberFormat();
+  const nf = new Intl.NumberFormat('en-IN');
   const metaCurrency = ads.meta.accounts[0]?.currency ?? 'INR';
   const googleCurrency = ads.google.accounts[0]?.currency ?? metaCurrency;
-  const metaMoney = new Intl.NumberFormat(undefined, {
+  const metaMoney = new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: metaCurrency,
     maximumFractionDigits: 0,
   });
-  const googleMoney = new Intl.NumberFormat(undefined, {
+  const googleMoney = new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: googleCurrency,
     maximumFractionDigits: 0,
@@ -102,7 +100,7 @@ export async function PortalAdsPanel({
       <div className="mb-8">
         <h2 className="text-2xl font-bold">Your ads</h2>
         <p className="mt-1 text-muted-foreground">
-          Last 30 days ({ads.since} → {ads.until}). Only your accounts.
+          Last 30 days ({dayRangeLabel(ads.since, ads.until)}). Only your accounts.
         </p>
       </div>
 
@@ -118,11 +116,11 @@ export async function PortalAdsPanel({
                 Meta · {ads.meta.accounts.map((a) => a.name).join(', ')}
               </p>
               <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {ads.showSpend && ads.meta.spend != null ? (
+                {ads.showSpend ? (
                   <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
                     <div className="mb-1 text-sm font-medium text-muted-foreground">Spend</div>
                     <div className="text-3xl font-bold text-foreground">
-                      {metaMoney.format(ads.meta.spend)}
+                      {formatMoneyParts(ads.meta.spendParts)}
                     </div>
                   </div>
                 ) : null}
@@ -158,7 +156,7 @@ export async function PortalAdsPanel({
                 ) : null}
               </div>
               <h3 className="mb-3 text-lg font-semibold text-foreground">Top Meta campaigns</h3>
-              <CampaignTable rows={ads.meta.campaigns} showSpend={ads.showSpend} currency={metaCurrency} />
+              <CampaignTable rows={ads.meta.campaigns} showSpend={ads.showSpend} />
             </section>
           ) : null}
 
@@ -204,7 +202,6 @@ export async function PortalAdsPanel({
               <CampaignTable
                 rows={ads.google.campaigns}
                 showSpend={ads.showSpend}
-                currency={googleCurrency}
               />
             </section>
           ) : null}

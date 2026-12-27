@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { Prisma } from '@/generated/prisma/client';
 import { getServerEnv } from '@/shared/lib/env';
+import { DEFAULT_ORG_TIMEZONE, todayIn, zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import {
   organizationScope,
@@ -12,12 +13,22 @@ import {
 } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { sendEmail, type SendEmailResult } from '@/shared/server/mailer';
+import { resolveOrgBranding } from '@/shared/server/org-branding';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { legal } from '@/modules/marketing/config/legal';
 import { planOrDefault } from '../../config/plans';
+import { formatMoneyParts, moneyParts } from '../../lib/money-parts';
 import { aiSettingsService } from '../ai/ai-settings.service';
+import { brandKitService } from '../ai/brand-kit.service';
 import { askClaude } from '../ai/claude.client';
 import { planService } from '../billing/plan.service';
 import { getStorage } from '../storage/storage.factory';
+import {
+  emailColour,
+  emailLogoUrl,
+  renderReportEmail,
+  type ReportEmailBrand,
+} from './report-email';
 import { getReportQueue, REPORT_JOB, type MonthlyReportJobData } from './report.queue';
 
 const ReportFormat = z.object({
@@ -73,10 +84,13 @@ async function writeNarrative(scope: ClientScope, facts: string): Promise<string
   }
 }
 
-function previousCalendarMonth(now = new Date()): { periodStart: Date; periodEnd: Date } {
-  const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-  const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0, 23, 59, 59, 999));
-  return { periodStart, periodEnd };
+/** The month before the current one in `timeZone`, saved with UTC edges (see `periodInstants`). */
+function previousCalendarMonth(timeZone: string): { periodStart: Date; periodEnd: Date } {
+  const [year, month] = todayIn(timeZone).split('-').map(Number);
+  return {
+    periodStart: new Date(Date.UTC(year, month - 2, 1)),
+    periodEnd: new Date(Date.UTC(year, month - 1, 0, 23, 59, 59, 999)),
+  };
 }
 
 /** 'YYYY-MM' -> that calendar month in UTC; null when malformed or in the future. */
@@ -108,14 +122,6 @@ function bufferToReadableStream(buffer: Buffer): ReadableStream<Uint8Array> {
   return Readable.toWeb(Readable.from(buffer)) as ReadableStream<Uint8Array>;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 /** Addresses of the client's enabled approvers. */
 async function approverEmails(organizationId: string, customerId: string): Promise<string[]> {
   const approvers = await prisma.clientApprover.findMany({
@@ -125,7 +131,37 @@ async function approverEmails(organizationId: string, customerId: string): Promi
   return [...new Set(approvers.map((row) => row.email.trim()).filter(Boolean))];
 }
 
+/** The client's own logo and colour from its brand kit, with the agency's colour as fallback. */
+async function reportEmailBrand(
+  organizationId: string,
+  customerId: string,
+  clientName: string
+): Promise<ReportEmailBrand> {
+  try {
+    const [kit, org] = await Promise.all([
+      brandKitService.get({ organizationId, customerIds: [customerId] }),
+      resolveOrgBranding({ organizationId }),
+    ]);
+    return {
+      name: kit.brand_name.trim() || clientName,
+      logoUrl: emailLogoUrl(kit.logo_url, getServerEnv().APP_URL),
+      colour: emailColour(kit.primary_colour, org?.primaryColor),
+      agencyName: org?.name ?? legal.company,
+    };
+  } catch (error) {
+    // A missing logo must not hold back the report itself.
+    console.error(`[reports] brand of customer ${customerId} could not be read`, error);
+    return {
+      name: clientName,
+      logoUrl: null,
+      colour: emailColour(),
+      agencyName: legal.company,
+    };
+  }
+}
+
 async function emailReportToApprovers(opts: {
+  organizationId: string;
   customerId: string;
   recipients: string[];
   clientName: string;
@@ -134,22 +170,14 @@ async function emailReportToApprovers(opts: {
   pdfUrl: string;
   narrative: string | null;
 }): Promise<SendEmailResult> {
-  const safeTitle = escapeHtml(opts.title);
-  const safeClient = escapeHtml(opts.clientName);
-  const safePeriod = escapeHtml(opts.periodLabel);
-  // Stored as a path on this server; an email needs the full address.
-  const safeUrl = escapeHtml(new URL(opts.pdfUrl, getServerEnv().APP_URL).toString());
-  const narrative = opts.narrative
-    ? `<p style="white-space:pre-wrap">${escapeHtml(opts.narrative)}</p>`
-    : '';
-  const html = `
-    <p>Hello,</p>
-    <p>Your monthly client report for <strong>${safeClient}</strong> (${safePeriod}) is ready.</p>
-    <p><strong>${safeTitle}</strong></p>
-    ${narrative}
-    <p><a href="${safeUrl}">Download the PDF report</a></p>
-    <p style="color:#666;font-size:12px;">Sent by ${escapeHtml(legal.product)} · ${escapeHtml(legal.company)}</p>
-  `.trim();
+  const html = renderReportEmail({
+    brand: await reportEmailBrand(opts.organizationId, opts.customerId, opts.clientName),
+    title: opts.title,
+    periodLabel: opts.periodLabel,
+    // Stored as a path on this server; an email needs the full address.
+    pdfUrl: new URL(opts.pdfUrl, getServerEnv().APP_URL).toString(),
+    narrative: opts.narrative,
+  });
 
   const result = await sendEmail({
     to: opts.recipients,
@@ -172,30 +200,50 @@ async function emailReportToApprovers(opts: {
 
 type ReportPeriod = { periodStart: Date; periodEnd: Date };
 
-function countLeads(where: ScopeWhere, { periodStart, periodEnd }: ReportPeriod): Promise<number> {
+/**
+ * A report is saved with the UTC edges of its month, which fit DATE columns. For anything with a
+ * clock time (leads, posts, chats) the month runs from midnight to midnight in the workspace's zone.
+ */
+function periodInstants({ periodStart, periodEnd }: ReportPeriod, timeZone: string) {
+  const day = (date: Date) => date.toISOString().slice(0, 10);
+  return zonedDayRange(day(periodStart), day(periodEnd), timeZone);
+}
+
+function countLeads(where: ScopeWhere, period: ReportPeriod, timeZone: string): Promise<number> {
   return prisma.socialLead.count({
-    where: { ...where, createdAt: { gte: periodStart, lte: periodEnd } },
+    where: { ...where, createdAt: periodInstants(period, timeZone) },
   });
 }
 
 /** Campaign-level ad totals for the period; zeros when the client has no ad account. */
-async function adTotals(adAccountIds: string[], { periodStart, periodEnd }: ReportPeriod) {
-  const totals =
-    adAccountIds.length === 0
-      ? null
-      : await prisma.adInsightDaily.aggregate({
+async function adTotals(
+  accounts: { id: string; currency: string }[],
+  { periodStart, periodEnd }: ReportPeriod
+) {
+  const rows =
+    accounts.length === 0
+      ? []
+      : await prisma.adInsightDaily.groupBy({
+          by: ['adAccountId'],
           where: {
-            adAccountId: { in: adAccountIds },
+            adAccountId: { in: accounts.map((account) => account.id) },
             level: 'campaign',
             date: { gte: periodStart, lte: periodEnd },
           },
           _sum: { spend: true, impressions: true, clicks: true, leads: true },
         });
+  const total = (key: 'impressions' | 'clicks' | 'leads') =>
+    rows.reduce((sum, row) => sum + toNumber(row._sum[key]), 0);
   return {
-    spend: toNumber(totals?._sum.spend),
-    impressions: toNumber(totals?._sum.impressions),
-    clicks: toNumber(totals?._sum.clicks),
-    leads: toNumber(totals?._sum.leads),
+    spend: moneyParts(
+      accounts.map(({ id, currency }) => ({
+        currency,
+        amount: toNumber(rows.find((row) => row.adAccountId === id)?._sum.spend),
+      }))
+    ),
+    impressions: total('impressions'),
+    clicks: total('clicks'),
+    leads: total('leads'),
   };
 }
 
@@ -221,13 +269,13 @@ async function whatsAppReport(
 
     const where = scopeWhere({ organizationId, customerIds: [customerId] });
     const [formLeads, adAccounts] = await Promise.all([
-      countLeads(where, report),
-      prisma.adAccount.findMany({ where, select: { id: true } }),
+      countLeads(where, report, await orgTimeZone(organizationId)),
+      prisma.adAccount.findMany({
+        where: { ...where, isAgencyAccount: false },
+        select: { id: true, currency: true },
+      }),
     ]);
-    const ads = await adTotals(
-      adAccounts.map((row) => row.id),
-      report
-    );
+    const ads = await adTotals(adAccounts, report);
     const leads = formLeads || ads.leads;
     return await agencyWhatsAppService.sendMonthlyReport({
       organizationId,
@@ -238,7 +286,10 @@ async function whatsAppReport(
       pdfUrl: report.pdfUrl,
       leads,
       spend: ads.spend,
-      costPerLead: leads > 0 ? ads.spend / leads : null,
+      costPerLead:
+        leads > 0 && ads.spend.length === 1
+          ? [{ currency: ads.spend[0].currency, amount: ads.spend[0].amount / leads }]
+          : [],
     });
   } catch (error) {
     console.error(`[reports] WhatsApp copy failed for customer ${customerId}`, error);
@@ -275,12 +326,16 @@ async function resolveCustomerIds(scope: ClientScope): Promise<string[]> {
 }
 
 export const reportService = {
-  async list(scope: ClientScope, filters: { customerId?: string | null; month?: string | null } = {}) {
+  async list(
+    scope: ClientScope,
+    filters: { customerId?: string | null; month?: string | null } = {}
+  ) {
     const period = filters.month ? calendarMonth(filters.month) : null;
     const rows = await prisma.socialClientReport.findMany({
       where: {
         ...scopeWhere(scope),
-        ...(filters.customerId ? { customerId: filters.customerId } : {}),
+        // The filter narrows the scope, it never replaces it.
+        ...(filters.customerId ? { AND: [{ customerId: filters.customerId }] } : {}),
         ...(period ? { periodStart: { gte: period.periodStart, lte: period.periodEnd } } : {}),
       },
       orderBy: { createdAt: 'desc' },
@@ -344,6 +399,7 @@ export const reportService = {
     let email: SendEmailResult;
     try {
       email = await emailReportToApprovers({
+        organizationId,
         customerId,
         recipients,
         clientName: report.clientName,
@@ -385,7 +441,10 @@ export const reportService = {
    * Enqueues one monthly PDF job per client in the current scope (manual UI).
    * Sends nothing to the client — see `send`.
    */
-  async enqueueMonthlyPdfs(scope: ClientScope, options: { customerId?: string; month?: string } = {}) {
+  async enqueueMonthlyPdfs(
+    scope: ClientScope,
+    options: { customerId?: string; month?: string } = {}
+  ) {
     await planService.assertFeature(scope.organizationId, 'reports');
     let customerIds = await resolveCustomerIds(scope);
     if (options.customerId) {
@@ -398,7 +457,8 @@ export const reportService = {
 
     const chosen = options.month ? calendarMonth(options.month) : null;
     if (options.month && !chosen) throw new HttpError(400, 'Pick a past month as YYYY-MM');
-    const { periodStart, periodEnd } = chosen ?? previousCalendarMonth();
+    const { periodStart, periodEnd } =
+      chosen ?? previousCalendarMonth(await orgTimeZone(scope.organizationId));
     const queue = getReportQueue();
     const jobs: Array<{ customerId: string; jobId: string | undefined }> = [];
 
@@ -427,11 +487,13 @@ export const reportService = {
    * client until someone at the agency decides to send it.
    */
   async enqueueScheduledMonthlyDeliveries() {
-    const { periodStart, periodEnd } = previousCalendarMonth();
+    const { periodStart, periodEnd } = previousCalendarMonth(DEFAULT_ORG_TIMEZONE);
     const customers = await prisma.socialCustomer.findMany({
       where: {
         deletedAt: null,
         organization: { deletedAt: null, status: 'ACTIVE' },
+        // Not again when someone already made it by hand after the month had ended.
+        reports: { none: { periodStart, createdAt: { gt: periodEnd } } },
       },
       select: {
         id: true,
@@ -491,7 +553,9 @@ export const reportService = {
         },
       }),
       prisma.socialLead.count({ where: { organizationId, createdAt: { gte: periodStart } } }),
-      prisma.socialInboxThread.count({ where: { organizationId, lastMessageAt: { gte: periodStart } } }),
+      prisma.socialInboxThread.count({
+        where: { organizationId, lastMessageAt: { gte: periodStart } },
+      }),
     ]);
     const facts = `Published posts: ${posts}\nLeads: ${leads}\nInbox threads touched: ${threads}\nPeriod: ${periodStart.toISOString()} to ${periodEnd.toISOString()}`;
     const scope = organizationScope(organizationId);
@@ -538,11 +602,13 @@ export const reportService = {
     const { organizationId, customerId } = data;
     await planService.assertFeature(organizationId, 'reports');
 
+    const timeZone = await orgTimeZone(organizationId);
     const period =
       data.periodStart && data.periodEnd
         ? { periodStart: new Date(data.periodStart), periodEnd: new Date(data.periodEnd) }
-        : previousCalendarMonth();
+        : previousCalendarMonth(timeZone);
     const { periodStart, periodEnd } = period;
+    const instants = periodInstants(period, timeZone);
     const scope: ClientScope = { organizationId, customerIds: [customerId] };
     const where = scopeWhere(scope);
 
@@ -560,8 +626,8 @@ export const reportService = {
         select: { id: true },
       }),
       prisma.adAccount.findMany({
-        where,
-        select: { id: true },
+        where: { ...where, isAgencyAccount: false },
+        select: { id: true, currency: true },
       }),
     ]);
 
@@ -570,7 +636,6 @@ export const reportService = {
     }
 
     const integrationIds = integrations.map((row) => row.id);
-    const adAccountIds = adAccounts.map((row) => row.id);
 
     const [publishedPosts, leads, inboxThreads, insightRows, ads] = await Promise.all([
       prisma.socialPost.count({
@@ -579,12 +644,12 @@ export const reportService = {
           state: 'PUBLISHED',
           parentPostId: null,
           deletedAt: null,
-          publishDate: { gte: periodStart, lte: periodEnd },
+          publishDate: instants,
         },
       }),
-      countLeads(where, period),
+      countLeads(where, period, timeZone),
       prisma.socialInboxThread.count({
-        where: { ...where, lastMessageAt: { gte: periodStart, lte: periodEnd } },
+        where: { ...where, lastMessageAt: instants },
       }),
       integrationIds.length === 0
         ? Promise.resolve([])
@@ -596,7 +661,7 @@ export const reportService = {
             },
             _sum: { value: true },
           }),
-      adTotals(adAccountIds, period),
+      adTotals(adAccounts, period),
     ]);
 
     const insightMap = new Map(
@@ -604,7 +669,10 @@ export const reportService = {
     );
     const socialReach = insightMap.get('reach') ?? insightMap.get('page_impressions_unique') ?? 0;
     const socialImpressions =
-      insightMap.get('impressions') ?? insightMap.get('page_impressions') ?? insightMap.get('views') ?? 0;
+      insightMap.get('impressions') ??
+      insightMap.get('page_impressions') ??
+      insightMap.get('views') ??
+      0;
 
     const metrics = {
       publishedPosts,
@@ -618,6 +686,9 @@ export const reportService = {
       adLeads: ads.leads,
     };
 
+    // "Rs": this text goes into the PDF, whose font has no rupee sign.
+    const adSpendText =
+      formatMoneyParts(metrics.adSpend).replaceAll('₹', 'Rs ') || 'no ad account';
     const facts = [
       `Client: ${customer.name}`,
       `Period: ${periodStart.toISOString()} to ${periodEnd.toISOString()}`,
@@ -626,14 +697,14 @@ export const reportService = {
       `Inbox threads: ${metrics.inboxThreads}`,
       `Social reach: ${metrics.socialReach}`,
       `Social impressions: ${metrics.socialImpressions}`,
-      `Ad spend: ${metrics.adSpend}`,
+      `Ad spend: ${adSpendText}`,
       `Ad impressions: ${metrics.adImpressions}`,
       `Ad clicks: ${metrics.adClicks}`,
       `Ad leads: ${metrics.adLeads}`,
     ].join('\n');
 
     let title = `Monthly report — ${customer.name}`;
-    let body = `Published posts: ${metrics.publishedPosts}. Leads: ${metrics.leads}. Inbox threads: ${metrics.inboxThreads}. Ad spend: ${metrics.adSpend}.`;
+    let body = `Published posts: ${metrics.publishedPosts}. Leads: ${metrics.leads}. Inbox threads: ${metrics.inboxThreads}. Ad spend: ${adSpendText}.`;
     if (await isAiReady(scope)) {
       try {
         const written = await askClaude({
@@ -652,8 +723,8 @@ export const reportService = {
     }
     const narrative = await writeNarrative(scope, facts);
 
-    const { renderMonthlyClientReport } = await import('./report-pdf');
-    const pdfBuffer = await renderMonthlyClientReport({
+    const { renderReportPdf } = await import('./report-pdf.process');
+    const pdfBuffer = await renderReportPdf({
       clientName: customer.name,
       organizationName: organization?.name ?? 'Organization',
       title,

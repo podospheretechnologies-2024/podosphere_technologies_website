@@ -20,6 +20,7 @@ export const settingsSchema = z.object({
   contentSheetUrl: httpsUrl,
   brandContext: optionalText(4000),
   insightsEnabled: z.boolean().optional(),
+  adAdviceEnabled: z.boolean().optional(),
 });
 
 export const shopifyConnectSchema = z.object({

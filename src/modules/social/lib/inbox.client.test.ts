@@ -1,0 +1,246 @@
+import { describe, expect, it } from 'vitest';
+import type { InboxMessageItem, InboxNoteItem, InboxThreadItem } from '../types/inbox';
+import {
+  addTags,
+  appendText,
+  autoReplyBlocker,
+  autoRuleProblem,
+  autoSettingsProblem,
+  buildTimeline,
+  cleanAutoRule,
+  dayLabel,
+  defaultComposerMode,
+  inboxListUrl,
+  initials,
+  isLongForInstagram,
+  LONG_FOR_INSTAGRAM,
+  mergePages,
+  newAutoRule,
+  NO_INBOX_FILTERS,
+  timeLeft,
+} from './inbox.client';
+
+function message(id: string, createdAt: string, rest: Partial<InboxMessageItem> = {}) {
+  return {
+    id,
+    direction: 'inbound',
+    body: id,
+    kind: 'dm',
+    sentBy: null,
+    senderName: null,
+    hiddenAt: null,
+    createdAt,
+    ...rest,
+  } as InboxMessageItem;
+}
+
+function note(id: string, createdAt: string): InboxNoteItem {
+  return { id, body: id, authorName: 'Asha', createdAt };
+}
+
+describe('inboxListUrl', () => {
+  it('sends only what is set', () => {
+    expect(inboxListUrl('open', '  ', NO_INBOX_FILTERS)).toBe(
+      '/api/social/inbox?view=open&limit=50'
+    );
+    const url = inboxListUrl(
+      'unread',
+      ' price ',
+      { ...NO_INBOX_FILTERS, platform: 'instagram', assigneeId: 'unassigned' },
+      '2026-12-26T10:00:00.000Z'
+    );
+    expect(Object.fromEntries(new URL(url, 'https://x.test').searchParams)).toEqual({
+      view: 'unread',
+      limit: '50',
+      platform: 'instagram',
+      assigneeId: 'unassigned',
+      q: 'price',
+      before: '2026-12-26T10:00:00.000Z',
+    });
+  });
+
+  it('leaves the assignee out of "Mine"', () => {
+    expect(inboxListUrl('mine', '', { ...NO_INBOX_FILTERS, assigneeId: 'u1' })).not.toContain(
+      'assigneeId'
+    );
+  });
+});
+
+describe('mergePages', () => {
+  it('keeps a chat once', () => {
+    const thread = (id: string) => ({ id }) as InboxThreadItem;
+    const ids = mergePages([
+      [thread('a'), thread('b')],
+      [thread('b'), thread('c')],
+    ]);
+    expect(ids.map((item) => item.id)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('buildTimeline', () => {
+  it('puts notes between messages in time order', () => {
+    const items = buildTimeline(
+      [message('m1', '2026-12-26T09:00:00Z'), message('m2', '2026-12-26T09:10:00Z')],
+      [note('n1', '2026-12-26T09:05:00Z')]
+    );
+    expect(items.map((item) => item.type)).toEqual(['day', 'kind', 'message', 'note', 'message']);
+    expect(items.at(-1)).toMatchObject({ id: 'm2', startsRun: true });
+  });
+
+  it('tags the kind only where it changes and ignores old messages without one', () => {
+    const items = buildTimeline(
+      [
+        message('m1', '2026-12-26T09:00:00Z', { kind: 'comment' }),
+        message('m2', '2026-12-26T09:01:00Z', { kind: null }),
+        message('m3', '2026-12-26T09:02:00Z', { kind: 'comment' }),
+        message('m4', '2026-12-26T09:03:00Z', { kind: 'dm' }),
+      ],
+      []
+    );
+    const kinds = items.filter((item) => item.type === 'kind').map((item) => item.kind);
+    expect(kinds).toEqual(['comment', 'dm']);
+  });
+
+  it('starts a new run when someone else on our side writes', () => {
+    const items = buildTimeline(
+      [
+        message('m1', '2026-12-26T09:00:00Z', { direction: 'outbound', sentBy: 'auto' }),
+        message('m2', '2026-12-26T09:01:00Z', { direction: 'outbound', sentBy: 'team' }),
+        message('m3', '2026-12-26T09:02:00Z', { direction: 'outbound', sentBy: 'team' }),
+      ],
+      []
+    );
+    const runs = items.filter((item) => item.type === 'message').map((item) => item.startsRun);
+    expect(runs).toEqual([true, true, false]);
+  });
+});
+
+describe('defaultComposerMode', () => {
+  it('answers the way the person wrote', () => {
+    expect(defaultComposerMode('dm', ['comment', 'dm'])).toBe('dm');
+    expect(defaultComposerMode('comment', ['comment', 'dm'])).toBe('comment');
+    expect(defaultComposerMode(null, ['dm'])).toBe('dm');
+  });
+
+  it('never turns a private chat into a public answer', () => {
+    expect(defaultComposerMode('dm', ['comment'])).toBe('note');
+    expect(defaultComposerMode(null, [])).toBe('note');
+  });
+});
+
+describe('dates', () => {
+  const now = new Date(2026, 11, 26, 12, 0);
+
+  it('names the day', () => {
+    expect(dayLabel(new Date(2026, 11, 26, 1).toISOString(), now)).toBe('Today');
+    expect(dayLabel(new Date(2026, 11, 25, 23).toISOString(), now)).toBe('Yesterday');
+    expect(dayLabel(new Date(2025, 11, 26).toISOString(), now)).toContain('2025');
+  });
+
+  it('counts the reply window down', () => {
+    const inMinutes = (minutes: number) =>
+      timeLeft(new Date(now.getTime() + minutes * 60_000).toISOString(), now.getTime());
+    expect(inMinutes(312)).toBe('5h 12m left');
+    expect(inMinutes(9)).toBe('9m left');
+    expect(inMinutes(0.5)).toBe('less than a minute left');
+    expect(inMinutes(-1)).toBeNull();
+    expect(timeLeft(null, now.getTime())).toBeNull();
+  });
+});
+
+describe('text helpers', () => {
+  it('makes initials', () => {
+    expect(initials('Asha Rao')).toBe('AR');
+    expect(initials('siyara')).toBe('SI');
+    expect(initials('🌸 flower')).toBe('🌸F');
+    expect(initials(null)).toBe('?');
+  });
+
+  it('keeps typed text when a saved reply is added', () => {
+    expect(appendText('Hi  ', 'Thanks')).toBe('Hi\nThanks');
+    expect(appendText(' ', 'Thanks')).toBe('Thanks');
+  });
+
+  it('adds tags once, trimmed and within the limits', () => {
+    expect(addTags(['VIP'], ' vip , New   lead ,')).toEqual(['VIP', 'New lead']);
+    expect(addTags(['a'], 'b, c', { max: 2, maxLength: 5 })).toEqual(['a', 'b']);
+    expect(addTags([], 'abcdef', { max: 2, maxLength: 3 })).toEqual(['abc']);
+  });
+
+  it('measures Instagram messages in bytes', () => {
+    expect(isLongForInstagram('a'.repeat(1000))).toBe(false);
+    expect(isLongForInstagram('न'.repeat(334))).toBe(true);
+  });
+});
+
+describe('auto rules', () => {
+  const rule = { ...newAutoRule(), name: 'Price', keywords: ['price'], replyWith: 'text' as const };
+
+  it('drops text of hidden fields', () => {
+    const texts = { commentText: 'Sent!', dmText: ' Hi ', aiNotes: 'Notes' };
+    expect(cleanAutoRule({ ...rule, ...texts, source: 'dm' })).toMatchObject({
+      commentText: null,
+      dmText: 'Hi',
+      aiNotes: null,
+    });
+    expect(cleanAutoRule({ ...rule, ...texts, replyWith: 'ai_draft' })).toMatchObject({
+      commentText: null,
+      dmText: null,
+      aiNotes: 'Notes',
+    });
+    expect(
+      cleanAutoRule({ ...rule, ...texts, trigger: 'any', replyWith: 'ai_send' })
+    ).toMatchObject({ keywords: [], commentText: null, dmText: 'Hi' });
+  });
+
+  it('says what is missing', () => {
+    expect(autoRuleProblem({ ...rule, name: ' ' })).toMatch(/name/);
+    expect(autoRuleProblem({ ...rule, keywords: [] })).toMatch(/word/);
+    expect(autoRuleProblem({ ...rule, commentText: 'Hi' })).toMatch(/private message/);
+    expect(autoRuleProblem({ ...rule, source: 'comment', commentText: 'Hi' })).toBeNull();
+    expect(autoRuleProblem({ ...rule, dmText: 'Hi' })).toBeNull();
+    expect(autoRuleProblem({ ...rule, replyWith: 'ai_draft' })).toBeNull();
+    expect(
+      autoRuleProblem({ ...rule, trigger: 'first_message', source: 'comment', commentText: 'Hi' })
+    ).toMatch(/DM/);
+  });
+
+  it('checks the Instagram length unless the rule is for Facebook only', () => {
+    const dmText = 'न'.repeat(400);
+    expect(autoRuleProblem({ ...rule, dmText })).toBe(LONG_FOR_INSTAGRAM);
+    expect(autoRuleProblem({ ...rule, dmText, platform: 'facebook' })).toBeNull();
+  });
+
+  it('checks the settings', () => {
+    const settings = {
+      enabled: false,
+      hoursStart: '10:00',
+      hoursEnd: '19:00',
+      hoursTimezone: 'Asia/Kolkata',
+      hoursDays: [1],
+      handoverKeywords: ['team'],
+      handoverMessage: 'Sure.',
+      signature: '',
+      assigneeId: null,
+    };
+    expect(autoSettingsProblem(settings)).toBeNull();
+    expect(autoSettingsProblem({ ...settings, hoursDays: [] })).toMatch(/day/);
+    expect(autoSettingsProblem({ ...settings, handoverMessage: ' ' })).toMatch(/message/);
+  });
+});
+
+describe('autoReplyBlocker', () => {
+  const channel = { id: 'c', platform: 'instagram', name: 'shop', needsReconnect: false };
+  const active = { id: 'r', ...newAutoRule() };
+
+  it('needs a working account and an active rule', () => {
+    expect(autoReplyBlocker({ channels: [], rules: [active] })).toMatch(/Connect/);
+    expect(
+      autoReplyBlocker({ channels: [{ ...channel, needsReconnect: true }], rules: [active] })
+    ).toMatch(/Reconnect/);
+    expect(
+      autoReplyBlocker({ channels: [channel], rules: [{ ...active, active: false }] })
+    ).toMatch(/rule/);
+    expect(autoReplyBlocker({ channels: [channel], rules: [active] })).toBeNull();
+  });
+});

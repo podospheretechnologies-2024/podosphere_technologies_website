@@ -6,6 +6,14 @@ import { prisma } from '@/shared/lib/prisma';
 
 export const metadata: Metadata = { title: 'Data Deletion' };
 
+const STATUS_LABELS: Record<string, string> = {
+  received: 'Received',
+  processing: 'Processing',
+  confirmed: 'Processing',
+  completed: 'Completed',
+  declined: 'Closed',
+};
+
 /**
  * Meta App settings → "Data deletion instructions URL" points here.
  * Callback (/api/meta/data-deletion) links users here with ?code= for status.
@@ -37,7 +45,7 @@ export default async function DataDeletionPage({
                 Confirmation code: <strong>{statusRow.confirmationCode}</strong>
               </li>
               <li>
-                Status: <strong>{statusRow.status}</strong>
+                Status: <strong>{STATUS_LABELS[statusRow.status] ?? statusRow.status}</strong>
               </li>
               <li>Received: {statusRow.createdAt.toISOString().slice(0, 10)}</li>
               {statusRow.completedAt && (
@@ -85,8 +93,9 @@ export default async function DataDeletionPage({
         <h2>Delete all your data</h2>
         <p>
           Submit the form below, or email <strong>{legal.contactEmail}</strong> from your account&apos;s email
-          address with the subject &ldquo;Data deletion request&rdquo; and your workspace name. We confirm the
-          request and delete your account, workspace, connected accounts, posts, messages, leads and analytics
+          address with the subject &ldquo;Data deletion request&rdquo; and your workspace name. An owner or
+          admin of the workspace confirms the request first. We then delete your account, workspace, connected
+          accounts, posts, messages, leads and analytics
           within <strong>30 days</strong>, except records we must keep by law. We&apos;ll email you when it&apos;s
           done.
         </p>

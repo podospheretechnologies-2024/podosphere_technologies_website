@@ -5,13 +5,14 @@ import { useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useWorkspaceRole } from '../shell/workspace-role-context';
+import { DeletionRequestsCard } from './deletion-requests-card';
 import { HashtagGroupsCard } from './hashtag-groups-card';
 import { OpsPortalCard } from './ops-portal-card';
 import { SignaturesCard } from './signatures-card';
 import { TagsCard } from './tags-card';
 import { TemplatesCard } from './templates-card';
 
-type SettingsTab = 'sets' | 'signatures' | 'tags' | 'hashtags' | 'operations';
+type SettingsTab = 'sets' | 'signatures' | 'tags' | 'hashtags' | 'operations' | 'deletion';
 
 const tabs: { id: SettingsTab; label: string; description: string }[] = [
   {
@@ -35,7 +36,14 @@ const tabs: { id: SettingsTab; label: string; description: string }[] = [
     label: 'Operations portal',
     description: 'Share clients and activity with your agency Operations portal.',
   },
+  {
+    id: 'deletion',
+    label: 'Data deletion',
+    description: 'Requests from the public data deletion page. You decide what happens.',
+  },
 ];
+
+const ADMIN_TABS: SettingsTab[] = ['operations', 'deletion'];
 
 const externalLinks = [
   { href: `${SOCIAL_BASE_PATH}/automation`, label: 'Webhooks' },
@@ -43,10 +51,12 @@ const externalLinks = [
   { href: '/dashboard/team', label: 'Team & access' },
 ];
 
-export function SettingsPanel() {
-  const [tab, setTab] = useState<SettingsTab>('sets');
+export function SettingsPanel({ initialTab }: { initialTab?: string }) {
   const { canManageCampaigns } = useWorkspaceRole();
-  const visibleTabs = tabs.filter((entry) => entry.id !== 'operations' || canManageCampaigns);
+  const visibleTabs = tabs.filter((entry) => !ADMIN_TABS.includes(entry.id) || canManageCampaigns);
+  const [tab, setTab] = useState<SettingsTab>(
+    () => visibleTabs.find((entry) => entry.id === initialTab)?.id ?? 'sets'
+  );
   const active = tabs.find((entry) => entry.id === tab)!;
 
   return (
@@ -93,6 +103,7 @@ export function SettingsPanel() {
         {tab === 'tags' && <TagsCard />}
         {tab === 'hashtags' && <HashtagGroupsCard />}
         {tab === 'operations' && canManageCampaigns && <OpsPortalCard />}
+        {tab === 'deletion' && canManageCampaigns && <DeletionRequestsCard />}
       </div>
     </div>
   );

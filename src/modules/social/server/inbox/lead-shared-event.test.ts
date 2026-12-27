@@ -1,0 +1,71 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/shared/server/access', () => ({ getAccess: vi.fn() }));
+vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({ META_GRAPH_VERSION: 'v1' }) }));
+vi.mock('@/shared/lib/prisma', () => ({
+  prisma: {
+    socialIntegration: { findFirst: vi.fn() },
+    socialLead: { findFirst: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
+  },
+}));
+vi.mock('../ai/claude.client', () => ({ askClaude: vi.fn(), isClaudeConfigured: () => false }));
+vi.mock('../integrations/integration.service', () => ({
+  integrationService: { getAccessToken: async () => 'token' },
+}));
+vi.mock('../integrations/providers/meta/graph-client', () => ({
+  graphGet: async () => ({ field_data: [{ name: 'City', values: ['Jaipur'] }] }),
+  graphPost: vi.fn(),
+  graphDelete: vi.fn(),
+}));
+vi.mock('../notifications/notification.service', () => ({
+  notificationService: { newLead: async () => null },
+}));
+vi.mock('../whatsapp/lead-whatsapp.service', () => ({
+  leadWhatsAppService: { onNewLead: vi.fn() },
+}));
+vi.mock('../podocrm/podocrm-lead-sync.service', () => ({
+  podoCrmLeadSyncService: { isLinked: async () => false },
+}));
+const leadCreated = vi.fn();
+vi.mock('../ops-portal/portal-events.service', () => ({
+  portalEvents: { leadCreated: (...args: unknown[]) => leadCreated(...args) },
+}));
+
+import { prisma } from '@/shared/lib/prisma';
+import { inboxService } from './inbox.service';
+
+const db = prisma as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>>;
+const webhook = {
+  object: 'page',
+  entry: [{ id: 'page-1', changes: [{ field: 'leadgen', value: { leadgen_id: 'lg-1' } }] }],
+};
+
+describe('a form lead', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db.socialIntegration.findFirst.mockResolvedValue({ organizationId: 'org-a', customerId: 'c1' });
+    db.socialLead.findFirst.mockResolvedValue(null);
+    db.socialLead.upsert.mockResolvedValue({ id: 'lead-1' });
+  });
+
+  it('is offered to the Operations portal once, when it is new', async () => {
+    expect(await inboxService.ingestPageWebhook(webhook)).toEqual({ stored: 1 });
+    expect(leadCreated).toHaveBeenCalledWith('org-a', 'lead-1', 'page-1');
+
+    db.socialLead.findFirst.mockResolvedValue({ id: 'lead-1' });
+    await inboxService.ingestPageWebhook(webhook);
+    expect(leadCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows its answers only where they are asked for', async () => {
+    db.socialLead.findMany.mockResolvedValue([
+      { id: 'lead-1', payload: { answers: { city: 'Jaipur' } }, createdAt: new Date() },
+    ]);
+    const scope = { organizationId: 'org-a', customerIds: ['c1'] };
+    const [plain] = await inboxService.listLeads(scope);
+    expect(plain).not.toHaveProperty('answers');
+    const [full] = await inboxService.listLeads(scope, { withAnswers: true });
+    expect(full).toMatchObject({ answers: [{ question: 'City', answer: 'Jaipur' }] });
+  });
+});

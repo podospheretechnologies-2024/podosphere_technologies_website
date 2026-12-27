@@ -91,6 +91,10 @@ OAuth scopes requested at connect time. Source of truth:
 - `read_insights`
 - `pages_read_user_content`
 - `pages_manage_engagement`
+- `pages_messaging`
+- `leads_retrieval`
+- `pages_manage_metadata`
+- `pages_manage_ads`
 
 ### Instagram — `InstagramProvider.scopes`
 
@@ -99,10 +103,19 @@ OAuth scopes requested at connect time. Source of truth:
 - `instagram_basic`
 - `instagram_content_publish`
 - `instagram_manage_comments`
+- `instagram_manage_messages`
 - `instagram_manage_insights`
 - `pages_show_list`
 - `pages_read_engagement`
 - `business_management`
+- `pages_manage_metadata`
+
+### For the chat inbox and auto replies
+
+`pages_show_list`, `pages_manage_metadata`, `pages_messaging`, `pages_read_engagement`,
+`pages_read_user_content`, `pages_manage_engagement`, `instagram_basic`,
+`instagram_manage_comments`, `instagram_manage_messages`, `business_management`.
+How the inbox uses them: `docs/CHAT_SERVICE.md`.
 
 ### Related (not in FB/IG provider arrays)
 

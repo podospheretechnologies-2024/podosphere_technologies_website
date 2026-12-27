@@ -1,8 +1,10 @@
 import 'server-only';
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
+import { lastDays } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { analyticsService } from '../../analytics/analytics.service';
 import { inboxService } from '../../inbox/inbox.service';
 import { customerIdFromScope } from '../claude.client';
@@ -16,13 +18,45 @@ export type AgentToolContext = {
   readOnly?: boolean;
 };
 
+type AnalyticsSummary = Awaited<ReturnType<typeof analyticsService.summary>>;
+
+/**
+ * A client is not told about failed posts or how many drafts the agency has: the team is, and the
+ * rest of the portal says nothing about them either.
+ */
+function publishingFacts(summary: AnalyticsSummary, forClient: boolean) {
+  const { published, scheduled } = summary.totals;
+  return forClient
+    ? { totals: { published, scheduled } }
+    : { totals: summary.totals, successRate: summary.successRate };
+}
+
+function channelFacts(channel: AnalyticsSummary['channels'][number], forClient: boolean) {
+  return {
+    name: channel.name,
+    provider: channel.providerName,
+    published: channel.published,
+    ...(forClient ? {} : { failed: channel.failed }),
+    metrics: channel.metrics,
+  };
+}
+
+type Lead = Awaited<ReturnType<typeof inboxService.listLeads>>[number];
+
+/** What the Leads page of the portal shows: nothing about who works on it or what failed to send. */
+function leadFacts(lead: Lead, forClient: boolean) {
+  if (!forClient) return lead;
+  const { id, source, name, email, phone, stage, score, adName, createdAt } = lead;
+  return { id, source, name, email, phone, stage, score, adName, createdAt };
+}
+
 function compactJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
 /** Read + write tools. Scope is closed over from the session — never taken from model args. */
 export function buildAgentTools(ctx: AgentToolContext) {
-  const { scope, threadId } = ctx;
+  const { scope, threadId, readOnly: forClient = false } = ctx;
   const customerId = customerIdFromScope(scope);
 
   const getAnalytics = betaZodTool({
@@ -40,16 +74,8 @@ export function buildAgentTools(ctx: AgentToolContext) {
         scope.customerIds
       );
       return compactJson({
-        totals: summary.totals,
-        successRate: summary.successRate,
-        channels: summary.channels.map((c) => ({
-          id: c.id,
-          name: c.name,
-          provider: c.providerName,
-          published: c.published,
-          failed: c.failed,
-          metrics: c.metrics,
-        })),
+        ...publishingFacts(summary, forClient),
+        channels: summary.channels.map((c) => ({ id: c.id, ...channelFacts(c, forClient) })),
         topPosts: summary.posts.slice(0, 8).map((p) => ({
           id: p.id,
           content: p.content.slice(0, 160),
@@ -114,7 +140,10 @@ export function buildAgentTools(ctx: AgentToolContext) {
     }),
     run: async (args) => {
       const leads = await inboxService.listLeads(scope, { stage: args.stage });
-      return compactJson({ count: leads.length, leads: leads.slice(0, 40) });
+      return compactJson({
+        count: leads.length,
+        leads: leads.slice(0, 40).map((lead) => leadFacts(lead, forClient)),
+      });
     },
   });
 
@@ -124,8 +153,14 @@ export function buildAgentTools(ctx: AgentToolContext) {
       'Queue a post draft for human approval. Does NOT publish. Returns a pending action id.',
     inputSchema: z.object({
       content: z.string().min(1).max(10000),
-      integrationId: z.string().optional().describe('Channel id when known; otherwise first channel is used on approve'),
-      scheduledAt: z.string().optional().describe('Optional ISO datetime suggestion for scheduling'),
+      integrationId: z
+        .string()
+        .optional()
+        .describe('Channel id when known; otherwise first channel is used on approve'),
+      scheduledAt: z
+        .string()
+        .optional()
+        .describe('Optional ISO datetime suggestion for scheduling'),
     }),
     run: async (args) => {
       const action = await prisma.socialAiAction.create({
@@ -190,17 +225,22 @@ export function buildAgentTools(ctx: AgentToolContext) {
 
 /**
  * Snapshot of this client’s posts / analytics / leads for grounded Q&A when the
- * Anthropic tool runner is unavailable (OpenAI / Gemini BYO or env keys).
+ * Anthropic tool runner is unavailable (OpenAI / Gemini BYO or env keys). `forClient` when a client
+ * asks in the portal.
  */
-export async function gatherClientAgentContext(scope: ClientScope): Promise<string> {
+export async function gatherClientAgentContext(
+  scope: ClientScope,
+  { forClient }: { forClient: boolean }
+): Promise<string> {
   const now = new Date();
-  const start = new Date(now.getTime() - 30 * DAY_MS);
+  // The same 30 days as Home and the Analytics page.
+  const window = lastDays(30, await orgTimeZone(scope.organizationId), now);
   const end = new Date(now.getTime() + 30 * DAY_MS);
 
   const [summary, scheduled, leads] = await Promise.all([
     analyticsService.summary(
       scope.organizationId,
-      { startDate: start.toISOString(), endDate: now.toISOString() },
+      { startDate: window.fromAt.toISOString(), endDate: window.until.toISOString() },
       scope.customerIds
     ),
     prisma.socialPost.findMany({
@@ -224,15 +264,10 @@ export async function gatherClientAgentContext(scope: ClientScope): Promise<stri
 
   return compactJson({
     analyticsLast30Days: {
-      totals: summary.totals,
-      successRate: summary.successRate,
-      channels: summary.channels.map((c) => ({
-        name: c.name,
-        provider: c.providerName,
-        published: c.published,
-        failed: c.failed,
-        metrics: c.metrics,
-      })),
+      from: window.fromDay,
+      to: window.toDay,
+      ...publishingFacts(summary, forClient),
+      channels: summary.channels.map((c) => channelFacts(c, forClient)),
       topPosts: summary.posts.slice(0, 8).map((p) => ({
         content: p.content.slice(0, 160),
         publishDate: p.publishDate,
@@ -246,6 +281,6 @@ export async function gatherClientAgentContext(scope: ClientScope): Promise<stri
       channel: row.integration.name,
       provider: row.integration.providerIdentifier,
     })),
-    leads: leads.slice(0, 40),
+    leads: leads.slice(0, 40).map((lead) => leadFacts(lead, forClient)),
   });
 }

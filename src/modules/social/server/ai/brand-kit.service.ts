@@ -25,8 +25,11 @@ function customerIdForWrite(scope: ClientScope): string | null {
 export const brandKitService = {
   async get(scope: ClientScope): Promise<BrandKit> {
     const row = await prisma.socialBrandKit.findFirst({
-      where: scopeWhere(scope),
-      orderBy: { updatedAt: 'desc' },
+      // "All clients" is the agency's own kit, not the newest kit of any client.
+      where:
+        scope.customerIds === 'all'
+          ? { organizationId: scope.organizationId, customerId: null }
+          : scopeWhere(scope),
     });
     return { ...emptyBrandKit(), ...((row?.data ?? {}) as Partial<BrandKit>) };
   },

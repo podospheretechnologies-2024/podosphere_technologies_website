@@ -32,37 +32,27 @@ export const portalSetPasswordSchema = z
     message: 'Passwords do not match',
   });
 
+/** Digits only; `null` when the field was emptied. */
+const phone = z
+  .string()
+  .trim()
+  .max(32)
+  .transform((value) => (value ? value.replace(/\D/g, '') : null))
+  .refine((digits) => digits === null || (digits.length >= 10 && digits.length <= 15), {
+    message: 'WhatsApp phone: enter the full number with country code, e.g. 9198…, or leave it empty',
+  });
+
 export const createPortalApproverSchema = z.object({
   email,
   name: z.string().trim().min(1, 'Name is required').max(191),
-  phone: z
-    .string()
-    .trim()
-    .max(32)
-    .optional()
-    .transform((value) => {
-      if (!value) return undefined;
-      const digits = value.replace(/\D/g, '');
-      return digits.length >= 10 ? digits : undefined;
-    }),
+  phone: phone.optional(),
 });
 
 export const updatePortalApproverSchema = z.object({
   disabled: z.boolean().optional(),
   email: z.string().trim().email().max(320).optional(),
   name: z.string().trim().min(1).max(120).optional(),
-  phone: z
-    .string()
-    .trim()
-    .max(32)
-    .nullable()
-    .optional()
-    .transform((value) => {
-      if (value === null) return null;
-      if (value === undefined) return undefined;
-      const digits = value.replace(/\D/g, '');
-      return digits.length >= 10 ? digits : null;
-    }),
+  phone: phone.nullable().optional(),
 });
 
 export const portalApproverPasswordActionSchema = z.object({

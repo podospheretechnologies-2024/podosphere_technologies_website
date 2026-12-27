@@ -17,6 +17,9 @@ export class RefreshTokenError extends ProviderError {}
 // The platform rejected the request content; retrying will not help.
 export class BadBodyError extends ProviderError {}
 
+// The login worked, but it has no account this provider can connect.
+export class NoAccountsError extends BadBodyError {}
+
 // The platform is busy, rate limiting or unreachable; the same request can work later.
 export class TransientProviderError extends ProviderError {}
 

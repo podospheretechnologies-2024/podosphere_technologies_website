@@ -41,6 +41,10 @@ vi.mock('../growth/ga4.service', () => ({
         sources: [],
         landing: [],
         devices: [],
+        pages: null,
+        cities: null,
+        events: null,
+        streams: null,
         updatedAt: '2026-11-17T00:00:00.000Z',
       },
     }),
@@ -65,6 +69,7 @@ vi.mock('@/shared/lib/prisma', () => {
   });
   return {
     prisma: {
+      organization: { findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }) },
       shopifyDailyMetric: model(),
       adAccount: model(),
       adInsightDaily: model(),
@@ -99,6 +104,7 @@ describe('portal sales / growth tenant isolation', () => {
     expect(whereOf(db.adAccount.findMany)).toEqual({
       organizationId: ORG,
       customerId: CLIENT_A,
+      isAgencyAccount: false,
     });
   });
 
@@ -122,7 +128,7 @@ describe('portal sales / growth tenant isolation', () => {
     expect(summary.shopify.connected).toBe(true);
   });
 
-  it('never returns another client\'s GA4 when that client has no property', async () => {
+  it("never returns another client's GA4 when that client has no property", async () => {
     vi.mocked(ga4Service.website).mockResolvedValueOnce({ property: null, snapshot: null });
     const summary = await portalSalesService.summary({
       organizationId: ORG,
@@ -165,6 +171,10 @@ describe('portal sales / growth tenant isolation', () => {
         sources: [],
         landing: [],
         devices: [],
+        pages: null,
+        cities: null,
+        events: null,
+        streams: null,
         updatedAt: '2026-11-17T00:00:00.000Z',
       },
     });
@@ -214,8 +224,8 @@ describe('portal sales / growth tenant isolation', () => {
     expect(JSON.stringify(a)).not.toMatch(/Site B|9999|accessToken|refreshToken/);
   });
 
-  it('scopes ad spend aggregation to this client\'s account ids only', async () => {
-    db.adAccount.findMany.mockResolvedValueOnce([{ id: 'acc-a' }]);
+  it("scopes ad spend aggregation to this client's account ids only", async () => {
+    db.adAccount.findMany.mockResolvedValueOnce([{ id: 'acc-a', currency: 'INR' }]);
     await portalSalesService.summary({ organizationId: ORG, customerId: CLIENT_A });
     expect(whereOf(db.adInsightDaily.groupBy)).toMatchObject({
       adAccountId: { in: ['acc-a'] },
