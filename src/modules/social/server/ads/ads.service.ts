@@ -384,7 +384,7 @@ export class AdsGraphError extends HttpError {
     readonly graphStatus = error.status,
     readonly graphCode = error.code
   ) {
-    super(502, `Meta: ${withoutToken(error.message, token)}`);
+    super(502, `Meta: ${withoutToken(error.userMessage || error.message, token)}`);
   }
 }
 

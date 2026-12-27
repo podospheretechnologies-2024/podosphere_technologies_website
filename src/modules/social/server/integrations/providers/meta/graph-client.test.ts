@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { GraphApiError } from './graph-client';
+import { describe, it, expect, vi } from 'vitest';
+import { GraphApiError, graphPost } from './graph-client';
 
 /** The real payload behind the `(#10)` backfill failures in the prod worker logs. */
 function pagesReadUserContentError(): GraphApiError {
@@ -52,4 +52,17 @@ describe('GraphApiError classification', () => {
     expect(error.isPermissionError).toBe(false);
     expect(error.isRateLimitError).toBe(false);
   });
+});
+
+it("keeps Meta's explanation for people next to the technical message", async () => {
+  const error = { message: 'Invalid parameter', code: 100, error_user_msg: 'The name is too long.' };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ error }, { status: 400 }))
+  );
+  await expect(graphPost({ version: 'v1' }, '10', 't', {})).rejects.toMatchObject({
+    message: 'Invalid parameter',
+    userMessage: 'The name is too long.',
+  });
+  vi.unstubAllGlobals();
 });

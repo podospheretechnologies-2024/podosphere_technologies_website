@@ -33,7 +33,9 @@ export class GraphApiError extends Error {
     public code?: number,
     public subcode?: number,
     public type?: string,
-    public fbtraceId?: string
+    public fbtraceId?: string,
+    /** Meta's own explanation for people; often the only place with the real reason. */
+    public userMessage?: string
   ) {
     super(message);
   }
@@ -249,7 +251,8 @@ async function fetchJson<T>(url: URL, init: RequestInit = {}): Promise<T> {
       e.code,
       e.error_subcode,
       e.type,
-      e.fbtrace_id
+      e.fbtrace_id,
+      e.error_user_msg || undefined
     );
   }
 
