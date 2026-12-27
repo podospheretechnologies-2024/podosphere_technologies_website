@@ -215,7 +215,12 @@ describe('numbers of our own posts', () => {
           elements: [
             {
               share: 'urn:li:share:1',
-              totalShareStatistics: { impressionCount: 50, clickCount: 4, likeCount: 2, shareCount: 1 },
+              totalShareStatistics: {
+                impressionCount: 50,
+                clickCount: 4,
+                likeCount: 2,
+                shareCount: 1,
+              },
             },
           ],
         },
@@ -287,7 +292,11 @@ describe('a login that ends soon', () => {
       tokenExpiration: { gt: NOW, lt: new Date('2027-01-03T09:00:00Z') },
     });
     const [[alert]] = vi.mocked(notificationService.create).mock.calls;
-    expect(alert).toMatchObject({ organizationId: 'org-a', customerId: 'client-a', dedupeHours: 192 });
+    expect(alert).toMatchObject({
+      organizationId: 'org-a',
+      customerId: 'client-a',
+      dedupeHours: 192,
+    });
     expect(alert.content).toMatch(/"Lamps" ends on 2 January\. Reconnect/);
     expect(alert.dedupePrefix).toBe(alert.content);
   });

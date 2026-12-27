@@ -21,9 +21,7 @@ describe('linkedinProblem', () => {
     expect(linkedinProblem({ content: 'Hi', media: [{ type: 'image' }] })).toBeNull();
     const unknown = { ...image, mimeType: 'application/octet-stream' };
     expect(linkedinProblem({ content: 'Hi', media: [unknown] })).toBeNull();
-    expect(
-      linkedinProblem({ content: 'Hi', media: [webp, webp], options: document() })
-    ).toBeNull();
+    expect(linkedinProblem({ content: 'Hi', media: [webp, webp], options: document() })).toBeNull();
   });
 
   it('says what a document needs', () => {

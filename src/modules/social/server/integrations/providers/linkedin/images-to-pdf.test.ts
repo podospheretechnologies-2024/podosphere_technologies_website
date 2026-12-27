@@ -6,7 +6,9 @@ vi.mock('server-only', () => ({}));
 import { ImagePageError, imagesToPdf } from './images-to-pdf';
 
 const picture = (width: number, height: number) =>
-  sharp({ create: { width, height, channels: 4, background: { r: 200, g: 30, b: 30, alpha: 0.5 } } });
+  sharp({
+    create: { width, height, channels: 4, background: { r: 200, g: 30, b: 30, alpha: 0.5 } },
+  });
 const file = (data: Buffer | Promise<Buffer>) => ({ read: async () => data });
 
 /** Follows the PDF's own table to every object, the way a reader does. */

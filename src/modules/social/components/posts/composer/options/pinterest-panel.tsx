@@ -7,7 +7,7 @@ import {
   PINTEREST_LINK_MAX_LENGTH,
   PINTEREST_TITLE_MAX_LENGTH,
 } from '../../../../config/channel-options';
-import { pinterestProblem } from '../../../../config/publish-rules/pinterest';
+import { PINTEREST_MAX_IMAGES, pinterestProblem } from '../../../../config/publish-rules/pinterest';
 import { usePinterestBoards } from '../../../../hooks/use-pinterest-boards';
 import type { PostMedia } from '../../../../types/post';
 import { PanelFrame } from './panel-frame';
@@ -168,8 +168,11 @@ function noteFor(media: PostMedia[]): string | null {
   if (problem) return problem;
   if (media.some((item) => item.type === 'video')) {
     return media.length > 1
-      ? 'Goes out as a video pin; the image is its cover.'
+      ? 'Goes out as a video pin; the first image is its cover.'
       : 'Goes out as a video pin; its cover is taken from the first second. Attach an image for another cover.';
+  }
+  if (media.length > PINTEREST_MAX_IMAGES) {
+    return `Goes out as a carousel with the first ${PINTEREST_MAX_IMAGES} images; Pinterest takes no more.`;
   }
   return media.length > 1
     ? 'Goes out as a carousel. Pinterest wants all its images in the same shape.'

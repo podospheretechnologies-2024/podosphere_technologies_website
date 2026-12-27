@@ -173,9 +173,19 @@ it('publishes several images as a carousel, in their order', async () => {
   });
 });
 
+it('publishes the first five images of a longer carousel', async () => {
+  pinterest(made);
+  await publish(['1', '2', '3', '4', '5', '6'].map((name) => image(`${name}.jpg`)));
+  expect(pins()).toHaveLength(1);
+  const items = (pin() as { media_source: { items: { url: string }[] } }).media_source.items;
+  expect(items.map(({ url }) => url)).toEqual(
+    ['1', '2', '3', '4', '5'].map((name) => `https://app.test/${name}.jpg`)
+  );
+});
+
 it('asks Pinterest nothing when the media cannot be a pin', async () => {
   pinterest({});
-  for (const media of [[], [video(), video()], Array.from({ length: 6 }, () => image())]) {
+  for (const media of [[], [video(), video()]]) {
     expect(await publish(media)).toBeInstanceOf(BadBodyError);
   }
   expect(calls).toEqual([]);

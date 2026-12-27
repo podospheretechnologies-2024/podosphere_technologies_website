@@ -95,12 +95,12 @@ describe('the other fields', () => {
     expect(html({}, [file('image')])).not.toContain('Goes out as');
     expect(html({}, [file('image'), file('image')])).toContain('as a carousel');
     expect(html({}, [file('video')])).toContain('from the first second');
-    expect(html({}, [file('video'), file('image')])).toContain('the image is its cover');
+    expect(html({}, [file('video'), file('image')])).toContain('the first image is its cover');
     expect(
       html(
         {},
         Array.from({ length: 6 }, () => file('image'))
       )
-    ).toContain('up to 5 images');
+    ).toContain('with the first 5 images');
   });
 });

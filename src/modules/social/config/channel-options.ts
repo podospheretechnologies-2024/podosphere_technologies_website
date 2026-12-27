@@ -241,6 +241,7 @@ export function describeChannelOptions(options: ChannelOptions | null | undefine
     ['Title', pinterest?.title],
     ['Board', pinterest?.boardName],
     ['Link', pinterest?.link],
+    ['Alt text', pinterest?.altText],
     ['Shown as', linkedin?.asDocument ? 'Document' : undefined],
     ['Document title', linkedin?.asDocument ? linkedin.documentTitle : undefined],
   ];

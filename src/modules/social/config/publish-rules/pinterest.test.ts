@@ -13,17 +13,17 @@ describe('pinterestProblem', () => {
     [1, 0],
     [2, 0],
     [5, 0],
+    [10, 0],
     [0, 1],
     [1, 1],
+    [2, 1],
   ])('takes %i images and %i videos', (images, videos) => {
     expect(pinterestProblem({ content: '', media: files(images, videos) })).toBeNull();
   });
 
   it.each([
     [0, 0, /need an image or a video/],
-    [6, 0, /up to 5 images/],
     [0, 2, /one video/],
-    [2, 1, /one image next to it/],
   ])('refuses %i images and %i videos', (images, videos, message) => {
     expect(pinterestProblem({ content: '', media: files(images, videos) })).toMatch(message);
   });

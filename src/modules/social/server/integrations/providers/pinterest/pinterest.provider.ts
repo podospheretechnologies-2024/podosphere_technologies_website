@@ -1,5 +1,5 @@
 import 'server-only';
-import { pinterestProblem } from '../../../../config/publish-rules/pinterest';
+import { PINTEREST_MAX_IMAGES, pinterestProblem } from '../../../../config/publish-rules/pinterest';
 import { BadBodyError, UnconfirmedPublishError } from '../../core/provider.errors';
 import {
   kindForStatus,
@@ -206,7 +206,10 @@ export class PinterestProvider extends SocialProviderBase {
       };
     }
     return images.length > 1
-      ? { source_type: 'multiple_image_urls', items: images.map(({ url }) => ({ url })) }
+      ? {
+          source_type: 'multiple_image_urls',
+          items: images.slice(0, PINTEREST_MAX_IMAGES).map(({ url }) => ({ url })),
+        }
       : { source_type: 'image_url', url: images[0].url };
   }
 

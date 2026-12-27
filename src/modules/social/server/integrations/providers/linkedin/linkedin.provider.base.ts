@@ -10,7 +10,10 @@ import {
   TransientProviderError,
   UnconfirmedPublishError,
 } from '../../core/provider.errors';
-import { SocialProviderBase, type ProviderErrorClassification } from '../../core/social-provider.base';
+import {
+  SocialProviderBase,
+  type ProviderErrorClassification,
+} from '../../core/social-provider.base';
 import type {
   AuthenticateParams,
   GeneratedAuthUrl,

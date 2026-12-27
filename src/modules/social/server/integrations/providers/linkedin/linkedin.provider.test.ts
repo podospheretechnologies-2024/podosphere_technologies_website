@@ -51,7 +51,9 @@ const answers = (...list: Answer[]) => {
 };
 const LIVE: Answer = [{}, 201, { 'x-restli-id': 'urn:li:share:1' }];
 const NOT_READY: Answer = [{ code: 'MEDIA_ASSET_WAITING_UPLOAD', status: 400 }, 400];
-const started = (value: object): Answer => [{ value: { uploadUrl: 'https://up.test/1', ...value } }];
+const started = (value: object): Answer => [
+  { value: { uploadUrl: 'https://up.test/1', ...value } },
+];
 
 /** Method, address and JSON body of every request. */
 const requests = () =>
@@ -106,7 +108,9 @@ describe('a file that is not ready', () => {
 
   it('gives up after some minutes', async () => {
     answers(started({ image: 'urn:li:image:1' }), [{}]);
-    fetchMock.mockImplementation(async () => new Response(JSON.stringify(NOT_READY[0]), { status: 400 }));
+    fetchMock.mockImplementation(
+      async () => new Response(JSON.stringify(NOT_READY[0]), { status: 400 })
+    );
     await expect(settle(profile.post(target, withMedia('image')))).rejects.toThrow(/too long/);
     expect(fetchMock.mock.calls.length).toBeLessThan(16);
   });
@@ -179,7 +183,11 @@ describe('a file that is not ready', () => {
       'POST',
       '/videos?action=finalizeUpload',
       {
-        finalizeUploadRequest: { video: 'urn:li:video:1', uploadToken: '', uploadedPartIds: ['a', 'b'] },
+        finalizeUploadRequest: {
+          video: 'urn:li:video:1',
+          uploadToken: '',
+          uploadedPartIds: ['a', 'b'],
+        },
       },
     ]);
     expect(Buffer.from(fetchMock.mock.calls[2][1].body).toString()).toBe('le');
@@ -230,9 +238,9 @@ describe('several images', () => {
     await expect(settle(page.post(target, carousel))).rejects.toThrow(
       new BadBodyError('linkedin-page', 'Image 2 is damaged')
     );
-    await expect(settle(page.post(target, { ...carousel, media: [media('image')] }))).rejects.toThrow(
-      /2 to 20 images/
-    );
+    await expect(
+      settle(page.post(target, { ...carousel, media: [media('image')] }))
+    ).rejects.toThrow(/2 to 20 images/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -325,11 +333,21 @@ describe('connecting company pages', () => {
             acl('2', 'CONTENT_ADMINISTRATOR'),
             acl('3', 'ANALYST'),
             acl('4', 'ADMINISTRATOR', 'REVOKED'),
-            { role: 'ADMINISTRATOR', state: 'APPROVED', organization: 'urn:li:organizationBrand:5' },
+            {
+              role: 'ADMINISTRATOR',
+              state: 'APPROVED',
+              organization: 'urn:li:organizationBrand:5',
+            },
           ],
         },
       ],
-      [{ results: { 1: { localizedName: 'Lamps', vanityName: 'lamps', logoV2: { cropped: logo } } } }],
+      [
+        {
+          results: {
+            1: { localizedName: 'Lamps', vanityName: 'lamps', logoV2: { cropped: logo } },
+          },
+        },
+      ],
       [{ results: { 2: { localizedName: 'Shoes' } } }],
       [{ results: { 'urn:li:image:L1': { downloadUrl: 'https://media.licdn.test/1' } } }]
     );

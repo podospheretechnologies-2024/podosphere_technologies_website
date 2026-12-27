@@ -6,7 +6,11 @@ import type { ChannelItem } from '../../../../types/integration';
 import type { PostMedia } from '../../../../types/post';
 import { LinkedInPanel } from './linkedin-panel';
 
-const channel = { providerIdentifier: 'linkedin-page', providerName: 'LinkedIn Page', name: 'Shop' };
+const channel = {
+  providerIdentifier: 'linkedin-page',
+  providerName: 'LinkedIn Page',
+  name: 'Shop',
+};
 const file = (type: 'image' | 'video') => ({ type }) as PostMedia;
 
 const html = (value: LinkedInOptions, media: PostMedia[]) =>
