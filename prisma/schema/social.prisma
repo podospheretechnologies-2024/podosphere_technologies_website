@@ -1882,3 +1882,30 @@ model SocialOpsPortalLink {
 
   @@map("social_ops_portal_links")
 }
+
+/// Every change to a Meta ad account made from Podo Social, also the ones that failed. Never holds a token.
+model AdChangeLog {
+  id             String   @id @default(uuid())
+  organizationId String
+  adAccountId    String
+  /// The person who pressed the button (for support access: the support person).
+  userId         String
+  /// status | budget | rename | duplicate | create_lead_campaign
+  action         String   @db.VarChar(24)
+  /// campaign | adset | ad
+  level          String   @db.VarChar(16)
+  /// Meta id; empty when nothing was created.
+  entityId       String
+  entityName     String   @db.VarChar(512)
+  before         Json
+  after          Json
+  /// Objects Meta made for this change: { level, id }[].
+  createdIds     Json?
+  /// ok | failed | partial (something was left behind in Meta)
+  result         String   @db.VarChar(12)
+  error          String?  @db.VarChar(500)
+  createdAt      DateTime @default(now())
+
+  @@index([adAccountId, createdAt])
+  @@map("ad_change_logs")
+}

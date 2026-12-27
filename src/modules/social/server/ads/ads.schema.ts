@@ -1,6 +1,12 @@
 import 'server-only';
 import { z } from 'zod';
-import { ADS_DATE_PRESETS, ADS_DEFAULT_DATE_PRESET, type AdsDatePreset } from '../../config/ads';
+import {
+  ADS_DATE_PRESETS,
+  ADS_DEFAULT_DATE_PRESET,
+  ADS_LEAD_BUTTONS,
+  type AdsDatePreset,
+  type AdsLeadButton,
+} from '../../config/ads';
 
 const presets = ADS_DATE_PRESETS.map((preset) => preset.value) as [string, ...string[]];
 const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date');
@@ -13,16 +19,25 @@ export const adAccountTokenBodySchema = z.object({
 });
 
 export const adsEntityKindSchema = z.enum(['ad', 'campaign', 'adset']);
-export const adsEntityIdSchema = z.string().min(1).max(64);
+/** Digits only: an id becomes part of a Graph path. */
+export const adsEntityIdSchema = z.string().regex(/^\d{1,32}$/, 'Invalid id');
 export const adsEntityStatusSchema = z.enum(['ACTIVE', 'PAUSED']);
+/**
+ * A change in Meta only runs when the person said yes to it on screen. A call without this (an old
+ * open page, a script) changes nothing.
+ */
+const confirmed = z.literal(true, 'Confirm this change first. Reload the page if you see no question.');
 export const adsReportBreakdownSchema = z.enum([
   'none',
   'age',
   'gender',
   'age_gender',
   'country',
+  'region',
+  'hour',
   'placement',
   'device',
+  'device_platform',
 ]);
 export const adsReportLevelSchema = z.enum(['campaign', 'adset', 'ad']);
 
@@ -30,7 +45,67 @@ export const adsEntityStatusBodySchema = z.object({
   kind: adsEntityKindSchema,
   ids: z.array(adsEntityIdSchema).min(1).max(50),
   status: adsEntityStatusSchema,
+  confirm: confirmed,
 });
+
+/** Amounts are in the currency people read (rupees); the service checks the decimals. */
+const budgetAmount = z.number('Enter an amount');
+const adsName = z.string().trim().min(1, 'Enter a name').max(200, 'The name is too long');
+/** Made once per dialog, so a double click or a retry creates nothing twice. */
+const requestId = z.uuid('Invalid request id');
+
+export const adsBudgetBodySchema = z.object({
+  kind: z.enum(['campaign', 'adset']),
+  id: adsEntityIdSchema,
+  amount: budgetAmount,
+  expectedCurrent: budgetAmount,
+  confirm: confirmed,
+});
+
+export const adsRenameBodySchema = z.object({
+  kind: adsEntityKindSchema,
+  id: adsEntityIdSchema,
+  name: adsName,
+  confirm: confirmed,
+});
+
+export const adsDuplicateBodySchema = z.object({
+  kind: adsEntityKindSchema,
+  id: adsEntityIdSchema,
+  requestId,
+  confirm: confirmed,
+});
+
+const leadButtons = ADS_LEAD_BUTTONS.map((button) => button.value) as [
+  AdsLeadButton,
+  ...AdsLeadButton[],
+];
+
+export const adsLeadCampaignBodySchema = z
+  .object({
+    requestId,
+    pageId: adsEntityIdSchema,
+    formId: adsEntityIdSchema,
+    name: adsName,
+    dailyBudget: budgetAmount,
+    countries: z
+      .array(z.string().regex(/^[A-Z]{2}$/, 'Invalid country'))
+      .min(1, 'Choose a country')
+      .max(10),
+    ageMin: z.number().int().min(18, 'The youngest age is 18').max(65),
+    ageMax: z.number().int().min(18).max(65, 'The oldest age is 65'),
+    message: z.string().trim().min(1, 'Enter the text of the ad').max(2000),
+    headline: z.string().trim().min(1, 'Enter a headline').max(255),
+    mediaId: z.string().min(1, 'Choose a picture').max(64),
+    button: z.enum(leadButtons),
+    confirm: confirmed,
+  })
+  .refine((value) => value.ageMin <= value.ageMax, {
+    message: 'The youngest age is above the oldest age',
+    path: ['ageMin'],
+  });
+
+export type AdsLeadCampaignBody = z.infer<typeof adsLeadCampaignBodySchema>;
 
 export const adsReportExtrasSchema = z.object({
   level: adsReportLevelSchema.default('campaign'),

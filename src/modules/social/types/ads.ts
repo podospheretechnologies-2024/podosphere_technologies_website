@@ -32,6 +32,37 @@ export interface AdsDailyPoint {
   clicks: number;
 }
 
+/** Meta's comparison of an ad with other ads for the same people; null when Meta has none yet. */
+export type AdsRanking = string | null;
+
+/**
+ * The columns that are off by default. A value Meta did not send is null, never 0: the page shows
+ * a dash for it.
+ */
+export interface AdsExtraMetrics {
+  costPerLinkClick: number | null;
+  outboundClicks: number | null;
+  /** Meta's own count for the goal of the campaign (leads, purchases, conversations, …). */
+  goalResults: number | null;
+  goalLabel: string | null;
+  costPerGoalResult: number | null;
+  purchases: number | null;
+  purchaseValue: number | null;
+  roas: number | null;
+  conversationsStarted: number | null;
+  landingPageViews: number | null;
+  thruPlays: number | null;
+  video25: number | null;
+  video50: number | null;
+  video75: number | null;
+  video100: number | null;
+  /** Seconds. */
+  videoAverageSeconds: number | null;
+  qualityRanking: AdsRanking;
+  engagementRanking: AdsRanking;
+  conversionRanking: AdsRanking;
+}
+
 export interface AdsCampaignItem {
   id: string;
   name: string;
@@ -59,6 +90,8 @@ export interface AdsCampaignItem {
   attributionLabel: string | null;
   bidStrategyLabel: string | null;
   recommendations: number;
+  /** Null without delivery in the chosen dates; missing for Google Ads. */
+  extra?: AdsExtraMetrics | null;
 }
 
 export interface AdsAdSetTargeting {
@@ -75,6 +108,10 @@ export interface AdsAdSetItem {
   status: string;
   campaignId: string | null;
   campaignName: string | null;
+  /** The ad set's own budget; null when the campaign holds it. */
+  budgetLabel?: string | null;
+  budgetAmount?: number | null;
+  budgetType?: 'daily' | 'lifetime' | null;
   targeting: AdsAdSetTargeting;
   spend: number;
   impressions: number | null;
@@ -92,6 +129,8 @@ export interface AdsAdSetItem {
   attributionLabel: string | null;
   bidStrategyLabel: string | null;
   recommendations: number;
+  /** Null without delivery in the chosen dates; missing for Google Ads. */
+  extra?: AdsExtraMetrics | null;
 }
 
 export interface AdsAdItem {
@@ -123,6 +162,8 @@ export interface AdsAdItem {
   attributionLabel: string | null;
   bidStrategyLabel: string | null;
   recommendations: number;
+  /** Null without delivery in the chosen dates; missing for Google Ads. */
+  extra?: AdsExtraMetrics | null;
 }
 
 export const ADS_REPORT_BREAKDOWNS = [
@@ -131,12 +172,19 @@ export const ADS_REPORT_BREAKDOWNS = [
   { value: 'gender', label: 'Gender', graph: ['gender'] as const },
   { value: 'age_gender', label: 'Age and gender', graph: ['age', 'gender'] as const },
   { value: 'country', label: 'Country', graph: ['country'] as const },
+  { value: 'region', label: 'Region', graph: ['region'] as const },
+  {
+    value: 'hour',
+    label: 'Hour of the day',
+    graph: ['hourly_stats_aggregated_by_advertiser_time_zone'] as const,
+  },
   {
     value: 'placement',
     label: 'Placement',
     graph: ['publisher_platform', 'platform_position'] as const,
   },
   { value: 'device', label: 'Device', graph: ['impression_device'] as const },
+  { value: 'device_platform', label: 'Mobile or desktop', graph: ['device_platform'] as const },
 ] as const;
 
 export type AdsReportBreakdown = (typeof ADS_REPORT_BREAKDOWNS)[number]['value'];
@@ -152,13 +200,17 @@ export interface AdsReportRow {
   publisherPlatform: string | null;
   platformPosition: string | null;
   device: string | null;
+  region: string | null;
+  hour: string | null;
   spend: number;
   impressions: number;
-  reach: number;
+  /** Null by hour: Meta counts no reach per hour. */
+  reach: number | null;
   clicks: number;
   leads: number;
   ctr: number;
   cpc: number;
+  extra: AdsExtraMetrics;
   previous: {
     spend: number;
     impressions: number;
@@ -281,4 +333,47 @@ export interface AdsOverview {
   leads: AdsLeadItem[];
   /** Ads that are live / currently eligible to serve. */
   liveAds: AdsLiveAd[];
+}
+
+export type AdsChangeAction = 'status' | 'budget' | 'rename' | 'duplicate' | 'create_lead_campaign';
+/** `campaign`, `adset` and `ad` can run; a creative and an image cost nothing. */
+export type AdsCreatedLevel = 'campaign' | 'adset' | 'ad' | 'creative' | 'image';
+
+export interface AdsCreatedObject {
+  level: AdsCreatedLevel;
+  id: string;
+}
+
+export interface AdsChangeLogItem {
+  id: string;
+  action: AdsChangeAction;
+  level: string;
+  entityId: string;
+  entityName: string;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  created: AdsCreatedObject[];
+  result: 'ok' | 'failed' | 'partial';
+  error: string | null;
+  createdAt: string;
+  /** Null when the person is not in this workspace (support access). */
+  userName: string | null;
+}
+
+export interface AdsLeadForm {
+  id: string;
+  name: string;
+  /** ACTIVE, ARCHIVED, DELETED or DRAFT. */
+  status: string;
+  leadsCount: number | null;
+  createdTime: string | null;
+}
+
+/** The lead forms of one Facebook Page of the client. */
+export interface AdsLeadFormPage {
+  pageId: string;
+  pageName: string;
+  forms: AdsLeadForm[];
+  /** Why Meta did not give the forms of this Page. */
+  error: string | null;
 }
