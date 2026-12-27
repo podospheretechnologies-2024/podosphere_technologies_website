@@ -11,7 +11,9 @@ import {
   clientRequestsLink,
   type SocialNotificationType,
 } from '../../config/notifications';
+import { providerLabel } from '../../lib/portal-calendar';
 import type { BellClients } from './bell-clients';
+import { aboutClient, describePost } from './post-reference';
 
 const LIST_LIMIT = 30;
 const DEDUPE_HOURS = 24;
@@ -252,29 +254,38 @@ export const notificationService = {
 
   /** Convenience helpers used at hook points. */
 
-  approvalNeeded(
+  async approvalNeeded(
     organizationId: string,
     customerId: string,
     group: string,
     step: 'INTERNAL' | 'CLIENT'
   ) {
-    const who = step === 'INTERNAL' ? 'internal review' : 'client approval';
+    const who = step === 'INTERNAL' ? 'internal review' : 'the client’s approval';
+    const post = await describePost(organizationId, customerId, group);
     return this.create({
       organizationId,
       type: 'approval_needed',
-      content: `A post is waiting for ${who} (group ${group.slice(0, 8)}…).`,
-      link: `/dashboard/social/calendar`,
+      content: aboutClient(post.client, `${post.label} is waiting for ${who}.`),
+      link: post.link,
       customerId,
     });
   },
 
-  postFailed(organizationId: string, customerId: string | null, platform: string, message: string) {
+  async postFailed(
+    organizationId: string,
+    failed: { customerId: string | null; group: string; platform: string; message: string }
+  ) {
+    const post = await describePost(organizationId, failed.customerId, failed.group);
+    const where = providerLabel(failed.platform);
     return this.create({
       organizationId,
       type: 'post_failed',
-      content: `Publish failed on ${platform}: ${message.slice(0, 280)}`,
-      link: `/dashboard/social/calendar`,
-      customerId,
+      content: aboutClient(
+        post.client,
+        `${post.label} was not published on ${where}. ${failed.message.slice(0, 280)}`
+      ),
+      link: post.link,
+      customerId: failed.customerId,
     });
   },
 
@@ -441,8 +452,8 @@ export const notificationService = {
     });
   },
 
-  /** A client approved or rejected a post in the portal. */
-  clientDecided(
+  /** A client approved a post in the portal, or asked for a change. */
+  async clientDecided(
     organizationId: string,
     decision: {
       customerId: string;
@@ -452,14 +463,17 @@ export const notificationService = {
       group: string;
     }
   ) {
-    const reason = decision.reason?.trim();
+    const reason = decision.reason?.trim().slice(0, 280);
+    const post = await describePost(organizationId, decision.customerId, decision.group);
+    const content =
+      decision.decision === 'approved'
+        ? `${decision.customerName} approved ${post.label}.${reason ? ` ${reason}` : ''}`
+        : `${decision.customerName} asked for a change to ${post.label}${reason ? `: ${reason}` : '.'}`;
     return this.create({
       organizationId,
       type: 'client_decided',
-      content:
-        `${decision.customerName} ${decision.decision} a post (group ${decision.group.slice(0, 8)}…).` +
-        (reason ? ` Reason: ${reason.slice(0, 280)}` : ''),
-      link: '/dashboard/social/calendar',
+      content,
+      link: post.link,
       customerId: decision.customerId,
     });
   },
@@ -480,11 +494,11 @@ export const notificationService = {
   },
 
   /** A scheduled post was held back: not approved by the client, or not finished. */
-  publishHeld(
+  async publishHeld(
     organizationId: string,
     post: {
       customerId: string | null;
-      customerName: string;
+      customerName: string | null;
       group: string;
       reason: 'not_approved' | 'open_hold';
     }
@@ -493,11 +507,15 @@ export const notificationService = {
       post.reason === 'open_hold'
         ? 'because its text still starts with [HOLD]. Finish that part first'
         : 'because the client has not approved it';
+    const { label, link } = await describePost(organizationId, post.customerId, post.group);
     return this.create({
       organizationId,
       type: 'approval_needed',
-      content: `A post for ${post.customerName} was not published, ${why} (group ${post.group.slice(0, 8)}…). It is back in internal review.`,
-      link: '/dashboard/social/calendar',
+      content: aboutClient(
+        post.customerName,
+        `${label} was not published, ${why}. It is back in internal review.`
+      ),
+      link,
       customerId: post.customerId,
     });
   },
@@ -541,7 +559,8 @@ export const notificationService = {
     note: { customerId: string; customerName: string; group: string }
   ): Promise<NotificationDto | null> {
     const type = 'client_note';
-    const content = `${note.customerName} left a note on a post (group ${note.group.slice(0, 8)}…). Open it in the Calendar.`;
+    const post = await describePost(organizationId, note.customerId, note.group);
+    const content = `${note.customerName} left a note on ${post.label}.`;
     const unread = await prisma.socialNotification.findFirst({
       where: { organizationId, type, content, readAt: null, deletedAt: null },
       select: { id: true },
@@ -551,7 +570,7 @@ export const notificationService = {
       organizationId,
       type,
       content,
-      link: '/dashboard/social/calendar',
+      link: post.link,
       customerId: note.customerId,
       email: false,
     });

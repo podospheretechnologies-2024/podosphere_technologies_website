@@ -26,7 +26,7 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
   approval_needed: 'Approval needed',
   post_failed: 'Post failed',
   token_expired: 'Token expired',
-  sla_breached: 'SLA breached',
+  sla_breached: 'Reply is late',
   budget_80: 'Budget at 80%',
   new_lead: 'New lead',
   plan_ready: 'Weekly plan ready',

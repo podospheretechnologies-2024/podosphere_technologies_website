@@ -703,7 +703,7 @@ export const approvalService = {
         next.approvalStep === 'APPROVED' ? 'approved' : 'rejected',
         moved
           ? `Approved after its planned time, so it now goes out on ${moved.label}.`
-          : (next.error ?? reason?.trim() ?? null)
+          : reason?.trim() || null
       ).catch((err) => console.error('[approvals] client_decided notify failed', err));
     }
     void portalEvents.postDecision({
