@@ -2,6 +2,7 @@
 
 import { MessageCircle } from 'lucide-react';
 import { useCallback, useState } from 'react';
+import { useSWRConfig } from 'swr';
 import { cn } from '@/shared/lib/cn';
 import type { InboxView } from '../../config/inbox';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
@@ -12,7 +13,7 @@ import {
   useInboxMembers,
   useInboxSummary,
 } from '../../hooks/use-inbox';
-import { NO_INBOX_FILTERS, type InboxFilters } from '../../lib/inbox.client';
+import { INBOX_API_ROUTE, NO_INBOX_FILTERS, type InboxFilters } from '../../lib/inbox.client';
 import { ChatList } from './chat-list';
 import { chatRowId } from './chat-row';
 import { ChatThread } from './chat-thread';
@@ -20,12 +21,35 @@ import { ChatThread } from './chat-thread';
 const SEARCH_DELAY_MS = 300;
 
 /** `threadId` opens one chat right away, for links from a notification. */
-export function InboxPanel({ threadId = null }: { threadId?: string | null }) {
+export function InboxPanel({
+  threadId = null,
+  userName = null,
+}: {
+  threadId?: string | null;
+  /** The signed-in person, for {me} in a saved reply. */
+  userName?: string | null;
+}) {
   // Another client means other chats, so start fresh.
-  return <Inbox key={`${useClientScopeKey()}:${threadId}`} threadId={threadId} />;
+  const scopeKey = useClientScopeKey();
+  return (
+    <Inbox
+      key={`${scopeKey}:${threadId}`}
+      scopeKey={scopeKey}
+      threadId={threadId}
+      userName={userName}
+    />
+  );
 }
 
-function Inbox({ threadId }: { threadId: string | null }) {
+function Inbox({
+  scopeKey,
+  threadId,
+  userName,
+}: {
+  scopeKey: string;
+  threadId: string | null;
+  userName: string | null;
+}) {
   const [view, setView] = useState<InboxView>('open');
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<InboxFilters>(NO_INBOX_FILTERS);
@@ -34,6 +58,7 @@ function Inbox({ threadId }: { threadId: string | null }) {
   const list = useInboxList(view, useDebounced(search, SEARCH_DELAY_MS), filters);
   const summary = useInboxSummary();
   const { data: members = [] } = useInboxMembers();
+  const { mutate } = useSWRConfig();
 
   const { refresh: refreshList } = list;
   const { mutate: refreshSummary } = summary;
@@ -75,6 +100,12 @@ function Inbox({ threadId }: { threadId: string | null }) {
           onRetry={refresh}
           selectedId={selectedId}
           onSelect={setSelectedId}
+          onBulkDone={(ids) => {
+            refresh();
+            if (selectedId && ids.includes(selectedId)) {
+              void mutate([`${INBOX_API_ROUTE}/${selectedId}`, scopeKey]);
+            }
+          }}
         />
       </section>
       {selectedId ? (
@@ -83,6 +114,7 @@ function Inbox({ threadId }: { threadId: string | null }) {
           id={selectedId}
           members={members}
           labelSuggestions={summary.data?.labels ?? []}
+          userName={userName}
           drafts={drafts}
           setDraft={setDraft}
           onBack={back}

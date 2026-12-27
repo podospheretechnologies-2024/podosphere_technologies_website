@@ -63,6 +63,23 @@ export async function PortalAnalyticsPanel({
                     <div className="text-muted-foreground">Impressions (30d)</div>
                     <div className="font-semibold">{nf.format(channel.impressions30)}</div>
                   </div>
+                  {channel.followerReachShare != null && (
+                    <div className="col-span-2">
+                      <div className="text-muted-foreground">Who you reached (30d)</div>
+                      <div className="font-semibold">
+                        {channel.followerReachShare}% followers, {100 - channel.followerReachShare}%
+                        non-followers
+                      </div>
+                    </div>
+                  )}
+                  {channel.topCities.length > 0 && (
+                    <div className="col-span-2 min-w-0">
+                      <div className="text-muted-foreground">Top cities of your followers</div>
+                      <div className="font-semibold break-words">
+                        {channel.topCities.join(' · ')}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
