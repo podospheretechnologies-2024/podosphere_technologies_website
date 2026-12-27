@@ -118,6 +118,8 @@ export interface ClientInsights {
     count: number;
     /** Planned day of the newest one, YYYY-MM-DD. */
     lastDay: string;
+    /** Where the newest one failed. It can be live on its other channels. */
+    lastChannels: { provider: string; name: string; mayBeLive: boolean }[];
   } | null;
 }
 

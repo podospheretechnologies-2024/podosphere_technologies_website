@@ -1,6 +1,9 @@
 import { dayLabel } from '@/shared/lib/day-label';
 import { SOCIAL_BASE_PATH } from '../config/navigation';
 import type { ClientInsights, InsightSourceKey, InsightsResponse } from '../types/insights';
+import { providerLabel } from './portal-calendar';
+
+type FailedPosts = NonNullable<ClientInsights['failedPosts']>;
 
 /** Shown in place of ad numbers to a member without the right on the client. */
 export const ADS_HIDDEN = 'Ad numbers need the “View ads” right on this client. Ask an admin.';
@@ -83,6 +86,27 @@ export interface AttentionItem {
   link: SourceLink;
 }
 
+/** Names the channels: on the others the post is live. */
+function failedDetail({ count, lastDay, lastChannels }: FailedPosts): string {
+  const names = (mayBeLive: boolean) =>
+    lastChannels
+      .filter((channel) => channel.mayBeLive === mayBeLive)
+      .map(({ provider, name }) => `${providerLabel(provider)} (${name})`)
+      .join(', ');
+  const [failed, unsure] = [names(false), names(true)];
+  const day = `planned for ${dayLabel(lastDay)}`;
+  const it = count === 1 ? 'It' : 'The newest one';
+  if (!failed) {
+    return `${it} may already be live on ${unsure}, ${day}. Check there before you post it again.`;
+  }
+  const start = count === 1 ? 'Not published' : 'The newest one was not published';
+  return `${start} on ${failed}, ${day}. ${
+    unsure
+      ? `It may already be live on ${unsure}, so check there before you post it again.`
+      : 'The calendar shows why.'
+  }`;
+}
+
 /**
  * Home's "Needs attention": failed posts first, then every broken source, then one line per client for what is not
  * connected yet. A Google Ads login missing for the whole workspace is said once, not per client.
@@ -99,7 +123,7 @@ export function attentionItems(data: Pick<InsightsResponse, 'clients' | 'googleA
         id: `${client.id}:failed-posts`,
         tone: 'bad',
         title: `${client.name}: ${count} post${count === 1 ? '' : 's'} failed`,
-        detail: `Not published${count === 1 ? '' : ', the newest one'} on ${dayLabel(lastDay)}. The calendar shows why.`,
+        detail: failedDetail(client.failedPosts),
         clientId: client.id,
         link: { label: 'Open Calendar', href: `${SOCIAL_BASE_PATH}/calendar?day=${lastDay}` },
       });

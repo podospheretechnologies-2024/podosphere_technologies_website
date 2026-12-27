@@ -21,6 +21,7 @@ import type {
 import { contactEvents } from '../../lib/ga4-contacts';
 import { ADS_HIDDEN } from '../../lib/insights';
 import { dayIn } from '../../lib/portal-calendar';
+import { mayBeLive } from '../../lib/publish-error';
 import type { Ga4EventRow, Ga4PageRow } from '../growth/ga4.client';
 import { dayToDate, roas, shiftDay } from '../growth/growth-metrics';
 import { sourceState } from './source-state';
@@ -124,7 +125,7 @@ export async function insightsSummary(
     blogsInRange,
     latestBlogs,
     snapshots,
-    failedGroups,
+    failedRows,
   ] = await Promise.all([
     opts.includeAds
       ? prisma.adAccount.findMany({
@@ -235,9 +236,8 @@ export async function insightsSummary(
           },
         })
       : Promise.resolve([]),
-    // One row per post, whatever the number of channels it failed on.
-    prisma.socialPost.groupBy({
-      by: ['customerId', 'group'],
+    // One row for every channel a post failed on, the newest post first.
+    prisma.socialPost.findMany({
       where: {
         ...owned,
         state: 'ERROR',
@@ -246,7 +246,14 @@ export async function insightsSummary(
         integration: { deletedAt: null },
         publishDate: { gte: new Date(Date.now() - FAILED_POST_DAYS * 24 * 60 * 60 * 1000) },
       },
-      _max: { publishDate: true },
+      orderBy: [{ publishDate: 'desc' }, { group: 'asc' }],
+      select: {
+        customerId: true,
+        group: true,
+        publishDate: true,
+        error: true,
+        integration: { select: { name: true, providerIdentifier: true } },
+      },
     }),
   ]);
 
@@ -558,11 +565,20 @@ export async function insightsSummary(
   }
 
   function failedPosts(customerId: string): ClientInsights['failedPosts'] {
-    const dates = failedGroups.flatMap((row) =>
-      row.customerId === customerId ? (row._max.publishDate ?? []) : []
-    );
-    const last = latestIso(dates);
-    return last ? { count: dates.length, lastDay: dayIn(opts.timeZone, last) } : null;
+    const rows = failedRows.filter((row) => row.customerId === customerId);
+    const newest = rows[0];
+    if (!newest) return null;
+    return {
+      count: new Set(rows.map((row) => row.group)).size,
+      lastDay: dayIn(opts.timeZone, newest.publishDate),
+      lastChannels: rows
+        .filter((row) => row.group === newest.group)
+        .map(({ integration, error }) => ({
+          provider: integration.providerIdentifier,
+          name: integration.name,
+          mayBeLive: mayBeLive(error),
+        })),
+    };
   }
 
   const clients: ClientInsights[] = customers.map((c) => ({

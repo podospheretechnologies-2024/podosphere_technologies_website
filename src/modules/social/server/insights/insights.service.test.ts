@@ -100,7 +100,7 @@ describe('insightsSummary', () => {
       db.ga4DailyMetric.groupBy,
       db.socialBlog.groupBy,
       db.socialBlog.findMany,
-      db.socialPost.groupBy,
+      db.socialPost.findMany,
     ];
     for (const fn of owned) {
       expect(fn).toHaveBeenCalled();
@@ -126,21 +126,41 @@ describe('insightsSummary', () => {
     expect(db.socialShopifyStore.findMany).not.toHaveBeenCalled();
   });
 
-  it('counts failed posts per client, once for all channels of a post', async () => {
+  it('counts failed posts per client, once for all channels, and names those of the newest', async () => {
     withClients('a', 'b');
-    db.socialPost.groupBy.mockResolvedValueOnce([
-      { customerId: 'a', group: 'g1', _max: { publishDate: new Date('2026-12-20T05:00:00Z') } },
+    const failed = (group: string, day: string, provider: string, error = 'Too wide') => ({
+      customerId: 'a',
+      group,
+      publishDate: new Date(day),
+      error,
+      integration: { name: 'Shop', providerIdentifier: provider },
+    });
+    db.socialPost.findMany.mockResolvedValueOnce([
       // Ten past midnight on 27 December in India.
-      { customerId: 'a', group: 'g2', _max: { publishDate: new Date('2026-12-26T18:40:00Z') } },
+      failed('g2', '2026-12-26T18:40:00Z', 'instagram'),
+      failed('g2', '2026-12-26T18:40:00Z', 'facebook', 'It may already be live, so check.'),
+      failed('g1', '2026-12-20T05:00:00Z', 'linkedin'),
     ]);
     const { clients } = await run(['a', 'b']);
     expect(clients.map((client) => client.failedPosts)).toEqual([
-      { count: 2, lastDay: '2026-12-27' },
+      {
+        count: 2,
+        lastDay: '2026-12-27',
+        lastChannels: [
+          { provider: 'instagram', name: 'Shop', mayBeLive: false },
+          { provider: 'facebook', name: 'Shop', mayBeLive: true },
+        ],
+      },
       null,
     ]);
-    expect(db.socialPost.groupBy.mock.calls[0][0]).toMatchObject({
-      by: ['customerId', 'group'],
-      where: { state: 'ERROR', deletedAt: null, customerId: { in: ['a', 'b'] } },
+    expect(db.socialPost.findMany.mock.calls[0][0]).toMatchObject({
+      where: {
+        state: 'ERROR',
+        parentPostId: null,
+        deletedAt: null,
+        customerId: { in: ['a', 'b'] },
+      },
+      orderBy: [{ publishDate: 'desc' }, { group: 'asc' }],
     });
   });
 
