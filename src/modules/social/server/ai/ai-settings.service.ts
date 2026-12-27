@@ -229,6 +229,15 @@ export const aiSettingsService = {
     );
   },
 
+  /** Gemini key for AI voice and video: the client's own, else the server's. Null = none. */
+  async resolveGeminiKey(scope: ClientScope): Promise<string | null> {
+    const resolved = await resolveWithSource(scope);
+    if (resolved?.config.provider === 'gemini') return resolved.config.apiKey;
+    const { GEMINI_API_KEY } = getServerEnv();
+    if (!GEMINI_API_KEY || !(await mayUseServerCredentials(scope.organizationId))) return null;
+    return GEMINI_API_KEY;
+  },
+
   async listConfiguredKeys(organizationId: string): Promise<AiConfiguredClientKey[]> {
     const rows = await prisma.socialAiSettings.findMany({
       where: {
