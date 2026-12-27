@@ -14,6 +14,14 @@ export const podoCrmWhatsAppSyncRepository = {
     return prisma.socialPodoCrmWhatsAppSync.findMany({ where: { phoneNumberId } });
   },
 
+  /** Another PodoCRM company must not get the leads meant for the one before. */
+  async clearLeadScopeOfOtherCompany(organizationId: string, podocrmCompanyId: string) {
+    await prisma.socialPodoCrmWhatsAppSync.updateMany({
+      where: { organizationId, podocrmCompanyId: { not: podocrmCompanyId } },
+      data: { leadScope: null, leadScopeSetAt: null },
+    });
+  },
+
   upsert(input: {
     organizationId: string;
     syncSecret: string;

@@ -86,7 +86,7 @@ type Lead = Record<string, unknown> & { id: string; createdAt: Date };
 let leads: Lead[] = [];
 let form: Record<string, unknown>;
 const pushLead = vi.spyOn(podoCrmLeadSyncService, 'pushLead');
-const takesLeadsOf = vi.spyOn(podoCrmLeadSyncService, 'takesLeadsOf');
+const mayAutoPush = vi.spyOn(podoCrmLeadSyncService, 'mayAutoPush');
 
 const base = { organizationId: 'org-a', customerId: 'c1', pageId: 'page-1' };
 const webhook = (leadgenId: string) =>
@@ -111,7 +111,7 @@ beforeEach(() => {
   form = { id: 'lf-1', formId: 'f1', name: 'Diwali offer', status: 'ACTIVE' };
   newLead.mockResolvedValue(null);
   notify.mockResolvedValue(null);
-  takesLeadsOf.mockResolvedValue(true);
+  mayAutoPush.mockResolvedValue(true);
   pushLead.mockResolvedValue({ ok: true, crmExternalId: 'crm-1' });
 
   const byKey = (externalId: string) =>

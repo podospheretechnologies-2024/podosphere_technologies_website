@@ -64,15 +64,40 @@ function scopeTakesLead(link: { leadScope: string | null }, customerId: string |
   return link.leadScope === ALL_CLIENTS_LEADS || link.leadScope === customerId;
 }
 
+type LeadScopeLink = { leadScope: string | null; leadScopeSetAt: Date | null; createdAt: Date };
+interface PushableLead {
+  customerId: string | null;
+  createdAt: Date;
+  crmSyncedAt: Date | null;
+  /** Set on a lead that the catch-up found late. */
+  catchUpAt: Date | null;
+}
+
+/** From when on leads go by themselves: once PodoCRM is linked and someone chose whose it gets. */
+function autoPushSince(link: { leadScopeSetAt: Date; createdAt: Date }): Date {
+  return link.leadScopeSetAt > link.createdAt ? link.leadScopeSetAt : link.createdAt;
+}
+
+/**
+ * Older leads were never meant to go out by themselves: only "Push CRM" sends those. A lead
+ * PodoCRM already has keeps getting its changes.
+ */
+function goesByItself(link: LeadScopeLink, lead: PushableLead): boolean {
+  if (!link.leadScopeSetAt || !scopeTakesLead(link, lead.customerId)) return false;
+  if (lead.crmSyncedAt) return true;
+  if (lead.catchUpAt) return false;
+  return lead.createdAt >= autoPushSince({ ...link, leadScopeSetAt: link.leadScopeSetAt });
+}
+
 /**
  * Push a scored Social lead into PodoCRM using the org's existing WhatsApp sync link
  * (same sync_secret / base URL). Endpoint: POST /sync/leads on the CRM API.
  */
 export const podoCrmLeadSyncService = {
-  /** True when PodoCRM is linked and set to get this client's leads. */
-  async takesLeadsOf(organizationId: string, customerId: string | null): Promise<boolean> {
+  /** True when this lead may go to PodoCRM without anyone pressing "Push CRM". */
+  async mayAutoPush(organizationId: string, lead: PushableLead): Promise<boolean> {
     const row = await podoCrmWhatsAppSyncRepository.findByOrganization(organizationId);
-    return Boolean(row && scopeTakesLead(row, customerId));
+    return Boolean(row && goesByItself(row, lead));
   },
 
   async pushLead(input: PodoCrmLeadPushInput): Promise<PodoCrmLeadPushResult> {
@@ -154,7 +179,13 @@ export const podoCrmLeadSyncService = {
     try {
       const links = (await podoCrmWhatsAppSyncRepository.listAll()).flatMap((link) =>
         link.leadScope && link.leadScopeSetAt
-          ? [{ ...link, leadScope: link.leadScope, since: link.leadScopeSetAt }]
+          ? [
+              {
+                ...link,
+                leadScope: link.leadScope,
+                since: autoPushSince({ ...link, leadScopeSetAt: link.leadScopeSetAt }),
+              },
+            ]
           : []
       );
       if (links.length === 0) return { pushed };
@@ -172,7 +203,7 @@ export const podoCrmLeadSyncService = {
               // were never meant to go out by themselves.
               OR: links.map((link) => ({
                 organizationId: link.organizationId,
-                createdAt: { gte: link.since > link.createdAt ? link.since : link.createdAt },
+                createdAt: { gte: link.since },
                 ...(link.leadScope === ALL_CLIENTS_LEADS ? {} : { customerId: link.leadScope }),
               })),
             },
