@@ -2,11 +2,13 @@ import 'server-only';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { decrypt, encrypt } from '@/shared/lib/crypto';
 import { getServerEnv } from '@/shared/lib/env';
+import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
-import type {
-  PodoCrmWhatsAppHistorySyncResult,
-  PodoCrmWhatsAppLinkResult,
-  PodoCrmWhatsAppSyncStatus,
+import {
+  ALL_CLIENTS_LEADS,
+  type PodoCrmWhatsAppHistorySyncResult,
+  type PodoCrmWhatsAppLinkResult,
+  type PodoCrmWhatsAppSyncStatus,
 } from '../../types/podocrm-whatsapp-sync';
 import { whatsappChatRepository } from '../whatsapp/whatsapp-chat.repository';
 import { podoCrmWhatsAppSyncRepository } from './podocrm-whatsapp-sync.repository';
@@ -99,6 +101,7 @@ function toStatus(
       podocrmBaseUrl: null,
       linkedAt: null,
       lastPingAt: null,
+      leadScope: null,
     };
   }
   return {
@@ -108,6 +111,7 @@ function toStatus(
     podocrmBaseUrl: row.podocrmBaseUrl,
     linkedAt: row.linkedAt.toISOString(),
     lastPingAt: row.lastPingAt?.toISOString() ?? null,
+    leadScope: row.leadScope,
   };
 }
 
@@ -274,6 +278,22 @@ export const podoCrmWhatsAppSyncService = {
       // One-time hint only — do not log this value.
       syncSecretPreview: `${syncSecret.slice(0, 4)}…${syncSecret.slice(-4)}`,
     };
+  },
+
+  /** Chooses whose leads go to PodoCRM: one client, or everyone. */
+  async setLeadScope(organizationId: string, leadScope: string): Promise<PodoCrmWhatsAppSyncStatus> {
+    const row = await podoCrmWhatsAppSyncRepository.findByOrganization(organizationId);
+    if (!row) throw new HttpError(400, 'Link PodoCRM first.');
+    if (leadScope !== ALL_CLIENTS_LEADS) {
+      const client = await prisma.socialCustomer.findFirst({
+        where: { id: leadScope, organizationId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!client) throw new HttpError(404, 'Client not found');
+    }
+    // The same choice again must not move the start date: a lead waiting for a retry would be lost.
+    if (row.leadScope === leadScope) return toStatus(row);
+    return toStatus(await podoCrmWhatsAppSyncRepository.setLeadScope(organizationId, leadScope));
   },
 
   /** Daily keep-alive: signed ping for every linked organization; updates `lastPingAt` on success. */

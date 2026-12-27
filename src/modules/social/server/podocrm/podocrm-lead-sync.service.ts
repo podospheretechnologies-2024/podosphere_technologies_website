@@ -4,6 +4,7 @@ import { decrypt } from '@/shared/lib/crypto';
 import { buildSignature } from '@/shared/lib/podo-signature';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
+import { ALL_CLIENTS_LEADS } from '../../types/podocrm-whatsapp-sync';
 import { parseScoreReasons } from '../inbox/lead-score';
 import { leadPushRetryRanges } from './lead-push-retry';
 import { podoCrmWhatsAppSyncRepository } from './podocrm-whatsapp-sync.repository';
@@ -57,20 +58,35 @@ async function signedPost(
   });
 }
 
+/** Nothing goes until an admin has chosen whose leads PodoCRM gets. */
+function scopeTakesLead(link: { leadScope: string | null }, customerId: string | null): boolean {
+  if (!link.leadScope) return false;
+  return link.leadScope === ALL_CLIENTS_LEADS || link.leadScope === customerId;
+}
+
 /**
  * Push a scored Social lead into PodoCRM using the org's existing WhatsApp sync link
  * (same sync_secret / base URL). Endpoint: POST /sync/leads on the CRM API.
  */
 export const podoCrmLeadSyncService = {
-  async isLinked(organizationId: string): Promise<boolean> {
+  /** True when PodoCRM is linked and set to get this client's leads. */
+  async takesLeadsOf(organizationId: string, customerId: string | null): Promise<boolean> {
     const row = await podoCrmWhatsAppSyncRepository.findByOrganization(organizationId);
-    return Boolean(row);
+    return Boolean(row && scopeTakesLead(row, customerId));
   },
 
   async pushLead(input: PodoCrmLeadPushInput): Promise<PodoCrmLeadPushResult> {
     const row = await podoCrmWhatsAppSyncRepository.findByOrganization(input.organizationId);
     if (!row) {
       throw new HttpError(400, 'Link PodoCRM first (Channels → PodoCRM WhatsApp sync), then push leads.');
+    }
+    if (!scopeTakesLead(row, input.lead.customerId)) {
+      throw new HttpError(
+        409,
+        row.leadScope
+          ? "PodoCRM is set to get another client's leads, so this lead was not sent. An admin can change that in Connect accounts > Link PodoCRM."
+          : 'First choose whose leads go to PodoCRM, in Connect accounts > Link PodoCRM.'
+      );
     }
 
     const secret = decrypt(row.syncSecret);
@@ -136,24 +152,34 @@ export const podoCrmLeadSyncService = {
   async retryFailedPushes(): Promise<{ pushed: number }> {
     let pushed = 0;
     try {
-      const links = await podoCrmWhatsAppSyncRepository.listAll();
+      const links = (await podoCrmWhatsAppSyncRepository.listAll()).flatMap((link) =>
+        link.leadScope && link.leadScopeSetAt
+          ? [{ ...link, leadScope: link.leadScope, since: link.leadScopeSetAt }]
+          : []
+      );
       if (links.length === 0) return { pushed };
-      const linkedAt = new Map(links.map((link) => [link.organizationId, link.createdAt]));
 
       const leads = await prisma.socialLead.findMany({
         where: {
-          organizationId: { in: [...linkedAt.keys()] },
           source: { in: AUTO_PUSHED_SOURCES },
           crmSyncedAt: null,
-          OR: leadPushRetryRanges().map((range) => ({ createdAt: range })),
+          AND: [
+            { OR: leadPushRetryRanges().map((range) => ({ createdAt: range })) },
+            {
+              // Leads from before the CRM was linked, or before someone chose whose leads it gets,
+              // were never meant to go out by themselves.
+              OR: links.map((link) => ({
+                organizationId: link.organizationId,
+                createdAt: { gte: link.since > link.createdAt ? link.since : link.createdAt },
+                ...(link.leadScope === ALL_CLIENTS_LEADS ? {} : { customerId: link.leadScope }),
+              })),
+            },
+          ],
         },
         orderBy: { createdAt: 'desc' },
         take: RETRY_BATCH,
       });
       for (const lead of leads) {
-        // Leads from before the CRM was linked were never meant to go out by themselves.
-        const since = linkedAt.get(lead.organizationId);
-        if (!since || lead.createdAt < since) continue;
         try {
           const result = await this.pushLead({
             organizationId: lead.organizationId,
