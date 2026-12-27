@@ -1,14 +1,13 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
-import { formatPostDate } from '../../lib/posts.client';
-import type {
-  ApprovalStep,
-  PostListItem as PostListItemData,
-  PostState,
-} from '../../types/post';
+import { lastChangeRequest } from '../../lib/client-notes';
+import type { approvalButtons } from '../../lib/post-rights';
+import { approveConfirmText, formatPostDate } from '../../lib/posts.client';
+import type { ApprovalStep, PostListItem as PostListItemData, PostState } from '../../types/post';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { TagChip } from '../settings/tag-chip';
 import { ClientNotesList } from './client-notes-list';
@@ -33,7 +32,9 @@ interface PostListItemProps {
   onEdit?: (group: string) => void;
   onDelete?: (post: PostListItemData) => void;
   onRetry?: (post: PostListItemData) => void;
-  onApprovalAction?: (
+  /** Review buttons this user may press on this post. */
+  approval: ReturnType<typeof approvalButtons>;
+  onApprovalAction: (
     post: PostListItemData,
     action: 'submit_internal' | 'submit_client' | 'approve' | 'reject'
   ) => void;
@@ -45,6 +46,7 @@ export function PostListItem({
   onEdit,
   onDelete,
   onRetry,
+  approval: buttons,
   onApprovalAction,
 }: PostListItemProps) {
   const state = stateStyles[post.state];
@@ -54,18 +56,11 @@ export function PostListItem({
     post.commentsCount > 0 && `${post.commentsCount} comment${post.commentsCount === 1 ? '' : 's'}`,
   ].filter(Boolean);
 
-  const canSendInternal =
-    post.state === 'draft' &&
-    post.customerId &&
-    (!post.approvalStep || post.approvalStep === 'REJECTED');
-  const canSendClient =
-    post.state === 'draft' &&
-    post.customerId &&
-    (!post.approvalStep ||
-      post.approvalStep === 'INTERNAL' ||
-      post.approvalStep === 'REJECTED');
-  const canInternalDecide = post.state === 'draft' && post.approvalStep === 'INTERNAL';
-
+  const [approveText, setApproveText] = useState<string | null>(null);
+  const changeRequest =
+    post.state === 'draft' && post.approvalStep !== 'REJECTED'
+      ? lastChangeRequest(post.clientNotes)
+      : null;
   return (
     <li className="border-border bg-surface flex gap-4 rounded-xl border p-4">
       <ChannelAvatar name={post.channel.name} picture={post.channel.picture} />
@@ -103,13 +98,19 @@ export function PostListItem({
           </p>
         )}
         {post.error && <p className="text-danger text-xs">{post.error}</p>}
+        {changeRequest && (
+          <p className="text-xs break-words">
+            <span className="font-medium">New version.</span> The client had asked for:{' '}
+            {changeRequest.text}
+          </p>
+        )}
         <ClientNotesList notes={post.clientNotes} />
         {post.clientNotes.length > 0 && post.customerId && (
           <Link
             href={`/dashboard/social/client-chat?chat=${post.customerId}&post=${post.group}`}
             className="text-primary mr-3 text-xs font-medium hover:underline"
           >
-            Answer in Client chat
+            Answer in Chat
           </Link>
         )}
         {post.releaseUrl && (
@@ -122,9 +123,9 @@ export function PostListItem({
             View published post
           </a>
         )}
-        {onApprovalAction && (canSendInternal || canSendClient || canInternalDecide) && (
+        {(buttons.sendInternal || buttons.sendClient || buttons.approve || buttons.reject) && (
           <div className="flex flex-wrap gap-1 pt-1">
-            {canSendInternal && (
+            {buttons.sendInternal && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -134,7 +135,7 @@ export function PostListItem({
                 Send for internal review
               </Button>
             )}
-            {canSendClient && (
+            {buttons.sendClient && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -144,25 +145,43 @@ export function PostListItem({
                 Send to client
               </Button>
             )}
-            {canInternalDecide && (
-              <>
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => onApprovalAction(post, 'approve')}
-                >
-                  Approve internally
-                </Button>
-                <Button
-                  variant="danger-ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => onApprovalAction(post, 'reject')}
-                >
-                  Reject
-                </Button>
-              </>
+            {buttons.approve && (
+              <Button
+                size="sm"
+                disabled={busy || approveText !== null}
+                onClick={() => setApproveText(approveConfirmText(post))}
+              >
+                {post.clientApproval ? 'Approve and send to client' : 'Approve and schedule'}
+              </Button>
             )}
+            {buttons.reject && (
+              <Button
+                variant="danger-ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => onApprovalAction(post, 'reject')}
+              >
+                Reject
+              </Button>
+            )}
+          </div>
+        )}
+        {approveText && buttons.approve && (
+          <div role="status" className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+            <span>{approveText}</span>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setApproveText(null);
+                onApprovalAction(post, 'approve');
+              }}
+            >
+              Yes, approve
+            </Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setApproveText(null)}>
+              Cancel
+            </Button>
           </div>
         )}
       </div>

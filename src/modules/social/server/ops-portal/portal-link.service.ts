@@ -5,6 +5,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 import { assertPublicUrl } from '@/shared/server/public-fetch';
 import { apiClientService } from '../api-clients/api-client.service';
+import { stopLeadSharing } from './lead-sharing';
 import { opsAudit } from './ops-portal.audit';
 
 /** The portal polls chat threads and syncs in chunks, far above the default 1000 calls a day. */
@@ -46,6 +47,7 @@ async function unlinkAll(organizationId: string): Promise<void> {
     where: { organizationId, opsPortalClientId: { not: null } },
     data: { opsPortalClientId: null },
   });
+  await stopLeadSharing(organizationId);
 }
 
 export const portalLinkService = {

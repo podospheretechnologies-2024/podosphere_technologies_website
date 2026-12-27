@@ -5,7 +5,10 @@ import Link from 'next/link';
 import useSWR, { mutate as globalMutate } from 'swr';
 import { ArrowLeft, Loader2, Search } from 'lucide-react';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
+import { ConfirmMoveModal } from '@/modules/social/components/clients/confirm-move-modal';
 import { CLIENT_SCOPE_API_ROUTE } from '@/modules/social/hooks/use-client-scope';
+import { movesToConfirm } from '@/modules/social/lib/clients.client';
+import type { AssetMove } from '@/modules/social/types/client';
 
 type Kind = 'channel' | 'meta_ad' | 'google_ad';
 
@@ -56,6 +59,7 @@ export default function SortChannelsPage() {
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  const [movesToAsk, setMovesToAsk] = useState<AssetMove[] | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
   // Default every group to its suggestion: matched client, else a new client with the suggested name.
@@ -84,6 +88,7 @@ export default function SortChannelsPage() {
   const plan = useMemo(() => {
     const groups = data?.groups ?? [];
     let items = 0;
+    let unnamed = 0;
     const newNames = new Set<string>();
     for (const group of groups) {
       const choice = choices[group.key];
@@ -91,9 +96,11 @@ export default function SortChannelsPage() {
       const count = group.assets.filter((a) => !choice.excluded.has(assetKey(a))).length;
       if (count === 0) continue;
       items += count;
-      if (choice.target === NEW && choice.newName.trim()) newNames.add(choice.newName.trim().toLowerCase());
+      if (choice.target !== NEW) continue;
+      if (choice.newName.trim()) newNames.add(choice.newName.trim().toLowerCase());
+      else unnamed += 1;
     }
-    return { items, newClients: newNames.size };
+    return { items, newClients: newNames.size, unnamed };
   }, [data, choices]);
 
   function update(key: string, patch: Partial<Choice>) {
@@ -114,8 +121,12 @@ export default function SortChannelsPage() {
     setChoices((current) => Object.fromEntries(Object.entries(current).map(([k, c]) => [k, { ...c, target: SKIP }])));
   }
 
-  async function apply() {
+  async function apply(force = false) {
     if (!data) return;
+    if (plan.unnamed > 0) {
+      setMessage({ tone: 'error', text: 'Type a name for each new client, or pick an existing one.' });
+      return;
+    }
     const groups = data.groups.flatMap((group) => {
       const choice = choices[group.key];
       if (!choice || choice.target === SKIP) return [];
@@ -142,8 +153,9 @@ export default function SortChannelsPage() {
       const result = await apiFetch<{ created: number; moved: number }>('/api/social/clients/sort', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ groups }),
+        body: JSON.stringify({ groups, ...(force ? { force: true } : {}) }),
       });
+      setMovesToAsk(null);
       setChoices({});
       await Promise.all([mutate(), globalMutate(CLIENT_SCOPE_API_ROUTE)]);
       setMessage({
@@ -151,6 +163,9 @@ export default function SortChannelsPage() {
         text: `Done: ${result.moved} items assigned${result.created ? `, ${result.created} new clients created` : ''}. New clients have no approver yet; add one on the Clients page.`,
       });
     } catch (err) {
+      const moves = force ? null : movesToConfirm(err);
+      setMovesToAsk(moves);
+      if (moves) return;
       setMessage({ tone: 'error', text: err instanceof ApiError ? err.message : 'Could not save. Try again.' });
     } finally {
       setBusy(false);
@@ -305,6 +320,14 @@ export default function SortChannelsPage() {
           </div>
         </>
       )}
+
+      <ConfirmMoveModal
+        moves={movesToAsk}
+        target="the clients you chose in the list"
+        busy={busy}
+        onConfirm={() => void apply(true)}
+        onClose={() => setMovesToAsk(null)}
+      />
     </div>
   );
 }

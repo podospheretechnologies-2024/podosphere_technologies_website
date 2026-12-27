@@ -12,6 +12,7 @@ import { POSTS_PAGE_SIZE, type PostListFilter } from '../../config/posts';
 import type { PostMedia } from '../../types/post';
 
 const postInclude = {
+  customer: { select: { clientApprovalSince: true } },
   integration: {
     select: {
       id: true,
@@ -44,6 +45,11 @@ export interface CreateGroupData {
   creationMethod: SocialCreationMethod;
   /** Review step to keep when a draft is edited; new posts have none. */
   approvalStep?: SocialApprovalStep | null;
+  /**
+   * When the rows this edit replaces were made, oldest first. Only for a post that keeps its plan:
+   * a post is older than the client approval switch by this date.
+   */
+  createdAt?: Date[];
   /** Client notes to keep when a post is edited, by the client who wrote them. */
   clientNotes?: Map<string, Prisma.InputJsonValue[]>;
   /** Notes for the picture or video, on the first post of every channel. Never published. */
@@ -74,7 +80,10 @@ function listFilter(filter: PostListFilter): {
 async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData) {
   // A post belongs to the same client as its channel (PODO_SOCIAL_CLIENT_PLAN.md 4.2).
   const channels = await tx.socialIntegration.findMany({
-    where: { organizationId: data.organizationId, id: { in: data.threads.map((t) => t.integrationId) } },
+    where: {
+      organizationId: data.organizationId,
+      id: { in: data.threads.map((t) => t.integrationId) },
+    },
     select: { id: true, customerId: true },
   });
   const customerByIntegration = new Map(channels.map((c) => [c.id, c.customerId]));
@@ -82,6 +91,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
   // Each client's notes go back on the first post of that same client, never on another's.
   const clientNotes = new Map(data.clientNotes);
 
+  const createdAt = [...(data.createdAt ?? [])];
   for (const thread of data.threads) {
     const customerId = customerByIntegration.get(thread.integrationId) ?? null;
     let parentPostId: string | null = null;
@@ -103,6 +113,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
           media: value.media as unknown as Prisma.InputJsonValue,
           delay: value.delay,
           creationMethod: data.creationMethod,
+          createdAt: createdAt.shift(),
           ...(notes ? { settings: { clientNotes: notes } } : {}),
           parentPostId,
           tags:
@@ -119,7 +130,7 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
 }
 
 export const postRepository = {
-  async list(scope: ClientScope, page: number, filter: PostListFilter) {
+  async list(scope: ClientScope, page: number, filter: PostListFilter, integrationId?: string) {
     const { organizationId, customerIds } = scope;
     const { where: filterWhere, orderBy } = listFilter(filter);
     const where: Prisma.SocialPostWhereInput = {
@@ -130,6 +141,7 @@ export const postRepository = {
         deletedAt: null,
         customerId: customerIdFilter(customerIds),
       },
+      ...(integrationId ? { integrationId } : {}),
       ...filterWhere,
     };
 
@@ -222,7 +234,8 @@ export const postRepository = {
         integrationId: { in: integrationIds },
         deletedAt: null,
         parentPostId: null,
-        state: { in: ['QUEUE', 'PUBLISHED'] },
+        // A post waiting for the client goes out at its time once they say yes.
+        OR: [{ state: { in: ['QUEUE', 'PUBLISHED'] } }, { state: 'DRAFT', approvalStep: 'CLIENT' }],
         publishDate: { gte: start, lt: end },
       },
       select: { publishDate: true },
@@ -235,6 +248,14 @@ export const postRepository = {
       where: { ...scopeWhere(scope), group, deletedAt: null },
       include: postInclude,
       orderBy: { createdAt: 'asc' },
+    });
+  },
+
+  /** State and client of every row of a group, also the rows of other clients. */
+  listGroupOwners(organizationId: string, group: string) {
+    return prisma.socialPost.findMany({
+      where: { organizationId, group, deletedAt: null },
+      select: { customerId: true, state: true },
     });
   },
 

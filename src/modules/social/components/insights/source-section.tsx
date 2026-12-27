@@ -12,7 +12,7 @@ const STATE_PILL: Record<SourceState, { tone: string; label: string }> = {
   no_data: { tone: 'muted', label: 'No numbers yet' },
   not_connected: { tone: 'warn', label: 'Not connected' },
   error: { tone: 'bad', label: 'Needs fixing' },
-  hidden: { tone: 'muted', label: 'Admins only' },
+  hidden: { tone: 'muted', label: 'Hidden' },
 };
 
 export function StatePill({ source, sourceKey }: { source: InsightSource; sourceKey: InsightSourceKey }) {

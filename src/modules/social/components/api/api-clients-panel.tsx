@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { apiFetch, ApiError } from '@/shared/lib/fetcher';
 
 interface ApiClientRow {
   id: string;
@@ -27,6 +28,7 @@ export function ApiClientsPanel() {
   const [selected, setSelected] = useState<string[]>(['posts:write', 'analytics:read', 'leads:read', 'whatsapp:send']);
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
 
   function load() {
     void fetch('/api/social/api-clients')
@@ -60,21 +62,38 @@ export function ApiClientsPanel() {
   async function create() {
     setError(null);
     setToken(null);
-    const response = await fetch('/api/social/api-clients', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name,
-        permissions: selected,
-        customerId: customerId || null,
-      }),
-    });
-    const payload = (await response.json()) as { token?: string; error?: string };
-    if (!response.ok || !payload.token) {
-      setError(payload.error || 'Could not create the key');
+    try {
+      const created = await apiFetch<{ token: string }>('/api/social/api-clients', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          permissions: selected,
+          customerId: customerId || null,
+        }),
+      });
+      setToken(created.token);
+      load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not create the key');
+    }
+  }
+
+  async function revoke(client: ApiClientRow) {
+    if (!window.confirm(`Revoke the key "${client.name}"? Apps that use it stop working at once.`)) {
       return;
     }
-    setToken(payload.token);
+    setListError(null);
+    try {
+      await apiFetch(`/api/social/api-clients/${client.id}`, { method: 'DELETE' });
+    } catch (err) {
+      setListError(
+        err instanceof ApiError
+          ? `The key was not revoked: ${err.message}`
+          : 'Could not revoke the key. Check your connection.'
+      );
+      return;
+    }
     load();
   }
 
@@ -123,6 +142,11 @@ export function ApiClientsPanel() {
         )}
         {error && <p className="text-danger text-sm">{error}</p>}
       </div>
+      {listError && (
+        <p role="alert" className="text-danger text-sm">
+          {listError}
+        </p>
+      )}
       <ul className="space-y-2 text-sm">
         {clients.map((client) => (
           <li key={client.id} className="border-border flex items-center justify-between rounded-xl border px-3 py-2">
@@ -133,9 +157,7 @@ export function ApiClientsPanel() {
             <Button
               type="button"
               variant="danger-ghost"
-              onClick={() => {
-                void fetch(`/api/social/api-clients/${client.id}`, { method: 'DELETE' }).then(() => load());
-              }}
+              onClick={() => void revoke(client)}
             >
               Revoke
             </Button>

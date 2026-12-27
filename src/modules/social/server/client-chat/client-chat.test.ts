@@ -108,6 +108,8 @@ const { store, prisma } = vi.hoisted(() => {
     'clientApprover',
     'socialPost',
     'socialPortalRequest',
+    'socialTeamChat',
+    'user',
   ];
   return { store, prisma: Object.fromEntries(names.map((name) => [name, model(name)])) };
 });
@@ -235,6 +237,43 @@ describe('portal chat', () => {
     expect(page.messages.at(-1)?.about).toEqual({ kind: 'post', label: 'Deleted post' });
   });
 
+  it('hides a draft that was not sent to the client, and names it once it is', async () => {
+    const draft: Row = {
+      ...store.socialPost![0],
+      id: 'p2',
+      group: 'group-a',
+      customerId: 'client-a',
+      content: 'Half-written offer',
+      state: 'DRAFT',
+      approvalStep: 'INTERNAL',
+      settings: {},
+    };
+    store.socialPost!.push(draft);
+    store.socialClientMessage!.push(message('a3', 'a', 'AGENCY', 6, { postGroup: 'group-a' }));
+    const about = async () => (await clientChatService.listForPortal(portal('a'))).messages.at(-1)?.about;
+    const ask = () =>
+      clientChatService.sendFromPortal(portal('a'), body({ text: 'Hi', postGroup: 'group-a' }));
+
+    expect(await about()).toEqual({ kind: 'post', label: 'A post we are still working on' });
+    await expect(ask()).rejects.toMatchObject({ status: 404 });
+    const agency = await clientChatService.getForAgency(tenant('a'));
+    expect(agency.messages.at(-1)?.about?.label).toBe('Half-written offer');
+
+    draft.approvalStep = 'CLIENT';
+    expect(await about()).toEqual({ kind: 'post', label: 'Half-written offer' });
+    await expect(ask()).resolves.toMatchObject({ about: { label: 'Half-written offer' } });
+
+    // They sent it back and the agency is changing it: they can talk about it, not read it.
+    draft.approvalStep = null;
+    draft.settings = {
+      clientNotes: [{ at: '2026-12-26T10:00:00.000Z', text: 'Shorter', kind: 'change' }],
+    };
+    expect(await about()).toEqual({ kind: 'post', label: 'A post we are still working on' });
+    await expect(ask()).resolves.toMatchObject({
+      about: { label: 'A post we are still working on' },
+    });
+  });
+
   it('counts unread agency messages per login and never moves the marker back', async () => {
     store.socialClientMessage!.push(message('a3', 'a', 'AGENCY', 6));
     expect(await clientChatService.unreadForPortal(portal('a'))).toBe(2);
@@ -250,7 +289,10 @@ describe('portal chat', () => {
     const preview = { ...portal('a'), agencyPreview: true };
     await expect(
       clientChatService.sendFromPortal(preview, body({ text: 'Hi' }))
-    ).rejects.toMatchObject({ status: 403 });
+    ).rejects.toMatchObject({
+      status: 403,
+      message: 'You are viewing the portal as the client. Write from Chat.',
+    });
     await clientChatService.markReadForPortal(preview, 'a1');
     expect(store.socialClientMessageRead).toBeUndefined();
   });

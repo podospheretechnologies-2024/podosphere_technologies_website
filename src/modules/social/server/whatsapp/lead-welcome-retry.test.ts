@@ -61,6 +61,25 @@ function lead(ageMs: number) {
 }
 const busy = Object.assign(new Error('busy'), { temporary: true });
 
+describe('the number a lead is messaged from', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    updateLead.mockResolvedValue({});
+  });
+
+  it("is the lead's own client's number", async () => {
+    findLead.mockResolvedValue(lead(1000));
+    await leadWhatsAppService.onNewLead('lead-1');
+    expect(send.mock.calls[0][0]).toEqual({ organizationId: 'org-1', customerIds: ['client-1'] });
+  });
+
+  it("is never a client's number when the lead has no client", async () => {
+    findLead.mockResolvedValue({ ...lead(1000), customerId: null });
+    await leadWhatsAppService.onNewLead('lead-1');
+    expect(send.mock.calls[0][0]).toEqual({ organizationId: 'org-1', customerIds: 'unassigned' });
+  });
+});
+
 describe('lead welcome retries', () => {
   beforeEach(() => {
     vi.clearAllMocks();

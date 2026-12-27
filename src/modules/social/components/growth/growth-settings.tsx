@@ -2,7 +2,8 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
-import { Input } from '@/shared/components/ui/input';
+import { Input, inputClass } from '@/shared/components/ui/input';
+import { NumberField } from '@/shared/components/ui/number-field';
 import { cn } from '@/shared/lib/cn';
 import { SHOPIFY_PASTE_SCOPES, SHOPIFY_SCOPE_STRING } from '@/modules/social/config/shopify-scopes';
 import { errorText, growthCall, useGrowth, type GrowthSettings, type ShopifyStore } from './growth-api';
@@ -423,7 +424,7 @@ function WebhookHealthLine({ store }: { store: ShopifyStore }) {
   if (!store.webhooksEnabled) {
     return <p className="text-muted-foreground text-xs">Live events are off.</p>;
   }
-  if (store.webhookHealth === 'never') {
+  if (store.webhookHealth === 'never' || !store.lastWebhookAt) {
     return (
       <p className="text-xs text-amber-700 dark:text-amber-400">
         Waiting for the first event — place a test order on the store.
@@ -434,13 +435,13 @@ function WebhookHealthLine({ store }: { store: ShopifyStore }) {
     return (
       <p className="text-danger text-xs">
         No event for 24 hours
-        {store.lastWebhookAt ? ` (last ${formatAgo(store.lastWebhookAt)})` : ''}. Check the app is still installed and the secret has not changed.
+        {` (last ${formatAgo(store.lastWebhookAt)})`}. Check the app is still installed and the secret has not changed.
       </p>
     );
   }
   return (
     <p className="text-xs">
-      Last event received: {store.lastWebhookAt ? formatAgo(store.lastWebhookAt) : 'just now'}{' '}
+      Last event received: {formatAgo(store.lastWebhookAt)}{' '}
       <span className="text-success" aria-hidden>
         ●
       </span>
@@ -507,6 +508,7 @@ function GoalsPanel({ canReview, onChange }: { canReview: boolean; onChange: () 
         reportEveryDays: form!.reportEveryDays,
         brandContext: form!.brandContext || null,
         insightsEnabled: form!.insightsEnabled,
+        adAdviceEnabled: form!.adAdviceEnabled,
       });
       setMsg('Saved.');
       void mutate();
@@ -520,7 +522,7 @@ function GoalsPanel({ canReview, onChange }: { canReview: boolean; onChange: () 
     <Panel title="Goals and desk settings">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Field label="Target ROAS (x)">
-          <Input type="number" step="0.5" min={0.1} value={form.targetRoas} disabled={!canReview} onChange={(e) => set('targetRoas', Number(e.target.value))} />
+          <NumberField className={inputClass} step="0.5" min={0.1} value={form.targetRoas} disabled={!canReview} onChange={(value) => set('targetRoas', value)} />
         </Field>
         <Field label="Target CPL (website)">
           <Input
@@ -539,16 +541,30 @@ function GoalsPanel({ canReview, onChange }: { canReview: boolean; onChange: () 
           <Input type="number" min={0} value={form.budgetCap ?? ''} disabled={!canReview} onChange={(e) => set('budgetCap', numOrNull(e.target.value))} />
         </Field>
         <Field label="Blogs per month">
-          <Input type="number" min={0} max={31} value={form.blogsPerMonth} disabled={!canReview} onChange={(e) => set('blogsPerMonth', Number(e.target.value))} />
+          <NumberField className={inputClass} min={0} max={31} value={form.blogsPerMonth} disabled={!canReview} onChange={(value) => set('blogsPerMonth', value)} />
         </Field>
         <Field label="Report every (days)">
-          <Input type="number" min={7} max={31} value={form.reportEveryDays} disabled={!canReview} onChange={(e) => set('reportEveryDays', Number(e.target.value))} />
+          <NumberField className={inputClass} min={7} max={31} value={form.reportEveryDays} disabled={!canReview} onChange={(value) => set('reportEveryDays', value)} />
         </Field>
         <label className="text-muted-foreground flex items-center gap-2 self-end pb-2 text-xs">
           <input type="checkbox" checked={form.insightsEnabled} disabled={!canReview} onChange={(e) => set('insightsEnabled', e.target.checked)} />
           Daily AI check
         </label>
       </div>
+      <label className="text-muted-foreground flex items-start gap-2 text-xs">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={form.adAdviceEnabled}
+          disabled={!canReview}
+          onChange={(e) => set('adAdviceEnabled', e.target.checked)}
+        />
+        <span>
+          <span className="text-foreground font-medium">Ad suggestions</span>
+          <br />
+          Suggestions only. Podo Social never changes a budget or pauses an ad.
+        </span>
+      </label>
       <Field label="Brand facts the AI may use (promise, founder, stores, season). No offers or prices it should invent.">
         <textarea
           className={textareaClass}

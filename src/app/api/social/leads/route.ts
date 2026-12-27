@@ -12,6 +12,7 @@ export async function GET(request: NextRequest) {
     const stage = request.nextUrl.searchParams.get('stage') ?? undefined;
     const assigneeParam = request.nextUrl.searchParams.get('assigneeId');
     const options = {
+      withAnswers: true,
       ...(stage ? { stage } : {}),
       ...(assigneeParam === null
         ? {}

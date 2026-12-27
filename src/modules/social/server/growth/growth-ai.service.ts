@@ -6,6 +6,7 @@ import { HttpError } from '@/shared/server/http-error';
 import { askAI } from '../ai/claude.client';
 import { getSettings, overview } from './growth.service';
 import { dayToDate, localDay } from './growth-metrics';
+import { adAdviceContext } from '../ads/ad-advice.service';
 import { adPlanService, blogsService, insightsService } from './records.service';
 import { tasksService, TASK_AREAS } from './tasks.service';
 import type { GrowthClient } from './growth-scope';
@@ -30,8 +31,13 @@ const taskSchema = z.object({
   priority: z.enum(['high', 'med', 'low']),
 });
 
-async function buildContext(gc: GrowthClient): Promise<string> {
+/**
+ * `clientFacing`: the client can read what this call writes (reports, ad plan, blogs), so the
+ * agency-only ad suggestions stay out of it.
+ */
+async function buildContext(gc: GrowthClient, { clientFacing = false } = {}): Promise<string> {
   const { organizationId, customerId } = gc;
+  const adAdvice = clientFacing ? null : await adAdviceContext(gc);
   const [settings, last30, last7, changes, openTasks, adPlan, blogs, shopifySnapshot, ga4Snapshot, posts, competitors] =
     await Promise.all([
       getSettings(organizationId, customerId),
@@ -157,6 +163,7 @@ async function buildContext(gc: GrowthClient): Promise<string> {
       ctr: c.ctr == null ? null : Math.round(c.ctr * 10000) / 100,
       add_to_cart: c.atc,
     })),
+    ...(adAdvice ? { ad_advice: adAdvice } : {}),
     website: ga4Snapshot
       ? {
           source: 'ga4',
@@ -186,7 +193,8 @@ async function buildContext(gc: GrowthClient): Promise<string> {
       what: c.what,
       why: c.why,
     })),
-    open_tasks: openTasks,
+    // With ad suggestions on, desk tasks can repeat them.
+    open_tasks: clientFacing && settings.adAdviceEnabled ? [] : openTasks,
     ad_plan: adPlan,
     blogs,
     recent_posts: posts.map((p) => ({
@@ -303,7 +311,7 @@ const adPlanSchema = z.object({
 });
 
 export async function generateAdPlan(gc: GrowthClient, brief: string | null) {
-  const context = await buildContext(gc);
+  const context = await buildContext(gc, { clientFacing: true });
   const result = await askAI({
     scope: gc.scope,
     feature: 'growth-ad-plan',
@@ -332,7 +340,7 @@ const blogIdeasSchema = z.object({
 
 export async function generateBlogIdeas(gc: GrowthClient) {
   const settings = await getSettings(gc.organizationId, gc.customerId);
-  const context = await buildContext(gc);
+  const context = await buildContext(gc, { clientFacing: true });
   const result = await askAI({
     scope: gc.scope,
     feature: 'growth-blog-ideas',
@@ -361,7 +369,7 @@ const blogDraftSchema = z.object({
 export async function writeBlogDraft(gc: GrowthClient, blogId: string) {
   const blog = await blogsService.get(gc.organizationId, gc.customerId, blogId);
   if (blog.status === 'published') throw new HttpError(409, 'This blog is already published.');
-  const context = await buildContext(gc);
+  const context = await buildContext(gc, { clientFacing: true });
   const result = await askAI({
     scope: gc.scope,
     feature: 'growth-blog-draft',
@@ -577,7 +585,7 @@ export async function generateGrowthReport(gc: GrowthClient) {
   let out: z.infer<typeof reportSchema>;
   let by = 'ai';
   try {
-    const context = await buildContext(gc);
+    const context = await buildContext(gc, { clientFacing: true });
     out = await askAI({
       scope: gc.scope,
       feature: 'growth-report',
@@ -593,9 +601,12 @@ export async function generateGrowthReport(gc: GrowthClient) {
     });
   } catch {
     by = 'numbers';
-    const insights = await insightsService.list(gc.organizationId, gc.customerId);
+    // The client can read this report, and with ad suggestions on the desk insights can repeat them.
+    const insights = settings.adAdviceEnabled ? [] : await insightsService.list(gc.organizationId, gc.customerId);
     out = {
-      summary: 'Numbers-only report: the AI writer was not available, so insights are copied from the desk.',
+      summary: settings.adAdviceEnabled
+        ? 'Numbers-only report: the AI writer was not available.'
+        : 'Numbers-only report: the AI writer was not available, so insights are copied from the desk.',
       insights: insights.slice(0, 8).map((i) => `${i.title}: ${i.body}`),
       poa: [],
       targets: [`Reach the ${settings.targetRoas}x ROAS target on Shopify sales ÷ Meta spend`],

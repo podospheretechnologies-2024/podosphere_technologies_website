@@ -1,20 +1,21 @@
 import 'server-only';
-import { last30Days, resolveTimeZone } from '@/shared/lib/metric-window';
+import { lastDays, monthToDate } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { PUBLISHED_POST_TYPE_VALUES } from '../../config/published-posts';
-import { PORTAL_BASE_PATH, isPortalAdSpendVisible, parsePortalTabsConfig } from '../../config/portal-tabs';
+import {
+  PORTAL_BASE_PATH,
+  isPortalAdSpendVisible,
+  parsePortalTabsConfig,
+} from '../../config/portal-tabs';
+import { formatMoneyParts, moneyParts } from '../../lib/money-parts';
 import type { PortalSession } from '../approvals/approval.service';
 import { parsePortalGoals, type PortalGoalsConfig } from './portal-goals.schema';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type PortalOverviewTileId =
-  | 'postsDue'
-  | 'waitingApproval'
-  | 'leads'
-  | 'inboxWaiting'
-  | 'spend30d'
-  | 'followers';
+  'postsDue' | 'waitingApproval' | 'leads' | 'inboxWaiting' | 'spend30d' | 'followers';
 
 export type PortalOverviewStat = {
   id: PortalOverviewTileId;
@@ -52,6 +53,8 @@ export type PortalGoalProgress = {
 };
 
 export type PortalOverviewDto = {
+  /** First and last day (YYYY-MM-DD) of the 30-day tiles, today included. */
+  range: { from: string; to: string };
   hasChannels: boolean;
   stats: PortalOverviewStat[];
   recentPosts: PortalOverviewRecentPost[];
@@ -60,11 +63,6 @@ export type PortalOverviewDto = {
   goals: PortalGoalProgress[];
   goalsConfig: PortalGoalsConfig;
 };
-
-function monthStart(): Date {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1);
-}
 
 function formatCount(value: number | null): string {
   if (value == null) return '—';
@@ -87,6 +85,14 @@ async function countInboxWaiting(
   });
 }
 
+/** Tiles that open a tab the agency has hidden are left out: the link would lead nowhere. */
+export function tilesOfOpenTabs(
+  stats: PortalOverviewStat[],
+  nav: readonly { href: string }[]
+): PortalOverviewStat[] {
+  return stats.filter((stat) => nav.some((tab) => tab.href === stat.href));
+}
+
 export const portalOverviewService = {
   async get(
     session: Pick<PortalSession, 'organizationId' | 'customerId'>
@@ -94,13 +100,10 @@ export const portalOverviewService = {
     const { organizationId, customerId } = session;
     const now = new Date();
     const weekAhead = new Date(now.getTime() + 7 * DAY_MS);
-    const startOfMonth = monthStart();
-    const org = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { timeZone: true },
-    });
-    // PS-08/09: same 30 complete days (org timezone) as the agency Overview and the Ads page.
-    const window = last30Days(resolveTimeZone(org?.timeZone), now);
+    const timeZone = await orgTimeZone(organizationId);
+    // PS-08/09: same 30 days (org timezone, today included) as the agency Overview.
+    const window = lastDays(30, timeZone, now);
+    const month = monthToDate(timeZone, now);
 
     const [integrations, customer, metaAccounts, googleCount, shopify] = await Promise.all([
       prisma.socialIntegration.findMany({
@@ -138,11 +141,6 @@ export const portalOverviewService = {
     const channelById = new Map(integrations.map((row) => [row.id, row]));
     const metaIds = metaAccounts.map((row) => row.id);
     const currency = metaAccounts[0]?.currency ?? shopify?.currency ?? 'INR';
-    const money = new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency,
-      maximumFractionDigits: 0,
-    });
     const nf = new Intl.NumberFormat('en-IN');
 
     const [
@@ -151,8 +149,8 @@ export const portalOverviewService = {
       leadsTotal,
       inboxWaiting,
       followerRows,
-      spend30Agg,
-      spendMonthAgg,
+      spend30Rows,
+      spendMonthRows,
       posts,
       postsThisMonth,
       leadsMonth,
@@ -169,7 +167,8 @@ export const portalOverviewService = {
           publishDate: { gte: now, lte: weekAhead },
         },
       }),
-      prisma.socialPost.count({
+      // One decision covers every channel of a post, so posts are counted, not channels.
+      prisma.socialPost.findMany({
         where: {
           organizationId,
           customerId,
@@ -177,6 +176,8 @@ export const portalOverviewService = {
           state: 'DRAFT',
           approvalStep: 'CLIENT',
         },
+        distinct: ['group'],
+        select: { group: true },
       }),
       prisma.socialLead.count({
         where: { organizationId, customerId, createdAt: { gte: window.fromAt, lt: window.until } },
@@ -191,7 +192,8 @@ export const portalOverviewService = {
           })
         : Promise.resolve([]),
       metaIds.length
-        ? prisma.adInsightDaily.aggregate({
+        ? prisma.adInsightDaily.groupBy({
+            by: ['adAccountId'],
             where: {
               adAccountId: { in: metaIds },
               level: 'campaign',
@@ -199,20 +201,24 @@ export const portalOverviewService = {
             },
             _sum: { spend: true },
           })
-        : Promise.resolve({ _sum: { spend: null } }),
+        : Promise.resolve([]),
       metaIds.length
-        ? prisma.adInsightDaily.aggregate({
+        ? prisma.adInsightDaily.groupBy({
+            by: ['adAccountId'],
             where: {
               adAccountId: { in: metaIds },
               level: 'campaign',
-              date: { gte: startOfMonth },
+              date: { gte: month.from, lte: month.to },
             },
             _sum: { spend: true },
           })
-        : Promise.resolve({ _sum: { spend: null } }),
+        : Promise.resolve([]),
       integrationIds.length
         ? prisma.socialExternalPost.findMany({
-            where: { integrationId: { in: integrationIds }, type: { in: PUBLISHED_POST_TYPE_VALUES } },
+            where: {
+              integrationId: { in: integrationIds },
+              type: { in: PUBLISHED_POST_TYPE_VALUES },
+            },
             orderBy: { publishedAt: 'desc' },
             take: 6,
             select: {
@@ -232,27 +238,27 @@ export const portalOverviewService = {
         ? prisma.socialExternalPost.count({
             where: {
               integrationId: { in: integrationIds },
-              publishedAt: { gte: startOfMonth },
+              publishedAt: { gte: month.fromAt },
             },
           })
         : Promise.resolve(0),
       prisma.socialLead.count({
-        where: { organizationId, customerId, createdAt: { gte: startOfMonth } },
+        where: { organizationId, customerId, createdAt: { gte: month.fromAt } },
       }),
       prisma.socialAdPlanItem.count({
         where: {
           organizationId,
           customerId,
           status: 'live',
-          updatedAt: { gte: startOfMonth },
+          updatedAt: { gte: month.fromAt },
         },
       }),
       prisma.socialPortalRequest.count({
-        where: { organizationId, customerId, createdAt: { gte: startOfMonth } },
+        where: { organizationId, customerId, createdAt: { gte: month.fromAt } },
       }),
       shopify
         ? prisma.shopifyDailyMetric.aggregate({
-            where: { organizationId, customerId, date: { gte: startOfMonth } },
+            where: { organizationId, customerId, date: { gte: month.from, lte: month.to } },
             _sum: { sales: true, orders: true },
           })
         : Promise.resolve(null),
@@ -260,13 +266,15 @@ export const portalOverviewService = {
 
     const followersTotal = followerRows.reduce((sum, row) => sum + Number(row.value), 0);
     const followers = integrationIds.length ? followersTotal : null;
-    const spendThisMonth = Number(spendMonthAgg._sum.spend ?? 0);
-    const spend30d =
-      spend30Agg._sum.spend != null
-        ? Number(spend30Agg._sum.spend)
-        : metaIds.length
-          ? 0
-          : null;
+    const spendParts = (rows: typeof spend30Rows) =>
+      moneyParts(
+        metaAccounts.map(({ id, currency }) => ({
+          currency,
+          amount: Number(rows.find((row) => row.adAccountId === id)?._sum.spend ?? 0),
+        }))
+      );
+    const spend30d = spendParts(spend30Rows);
+    const spendThisMonth = spendParts(spendMonthRows);
 
     const stats: PortalOverviewStat[] = [
       {
@@ -278,12 +286,12 @@ export const portalOverviewService = {
       {
         id: 'waitingApproval',
         label: 'Waiting approval',
-        value: formatCount(waitingApproval),
+        value: formatCount(waitingApproval.length),
         href: `${PORTAL_BASE_PATH}/content`,
       },
       {
         id: 'leads',
-        label: 'Leads captured (30d)',
+        label: 'Leads saved here (30d)',
         value: formatCount(leadsTotal),
         href: `${PORTAL_BASE_PATH}/leads`,
       },
@@ -298,8 +306,8 @@ export const portalOverviewService = {
     if (showSpend) {
       stats.push({
         id: 'spend30d',
-        label: 'Ad spend (30d)',
-        value: spend30d == null ? '—' : money.format(spend30d),
+        label: 'Meta ad spend (30d)',
+        value: spend30d.length ? formatMoneyParts(spend30d) : '—',
         href: `${PORTAL_BASE_PATH}/ads`,
       });
     }
@@ -363,11 +371,11 @@ export const portalOverviewService = {
         value: nf.format(requestsMonth),
       });
     }
-    if (showSpend && spendThisMonth > 0) {
+    if (showSpend && spendThisMonth.some((part) => part.amount > 0)) {
       thisMonth.push({
         id: 'spend',
-        label: 'Ad spend this month',
-        value: money.format(spendThisMonth),
+        label: 'Meta ad spend this month',
+        value: formatMoneyParts(spendThisMonth),
       });
     }
 
@@ -392,13 +400,15 @@ export const portalOverviewService = {
     }
     if (
       showSpend &&
+      // One budget cannot be measured against two currencies.
+      spendThisMonth.length < 2 &&
       typeof goalsConfig.adBudgetPerMonth === 'number' &&
       goalsConfig.adBudgetPerMonth > 0
     ) {
       goals.push({
         id: 'budget',
         label: 'Ad budget this month',
-        current: Math.round(spendThisMonth * 100) / 100,
+        current: spendThisMonth[0]?.amount ?? 0,
         target: goalsConfig.adBudgetPerMonth,
         unit: 'money',
         currency,
@@ -406,6 +416,7 @@ export const portalOverviewService = {
     }
 
     return {
+      range: { from: window.fromDay, to: window.toDay },
       hasChannels: integrations.length > 0,
       stats,
       recentPosts,

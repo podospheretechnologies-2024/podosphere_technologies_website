@@ -6,6 +6,8 @@ import { Input } from '@/shared/components/ui/input';
 import { cn } from '@/shared/lib/cn';
 import { errorText, growthCall, TASK_AREAS, useGrowth, type Insight, type Task, type TasksPayload } from './growth-api';
 import { Empty, ErrorLine, Field, Panel, Pill, selectClass, textareaClass } from './growth-ui';
+import { ADS_HIDDEN } from '../../lib/insights';
+import { AdAdviceCard } from './ad-advice-card';
 
 const PRIORITY_LABEL: Record<string, string> = { high: 'Do first', med: 'Today', low: 'When free' };
 const PRIORITY_ORDER: Record<string, number> = { high: 0, med: 1, low: 2 };
@@ -14,9 +16,17 @@ function useTasks() {
   return useGrowth<TasksPayload>('/tasks');
 }
 
-export function TodayTab({ onChange }: { onChange: () => void }) {
+export function TodayTab({
+  adsVisible,
+  adAdvice,
+  onChange,
+}: {
+  adsVisible: boolean;
+  adAdvice: boolean;
+  onChange: () => void;
+}) {
   const tasks = useTasks();
-  const insights = useGrowth<Insight[]>('/insights');
+  const insights = useGrowth<Insight[]>(adsVisible ? '/insights' : null);
   const [area, setArea] = useState('all');
   const [mineOnly, setMineOnly] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -50,6 +60,7 @@ export function TodayTab({ onChange }: { onChange: () => void }) {
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
+      {adAdvice && <AdAdviceCard className="lg:col-span-2" />}
       <Panel
         title="Tasks for the team"
         action={<span className="text-muted-foreground text-xs">{finished.length} of {all.length} done or in review</span>}
@@ -86,13 +97,16 @@ export function TodayTab({ onChange }: { onChange: () => void }) {
       <Panel
         title="What the desk noticed"
         action={
-          <Button size="sm" variant="ai" disabled={busy} onClick={runInsights}>
-            {busy ? 'Reading the numbers…' : 'Run today’s check'}
-          </Button>
+          adsVisible && (
+            <Button size="sm" variant="ai" disabled={busy} onClick={runInsights}>
+              {busy ? 'Reading the numbers…' : 'Run today’s check'}
+            </Button>
+          )
         }
       >
         <ErrorLine error={error ?? insights.error?.message ?? null} />
-        {!insights.data?.length && <Empty>The desk writes its findings here once a day (after 8 am). Press the button to run it now.</Empty>}
+        {!adsVisible && <Empty>{ADS_HIDDEN}</Empty>}
+        {adsVisible && !insights.data?.length && <Empty>The desk writes its findings here once a day (after 8 am). Press the button to run it now.</Empty>}
         <div className="flex flex-col gap-3">
           {insights.data?.map((i) => (
             <div key={i.id} className="grid grid-cols-[6px_minmax(0,1fr)] gap-3">

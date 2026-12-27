@@ -2,6 +2,7 @@
 
 import { createContext, useContext } from 'react';
 import useSWR from 'swr';
+import type { ClientRights } from '@/shared/config/client-scope';
 import { fetcher } from '@/shared/lib/fetcher';
 
 export const CLIENT_SCOPE_API_ROUTE = '/api/social/client-scope';
@@ -9,6 +10,8 @@ export const CLIENT_SCOPE_API_ROUTE = '/api/social/client-scope';
 export interface ClientSwitcherItem {
   id: string;
   name: string;
+  /** What the signed-in user may do on this client. */
+  rights: ClientRights;
 }
 
 export interface ClientScopeState {

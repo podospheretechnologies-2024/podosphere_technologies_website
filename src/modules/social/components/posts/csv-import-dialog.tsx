@@ -7,6 +7,7 @@ import { Modal } from '@/shared/components/ui/modal';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { cn } from '@/shared/lib/cn';
 import { CSV_IMPORT_DEFAULT_TIMEZONE, type CsvImportMode } from '../../config/csv-import';
+import { usePostRights } from '../../hooks/use-client-rights';
 import {
   browserTimeZone,
   createCsvImport,
@@ -33,7 +34,7 @@ const MODE_TEXT: Record<CsvImportMode, { title: string; hint: string }> = {
   },
   schedule: {
     title: 'Schedule posts from CSV',
-    hint: 'Every row is published by itself at its date and time.',
+    hint: 'Every row is published by itself at its date and time. A client who approves posts is asked first.',
   },
 };
 
@@ -67,6 +68,7 @@ function toCreateRows(rows: CsvImportRowPreview[]) {
 }
 
 export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogProps) {
+  const { canPublish } = usePostRights();
   const inputRef = useRef<HTMLInputElement>(null);
   const [timeZone, setTimeZone] = useState(() => browserTimeZone());
   const [checked, setChecked] = useState<CsvImportPreviewResponse | null>(null);
@@ -153,13 +155,15 @@ export function CsvImportDialog({ open, onClose, onImported }: CsvImportDialogPr
     >
       <div className="space-y-4">
         <div className="space-y-1.5">
-          <SegmentedControl
-            label="What to do with the rows"
-            options={MODE_OPTIONS}
-            value={mode}
-            onChange={onModeChange}
-            disabled={busy}
-          />
+          {canPublish && (
+            <SegmentedControl
+              label="What to do with the rows"
+              options={MODE_OPTIONS}
+              value={mode}
+              onChange={onModeChange}
+              disabled={busy}
+            />
+          )}
           <p className="text-muted-foreground text-xs">{MODE_TEXT[mode].hint}</p>
         </div>
 

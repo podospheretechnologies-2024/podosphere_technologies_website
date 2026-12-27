@@ -28,6 +28,9 @@ export interface AnalyticsChannel {
   providerName: string;
   published: number;
   failed: number;
+  /** Upcoming queued posts and drafts, independent of the selected range. */
+  scheduled: number;
+  drafts: number;
   /** Summed Meta engagement metrics for published posts in the range. */
   metrics: AnalyticsPostMetrics;
 }

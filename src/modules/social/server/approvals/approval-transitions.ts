@@ -6,6 +6,7 @@ export type AgencyApprovalAction = 'submit_internal' | 'submit_client' | 'approv
 
 export type AgencyApprovalResult = {
   approvalStep: SocialApprovalStep;
+  state?: 'QUEUE';
   error?: string | null;
 };
 
@@ -17,12 +18,14 @@ export type PortalApprovalResult = {
 
 /**
  * Pure agency approval state machine (draft group already loaded + authorize).
- * Mirrors `approvalService.agencyAction` transition rules.
+ * Mirrors `approvalService.agencyAction` transition rules. `clientApproves` is the client's
+ * approval switch: when it is off, the agency's own yes is the last one and schedules the post.
  */
 export function resolveAgencyApprovalTransition(
   step: SocialApprovalStep | null,
   action: AgencyApprovalAction,
-  reason?: string
+  reason?: string,
+  { clientApproves = true }: { clientApproves?: boolean } = {}
 ): AgencyApprovalResult {
   if (action === 'submit_internal') {
     if (step !== null && step !== 'REJECTED') {
@@ -39,10 +42,13 @@ export function resolveAgencyApprovalTransition(
   }
 
   if (action === 'approve') {
-    if (step !== 'INTERNAL') {
+    // CLIENT too when the switch is off: those posts still wait from before it was turned off.
+    if (step !== 'INTERNAL' && (clientApproves || step !== 'CLIENT')) {
       throw new HttpError(400, 'Only posts in internal review can be approved by the agency');
     }
-    return { approvalStep: 'CLIENT', error: null };
+    return clientApproves
+      ? { approvalStep: 'CLIENT', error: null }
+      : { approvalStep: 'APPROVED', state: 'QUEUE', error: null };
   }
 
   if (action === 'reject') {

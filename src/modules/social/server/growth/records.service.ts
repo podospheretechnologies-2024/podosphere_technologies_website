@@ -18,7 +18,14 @@ export const changeLogService = {
       orderBy: { createdAt: 'desc' },
       take: 300,
     });
-    return rows.map((r) => ({ id: r.id, place: r.place, what: r.what, why: r.why, byName: r.byName, createdAt: r.createdAt.toISOString() }));
+    return rows.map((r) => ({
+      id: r.id,
+      place: r.place,
+      what: r.what,
+      why: r.why,
+      byName: r.byName,
+      createdAt: r.createdAt.toISOString(),
+    }));
   },
   async add(
     organizationId: string,
@@ -27,12 +34,29 @@ export const changeLogService = {
     userId: string
   ) {
     const r = await prisma.socialChangeLog.create({
-      data: { organizationId, customerId, place: input.place, what: input.what, why: input.why ?? null, byName: input.byName ?? null, userId },
+      data: {
+        organizationId,
+        customerId,
+        place: input.place,
+        what: input.what,
+        why: input.why ?? null,
+        byName: input.byName ?? null,
+        userId,
+      },
     });
-    return { id: r.id, place: r.place, what: r.what, why: r.why, byName: r.byName, createdAt: r.createdAt.toISOString() };
+    return {
+      id: r.id,
+      place: r.place,
+      what: r.what,
+      why: r.why,
+      byName: r.byName,
+      createdAt: r.createdAt.toISOString(),
+    };
   },
   async remove(organizationId: string, customerId: string, id: string) {
-    const res = await prisma.socialChangeLog.deleteMany({ where: { id, organizationId, customerId } });
+    const res = await prisma.socialChangeLog.deleteMany({
+      where: { id, organizationId, customerId },
+    });
     if (!res.count) throw new HttpError(404, 'Not found');
   },
 };
@@ -46,7 +70,13 @@ export const insightsService = {
       orderBy: [{ date: 'desc' }, { createdAt: 'asc' }],
       take: 40,
     });
-    return rows.map((r) => ({ id: r.id, date: r.date.toISOString().slice(0, 10), severity: r.severity, title: r.title, body: r.body }));
+    return rows.map((r) => ({
+      id: r.id,
+      date: r.date.toISOString().slice(0, 10),
+      severity: r.severity,
+      title: r.title,
+      body: r.body,
+    }));
   },
 };
 
@@ -115,7 +145,12 @@ export const adPlanService = {
     });
     return rows.map(adDto);
   },
-  async createMany(organizationId: string, customerId: string, items: AdPlanInput[], source: string) {
+  async createMany(
+    organizationId: string,
+    customerId: string,
+    items: AdPlanInput[],
+    source: string
+  ) {
     const created: AdPlanDto[] = [];
     for (const item of items) {
       const r = await prisma.socialAdPlanItem.create({
@@ -155,7 +190,9 @@ export const adPlanService = {
     feedback: string | null,
     userId: string
   ) {
-    const item = await prisma.socialAdPlanItem.findFirst({ where: { id, organizationId, customerId } });
+    const item = await prisma.socialAdPlanItem.findFirst({
+      where: { id, organizationId, customerId },
+    });
     if (!item) throw new HttpError(404, 'Not found');
     const allowed: Record<AdPlanStatus, string[]> = {
       approved: ['pending', 'rejected'],
@@ -184,12 +221,20 @@ export const adPlanService = {
         link: r.landingPage,
       });
     }
-    if (status === 'live') await tasksService.closeGenerated(customerId, `ad:${id}:build`, 'Marked live in the campaign plan');
-    if (status === 'rejected') await tasksService.closeGenerated(customerId, `ad:${id}:build`, 'Ad rejected');
+    if (status === 'live')
+      await tasksService.closeGenerated(
+        customerId,
+        `ad:${id}:build`,
+        'Marked live in the campaign plan'
+      );
+    if (status === 'rejected')
+      await tasksService.closeGenerated(customerId, `ad:${id}:build`, 'Ad rejected');
     return adDto(r);
   },
   async remove(organizationId: string, customerId: string, id: string) {
-    const res = await prisma.socialAdPlanItem.deleteMany({ where: { id, organizationId, customerId } });
+    const res = await prisma.socialAdPlanItem.deleteMany({
+      where: { id, organizationId, customerId },
+    });
     if (!res.count) throw new HttpError(404, 'Not found');
   },
 };
@@ -234,7 +279,11 @@ export const blogsService = {
     if (!r) throw new HttpError(404, 'Not found');
     return r;
   },
-  async createIdeas(organizationId: string, customerId: string, ideas: { title: string; angle?: string; keywords?: string }[]) {
+  async createIdeas(
+    organizationId: string,
+    customerId: string,
+    ideas: { title: string; angle?: string; keywords?: string }[]
+  ) {
     const out: BlogDto[] = [];
     for (const idea of ideas) {
       const r = await prisma.socialBlog.create({
@@ -271,7 +320,8 @@ export const blogsService = {
     if (blog.status === 'published' && input.status && input.status !== 'published') {
       throw new HttpError(409, 'This blog is already published on the store. Edit it in Shopify.');
     }
-    if (input.status === 'published') throw new HttpError(400, 'Use Publish to post the blog to the store.');
+    if (input.status === 'published')
+      throw new HttpError(400, 'Use Publish to post the blog to the store.');
     if (input.status === 'approved' && !(input.bodyHtml ?? blog.bodyHtml)) {
       throw new HttpError(400, 'Write the draft before approving it.');
     }
@@ -286,7 +336,14 @@ export const blogsService = {
   },
   async saveDraft(
     id: string,
-    draft: { title: string; slug: string; metaDescription: string; keywords: string; bodyHtml: string; productLinks: { text: string; url: string }[] }
+    draft: {
+      title: string;
+      slug: string;
+      metaDescription: string;
+      keywords: string;
+      bodyHtml: string;
+      productLinks: { text: string; url: string }[];
+    }
   ) {
     const r = await prisma.socialBlog.update({
       where: { id },
@@ -306,19 +363,29 @@ export const blogsService = {
   /** The only write to the client's store: an approved blog, when a person presses Publish. */
   async publish(organizationId: string, customerId: string, id: string, author: string) {
     const blog = await this.get(organizationId, customerId, id);
-    if (blog.status !== 'approved') throw new HttpError(409, 'Approve the blog before publishing it.');
+    if (blog.status !== 'approved')
+      throw new HttpError(409, 'Approve the blog before publishing it.');
     if (!blog.bodyHtml) throw new HttpError(400, 'This blog has no text yet.');
-    const store = await prisma.socialShopifyStore.findFirst({ where: { organizationId, customerId } });
-    if (!store) throw new HttpError(400, 'Connect the client\'s Shopify store first.');
+    const store = await prisma.socialShopifyStore.findFirst({
+      where: { organizationId, customerId },
+    });
+    if (!store) throw new HttpError(400, "Connect the client's Shopify store first.");
     const scopes = (store.scopes ?? '').split(',');
     if (scopes.length > 1 && !scopes.includes('write_content')) {
-      throw new HttpError(400, 'The Shopify app needs the write_content permission to publish blogs.');
+      throw new HttpError(
+        400,
+        'The Shopify app needs the write_content permission to publish blogs.'
+      );
     }
     try {
       const token = await resolveStoreToken(store);
       const blogs = await listBlogs(store.shopDomain, token);
       const target = blogs[0];
-      if (!target) throw new HttpError(400, 'The store has no blog yet. Create one in Shopify → Online Store → Blog posts.');
+      if (!target)
+        throw new HttpError(
+          400,
+          'The store has no blog yet. Create one in Shopify → Online Store → Blog posts.'
+        );
       const article = await createArticle(store.shopDomain, token, {
         blogId: target.id,
         title: blog.title,
@@ -327,7 +394,13 @@ export const blogsService = {
         handle: blog.slug,
         imageUrl: blog.coverImageUrl,
         author,
-        tags: blog.keywords ? blog.keywords.split(',').map((k) => k.trim()).filter(Boolean).slice(0, 10) : [],
+        tags: blog.keywords
+          ? blog.keywords
+              .split(',')
+              .map((k) => k.trim())
+              .filter(Boolean)
+              .slice(0, 10)
+          : [],
       });
       const base = (store.primaryUrl ?? `https://${store.shopDomain}`).replace(/\/$/, '');
       const r = await prisma.socialBlog.update({
@@ -343,12 +416,16 @@ export const blogsService = {
       return blogDto(r);
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      throw new HttpError(502, error instanceof Error ? error.message : 'Shopify did not accept the blog');
+      throw new HttpError(
+        502,
+        error instanceof Error ? error.message : 'Shopify did not accept the blog'
+      );
     }
   },
   async remove(organizationId: string, customerId: string, id: string) {
     const blog = await this.get(organizationId, customerId, id);
-    if (blog.status === 'published') throw new HttpError(409, 'Published blogs stay; remove them in Shopify.');
+    if (blog.status === 'published')
+      throw new HttpError(409, 'Published blogs stay; remove them in Shopify.');
     await prisma.socialBlog.delete({ where: { id } });
   },
 };
@@ -362,26 +439,42 @@ export const briefsService = {
       orderBy: { createdAt: 'desc' },
       take: 60,
     });
-    return rows.map((r) => ({ id: r.id, area: r.area, ask: r.ask, output: r.output, tasksAdded: r.tasksAdded, createdAt: r.createdAt.toISOString() }));
+    return rows.map((r) => ({
+      id: r.id,
+      area: r.area,
+      ask: r.ask,
+      output: r.output,
+      tasksAdded: r.tasksAdded,
+      createdAt: r.createdAt.toISOString(),
+    }));
   },
   async addTasks(organizationId: string, customerId: string, id: string, userId: string) {
     const brief = await prisma.socialBrief.findFirst({ where: { id, organizationId, customerId } });
     if (!brief) throw new HttpError(404, 'Not found');
     if (brief.tasksAdded) return { added: 0 };
-    const output = brief.output as { title?: string; tasks?: { title: string; detail?: string; area?: string }[] } | null;
+    const output = brief.output as {
+      title?: string;
+      tasks?: { title: string; detail?: string; area?: string }[];
+    } | null;
     const tasks = output?.tasks ?? [];
     let added = 0;
     for (const [index, task] of tasks.entries()) {
-      const area = (['ads', 'website', 'content', 'smm', 'seo', 'design', 'video', 'other'] as const).find(
-        (a) => a === String(task.area ?? '').toLowerCase()
+      const area = (
+        ['ads', 'website', 'content', 'smm', 'seo', 'design', 'video', 'other'] as const
+      ).find((a) => a === String(task.area ?? '').toLowerCase());
+      const made = await tasksService.ensureGenerated(
+        organizationId,
+        customerId,
+        `brief:${id}:${index}`,
+        {
+          source: 'brief',
+          area: area ?? 'other',
+          priority: 'med',
+          title: String(task.title || 'Task').slice(0, 255),
+          detail:
+            `${task.detail ?? ''}\nFrom the Idea box: ${output?.title ?? brief.ask.slice(0, 80)}`.trim(),
+        }
       );
-      const made = await tasksService.ensureGenerated(organizationId, customerId, `brief:${id}:${index}`, {
-        source: 'brief',
-        area: area ?? 'other',
-        priority: 'med',
-        title: String(task.title || 'Task').slice(0, 255),
-        detail: `${task.detail ?? ''}\nFrom the Idea box: ${output?.title ?? brief.ask.slice(0, 80)}`.trim(),
-      });
       if (made) added += 1;
     }
     await prisma.socialBrief.update({ where: { id }, data: { tasksAdded: true } });
@@ -414,7 +507,9 @@ export const videoIdeasService = {
     }));
   },
   async remove(organizationId: string, customerId: string, id: string) {
-    const res = await prisma.socialVideoIdea.deleteMany({ where: { id, organizationId, customerId } });
+    const res = await prisma.socialVideoIdea.deleteMany({
+      where: { id, organizationId, customerId },
+    });
     if (!res.count) throw new HttpError(404, 'Not found');
   },
 };
@@ -441,17 +536,38 @@ export const growthReportsService = {
       targets: r.targets,
       by: r.by,
       createdAt: r.createdAt.toISOString(),
+      sentAt: iso(r.sentAt),
     }));
   },
+  /** Shows a waiting report in the client portal. Works once per report; emails nobody. */
+  async send(organizationId: string, customerId: string, id: string, userId: string) {
+    const sentAt = new Date();
+    const res = await prisma.socialGrowthReport.updateMany({
+      where: { id, organizationId, customerId, sentAt: null },
+      data: { sentAt, sentById: userId },
+    });
+    if (!res.count) {
+      const exists = await prisma.socialGrowthReport.findFirst({
+        where: { id, organizationId, customerId },
+        select: { id: true },
+      });
+      if (exists) throw new HttpError(409, 'This report was already sent');
+      throw new HttpError(404, 'Report not found');
+    }
+    return { id, sentAt: sentAt.toISOString() };
+  },
   async remove(organizationId: string, customerId: string, id: string) {
-    const res = await prisma.socialGrowthReport.deleteMany({ where: { id, organizationId, customerId } });
+    const res = await prisma.socialGrowthReport.deleteMany({
+      where: { id, organizationId, customerId },
+    });
     if (!res.count) throw new HttpError(404, 'Not found');
   },
 };
 
 // ---------------- content tracker (posts + boosts) ----------------
 
-export type ContentStage = 'draft' | 'internal_review' | 'client_review' | 'rejected' | 'scheduled' | 'posted' | 'failed';
+export type ContentStage =
+  'draft' | 'internal_review' | 'client_review' | 'rejected' | 'scheduled' | 'posted' | 'failed';
 
 export function contentStage(post: { state: string; approvalStep: string | null }): ContentStage {
   if (post.state === 'PUBLISHED') return 'posted';
@@ -464,7 +580,12 @@ export function contentStage(post: { state: string; approvalStep: string | null 
 }
 
 function postTitle(post: { title: string | null; content: string }): string {
-  const raw = post.title?.trim() || post.content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const raw =
+    post.title?.trim() ||
+    post.content
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   return (raw || 'Untitled post').slice(0, 90);
 }
 
@@ -489,17 +610,29 @@ export const contentService = {
         publishDate: true,
         title: true,
         content: true,
+        integrationId: true,
+        releaseId: true,
         releaseUrl: true,
         integration: { select: { name: true, providerIdentifier: true } },
       },
     });
     const ids = posts.map((p) => p.id);
+    // The insights sync stores what it finds on the platform under the id publishing got back.
+    const released = posts.flatMap(({ state, integrationId, releaseId }) =>
+      state === 'PUBLISHED' && releaseId ? [{ integrationId, externalId: releaseId }] : []
+    );
     const [boosts, metrics] = await Promise.all([
-      prisma.socialPostBoost.findMany({ where: { organizationId, customerId, postId: { in: ids } } }),
+      prisma.socialPostBoost.findMany({
+        where: { organizationId, customerId, postId: { in: ids } },
+      }),
       prisma.socialExternalPost.findMany({
-        where: { socialPostId: { in: ids } },
+        where: {
+          integrationId: { in: [...new Set(released.map((r) => r.integrationId))] },
+          externalId: { in: released.map((r) => r.externalId) },
+        },
         select: {
-          socialPostId: true,
+          integrationId: true,
+          externalId: true,
           type: true,
           reach: true,
           likes: true,
@@ -513,10 +646,11 @@ export const contentService = {
       }),
     ]);
     const boostBy = new Map(boosts.map((b) => [b.postId, b]));
-    const metricsBy = new Map(metrics.map((m) => [m.socialPostId, m]));
+    const metricsBy = new Map(metrics.map((m) => [`${m.integrationId}:${m.externalId}`, m]));
     return posts.map((p) => {
       const b = boostBy.get(p.id);
-      const m = metricsBy.get(p.id);
+      const m =
+        p.state === 'PUBLISHED' ? metricsBy.get(`${p.integrationId}:${p.releaseId}`) : undefined;
       return {
         id: p.id,
         group: p.group,
@@ -527,7 +661,9 @@ export const contentService = {
         channel: p.integration.name,
         provider: p.integration.providerIdentifier,
         url: m?.permalink ?? p.releaseUrl,
-        boost: b ? { boost: b.boost, budget: dec(b.budget), spend: dec(b.spend), note: b.note } : null,
+        boost: b
+          ? { boost: b.boost, budget: dec(b.budget), spend: dec(b.spend), note: b.note }
+          : null,
         metrics: m
           ? {
               type: m.type,
@@ -555,7 +691,8 @@ export const contentService = {
       select: { id: true },
     });
     if (!post) throw new HttpError(404, 'Not found');
-    if (input.boost && !(input.budget && input.budget > 0)) throw new HttpError(400, 'Enter the boost budget.');
+    if (input.boost && !(input.budget && input.budget > 0))
+      throw new HttpError(400, 'Enter the boost budget.');
     const data = {
       boost: input.boost,
       budget: input.budget == null ? null : input.budget.toFixed(2),
@@ -585,7 +722,15 @@ export const contentService = {
         publishDate: { gte: new Date(now - 7 * 86400000), lte: new Date(now + 21 * 86400000) },
       },
       orderBy: { publishDate: 'asc' },
-      select: { id: true, group: true, state: true, approvalStep: true, publishDate: true, title: true, content: true },
+      select: {
+        id: true,
+        group: true,
+        state: true,
+        approvalStep: true,
+        publishDate: true,
+        title: true,
+        content: true,
+      },
     });
     const boosts = await prisma.socialPostBoost.findMany({
       where: { organizationId, customerId, boost: true, postId: { in: posts.map((p) => p.id) } },
@@ -594,7 +739,16 @@ export const contentService = {
     const seen = new Set<string>();
     let created = 0;
 
-    const STAGE_TASKS: Record<string, { key: string; area: 'content' | 'smm'; priority: 'high' | 'med'; title: string; detail: string }> = {
+    const STAGE_TASKS: Record<
+      string,
+      {
+        key: string;
+        area: 'content' | 'smm';
+        priority: 'high' | 'med';
+        title: string;
+        detail: string;
+      }
+    > = {
       draft: {
         key: 'finish',
         area: 'content',
@@ -614,14 +768,16 @@ export const contentService = {
         area: 'smm',
         priority: 'med',
         title: 'Chase client approval',
-        detail: 'Waiting for the client to approve. Send them the approval link if they have not seen it.',
+        detail:
+          'Waiting for the client to approve. Send them the approval link if they have not seen it.',
       },
       rejected: {
         key: 'redo',
         area: 'content',
         priority: 'high',
         title: 'Redo rejected post',
-        detail: 'The post was rejected. Read the comments in the Calendar, fix it and send it again.',
+        detail:
+          'The post was rejected. Read the comments in the Calendar, fix it and send it again.',
       },
       failed: {
         key: 'fix',
@@ -654,19 +810,28 @@ export const contentService = {
           )
             created += 1;
         } else {
-          await tasksService.closeGenerated(customerId, ref, 'Closed automatically: the post moved on');
+          await tasksService.closeGenerated(
+            customerId,
+            ref,
+            'Closed automatically: the post moved on'
+          );
         }
       }
       const boost = boosted.get(post.id);
       if (stage === 'posted' && boost) {
         if (
-          await tasksService.ensureGenerated(organizationId, customerId, `post:${post.group}:boost`, {
-            source: 'post',
-            area: 'ads',
-            priority: 'med',
-            title: `Boost post: ${title}`.slice(0, 255),
-            detail: `Boost only if the post beats the account's usual engagement after 24 hours. Budget: ${boost.budget?.toString() ?? 'not set'}. Use the retargeting or lookalike audience from the campaign plan and log the boost in the change log.`,
-          })
+          await tasksService.ensureGenerated(
+            organizationId,
+            customerId,
+            `post:${post.group}:boost`,
+            {
+              source: 'post',
+              area: 'ads',
+              priority: 'med',
+              title: `Boost post: ${title}`.slice(0, 255),
+              detail: `Boost only if the post beats the account's usual engagement after 24 hours. Budget: ${boost.budget?.toString() ?? 'not set'}. Use the retargeting or lookalike audience from the campaign plan and log the boost in the change log.`,
+            }
+          )
         )
           created += 1;
       }

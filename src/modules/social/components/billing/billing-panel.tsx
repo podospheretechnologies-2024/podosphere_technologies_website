@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { apiFetch, ApiError } from '@/shared/lib/fetcher';
 
 interface BillingInvoice {
   id: string;
@@ -56,39 +57,65 @@ function formatUsd(amount: number) {
   return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
 }
 
+function errorText(error: unknown, fallback: string) {
+  return error instanceof ApiError ? error.message : fallback;
+}
+
 export function BillingPanel() {
   const [status, setStatus] = useState<BillingStatus | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [buyerGstin, setBuyerGstin] = useState('');
   const [placeOfSupply, setPlaceOfSupply] = useState('');
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
+  const [savingBuyer, setSavingBuyer] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  async function refresh() {
-    const response = await fetch('/api/social/billing');
-    const data = (await response.json()) as BillingStatus;
+  function show(data: BillingStatus) {
     setStatus(data);
     setBuyerGstin(data.buyerGstin ?? '');
     setPlaceOfSupply(data.placeOfSupply ?? '');
+  }
+
+  async function refresh() {
+    setLoadError(null);
+    try {
+      show(await apiFetch<BillingStatus>('/api/social/billing'));
+    } catch (error) {
+      setLoadError(errorText(error, 'Could not load billing. Check your connection.'));
+    }
   }
 
   useEffect(() => {
     void refresh();
   }, []);
 
+  const buyer = {
+    buyerGstin: buyerGstin.trim() || null,
+    placeOfSupply: placeOfSupply.trim() || null,
+  };
+
+  async function saveBuyer() {
+    setMessage(null);
+    setSavingBuyer(true);
+    try {
+      show(
+        await apiFetch<BillingStatus>('/api/social/billing', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buyer),
+        })
+      );
+      setMessage('GST details saved. They go on your next invoice.');
+    } catch (error) {
+      setMessage(errorText(error, 'Could not save the GST details'));
+    } finally {
+      setSavingBuyer(false);
+    }
+  }
+
   async function checkout(plan: string) {
     setMessage(null);
-    const response = await fetch('/api/social/billing', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        plan,
-        mode: 'subscription',
-        buyerGstin: buyerGstin.trim() || null,
-        placeOfSupply: placeOfSupply.trim() || null,
-      }),
-    });
-    const order = (await response.json()) as {
-      error?: string;
+    let order: {
       keyId?: string;
       orderId?: string;
       subscriptionId?: string;
@@ -96,8 +123,18 @@ export function BillingPanel() {
       name?: string;
       mode?: string;
     };
-    if (!response.ok || !order.keyId) {
-      setMessage(order.error || 'Could not start checkout');
+    try {
+      order = await apiFetch('/api/social/billing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan, mode: 'subscription', ...buyer }),
+      });
+    } catch (error) {
+      setMessage(errorText(error, 'Could not start checkout. Check your connection.'));
+      return;
+    }
+    if (!order.keyId) {
+      setMessage('Could not start checkout');
       return;
     }
 
@@ -128,24 +165,40 @@ export function BillingPanel() {
     setRegeneratingId(invoiceId);
     setMessage(null);
     try {
-      const response = await fetch(`/api/social/billing/invoices/${invoiceId}/pdf`, {
-        method: 'POST',
-      });
-      const data = (await response.json()) as { error?: string; pdfUrl?: string | null };
-      if (!response.ok) {
-        setMessage(data.error || 'Could not regenerate PDF');
-        return;
-      }
+      const data = await apiFetch<{ pdfUrl?: string | null }>(
+        `/api/social/billing/invoices/${invoiceId}/pdf`,
+        { method: 'POST' }
+      );
       await refresh();
       setMessage(data.pdfUrl ? 'Invoice PDF ready.' : 'PDF generated but URL missing.');
+    } catch (error) {
+      setMessage(errorText(error, 'Could not regenerate PDF'));
     } finally {
       setRegeneratingId(null);
     }
   }
 
+  if (!status && loadError) {
+    return (
+      <div className="space-y-3">
+        <p role="alert" className="text-danger text-sm">
+          {loadError}
+        </p>
+        <Button type="button" variant="secondary" onClick={() => void refresh()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="space-y-4">
+        {loadError ? (
+          <p role="alert" className="text-danger text-sm">
+            {loadError}
+          </p>
+        ) : null}
         <p className="text-muted-foreground text-sm">
           Current plan: {status?.plan.label ?? '…'}{' '}
           {/* PS-29: say where the plan comes from when nothing is being paid. */}
@@ -181,6 +234,21 @@ export function BillingPanel() {
           </label>
         </div>
 
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={
+            savingBuyer ||
+            !status ||
+            ((status.buyerGstin ?? '') === buyerGstin.trim() &&
+              (status.placeOfSupply ?? '') === placeOfSupply.trim())
+          }
+          onClick={() => void saveBuyer()}
+        >
+          {savingBuyer ? 'Saving…' : 'Save GST details'}
+        </Button>
+
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           {status?.plan.catalog.map((plan) => (
             <article key={plan.key} className="border-border space-y-2 rounded-2xl border p-4">
@@ -200,7 +268,7 @@ export function BillingPanel() {
             </article>
           ))}
         </div>
-        {message && <p className="text-muted-foreground text-sm">{message}</p>}
+        {message && <p role="status" className="text-muted-foreground text-sm">{message}</p>}
         {status && !status.razorpayConfigured && (
           <p className="text-muted-foreground text-xs">
             Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to enable checkout.

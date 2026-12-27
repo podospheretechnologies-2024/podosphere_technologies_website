@@ -466,6 +466,11 @@ export const whatsappService = {
     if (!creds) {
       throw new HttpError(400, 'Connect WhatsApp first before sending messages.');
     }
+    if (input.type === 'text' && !isWhatsAppUserId(input.to)) {
+      // Meta takes a late text and drops it afterwards, so it would look sent.
+      const chat = await whatsappChatRepository.findConversation(scope.organizationId, input.to);
+      if (!withinWindow(chat?.lastInboundAt ?? null)) throw new WhatsAppWindowError();
+    }
     return (await dispatch(creds, scope, input, options)).result;
   },
 

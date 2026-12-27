@@ -1,22 +1,31 @@
 import type { NextRequest } from 'next/server';
 import { sendChatSchema } from '@/modules/social/server/client-chat/client-chat.schema';
 import { clientChatService } from '@/modules/social/server/client-chat/client-chat.service';
+import { teamUser } from '@/modules/social/server/team-chat/team-access';
+import { teamNotesService } from '@/modules/social/server/team-chat/team-notes.service';
+import type { AgencyChatPageWithNotes } from '@/modules/social/types/team-chat';
 import { requireClient } from '@/shared/server/access';
 import { logAudit } from '@/shared/server/audit.service';
 import { errorResponse } from '@/shared/server/http-error';
 
 type Context = { params: Promise<{ clientId: string }> };
 
-/** Agency: newest messages of one client's chat, or older ones (`?before=`). */
+/** Agency: newest messages and team notes of one client's chat, or older ones (`?before=`). */
 export async function GET(request: NextRequest, { params }: Context) {
   try {
     const { clientId } = await params;
     const access = await requireClient(clientId, 'inbox');
-    const page = await clientChatService.getForAgency(
-      { organizationId: access.organization.id, customerId: clientId },
+    const tenant = { organizationId: access.organization.id, customerId: clientId };
+    const start = await teamNotesService.pageStart(
+      tenant,
       request.nextUrl.searchParams.get('before')
     );
-    return Response.json({ ...page, canManagePortal: access.can('approve', clientId) });
+    const messages = await clientChatService.getForAgency(tenant, start?.messageId);
+    const page = await teamNotesService.addNotes(teamUser(access), tenant, messages, start);
+    return Response.json({
+      ...page,
+      canManagePortal: access.can('approve', clientId),
+    } satisfies AgencyChatPageWithNotes);
   } catch (error) {
     return errorResponse(error);
   }

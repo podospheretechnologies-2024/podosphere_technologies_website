@@ -14,11 +14,10 @@ vi.mock('@/shared/lib/prisma', () => ({
 const counters = new Map<string, number>();
 vi.mock('@/shared/lib/redis', () => ({
   redis: {
-    incr: async (key: string) => {
+    eval: async (_script: string, _keys: number, key: string) => {
       counters.set(key, (counters.get(key) ?? 0) + 1);
       return counters.get(key);
     },
-    expire: async () => 1,
   },
 }));
 const queueAdd = vi.fn();

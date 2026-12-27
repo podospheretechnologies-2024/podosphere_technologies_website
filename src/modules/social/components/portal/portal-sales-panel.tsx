@@ -3,7 +3,7 @@ import type { PortalSalesSummary } from '@/modules/social/server/portal/portal-s
 function money(value: number | null, currency: string) {
   if (value == null) return '—';
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat('en-IN', {
       style: 'currency',
       currency,
       maximumFractionDigits: 0,
@@ -15,7 +15,7 @@ function money(value: number | null, currency: string) {
 
 function count(value: number | null | undefined) {
   if (value == null) return '—';
-  return new Intl.NumberFormat().format(value);
+  return new Intl.NumberFormat('en-IN').format(value);
 }
 
 export function PortalSalesPanel({ data }: { data: PortalSalesSummary }) {

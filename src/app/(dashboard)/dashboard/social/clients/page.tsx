@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import {
   Plus,
   Link as LinkIcon,
@@ -19,9 +19,12 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import { apiFetch } from '@/shared/lib/fetcher';
-import { useClientScopeKey } from '@/modules/social/hooks/use-client-scope';
+import { apiFetch, ApiError } from '@/shared/lib/fetcher';
+import { CLIENT_SCOPE_API_ROUTE, useClientScopeKey } from '@/modules/social/hooks/use-client-scope';
+import { ConfirmMoveModal } from '@/modules/social/components/clients/confirm-move-modal';
 import { PortalAccessModal } from '@/modules/social/components/clients/portal-access-modal';
+import { movesToConfirm } from '@/modules/social/lib/clients.client';
+import type { AssetMove } from '@/modules/social/types/client';
 
 type ClientTemplateListItem = {
   id: string;
@@ -117,7 +120,9 @@ function AssetPicker({
               />
               <span>
                 {item.label}
-                {item.hint ? <span className="text-muted-foreground block text-xs">{item.hint}</span> : null}
+                {item.hint ? (
+                  <span className="text-muted-foreground block text-xs">{item.hint}</span>
+                ) : null}
               </span>
             </label>
           ))}
@@ -137,7 +142,10 @@ function ChipList({ items }: { items: { id: string; label: string }[] }) {
   return (
     <div className="flex flex-wrap gap-1">
       {items.map((item) => (
-        <span key={item.id} className="bg-primary/10 text-primary rounded px-2 py-1 text-xs font-medium">
+        <span
+          key={item.id}
+          className="bg-primary/10 text-primary rounded px-2 py-1 text-xs font-medium"
+        >
           {item.label}
         </span>
       ))}
@@ -147,23 +155,33 @@ function ChipList({ items }: { items: { id: string; label: string }[] }) {
 
 export default function ClientsPage() {
   const scopeKey = useClientScopeKey();
-  const { data: clients, mutate } = useSWR<ClientRow[]>(['/api/social/clients', scopeKey], ([url]) => apiFetch(url));
+  const { mutate: globalMutate } = useSWRConfig();
+  const {
+    data: clients,
+    error: loadError,
+    mutate,
+  } = useSWR<ClientRow[]>(['/api/social/clients', scopeKey], ([url]) => apiFetch(url));
   const { data: templates, mutate: mutateTemplates } = useSWR<ClientTemplateListItem[]>(
     ['/api/social/client-templates', scopeKey],
     ([url]) => apiFetch(url)
   );
-  const { data: assignable, mutate: mutateAssignable } = useSWR<AssignableResponse>(['/api/social/clients/assignable', scopeKey], async ([url]) => {
-    try {
-      return await apiFetch<AssignableResponse>(url);
-    } catch {
-      return { channels: [], adAccounts: [], googleAdAccounts: [] };
+  const { data: assignable, mutate: mutateAssignable } = useSWR<AssignableResponse>(
+    ['/api/social/clients/assignable', scopeKey],
+    async ([url]) => {
+      try {
+        return await apiFetch<AssignableResponse>(url);
+      } catch {
+        return { channels: [], adAccounts: [], googleAdAccounts: [] };
+      }
     }
-  });
+  );
 
   const integrations = assignable?.channels ?? [];
   const adAccounts = assignable?.adAccounts ?? [];
   const googleAdAccounts = assignable?.googleAdAccounts ?? [];
-  const unassignedCount = [...integrations, ...adAccounts, ...googleAdAccounts].filter((asset) => !asset.customerId).length;
+  const unassignedCount = [...integrations, ...adAccounts, ...googleAdAccounts].filter(
+    (asset) => !asset.customerId
+  ).length;
 
   const [isAdding, setIsAdding] = useState(false);
   const [isFromTemplate, setIsFromTemplate] = useState(false);
@@ -184,7 +202,12 @@ export default function ClientsPage() {
   const [savedTemplateId, setSavedTemplateId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [portalAccessClient, setPortalAccessClient] = useState<{ id: string; name: string } | null>(null);
+  /** Set when the save needs a yes, because it takes something from another client. */
+  const [movesToAsk, setMovesToAsk] = useState<AssetMove[] | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [portalAccessClient, setPortalAccessClient] = useState<{ id: string; name: string } | null>(
+    null
+  );
 
   // `?requests=<client id>` (from a notification) opens that client's requests. The client may be
   // outside the list when another one is picked in the switcher.
@@ -220,7 +243,9 @@ export default function ClientsPage() {
       approverEmail: '',
       integrationIds: (client.integrations ?? []).map((channel) => channel.id),
       adAccountIds: (client.adAccounts ?? []).map((account) => account.externalId),
-      googleAdAccountIds: (client.googleAdsAccounts ?? []).map((account) => account.googleCustomerId),
+      googleAdAccountIds: (client.googleAdsAccounts ?? []).map(
+        (account) => account.googleCustomerId
+      ),
     });
     setFormError(null);
     setIsAdding(false);
@@ -236,70 +261,88 @@ export default function ClientsPage() {
     setFormError(null);
   }
 
-  async function handleAddClient(e: React.FormEvent) {
-    e.preventDefault();
+  /** After a client was added or removed: this list, the free channels and the picker in the header. */
+  function refreshClients() {
+    return Promise.all([mutate(), mutateAssignable(), globalMutate(CLIENT_SCOPE_API_ROUTE)]);
+  }
+
+  /** Runs a button of the table and shows why it failed. */
+  async function runAction(fallback: string, action: () => Promise<void>) {
+    setActionError(null);
+    try {
+      await action();
+    } catch (error) {
+      setActionError(error instanceof ApiError ? error.message : fallback);
+    }
+  }
+
+  /** Creates the client or saves its links, whichever form is open. `force` is the confirmed move. */
+  async function saveForm(force: boolean) {
+    const links = {
+      integrationIds: form.integrationIds,
+      adAccountIds: form.adAccountIds,
+      googleAdAccountIds: form.googleAdAccountIds,
+      ...(force ? { force: true } : {}),
+    };
     setSaving(true);
     setFormError(null);
     try {
-      await apiFetch('/api/social/clients', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: form.name,
-          clientType: form.clientType || undefined,
-          approverName: form.approverName,
-          approverEmail: form.approverEmail,
-          integrationIds: form.integrationIds,
-          adAccountIds: form.adAccountIds,
-          googleAdAccountIds: form.googleAdAccountIds,
-        }),
-      });
+      await apiFetch(
+        editingClient ? `/api/social/clients/${editingClient.id}` : '/api/social/clients',
+        {
+          method: editingClient ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            editingClient
+              ? { clientType: form.clientType || null, ...links }
+              : {
+                  name: form.name,
+                  clientType: form.clientType || undefined,
+                  approverName: form.approverName,
+                  approverEmail: form.approverEmail,
+                  ...links,
+                }
+          ),
+        }
+      );
+      setMovesToAsk(null);
       closeForms();
-      mutate();
-      mutateAssignable();
+      void refreshClients();
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Could not create client');
+      const moves = force ? null : movesToConfirm(error);
+      setMovesToAsk(moves);
+      if (!moves) {
+        const fallback = editingClient ? 'Could not update links' : 'Could not create client';
+        setFormError(error instanceof Error ? error.message : fallback);
+      }
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleUpdateLinks(e: React.FormEvent) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!editingClient) return;
-    setSaving(true);
-    setFormError(null);
-    try {
-      await apiFetch(`/api/social/clients/${editingClient.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          clientType: form.clientType || null,
-          integrationIds: form.integrationIds,
-          adAccountIds: form.adAccountIds,
-          googleAdAccountIds: form.googleAdAccountIds,
-        }),
-      });
-      closeForms();
-      mutate();
-      mutateAssignable();
-    } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Could not update links');
-    } finally {
-      setSaving(false);
-    }
+    void saveForm(false);
   }
 
   async function handleCreateFromTemplate(e: React.FormEvent) {
     e.preventDefault();
-    await apiFetch('/api/social/client-templates/apply', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(templateForm),
-    });
-    setTemplateForm({ templateId: '', name: '', approverName: '', approverEmail: '' });
-    setIsFromTemplate(false);
-    mutate();
+    setSaving(true);
+    setFormError(null);
+    try {
+      await apiFetch('/api/social/client-templates/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(templateForm),
+      });
+      setTemplateForm({ templateId: '', name: '', approverName: '', approverEmail: '' });
+      setIsFromTemplate(false);
+      void refreshClients();
+    } catch (error) {
+      setFormError(error instanceof ApiError ? error.message : 'Could not create the client');
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function saveAsTemplate(client: { id: string; name: string }) {
@@ -321,7 +364,9 @@ export default function ClientsPage() {
   }
 
   async function generateLink(clientId: string) {
-    const res = (await apiFetch(`/api/social/clients/${clientId}/magic-link`, { method: 'POST' })) as {
+    const res = (await apiFetch(`/api/social/clients/${clientId}/magic-link`, {
+      method: 'POST',
+    })) as {
       magicLink: string;
     };
     await navigator.clipboard.writeText(res.magicLink);
@@ -369,7 +414,7 @@ export default function ClientsPage() {
     setDeletingId(client.id);
     try {
       await apiFetch(`/api/social/clients/${client.id}`, { method: 'DELETE' });
-      await Promise.all([mutate(), mutateAssignable()]);
+      await refreshClients();
     } finally {
       setDeletingId(null);
     }
@@ -420,10 +465,15 @@ export default function ClientsPage() {
       <div className="col-span-2">
         <AssetPicker
           label="Link social channels (optional)"
-          description="Select every Instagram, Facebook, LinkedIn, or other channel this client owns. Picking a channel already on another client moves it here."
+          description="Select every Instagram, Facebook, LinkedIn, or other channel this client owns. Picking a channel already on another client asks you first, then moves it here."
           items={channelItems}
           selectedIds={form.integrationIds}
-          onToggle={(id) => setForm((current) => ({ ...current, integrationIds: toggleId(current.integrationIds, id) }))}
+          onToggle={(id) =>
+            setForm((current) => ({
+              ...current,
+              integrationIds: toggleId(current.integrationIds, id),
+            }))
+          }
           empty="No social channels connected yet. Add them under Channels first."
         />
       </div>
@@ -433,7 +483,9 @@ export default function ClientsPage() {
           description="Facebook / Instagram Ads. Multiple accounts allowed."
           items={metaAdItems}
           selectedIds={form.adAccountIds}
-          onToggle={(id) => setForm((current) => ({ ...current, adAccountIds: toggleId(current.adAccountIds, id) }))}
+          onToggle={(id) =>
+            setForm((current) => ({ ...current, adAccountIds: toggleId(current.adAccountIds, id) }))
+          }
           empty="No Meta ad accounts synced yet."
         />
         <AssetPicker
@@ -454,29 +506,34 @@ export default function ClientsPage() {
   );
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
+    <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Client Management</h1>
-          <p className="text-muted-foreground mt-1">Manage your agency clients and approval portals.</p>
+          <p className="text-muted-foreground mt-1">
+            Manage your agency clients and approval portals.
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <Link
             href="/dashboard/social/clients/sort"
-            className="border-border flex items-center gap-2 rounded-md border bg-surface px-4 py-2 text-sm font-medium transition hover:bg-surface-muted"
+            className="border-border bg-surface hover:bg-surface-muted flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition"
           >
             <Shuffle className="size-4" /> Sort channels
             {unassignedCount > 0 && (
-              <span className="bg-primary text-primary-foreground rounded-full px-1.5 text-xs">{unassignedCount}</span>
+              <span className="bg-primary text-primary-foreground rounded-full px-1.5 text-xs">
+                {unassignedCount}
+              </span>
             )}
           </Link>
           <button
             onClick={() => {
+              setFormError(null);
               setIsFromTemplate(true);
               setIsAdding(false);
               setEditingClient(null);
             }}
-            className="border-border flex items-center gap-2 rounded-md border bg-surface px-4 py-2 text-sm font-medium transition hover:bg-surface-muted"
+            className="border-border bg-surface hover:bg-surface-muted flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition"
           >
             <LayoutTemplate className="size-4" /> Create from template
           </button>
@@ -491,9 +548,9 @@ export default function ClientsPage() {
 
       {isFromTemplate && (
         <div className="bg-surface-muted rounded-xl border p-6">
-          <h3 className="text-lg font-medium mb-4">Create client from template</h3>
+          <h3 className="mb-4 text-lg font-medium">Create client from template</h3>
           {(templates?.length ?? 0) === 0 ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-muted-foreground text-sm">
               No templates yet. Use &quot;Save as template&quot; on an existing client first.
             </p>
           ) : (
@@ -504,7 +561,9 @@ export default function ClientsPage() {
                   <select
                     required
                     value={templateForm.templateId}
-                    onChange={(e) => setTemplateForm({ ...templateForm, templateId: e.target.value })}
+                    onChange={(e) =>
+                      setTemplateForm({ ...templateForm, templateId: e.target.value })
+                    }
                     className="bg-surface border-border flex h-10 w-full rounded-md border px-3 py-2 text-sm"
                   >
                     <option value="">-- Select template --</option>
@@ -532,7 +591,9 @@ export default function ClientsPage() {
                     type="text"
                     required
                     value={templateForm.approverName}
-                    onChange={(e) => setTemplateForm({ ...templateForm, approverName: e.target.value })}
+                    onChange={(e) =>
+                      setTemplateForm({ ...templateForm, approverName: e.target.value })
+                    }
                     className="bg-surface border-border flex h-10 w-full rounded-md border px-3 py-2 text-sm"
                   />
                 </div>
@@ -542,11 +603,14 @@ export default function ClientsPage() {
                     type="email"
                     required
                     value={templateForm.approverEmail}
-                    onChange={(e) => setTemplateForm({ ...templateForm, approverEmail: e.target.value })}
+                    onChange={(e) =>
+                      setTemplateForm({ ...templateForm, approverEmail: e.target.value })
+                    }
                     className="bg-surface border-border flex h-10 w-full rounded-md border px-3 py-2 text-sm"
                   />
                 </div>
               </div>
+              {formError ? <p className="text-sm text-red-600">{formError}</p> : null}
               <div className="flex justify-end gap-3 pt-4">
                 <button
                   type="button"
@@ -557,9 +621,10 @@ export default function ClientsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-2 text-sm font-medium transition"
+                  disabled={saving}
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-2 text-sm font-medium transition disabled:opacity-60"
                 >
-                  Create from template
+                  {saving ? 'Creating…' : 'Create from template'}
                 </button>
               </div>
             </form>
@@ -580,8 +645,8 @@ export default function ClientsPage() {
 
       {isAdding && (
         <div className="bg-surface-muted rounded-xl border p-6">
-          <h3 className="text-lg font-medium mb-4">Add New Client</h3>
-          <form onSubmit={handleAddClient} className="space-y-4">
+          <h3 className="mb-4 text-lg font-medium">Add New Client</h3>
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <label className="text-sm font-medium">Agency Client Name</label>
@@ -642,9 +707,9 @@ export default function ClientsPage() {
 
       {editingClient && (
         <div className="bg-surface-muted rounded-xl border p-6">
-          <h3 className="text-lg font-medium mb-1">Link channels &amp; ad accounts</h3>
+          <h3 className="mb-1 text-lg font-medium">Link channels &amp; ad accounts</h3>
           <p className="text-muted-foreground mb-4 text-sm">{editingClient.name}</p>
-          <form onSubmit={handleUpdateLinks} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               {clientTypePicker}
               {linkPickers}
@@ -670,27 +735,37 @@ export default function ClientsPage() {
         </div>
       )}
 
-      <div className="bg-surface rounded-xl border overflow-hidden">
+      {actionError ? (
+        <p role="alert" className="text-danger text-sm">
+          {actionError}
+        </p>
+      ) : null}
+
+      <div className="bg-surface overflow-hidden rounded-xl border">
         <table className="w-full text-left text-sm">
           <thead className="bg-surface-muted/50 border-b text-xs uppercase">
             <tr>
-              <th className="px-6 py-4 font-medium text-muted-foreground">Client Name</th>
-              <th className="px-6 py-4 font-medium text-muted-foreground">Approver</th>
-              <th className="px-6 py-4 font-medium text-muted-foreground">Linked Ads</th>
-              <th className="px-6 py-4 font-medium text-muted-foreground">Linked Channels</th>
-              <th className="px-6 py-4 font-medium text-muted-foreground text-right">Actions</th>
+              <th className="text-muted-foreground px-6 py-4 font-medium">Client Name</th>
+              <th className="text-muted-foreground px-6 py-4 font-medium">Approver</th>
+              <th className="text-muted-foreground px-6 py-4 font-medium">Linked Ads</th>
+              <th className="text-muted-foreground px-6 py-4 font-medium">Linked Channels</th>
+              <th className="text-muted-foreground px-6 py-4 text-right font-medium">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {!clients ? (
               <tr>
-                <td colSpan={5} className="p-8 text-center text-muted-foreground">
-                  Loading...
+                <td colSpan={5} className="text-muted-foreground p-8 text-center">
+                  {loadError
+                    ? loadError instanceof ApiError
+                      ? loadError.message
+                      : 'Could not load the clients. Check your connection.'
+                    : 'Loading...'}
                 </td>
               </tr>
             ) : clients.length === 0 ? (
               <tr>
-                <td colSpan={5} className="p-8 text-center text-muted-foreground">
+                <td colSpan={5} className="text-muted-foreground p-8 text-center">
                   No clients added yet.
                 </td>
               </tr>
@@ -707,7 +782,9 @@ export default function ClientsPage() {
                   </td>
                   <td className="px-6 py-4">
                     {client.approvers?.[0]?.name} <br />
-                    <span className="text-muted-foreground text-xs">{client.approvers?.[0]?.email}</span>
+                    <span className="text-muted-foreground text-xs">
+                      {client.approvers?.[0]?.email}
+                    </span>
                   </td>
                   <td className="px-6 py-4">
                     <ChipList
@@ -735,34 +812,38 @@ export default function ClientsPage() {
                     <div className="inline-flex flex-wrap items-center justify-end gap-2">
                       <button
                         onClick={() => openEdit(client)}
-                        className="inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-xs font-medium shadow-sm hover:bg-surface-muted transition"
+                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
                       >
                         <Pencil className="size-3.5" /> Edit links
                       </button>
                       <button
                         onClick={() => setPortalAccessClient({ id: client.id, name: client.name })}
-                        className="inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-xs font-medium shadow-sm hover:bg-surface-muted transition"
+                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
                         title="Manage client portal email/password logins"
                       >
                         <KeyRound className="size-3.5" /> Portal access
                       </button>
                       <Link
                         href={`/dashboard/social/clients/${client.id}/portal`}
-                        className="inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-xs font-medium shadow-sm hover:bg-surface-muted transition"
+                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
                         title="Choose the tabs this client sees, what they can do, and WhatsApp reminders"
                       >
                         <SlidersHorizontal className="size-3.5" /> Portal control
                       </Link>
                       <Link
                         href={`/dashboard/social/clients/${client.id}/onboarding`}
-                        className="inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-xs font-medium shadow-sm hover:bg-surface-muted transition"
+                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
                       >
                         <Wand2 className="size-3.5" /> Onboard
                       </Link>
                       <button
-                        onClick={() => saveAsTemplate(client)}
+                        onClick={() =>
+                          void runAction('Could not save the template.', () =>
+                            saveAsTemplate(client)
+                          )
+                        }
                         disabled={savingTemplateId === client.id}
-                        className="inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-xs font-medium shadow-sm hover:bg-surface-muted transition disabled:opacity-60"
+                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition disabled:opacity-60"
                       >
                         {savedTemplateId === client.id ? (
                           <>
@@ -776,8 +857,10 @@ export default function ClientsPage() {
                         )}
                       </button>
                       <button
-                        onClick={() => generateLink(client.id)}
-                        className="inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-xs font-medium shadow-sm hover:bg-surface-muted transition"
+                        onClick={() =>
+                          void runAction('Could not copy the link.', () => generateLink(client.id))
+                        }
+                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
                       >
                         {copiedId === client.id ? (
                           <>
@@ -792,18 +875,26 @@ export default function ClientsPage() {
                       {client.approvers?.[0] ? (
                         <>
                           <button
-                            onClick={() => loginAsClient(client.id)}
+                            onClick={() =>
+                              void runAction('Could not open the portal.', () =>
+                                loginAsClient(client.id)
+                              )
+                            }
                             disabled={loggingInId === client.id}
-                            className="inline-flex items-center gap-1.5 rounded-md border bg-surface px-3 py-1.5 text-xs font-medium shadow-sm transition hover:bg-surface-muted disabled:opacity-60"
+                            className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition disabled:opacity-60"
                             title="Open the client portal as this client's approver"
                           >
                             <LogIn className="size-3.5" />
                             {loggingInId === client.id ? 'Opening…' : 'Login as client'}
                           </button>
                           <button
-                            onClick={() => revokeLink(client.id, client.approvers[0].id)}
+                            onClick={() =>
+                              void runAction('Could not revoke the link.', () =>
+                                revokeLink(client.id, client.approvers[0].id)
+                              )
+                            }
                             disabled={revokingId === client.id}
-                            className="inline-flex items-center gap-1.5 rounded-md border border-red-500/30 bg-surface px-3 py-1.5 text-xs font-medium text-red-600 shadow-sm transition hover:bg-red-500/10 disabled:opacity-60"
+                            className="bg-surface inline-flex items-center gap-1.5 rounded-md border border-red-500/30 px-3 py-1.5 text-xs font-medium text-red-600 shadow-sm transition hover:bg-red-500/10 disabled:opacity-60"
                           >
                             {revokedId === client.id ? (
                               <>
@@ -819,9 +910,11 @@ export default function ClientsPage() {
                         </>
                       ) : null}
                       <button
-                        onClick={() => deleteClient(client)}
+                        onClick={() =>
+                          void runAction('Could not delete the client.', () => deleteClient(client))
+                        }
                         disabled={deletingId === client.id}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-red-500/40 bg-surface px-3 py-1.5 text-xs font-medium text-red-600 shadow-sm transition hover:bg-red-500/10 disabled:opacity-60"
+                        className="bg-surface inline-flex items-center gap-1.5 rounded-md border border-red-500/40 px-3 py-1.5 text-xs font-medium text-red-600 shadow-sm transition hover:bg-red-500/10 disabled:opacity-60"
                         title="Admin only: remove this client from the list"
                       >
                         <Trash2 className="size-3.5" />
@@ -835,6 +928,14 @@ export default function ClientsPage() {
           </tbody>
         </table>
       </div>
+
+      <ConfirmMoveModal
+        moves={movesToAsk}
+        target={editingClient?.name ?? (form.name.trim() || 'the new client')}
+        busy={saving}
+        onConfirm={() => void saveForm(true)}
+        onClose={() => setMovesToAsk(null)}
+      />
 
       <PortalAccessModal
         open={Boolean(accessClient)}

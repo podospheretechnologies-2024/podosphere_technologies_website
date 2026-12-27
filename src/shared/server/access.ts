@@ -37,6 +37,9 @@ export type ClientPermission =
   | 'leads'
   | 'reports';
 
+/** One permission, or a list where any one of them is enough. */
+export type PermissionNeed = ClientPermission | ClientPermission[];
+
 export interface AccessContext {
   user: User;
   organization: Organization;
@@ -76,7 +79,7 @@ export async function getAccess(): Promise<AccessContext> {
     const memberships = await prisma.socialClientMember.findMany({
       where: { userId: user.id },
     });
-    clientIds = memberships.map(m => m.customerId);
+    clientIds = memberships.map((m) => m.customerId);
     for (const m of memberships) {
       const perms = Array.isArray(m.permissions) ? m.permissions : [];
       memberPerms.set(m.customerId, perms as string[]);
@@ -98,7 +101,7 @@ export async function getAccess(): Promise<AccessContext> {
       // Any permission implies view access
       if (permission === 'view' && perms.length > 0) return true;
       return false;
-    }
+    },
   };
 }
 
@@ -110,9 +113,9 @@ export async function requireRole(min: 'ADMIN' | 'OWNER'): Promise<AccessContext
   return ctx;
 }
 
-export async function requireClient(customerId: string, p: ClientPermission): Promise<AccessContext> {
+export async function requireClient(customerId: string, p: PermissionNeed): Promise<AccessContext> {
   const ctx = await getAccess();
-  if (!ctx.can(p, customerId)) {
+  if (![p].flat().some((permission) => ctx.can(permission, customerId))) {
     throw new HttpError(404, 'Not found'); // 404 to avoid leaking client existence
   }
   return ctx;

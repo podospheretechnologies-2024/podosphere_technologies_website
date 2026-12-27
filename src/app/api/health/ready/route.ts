@@ -13,14 +13,32 @@ import {
   AI_WEEKLY_PLAN_QUEUE_NAME,
 } from '@/modules/social/server/ai/weekly-plan.queue';
 import {
+  getGoogleSheetsQueue,
+  GOOGLE_SHEETS_QUEUE_NAME,
+} from '@/modules/social/server/google-sheets/google-sheets.queue';
+import { getGrowthQueue, GROWTH_QUEUE_NAME } from '@/modules/social/server/growth/growth.queue';
+import { getInboxQueue, INBOX_QUEUE_NAME } from '@/modules/social/server/inbox/inbox-auto.queue';
+import {
   getIntegrationQueue,
   INTEGRATION_QUEUE_NAME,
 } from '@/modules/social/server/integrations/integration.queue';
+import {
+  getOpsPortalQueue,
+  OPS_PORTAL_QUEUE_NAME,
+} from '@/modules/social/server/ops-portal/portal-events.queue';
+import {
+  getPodoCrmPingQueue,
+  PODOCRM_PING_QUEUE_NAME,
+} from '@/modules/social/server/podocrm/podocrm-ping.queue';
 import {
   getPublishQueue,
   PUBLISH_QUEUE_NAME,
 } from '@/modules/social/server/publishing/publish.queue';
 import { getReportQueue, REPORT_QUEUE_NAME } from '@/modules/social/server/reports/report.queue';
+import {
+  getOrderFlowQueue,
+  ORDER_FLOW_QUEUE_NAME,
+} from '@/modules/social/server/whatsapp/order-flow.queue';
 import { prisma } from '@/shared/lib/prisma';
 import { getRedis } from '@/shared/lib/redis';
 
@@ -98,6 +116,12 @@ async function getQueueDepths(): Promise<Record<string, JobCounts>> {
     [ALERT_QUEUE_NAME, getAlertQueue()],
     [REPORT_QUEUE_NAME, getReportQueue()],
     [AI_WEEKLY_PLAN_QUEUE_NAME, getWeeklyPlanQueue()],
+    [GROWTH_QUEUE_NAME, getGrowthQueue()],
+    [ORDER_FLOW_QUEUE_NAME, getOrderFlowQueue()],
+    [GOOGLE_SHEETS_QUEUE_NAME, getGoogleSheetsQueue()],
+    [PODOCRM_PING_QUEUE_NAME, getPodoCrmPingQueue()],
+    [INBOX_QUEUE_NAME, getInboxQueue()],
+    [OPS_PORTAL_QUEUE_NAME, getOpsPortalQueue()],
   ] as const;
 
   const counts: Record<string, JobCounts> = {};

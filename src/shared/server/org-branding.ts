@@ -1,4 +1,5 @@
 import 'server-only';
+import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 
 export type OrgBranding = {
@@ -92,6 +93,16 @@ export function customDomainFromHost(host: string | null): string | null {
   if (root && (hostname === root || hostname === `www.${root}`)) return null;
   if (!hostname.includes('.')) return null;
   return hostname;
+}
+
+/**
+ * True on the address of the app itself (APP_URL). Logins to Facebook and the like come back there,
+ * where a login made on an agency's own address does not exist. Unknown and local hosts count too.
+ */
+export function isAppHost(host: string | null): boolean {
+  const hostname = normalizeHostname(host);
+  if (!hostname || hostname === 'localhost' || hostname === '127.0.0.1') return true;
+  return hostname === new URL(getServerEnv().APP_URL).hostname;
 }
 
 /** Resolve agency branding by id, subdomain slug, or custom domain. */

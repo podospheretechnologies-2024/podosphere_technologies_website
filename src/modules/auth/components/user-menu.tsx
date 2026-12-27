@@ -1,7 +1,6 @@
 'use client';
 
 import { LogOut } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { apiFetch } from '@/shared/lib/fetcher';
 
@@ -11,14 +10,13 @@ interface UserMenuProps {
 }
 
 export function UserMenu({ name, organizationName }: UserMenuProps) {
-  const router = useRouter();
   const [pending, setPending] = useState(false);
 
   async function logout() {
     setPending(true);
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
-    router.replace('/login');
-    router.refresh();
+    // A full page load: the next person in this tab must not find these chats in memory.
+    window.location.replace('/login');
   }
 
   return (

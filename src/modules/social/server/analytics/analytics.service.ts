@@ -140,7 +140,11 @@ function weekdayAndHourInZone(date: Date, timeZone: string): { weekday: number; 
   return { weekday: WEEKDAY_FROM_SHORT[weekdayLabel] ?? 0, hour };
 }
 
-function engagementScore(likes: number | null, comments: number | null, reach: number | null): number {
+function engagementScore(
+  likes: number | null,
+  comments: number | null,
+  reach: number | null
+): number {
   return (likes ?? 0) + (comments ?? 0) + (reach ?? 0);
 }
 
@@ -164,7 +168,12 @@ function formatSlotLabel(weekday: number, hour: number): string {
 }
 
 function aggregateBestTimes(
-  posts: { publishedAt: Date; likes: number | null; comments: number | null; reach: number | null }[],
+  posts: {
+    publishedAt: Date;
+    likes: number | null;
+    comments: number | null;
+    reach: number | null;
+  }[],
   timeZone: string
 ): { cells: BestTimesCell[]; suggested: BestTimesSuggestion[] } {
   const buckets = new Map<string, BestTimesCell>();
@@ -207,7 +216,11 @@ function aggregateBestTimes(
 }
 
 export const analyticsService = {
-  async summary(organizationId: string, query: AnalyticsQuery, clientIds: ScopeCustomerIds = 'all'): Promise<AnalyticsSummary> {
+  async summary(
+    organizationId: string,
+    query: AnalyticsQuery,
+    clientIds: ScopeCustomerIds = 'all'
+  ): Promise<AnalyticsSummary> {
     const deadline = Date.now() + ANALYTICS_BUDGET_MS;
     const start = new Date(query.startDate);
     const end = new Date(query.endDate);
@@ -218,10 +231,9 @@ export const analyticsService = {
       throw new HttpError(400, `Range cannot exceed ${ANALYTICS_MAX_RANGE_DAYS} days`);
     }
 
-    const [outcomes, scheduled, drafts, channelRows, publishedRows, externalPosts] = await Promise.all([
+    const [outcomes, waiting, channelRows, publishedRows, externalPosts] = await Promise.all([
       analyticsRepository.listOutcomes(organizationId, start, end, clientIds),
-      analyticsRepository.countUpcoming(organizationId, new Date(), clientIds),
-      analyticsRepository.countDrafts(organizationId, clientIds),
+      analyticsRepository.countWaiting(organizationId, new Date(), clientIds),
       analyticsRepository.listChannels(organizationId, clientIds),
       analyticsRepository.listPublishedPosts(organizationId, start, end, clientIds),
       analyticsRepository.listExternalPosts(organizationId, start, end, clientIds),
@@ -238,10 +250,25 @@ export const analyticsService = {
           providerName: providerNameOf(row.providerIdentifier),
           published: 0,
           failed: 0,
+          scheduled: 0,
+          drafts: 0,
           metrics: emptyMetrics(),
         },
       ])
     );
+
+    let scheduled = 0;
+    let drafts = 0;
+    for (const { integrationId, state, _count } of waiting) {
+      const channel = channels.get(integrationId);
+      if (state === 'DRAFT') {
+        drafts += _count._all;
+        if (channel) channel.drafts = _count._all;
+      } else {
+        scheduled += _count._all;
+        if (channel) channel.scheduled = _count._all;
+      }
+    }
 
     let failed = 0;
     for (const outcome of outcomes) {

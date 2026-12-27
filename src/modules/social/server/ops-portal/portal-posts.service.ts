@@ -3,6 +3,7 @@ import type { SocialApprovalStep, SocialPostState } from '@/generated/prisma/cli
 import { resolveTimeZone, zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
+import { postLink } from '../../lib/safe-url';
 
 export const PORTAL_POSTS_PER_SIDE = 100;
 const PREVIEW_LENGTH = 200;
@@ -19,16 +20,6 @@ function statusOf(post: {
   if (post.state === 'ERROR') return 'failed';
   if (post.state === 'QUEUE') return 'scheduled';
   return post.approvalStep === 'CLIENT' ? 'client_review' : 'internal_review';
-}
-
-/** Some providers store the platform's home page when it gives no post link. That is not a permalink. */
-function postLink(...candidates: (string | null | undefined)[]): string | null {
-  for (const candidate of candidates) {
-    if (!candidate || !URL.canParse(candidate)) continue;
-    const url = new URL(candidate);
-    if (['http:', 'https:'].includes(url.protocol) && url.pathname !== '/') return candidate;
-  }
-  return null;
 }
 
 export const portalPostsService = {
