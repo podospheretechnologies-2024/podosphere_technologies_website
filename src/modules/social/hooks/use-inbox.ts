@@ -11,7 +11,6 @@ import {
   mergePages,
   type InboxFilters,
   type InboxMember,
-  type SavedReply,
 } from '../lib/inbox.client';
 import type {
   InboxAutoOverview,
@@ -70,13 +69,6 @@ export function useInboxThread(id: string) {
 export function useInboxMembers() {
   const scopeKey = useClientScopeKey();
   return useSWR<InboxMember[], Error>([`${INBOX_API_ROUTE}/members`, scopeKey], ([url]: [string]) =>
-    fetcher(url)
-  );
-}
-
-export function useSavedReplies() {
-  const scopeKey = useClientScopeKey();
-  return useSWR<SavedReply[], Error>(['/api/social/saved-replies', scopeKey], ([url]: [string]) =>
     fetcher(url)
   );
 }

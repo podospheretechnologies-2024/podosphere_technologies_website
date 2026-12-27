@@ -1,14 +1,23 @@
 'use client';
 
 import { MessageCircle, Search, SlidersHorizontal } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 import type { InboxView } from '../../config/inbox';
 import { useNow } from '../../hooks/use-inbox';
-import type { InboxFilters, InboxMember } from '../../lib/inbox.client';
+import {
+  bulkDoneText,
+  errorText,
+  type InboxFilters,
+  type InboxMember,
+} from '../../lib/inbox.client';
+import { bulkUpdateInbox } from '../../lib/inbox-tools.client';
 import type { InboxSummary, InboxThreadItem } from '../../types/inbox';
+import type { InboxBulkInput } from '../../types/inbox-tools';
+import { BulkBar } from './bulk-bar';
 import { ChatFilters } from './chat-filters';
 import { ChatRow } from './chat-row';
+import { ErrorLine } from './inbox-fields';
 
 const VIEWS: { value: InboxView; label: string; title: string }[] = [
   { value: 'open', label: 'Open', title: 'All chats that are not closed' },
@@ -19,7 +28,7 @@ const VIEWS: { value: InboxView; label: string; title: string }[] = [
 ];
 
 const EMPTY_TEXT: Record<InboxView, string> = {
-  open: 'New Instagram and Facebook messages and comments show up here.',
+  open: 'New messages, comments and website chats show up here.',
   unread: 'You have read everything.',
   waiting: 'Nobody is waiting for an answer.',
   mine: 'Chats assigned to you show up here.',
@@ -44,6 +53,8 @@ export interface ChatListProps {
   onRetry: () => void;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  /** These chats were changed together. */
+  onBulkDone: (ids: string[]) => void;
 }
 
 export function ChatList(props: ChatListProps) {
@@ -55,6 +66,52 @@ export function ChatList(props: ChatListProps) {
   ).length;
   const narrowed = filterCount > 0 || search.trim() !== '';
 
+  // The ticked chats. Null while nobody is selecting.
+  const [ticked, setTicked] = useState<ReadonlySet<string> | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkDone, setBulkDone] = useState<string | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const selectButtonRef = useRef<HTMLButtonElement>(null);
+  // Only what is on screen: a chat can leave the list while someone is still ticking.
+  const shown = threads?.length ?? 0;
+  const chosen = threads?.filter((thread) => ticked?.has(thread.id)).map(({ id }) => id) ?? [];
+
+  function select(next: ReadonlySet<string> | null) {
+    setTicked(next);
+    setBulkDone(null);
+    setBulkError(null);
+  }
+
+  function toggle(id: string) {
+    if (bulkBusy) return;
+    const next = new Set(chosen);
+    if (!next.delete(id)) next.add(id);
+    select(next);
+  }
+
+  function stopSelecting() {
+    select(null);
+    selectButtonRef.current?.focus();
+  }
+
+  async function runBulk(input: Omit<InboxBulkInput, 'ids'>) {
+    if (bulkBusy) return;
+    setBulkBusy(true);
+    setBulkError(null);
+    try {
+      const result = await bulkUpdateInbox(chosen, input, props.onBulkDone);
+      // Someone may have pressed Cancel in the meantime.
+      setTicked((current) => current && new Set());
+      setBulkDone(bulkDoneText(input, result, props.members));
+      // The pressed button goes away with the bar.
+      selectButtonRef.current?.focus();
+    } catch (err) {
+      setBulkError(errorText(err, 'That did not work. Try again.'));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   return (
     <>
       <div className="border-border space-y-2.5 border-b p-3">
@@ -64,10 +121,13 @@ export function ChatList(props: ChatListProps) {
             <input
               type="search"
               value={search}
-              onChange={(event) => props.onSearch(event.target.value)}
-              placeholder="Search chats"
-              aria-label="Search chats"
-              className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-sm outline-none"
+              onChange={(event) => {
+                select(null);
+                props.onSearch(event.target.value);
+              }}
+              placeholder="Search names and messages"
+              aria-label="Search names and messages"
+              className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-xs"
             />
           </label>
           <button
@@ -86,36 +146,98 @@ export function ChatList(props: ChatListProps) {
         {filtersOpen && (
           <ChatFilters
             filters={filters}
-            onChange={props.onFilters}
+            onChange={(next) => {
+              select(null);
+              props.onFilters(next);
+            }}
             labels={summary?.labels ?? []}
             members={props.members}
             hideAssignee={view === 'mine'}
           />
         )}
-        <div role="group" aria-label="Which chats to show" className="flex flex-wrap gap-1">
-          {VIEWS.map((option) => {
-            const count = option.value === 'closed' ? undefined : summary?.[option.value];
-            return (
-              <button
-                key={option.value}
-                type="button"
-                title={option.title}
-                aria-pressed={view === option.value}
-                onClick={() => props.onView(option.value)}
-                className={cn(
-                  'rounded-full px-2.5 py-1 text-xs font-medium transition',
-                  view === option.value
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
-                )}
-              >
-                {option.label}
-                {count !== undefined && <span className="ml-1 tabular-nums">{count}</span>}
-              </button>
-            );
-          })}
+        <div className="flex items-end justify-between gap-2">
+          <div role="group" aria-label="Which chats to show" className="flex flex-wrap gap-1">
+            {VIEWS.map((option) => {
+              const count = option.value === 'closed' ? undefined : summary?.[option.value];
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  title={option.title}
+                  aria-pressed={view === option.value}
+                  onClick={() => {
+                    select(null);
+                    props.onView(option.value);
+                  }}
+                  className={cn(
+                    'rounded-full px-2.5 py-1 text-xs font-medium transition',
+                    view === option.value
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
+                  )}
+                >
+                  {option.label}
+                  {count !== undefined && <span className="ml-1 tabular-nums">{count}</span>}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            ref={selectButtonRef}
+            type="button"
+            aria-pressed={ticked !== null}
+            aria-label="Select chats"
+            title="Tick several chats and change them together"
+            disabled={ticked === null && !threads?.length}
+            onClick={() => (ticked ? stopSelecting() : select(new Set()))}
+            className={cn(
+              'shrink-0 rounded-full px-2.5 py-1 text-xs font-medium underline disabled:no-underline disabled:opacity-50',
+              ticked ? 'bg-surface-muted' : 'hover:bg-surface-muted'
+            )}
+          >
+            Select
+          </button>
         </div>
       </div>
+
+      {ticked && (
+        <div className="border-border border-b">
+          <label className="flex min-h-10 cursor-pointer items-center gap-3 px-3 text-sm">
+            <input
+              type="checkbox"
+              ref={(box) => {
+                if (box) box.indeterminate = chosen.length > 0 && chosen.length < shown;
+              }}
+              checked={shown > 0 && chosen.length === shown}
+              disabled={bulkBusy || shown === 0}
+              onChange={() =>
+                select(new Set(chosen.length === shown ? [] : threads?.map(({ id }) => id)))
+              }
+              className="accent-primary size-5"
+            />
+            Select all shown
+          </label>
+          {chosen.length > 0 && (
+            <BulkBar
+              count={chosen.length}
+              members={props.members}
+              busy={bulkBusy}
+              onAction={(input) => void runBulk(input)}
+              onCancel={stopSelecting}
+            />
+          )}
+          {bulkError && (
+            <div className="p-3">
+              <ErrorLine>{bulkError}</ErrorLine>
+            </div>
+          )}
+        </div>
+      )}
+      <p role="status">
+        {bulkDone && (
+          <span className="border-border block border-b px-3 py-2 text-xs">{bulkDone}</span>
+        )}
+      </p>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {error && (
@@ -147,6 +269,8 @@ export function ChatList(props: ChatListProps) {
                 now={new Date(now)}
                 active={thread.id === selectedId}
                 onSelect={() => props.onSelect(thread.id)}
+                ticked={chosen.includes(thread.id)}
+                onTick={ticked ? () => toggle(thread.id) : undefined}
               />
             ))}
           </ul>
