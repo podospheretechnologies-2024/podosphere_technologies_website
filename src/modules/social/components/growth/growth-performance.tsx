@@ -3,19 +3,25 @@
 import { useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { count, money, pct, times, type CampaignRow, type Overview } from './growth-api';
+import { ADS_HIDDEN } from '../../lib/insights';
+import { oneCurrency } from '../../lib/money-parts';
 import { DualChart, Empty, ErrorLine, Panel, Pill } from './growth-ui';
 
 function CampaignTable({
   rows,
-  currency,
+  label,
   target,
   mode,
 }: {
   rows: CampaignRow[];
-  currency: string;
+  /** Which campaigns the total adds up. */
+  label: string;
   target: number;
   mode: 'meta' | 'google';
 }) {
+  const totalCurrency = oneCurrency(rows);
+  const total = (value: number | null) =>
+    totalCurrency ? money(value, totalCurrency) : 'Different currencies';
   const T = rows.reduce(
     (a, r) => ({ spend: a.spend + r.spend, purchases: a.purchases + r.purchases, revenue: a.revenue + r.revenue, atc: a.atc + r.atc }),
     { spend: 0, purchases: 0, revenue: 0, atc: 0 }
@@ -44,11 +50,11 @@ function CampaignTable({
               <td className="px-2 py-2 text-right">
                 <Pill tone={r.status === 'ACTIVE' ? 'good' : 'muted'}>{r.status === 'ACTIVE' ? 'Active' : r.status.toLowerCase()}</Pill>
               </td>
-              <td className="px-2 py-2 text-right">{money(r.spend, currency)}</td>
+              <td className="px-2 py-2 text-right">{money(r.spend, r.currency)}</td>
               <td className="px-2 py-2 text-right">{count(r.purchases)}</td>
               {mode === 'meta' && (
                 <>
-                  <td className="px-2 py-2 text-right">{money(r.revenue, currency)}</td>
+                  <td className="px-2 py-2 text-right">{money(r.revenue, r.currency)}</td>
                   <td
                     className={cn(
                       'px-2 py-2 text-right font-semibold',
@@ -59,7 +65,7 @@ function CampaignTable({
                   </td>
                 </>
               )}
-              <td className="px-2 py-2 text-right">{money(r.costPerPurchase, currency)}</td>
+              <td className="px-2 py-2 text-right">{money(r.costPerPurchase, r.currency)}</td>
               <td className="px-2 py-2 text-right">{r.ctr == null ? '–' : `${(r.ctr * 100).toFixed(2)}%`}</td>
               {mode === 'meta' && <td className="px-2 py-2 text-right">{count(r.atc)}</td>}
             </tr>
@@ -67,17 +73,17 @@ function CampaignTable({
         </tbody>
         <tfoot>
           <tr className="font-semibold">
-            <td className="px-2 py-2">Total</td>
+            <td className="px-2 py-2">{label}</td>
             <td />
-            <td className="px-2 py-2 text-right">{money(T.spend, currency)}</td>
+            <td className="px-2 py-2 text-right">{total(T.spend)}</td>
             <td className="px-2 py-2 text-right">{count(T.purchases)}</td>
             {mode === 'meta' && (
               <>
-                <td className="px-2 py-2 text-right">{money(T.revenue, currency)}</td>
-                <td className="px-2 py-2 text-right">{times(T.spend ? T.revenue / T.spend : null)}</td>
+                <td className="px-2 py-2 text-right">{total(T.revenue)}</td>
+                <td className="px-2 py-2 text-right">{times(totalCurrency && T.spend ? T.revenue / T.spend : null)}</td>
               </>
             )}
-            <td className="px-2 py-2 text-right">{money(T.purchases ? T.spend / T.purchases : null, currency)}</td>
+            <td className="px-2 py-2 text-right">{total(T.purchases ? T.spend / T.purchases : null)}</td>
             <td />
             {mode === 'meta' && <td className="px-2 py-2 text-right">{count(T.atc)}</td>}
           </tr>
@@ -97,12 +103,21 @@ export function PerformanceTab({ data }: { data: Overview }) {
   let googleRows = data.googleCampaigns ?? [];
   if (filter === 'active') googleRows = googleRows.filter((r) => r.status === 'ACTIVE');
   if (filter === 'sales') googleRows = googleRows.filter((r) => /SEARCH|SHOPPING|PERFORMANCE_MAX|DEMAND_GEN|DISPLAY/i.test(r.objective ?? ''));
+  const totalLabel =
+    filter === 'all'
+      ? 'Total, all campaigns'
+      : filter === 'active'
+        ? 'Total, active campaigns only'
+        : 'Total, sales campaigns only';
+  // Two currencies cannot share one axis or make one ROAS.
+  const sameMoney = data.adCurrency === currency;
   const labels = data.days.map((d) => d.date);
   const spendLabel = data.hasGoogleAds && data.hasMetaAds ? 'Ad spend' : data.hasGoogleAds ? 'Google spend' : 'Meta spend';
 
   return (
     <div className="flex flex-col gap-4">
-      <Panel
+      {!data.adsVisible && <Empty>{ADS_HIDDEN}</Empty>}
+      {data.adsVisible && (<Panel
         title="Meta campaign results"
         action={
           <div className="flex gap-1">
@@ -127,8 +142,8 @@ export function PerformanceTab({ data }: { data: Overview }) {
           <Empty>No Meta ad account is assigned to this client yet. On the Ads page, assign an account to this client — Shopify is not required.</Empty>
         )}
         {data.hasMetaAds && !rows.length && <Empty>No Meta campaigns with spend match this filter for these dates.</Empty>}
-        {rows.length > 0 && <CampaignTable rows={rows} currency={currency} target={target} mode="meta" />}
-      </Panel>
+        {rows.length > 0 && <CampaignTable rows={rows} label={totalLabel} target={target} mode="meta" />}
+      </Panel>)}
 
       {(data.hasGoogleAds || data.googleError) && (
         <Panel title="Google Ads campaigns">
@@ -138,14 +153,14 @@ export function PerformanceTab({ data }: { data: Overview }) {
           <ErrorLine error={data.googleError} />
           {!data.googleError && !googleRows.length && <Empty>No Google campaigns with spend match this filter for these dates.</Empty>}
           {!data.googleError && googleRows.length > 0 && (
-            <CampaignTable rows={googleRows} currency={currency} target={target} mode="google" />
+            <CampaignTable rows={googleRows} label={totalLabel} target={target} mode="google" />
           )}
         </Panel>
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title={`Sales vs ad spend, daily (${currency})`}>
-          <DualChart labels={labels} bars={data.days.map((d) => d.sales)} line={data.days.map((d) => d.spend)} barLabel="Shopify sales" lineLabel={spendLabel} />
+        <Panel title={sameMoney ? `Sales vs ad spend, daily (${currency})` : `Sales, daily (${currency})`}>
+          <DualChart labels={labels} bars={data.days.map((d) => d.sales)} line={data.days.map((d) => (sameMoney ? d.spend : null))} barLabel="Shopify sales" lineLabel={sameMoney ? spendLabel : 'Ad spend not shown'} />
         </Panel>
         <Panel title="Traffic, daily">
           <DualChart
@@ -167,7 +182,7 @@ export function PerformanceTab({ data }: { data: Overview }) {
           <table className="w-full text-sm tabular-nums">
             <thead className="text-muted-foreground text-xs">
               <tr className="border-border border-b">
-                {['Date', 'Orders', 'Sales', 'Ad spend', 'ROAS', 'Meta purchases', 'Sessions', 'Add to cart', 'Order rate'].map((h, i) => (
+                {['Date', 'Orders', 'Sales', ...(data.adsVisible ? ['Ad spend', 'ROAS', 'Meta purchases'] : []), 'Sessions', 'Add to cart', 'Order rate'].map((h, i) => (
                   <th key={h} className={cn('px-2 py-2 font-medium', i === 0 ? 'text-left' : 'text-right')}>
                     {h}
                   </th>
@@ -180,9 +195,15 @@ export function PerformanceTab({ data }: { data: Overview }) {
                   <td className="px-2 py-1.5">{d.date}</td>
                   <td className="px-2 py-1.5 text-right">{count(d.orders)}</td>
                   <td className="px-2 py-1.5 text-right">{money(d.sales, currency)}</td>
-                  <td className="px-2 py-1.5 text-right">{money(d.spend, currency)}</td>
-                  <td className="px-2 py-1.5 text-right">{times(d.spend && d.sales != null ? d.sales / d.spend : null)}</td>
-                  <td className="px-2 py-1.5 text-right">{count(d.metaPurchases)}</td>
+                  {data.adsVisible && (
+                    <>
+                      <td className="px-2 py-1.5 text-right">{money(d.spend, data.adCurrency ?? currency)}</td>
+                      <td className="px-2 py-1.5 text-right">
+                        {times(sameMoney && d.spend && d.sales != null ? d.sales / d.spend : null)}
+                      </td>
+                      <td className="px-2 py-1.5 text-right">{count(d.metaPurchases)}</td>
+                    </>
+                  )}
                   <td className="px-2 py-1.5 text-right">{count(d.sessions)}</td>
                   <td className="px-2 py-1.5 text-right">{count(d.atc)}</td>
                   <td className="px-2 py-1.5 text-right">{pct(d.orders, d.sessions)}</td>

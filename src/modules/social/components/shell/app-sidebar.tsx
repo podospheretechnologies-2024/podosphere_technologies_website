@@ -12,6 +12,7 @@ import {
   type SocialNavGroup,
   type SocialNavItem,
 } from '../../config/app-nav';
+import { useCanViewAds } from '../../hooks/use-client-rights';
 import { useChatUnread } from '../../hooks/use-team-chat';
 import { RailBadge } from './icon-rail';
 import { SectionBackendPanel } from './section-backend-panel';
@@ -64,7 +65,7 @@ export function AppSidebar({ mobileOpen, onCloseMobile }: AppSidebarProps) {
   const active = findActiveNavItem(usePathname(), useSearchParams());
   const chatUnread = useChatUnread();
   const [state, setState] = useState<NavState>(DEFAULT_STATE);
-  const groups = visibleNavGroups(role);
+  const groups = visibleNavGroups(role, useCanViewAds());
   const activeKey = active?.key;
   const activeGroupKey = groups.find((group) =>
     group.items.some((item) => item.key === activeKey)

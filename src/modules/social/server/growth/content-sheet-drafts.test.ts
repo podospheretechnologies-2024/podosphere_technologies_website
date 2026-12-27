@@ -427,9 +427,11 @@ describe('daily drafts', () => {
     expect(mocked(googleSheetsService.clientSpreadsheet).mock.calls.map((call) => call[2])).toEqual(
       [{ force: true }, { force: false }, { force: false }]
     );
-    expect(mocked(notificationService.sheetDraftsReady).mock.calls).toEqual([
-      ['org', 'client-a', 1],
-    ]);
+    expect(notificationService.sheetDraftsReady).toHaveBeenCalledExactlyOnceWith(
+      'org',
+      expect.objectContaining({ name: 'client-a' }),
+      1
+    );
     expect(mocked(postService.create).mock.calls[0][2]).toBe('AUTOPOST');
   });
 });

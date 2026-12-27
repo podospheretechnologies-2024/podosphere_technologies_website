@@ -22,12 +22,15 @@ const mocks = vi.hoisted(() => ({
 vi.mock('server-only', () => ({}));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
+    organization: { findUnique: async () => ({ timeZone: 'Asia/Kolkata' }) },
     socialGrowthReport: mocks.reports,
     socialClientReport: { findMany: async () => [] },
     socialShopifyStore: { findFirst: async () => null },
     socialTask: { findMany: async () => [] },
     socialGrowthInsight: { findMany: async () => [] },
     adAccount: { findMany: async () => [] },
+    shopifyDailyMetric: { findMany: async () => [] },
+    ga4DailyMetric: { findMany: async () => [] },
     socialPost: { count: async () => 0 },
     socialAdPlanItem: { count: async () => 0 },
     socialBlog: { count: async () => 0 },
@@ -41,6 +44,7 @@ vi.mock('../ai/claude.client', () => ({ askAI: vi.fn().mockRejectedValue(new Err
 vi.mock('./growth.service', () => ({
   getSettings: async () => ({ reportEveryDays: 15, targetRoas: 10, targetCpl: null }),
   overview: async () => ({ totals: {} }),
+  resolveRange: async () => ({ from: '2026-12-01', to: '2026-12-26', label: 'Last 30 days' }),
 }));
 vi.mock('../portal/portal-sales.service', () => ({
   portalSalesService: {
@@ -112,7 +116,11 @@ beforeEach(() => {
 
 describe('growth reports in the client portal', () => {
   it('a freshly generated report waits and the client cannot see it', async () => {
-    const gc = { scope: { organizationId: ORG, customerIds: [CLIENT] }, ...session, customerName: 'A' };
+    const gc = {
+      scope: { organizationId: ORG, customerIds: [CLIENT] },
+      ...session,
+      customerName: 'A',
+    };
     await generateGrowthReport(gc);
     expect(mocks.reports.create.mock.calls[0][0].data).not.toHaveProperty('sentAt');
     await expect(growthReportsService.list(ORG, CLIENT)).resolves.toMatchObject([
@@ -124,17 +132,17 @@ describe('growth reports in the client portal', () => {
   it('is hidden everywhere before sending and visible after', async () => {
     const row = addReport();
     expect(await portalIds()).toEqual([]);
-    await expect(portalGrowthReportsService.getGrowthSummary(session, row.id)).rejects.toMatchObject(
-      { status: 404 }
-    );
+    await expect(
+      portalGrowthReportsService.getGrowthSummary(session, row.id)
+    ).rejects.toMatchObject({ status: 404 });
     expect(await reportDue()).toBe(true);
 
     await growthReportsService.send(ORG, CLIENT, row.id, 'user-1');
     expect(row).toMatchObject({ sentAt: expect.any(Date), sentById: 'user-1' });
     expect(await portalIds()).toEqual([row.id]);
-    await expect(portalGrowthReportsService.getGrowthSummary(session, row.id)).resolves.toMatchObject(
-      { id: row.id, summary: 'Internal until sent' }
-    );
+    await expect(
+      portalGrowthReportsService.getGrowthSummary(session, row.id)
+    ).resolves.toMatchObject({ id: row.id, summary: 'Internal until sent' });
     expect(await reportDue()).toBe(false);
     expect(mocks.sendEmail).not.toHaveBeenCalled();
   });

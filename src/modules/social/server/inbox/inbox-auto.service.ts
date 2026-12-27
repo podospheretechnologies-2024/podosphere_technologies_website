@@ -210,10 +210,14 @@ function withSignature(run: AutoRun, text: string): string {
 
 /** Loop protection per chat. The same public answer twice is normal, the same message is not. */
 function mayAnswer(run: AutoRun, action: InboxKind, text: string): boolean {
+  // The line under the first message does not make the same answer a new one.
+  const line = `\n\n${run.settings.signature}`;
+  const plain = (body: string) =>
+    run.settings.signature && body.endsWith(line) ? body.slice(0, -line.length) : body;
   const recent = run.thread.messages
     .filter((row) => row.sentBy === 'auto')
-    .map((row) => ({ body: action === 'dm' ? row.body : '', timestamp: row.createdAt }));
-  return autoReplyAllowed(recent, text || 'AI');
+    .map((row) => ({ body: action === 'dm' ? plain(row.body) : '', timestamp: row.createdAt }));
+  return autoReplyAllowed(recent, plain(text) || 'AI');
 }
 
 function claim(run: AutoRun, action: InboxKind, body: string, ruleId: string | null) {

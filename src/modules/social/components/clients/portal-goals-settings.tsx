@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
+import { readGoal } from '../../lib/goal-input';
 
 type GoalsPayload = {
   goals: {
@@ -47,26 +48,29 @@ export function PortalGoalsSettings({ clientId, active }: Props) {
     void load();
   }, [active, load]);
 
-  function toNullableNumber(raw: string): number | null {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    const value = Number(trimmed);
-    return Number.isFinite(value) ? value : null;
-  }
-
   async function save() {
-    setSaving(true);
     setError(null);
     setSaved(false);
+    const goals = {
+      leadsPerMonth: readGoal('Leads', leads, { max: 1_000_000, whole: true }),
+      postsPerMonth: readGoal('Posts', posts, { max: 10_000, whole: true }),
+      adBudgetPerMonth: readGoal('Ad budget', budget, { max: 100_000_000, whole: false }),
+    };
+    const problems = Object.values(goals).flatMap((goal) => ('error' in goal ? [goal.error] : []));
+    if (problems.length > 0) {
+      setError(problems.join(' '));
+      return;
+    }
+    setSaving(true);
     try {
       await apiFetch(`/api/social/clients/${clientId}/portal-goals`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          leadsPerMonth: toNullableNumber(leads),
-          postsPerMonth: toNullableNumber(posts),
-          adBudgetPerMonth: toNullableNumber(budget),
-        }),
+        body: JSON.stringify(
+          Object.fromEntries(
+            Object.entries(goals).map(([key, goal]) => [key, 'value' in goal ? goal.value : null])
+          )
+        ),
       });
       setSaved(true);
     } catch (err) {
@@ -86,7 +90,7 @@ export function PortalGoalsSettings({ clientId, active }: Props) {
           Shown as progress on the client Overview. Leave blank to hide a goal.
         </p>
       </div>
-      {error ? <p className="text-danger text-sm">{error}</p> : null}
+      {error ? <p role="alert" className="text-danger text-sm">{error}</p> : null}
       {saved ? <p className="text-sm text-green-700">Goals saved.</p> : null}
       {loading ? (
         <p className="text-muted-foreground text-sm">Loading goals…</p>

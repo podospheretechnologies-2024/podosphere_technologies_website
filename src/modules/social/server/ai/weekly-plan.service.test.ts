@@ -164,6 +164,26 @@ describe('weekly plan', () => {
     expect(getWeeklyPlanQueue).not.toHaveBeenCalled();
   });
 
+  it('tells the AI the newest follower count, not a sum of days', async () => {
+    client();
+    db.socialInsightDaily.groupBy.mockResolvedValueOnce([
+      { metric: 'reach', _sum: { value: 4200 } },
+    ]);
+    db.socialInsightDaily.findMany.mockResolvedValueOnce([{ value: 1000 }, { value: 250 }]);
+    await weeklyPlanService.generateForClient(JOB);
+
+    expect(db.socialInsightDaily.groupBy.mock.calls[0][0].where.metric).toEqual({
+      not: 'followers',
+    });
+    expect(db.socialInsightDaily.findMany.mock.calls[0][0]).toMatchObject({
+      orderBy: { date: 'desc' },
+      distinct: ['integrationId'],
+    });
+    const input = JSON.stringify(mocked(askClaude).mock.calls[0][0]);
+    expect(input).toContain('followers now: 1250');
+    expect(input).toContain('reach: 4200');
+  });
+
   it('keeps everything in internal review by default', async () => {
     client();
     const result = await weeklyPlanService.generateForClient(JOB);
@@ -172,6 +192,7 @@ describe('weekly plan', () => {
     expect(portalApprovalAlertService.notifyClientApprovalNeeded).not.toHaveBeenCalled();
     expect(aiService.generateImage).not.toHaveBeenCalled();
     expect(notificationService.planReady).toHaveBeenCalledWith('org-a', {
+      customerId: 'client-a',
       customerName: 'Client A',
       created: 3,
       needMedia: 1,

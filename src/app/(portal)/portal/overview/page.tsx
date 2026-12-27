@@ -6,7 +6,11 @@ export default async function PortalOverviewPage() {
   const ctx = await requirePortalPage('overview');
   return (
     <PortalShell branding={ctx.branding} nav={ctx.nav} clientName={ctx.clientName}>
-      <PortalOverviewPanel organizationId={ctx.organizationId} customerId={ctx.customerId} />
+      <PortalOverviewPanel
+        organizationId={ctx.organizationId}
+        customerId={ctx.customerId}
+        nav={ctx.nav}
+      />
     </PortalShell>
   );
 }

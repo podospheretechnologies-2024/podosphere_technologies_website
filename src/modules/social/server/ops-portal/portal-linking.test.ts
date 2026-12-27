@@ -18,7 +18,11 @@ vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialOpsPortalLink: { findUnique: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
     socialApiClient: { findFirst: vi.fn().mockResolvedValue(null), updateMany: vi.fn() },
-    socialCustomer: { updateMany: vi.fn(), findMany: vi.fn() },
+    socialCustomer: {
+      updateMany: vi.fn(),
+      update: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+    },
   },
 }));
 

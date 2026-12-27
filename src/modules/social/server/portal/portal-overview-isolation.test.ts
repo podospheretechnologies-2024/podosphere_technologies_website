@@ -31,7 +31,7 @@ vi.mock('@/shared/lib/prisma', () => {
 });
 
 import { prisma } from '@/shared/lib/prisma';
-import { portalOverviewService } from './portal-overview.service';
+import { portalOverviewService, tilesOfOpenTabs } from './portal-overview.service';
 
 const ORG = 'org-a';
 const CLIENT_A = 'client-a';
@@ -133,5 +133,14 @@ describe('portal overview tenant isolation', () => {
       'followers',
     ]);
     expect(dto.stats.some((s) => s.id === 'spend30d')).toBe(false);
+  });
+
+  it('shows no tile of a tab the agency has hidden', async () => {
+    const dto = await portalOverviewService.get({ organizationId: ORG, customerId: CLIENT_A });
+    const open = [{ href: '/portal/overview' }, { href: '/portal/content' }];
+    expect(tilesOfOpenTabs(dto.stats, open).map((s) => s.id)).toEqual([
+      'postsDue',
+      'waitingApproval',
+    ]);
   });
 });

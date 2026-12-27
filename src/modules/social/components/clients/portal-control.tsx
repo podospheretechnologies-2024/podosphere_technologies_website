@@ -8,11 +8,13 @@ import { Input } from '@/shared/components/ui/input';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
+import { portalTabIcons } from '@/modules/social/config/portal-tab-icons';
 import {
   getPortalTab,
   type PortalAccessLevel,
   type PortalTabId,
 } from '@/modules/social/config/portal-tabs';
+import { useWorkspaceRole } from '@/modules/social/components/shell/workspace-role-context';
 import type { ClientAutopilot } from '@/modules/social/types/client';
 import type {
   WhatsAppAgencyNotify,
@@ -24,7 +26,10 @@ type SettingsPayload = {
   config: { tabs?: Partial<Record<PortalTabId, PortalAccessLevel>> };
   levels: Record<PortalTabId, PortalAccessLevel>;
   order: PortalTabId[];
+  connectNewChannels: boolean;
   adSpendVisible: boolean;
+  opsPortalLinked: boolean;
+  shareLeadsWithOpsPortal: boolean;
 };
 
 type ClientRow = { id: string; name: string } & ClientAutopilot;
@@ -81,6 +86,7 @@ function message(err: unknown, fallback: string): string {
 
 /** Agency screen: decide what one client sees and can do in their portal, and their WhatsApp reminders. */
 export function PortalControl({ clientId }: { clientId: string }) {
+  const { canManageCampaigns } = useWorkspaceRole();
   const tabsUrl = `/api/social/clients/${clientId}/portal-tabs`;
   const [settings, setSettings] = useState<SettingsPayload | null>(null);
   const [clients, setClients] = useState<ClientRow[]>([]);
@@ -326,16 +332,18 @@ export function PortalControl({ clientId }: { clientId: string }) {
               <Copy className="size-3.5" />
               Copy to other clients
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={busy === 'default' || !settings}
-              onClick={() => void saveAsOrgDefault()}
-            >
-              <Bookmark className="size-3.5" />
-              {busy === 'default' ? 'Saving…' : 'Save as default for new clients'}
-            </Button>
+            {canManageCampaigns ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={busy === 'default' || !settings}
+                onClick={() => void saveAsOrgDefault()}
+              >
+                <Bookmark className="size-3.5" />
+                {busy === 'default' ? 'Saving…' : 'Save as default for new clients'}
+              </Button>
+            ) : null}
           </div>
         </div>
         <p className="text-muted-foreground mt-2 text-xs">
@@ -407,7 +415,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
               {settings.order.map((id, index) => {
                 const tab = getPortalTab(id);
                 if (!tab) return null;
-                const Icon = tab.icon;
+                const Icon = portalTabIcons[id];
                 const level = settings.levels[id];
                 const overridden = settings.config.tabs?.[id] !== undefined;
                 return (
@@ -466,9 +474,32 @@ export function PortalControl({ clientId }: { clientId: string }) {
               })}
               <li className="flex flex-wrap items-center justify-between gap-3 p-3">
                 <div>
+                  <p className="text-sm font-medium">Client may connect new accounts</p>
+                  <p className="text-muted-foreground text-xs">
+                    Adds Connect Facebook and Connect Instagram to their Integrations tab, when it is
+                    on &quot;Can act&quot;. Off: they only reconnect accounts they already have.
+                    {canManageCampaigns ? '' : ' Only owners and admins can change this.'}
+                  </p>
+                </div>
+                <SegmentedControl
+                  label="Client may connect new accounts"
+                  options={[
+                    { value: 'off', label: 'Off' },
+                    { value: 'on', label: 'On' },
+                  ]}
+                  value={settings.connectNewChannels ? 'on' : 'off'}
+                  disabled={busy === 'connectNew' || !canManageCampaigns}
+                  onChange={(next) =>
+                    void saveTabs({ connectNewChannels: next === 'on' }, 'connectNew')
+                  }
+                />
+              </li>
+              <li className="flex flex-wrap items-center justify-between gap-3 p-3">
+                <div>
                   <p className="text-sm font-medium">Show ad spend</p>
                   <p className="text-muted-foreground text-xs">
-                    Off hides money amounts on Overview, Ads and Growth.
+                    Off hides ad spend, budget and cost amounts on Overview, Ads and Growth. Shop sales
+                    stay visible.
                   </p>
                 </div>
                 <SegmentedControl
@@ -497,7 +528,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
                   {visibleTabs.map((id, index) => {
                     const tab = getPortalTab(id);
                     if (!tab) return null;
-                    const Icon = tab.icon;
+                    const Icon = portalTabIcons[id];
                     return (
                       <li
                         key={id}
@@ -527,6 +558,32 @@ export function PortalControl({ clientId }: { clientId: string }) {
           clientName={clientName}
           canApprove={settings.levels.content === 'act'}
         />
+      ) : null}
+
+      {settings?.opsPortalLinked && canManageCampaigns ? (
+        <section className="space-y-3">
+          <h2 className="font-medium">Operations portal</h2>
+          <div className="border-border bg-surface flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3">
+            <div>
+              <p className="text-sm font-medium">Share new leads</p>
+              <p className="text-muted-foreground text-xs">
+                New form leads of this client also appear on the portal&apos;s Leads page.
+              </p>
+            </div>
+            <SegmentedControl
+              label="Share new leads"
+              options={[
+                { value: 'off', label: 'Off' },
+                { value: 'on', label: 'On' },
+              ]}
+              value={settings.shareLeadsWithOpsPortal ? 'on' : 'off'}
+              disabled={busy === 'shareLeads'}
+              onChange={(next) =>
+                void saveTabs({ shareLeadsWithOpsPortal: next === 'on' }, 'shareLeads')
+              }
+            />
+          </div>
+        </section>
       ) : null}
 
       {notify ? (
@@ -606,6 +663,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
               What happens by itself. A planned post is only published after someone approves it:
               the client when client approval is on or the plan goes straight to them, otherwise your
               team.
+              {canManageCampaigns ? '' : ' Only owners and admins can change this.'}
             </p>
           </div>
           <div className="border-border bg-surface divide-border divide-y rounded-xl border">
@@ -622,7 +680,7 @@ export function PortalControl({ clientId }: { clientId: string }) {
                     { value: 'on', label: 'On' },
                   ]}
                   value={client[item.key] ? 'on' : 'off'}
-                  disabled={busy === item.key}
+                  disabled={busy === item.key || !canManageCampaigns}
                   onChange={(next) => void saveAutopilot(item.key, next === 'on')}
                 />
               </div>

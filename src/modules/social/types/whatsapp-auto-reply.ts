@@ -5,6 +5,9 @@ import type {
 
 export interface WhatsAppAutoReplyItem {
   id: string;
+  /** Null = an older rule without a client. It never answers on a client's number. */
+  clientId: string | null;
+  clientName: string | null;
   name: string;
   matchType: WhatsAppAutoReplyMatchType;
   pattern: string;
@@ -27,5 +30,12 @@ export interface WhatsAppAutoReplyItem {
 
 export type SaveWhatsAppAutoReplyInput = Omit<
   WhatsAppAutoReplyItem,
-  'id' | 'createdAt' | 'updatedAt'
+  'id' | 'clientId' | 'clientName' | 'createdAt' | 'updatedAt'
 >;
+
+/** The on/off switch for one client's keyword rules. */
+export interface WhatsAppAutoReplySwitch {
+  clientId: string;
+  clientName: string;
+  enabled: boolean;
+}

@@ -2,11 +2,11 @@ import 'server-only';
 import { decrypt, encrypt } from '@/shared/lib/crypto';
 import { getServerEnv } from '@/shared/lib/env';
 import { HttpError } from '@/shared/server/http-error';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { prisma } from '@/shared/lib/prisma';
 import { redis } from '@/shared/lib/redis';
-import { last30Days, resolveTimeZone } from '@/shared/lib/metric-window';
-import { ADS_LEAD_ACTION_TYPES } from '../../config/ads';
-import { previousAdsRange } from '../../config/ads';
+import { lastDays, zonedDayRange } from '@/shared/lib/metric-window';
+import { ADS_LEAD_ACTION_TYPES, fromMetaMinorUnits, previousAdsRange } from '../../config/ads';
 import {
   ADS_REPORT_BREAKDOWNS,
   type AdAccountItem,
@@ -37,6 +37,8 @@ import {
   type GraphConfig,
   type GraphList,
 } from '../integrations/providers/meta/graph-client';
+import { mayUseServerCredentials } from '../operator-credentials';
+import { adsRange } from './ads-range';
 import type { AdsOverviewDateQuery } from './ads.schema';
 import {
   metaAdsOAuthState,
@@ -261,12 +263,18 @@ function graphConfig(): GraphConfig {
  * Bootstrap token for agency `me/adaccounts` sync only.
  * Live reads and the ads worker use per-account `accessTokenEncrypted` — never this env value.
  */
-function bootstrapSyncToken(): string {
+async function bootstrapSyncToken(organizationId: string): Promise<string> {
   const token = getServerEnv().META_SYSTEM_USER_TOKEN;
   if (!token) {
     throw new HttpError(
       503,
       'Ads sync is not configured. Set META_SYSTEM_USER_TOKEN for initial account discovery, or set a per-account token via the admin API.'
+    );
+  }
+  if (!(await mayUseServerCredentials(organizationId))) {
+    throw new HttpError(
+      403,
+      'Connect your own Meta ad account to this workspace. Press "Connect ad account" and log in with Facebook.'
     );
   }
   return token;
@@ -288,7 +296,13 @@ function formatBidStrategy(raw: string | undefined): string | null {
     LOWEST_COST_WITH_MIN_ROAS: 'Minimum ROAS',
     LOWEST_COST_WITH_MIN_ROAS_GOAL: 'Minimum ROAS',
   };
-  return labels[raw] ?? raw.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+  return (
+    labels[raw] ??
+    raw
+      .replace(/_/g, ' ')
+      .toLowerCase()
+      .replace(/^\w/, (c) => c.toUpperCase())
+  );
 }
 
 function formatAttribution(spec: GraphAdSet['attribution_spec']): string | null {
@@ -374,7 +388,10 @@ async function get<T>(
         throw new HttpError(403, 'This token has no access to this ad account (needs ads_read).');
       }
       if (error.code === 17 || error.code === 80004) {
-        throw new HttpError(429, 'Meta rate limit reached for this ad account. Try again in a few minutes.');
+        throw new HttpError(
+          429,
+          'Meta rate limit reached for this ad account. Try again in a few minutes.'
+        );
       }
       throw new HttpError(502, `Meta: ${error.message}`);
     }
@@ -403,7 +420,10 @@ async function post<T>(
         throw new HttpError(403, 'This token cannot change ads (needs ads_management).');
       }
       if (error.code === 17 || error.code === 80004) {
-        throw new HttpError(429, 'Meta rate limit reached for this ad account. Try again in a few minutes.');
+        throw new HttpError(
+          429,
+          'Meta rate limit reached for this ad account. Try again in a few minutes.'
+        );
       }
       throw new HttpError(502, `Meta: ${error.message}`);
     }
@@ -434,7 +454,7 @@ async function getPaged<T>(
     );
     items.push(...(result.data ?? []));
     after = result.paging?.cursors?.after;
-    if (!after || !(result.data?.length)) break;
+    if (!after || !result.data?.length) break;
   }
   return items;
 }
@@ -514,25 +534,29 @@ function toAccount(account: GraphAdAccount): AdAccountItem {
     name: account.name,
     currency: account.currency,
     status: account.account_status,
-    amountSpent: num(account.amount_spent) / 100,
+    amountSpent: fromMetaMinorUnits(num(account.amount_spent), account.currency),
     hasToken: false,
     refreshNeeded: false,
   };
 }
 
-function insightDateParams(date: AdsOverviewDateQuery): Record<string, string> {
-  if (date.mode === 'range') {
-    return { time_range: JSON.stringify({ since: date.since, until: date.until }) };
-  }
-  return { date_preset: date.datePreset };
+/** Always exact days: Meta's own "last 30 days" leaves today out. */
+function insightDateParams({
+  since,
+  until,
+}: {
+  since: string;
+  until: string;
+}): Record<string, string> {
+  return { time_range: JSON.stringify({ since, until }) };
 }
 
 function budgetFromCampaign(
   campaign: GraphCampaign,
   currency: string
 ): Pick<AdsCampaignItem, 'budgetLabel' | 'budgetAmount' | 'budgetType'> {
-  const daily = num(campaign.daily_budget) / 100;
-  const lifetime = num(campaign.lifetime_budget) / 100;
+  const daily = fromMetaMinorUnits(num(campaign.daily_budget), currency);
+  const lifetime = fromMetaMinorUnits(num(campaign.lifetime_budget), currency);
   const format = (value: number) =>
     new Intl.NumberFormat('en-IN', {
       style: 'currency',
@@ -555,7 +579,9 @@ function budgetFromCampaign(
 
 function uniqueNames(entries: GraphTargetingInterest[] | undefined): string[] {
   if (!entries) return [];
-  const names = entries.map((entry) => entry.name?.trim()).filter((name): name is string => Boolean(name));
+  const names = entries
+    .map((entry) => entry.name?.trim())
+    .filter((name): name is string => Boolean(name));
   return [...new Set(names)];
 }
 
@@ -569,13 +595,19 @@ function parseTargeting(targeting: GraphTargeting | undefined): AdsAdSetTargetin
   if (geo?.countries?.length) locations.push(...geo.countries);
   if (geo?.country_groups?.length) locations.push(...geo.country_groups);
   if (geo?.regions) {
-    locations.push(...geo.regions.map((region) => region.name).filter((name): name is string => Boolean(name)));
+    locations.push(
+      ...geo.regions.map((region) => region.name).filter((name): name is string => Boolean(name))
+    );
   }
   if (geo?.cities) {
-    locations.push(...geo.cities.map((city) => city.name).filter((name): name is string => Boolean(name)));
+    locations.push(
+      ...geo.cities.map((city) => city.name).filter((name): name is string => Boolean(name))
+    );
   }
   if (geo?.zips) {
-    locations.push(...geo.zips.map((zip) => zip.name ?? zip.key).filter((name): name is string => Boolean(name)));
+    locations.push(
+      ...geo.zips.map((zip) => zip.name ?? zip.key).filter((name): name is string => Boolean(name))
+    );
   }
 
   const interests = [
@@ -618,7 +650,12 @@ function creativeFields(creative: GraphAdCreative | undefined): {
     feed?.bodies?.[0]?.text ??
     null;
   const headline =
-    creative.title ?? link?.name ?? video?.title ?? feed?.titles?.[0]?.text ?? creative.name ?? null;
+    creative.title ??
+    link?.name ??
+    video?.title ??
+    feed?.titles?.[0]?.text ??
+    creative.name ??
+    null;
   const description =
     link?.description ??
     video?.link_description ??
@@ -657,7 +694,8 @@ async function fetchLeadsForAds(
   token: string,
   accountExternalId: string,
   ads: { id: string; name: string; adsetId: string | null; adsetName: string | null }[],
-  insightLeadsByAd: Map<string, number>
+  insightLeadsByAd: Map<string, number>,
+  period: { gte: Date; lt: Date }
 ): Promise<AdsLeadItem[]> {
   const candidates = ads
     .filter((ad) => (insightLeadsByAd.get(ad.id) ?? 0) > 0)
@@ -695,7 +733,11 @@ async function fetchLeadsForAds(
     }
   });
 
-  const leads = batches.flat();
+  // Meta sends the newest leads of the ad, whatever dates are on screen.
+  const leads = batches.flat().filter((lead) => {
+    const created = Date.parse(lead.createdTime);
+    return Number.isNaN(created) || (created >= +period.gte && created < +period.lt);
+  });
   leads.sort((a, b) => b.createdTime.localeCompare(a.createdTime));
   return leads;
 }
@@ -703,6 +745,8 @@ async function fetchLeadsForAds(
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 
 const OVERVIEW_CACHE_SECONDS = 900;
+/** The Refresh button skips the cache, but asks Meta at most once a minute per account and range. */
+const REFRESH_EVERY_MS = 60_000;
 
 /** Daily account spend/clicks for a custom range from `AdInsightDaily` (campaign rows summed per day). */
 async function storedDailyInsights(
@@ -722,7 +766,10 @@ async function storedDailyInsights(
       where: {
         adAccountId: adAccount.id,
         level: 'campaign',
-        date: { gte: new Date(`${date.since}T00:00:00.000Z`), lte: new Date(`${date.until}T00:00:00.000Z`) },
+        date: {
+          gte: new Date(`${date.since}T00:00:00.000Z`),
+          lte: new Date(`${date.until}T00:00:00.000Z`),
+        },
       },
       _sum: { spend: true, clicks: true },
       orderBy: { date: 'asc' },
@@ -756,7 +803,8 @@ export const adsService = {
    * Ads UI is usable when system-user sync, user OAuth, or any scoped account token is available.
    */
   async isConfiguredForOrg(organizationId: string): Promise<boolean> {
-    if (this.isConfigured() || this.isOAuthConfigured()) return true;
+    if (this.isOAuthConfigured()) return true;
+    if (this.isConfigured() && (await mayUseServerCredentials(organizationId))) return true;
     const withToken = await prisma.adAccount.count({
       where: { organizationId, accessTokenEncrypted: { not: null } },
     });
@@ -774,12 +822,8 @@ export const adsService = {
     });
     if (accounts.length === 0) return [];
 
-    // PS-07: spend over the same 30 complete days (org timezone) as the Overview, from stored insights.
-    const org = await prisma.organization.findUnique({
-      where: { id: scope.organizationId },
-      select: { timeZone: true },
-    });
-    const window = last30Days(resolveTimeZone(org?.timeZone));
+    // PS-07: spend over the same 30 days (org timezone) as the Overview, from stored insights.
+    const window = lastDays(30, await orgTimeZone(scope.organizationId));
     const spendRows = await prisma.adInsightDaily.groupBy({
       by: ['adAccountId'],
       where: {
@@ -848,7 +892,11 @@ export const adsService = {
   /**
    * Admin/agency: encrypt and store a Meta token for one ad account in this organization.
    */
-  async setAccountToken(organizationId: string, accountId: string, accessToken: string): Promise<void> {
+  async setAccountToken(
+    organizationId: string,
+    accountId: string,
+    accessToken: string
+  ): Promise<void> {
     const row = await prisma.adAccount.findFirst({
       where: { organizationId, externalId: accountId },
       select: { id: true },
@@ -944,22 +992,16 @@ export const adsService = {
     };
     const config = graphConfig();
 
-    const shortLived = await graphGet<{ access_token: string }>(
-      config,
-      'oauth/access_token',
-      '',
-      { ...client, redirect_uri: this.adsOAuthRedirectUri(), code }
-    );
-    const longLived = await graphGet<{ access_token: string }>(
-      config,
-      'oauth/access_token',
-      '',
-      {
-        ...client,
-        grant_type: 'fb_exchange_token',
-        fb_exchange_token: shortLived.access_token,
-      }
-    );
+    const shortLived = await graphGet<{ access_token: string }>(config, 'oauth/access_token', '', {
+      ...client,
+      redirect_uri: this.adsOAuthRedirectUri(),
+      code,
+    });
+    const longLived = await graphGet<{ access_token: string }>(config, 'oauth/access_token', '', {
+      ...client,
+      grant_type: 'fb_exchange_token',
+      fb_exchange_token: shortLived.access_token,
+    });
     const userToken = longLived.access_token;
 
     const rows = await graphGetAll<{
@@ -970,15 +1012,10 @@ export const adsService = {
       account_status?: number;
       timezone_name?: string;
       business?: { id?: string; name?: string };
-    }>(
-      config,
-      'me/adaccounts',
-      userToken,
-      {
-        fields: 'id,account_id,name,currency,account_status,timezone_name,business{id,name}',
-        limit: 100,
-      }
-    );
+    }>(config, 'me/adaccounts', userToken, {
+      fields: 'id,account_id,name,currency,account_status,timezone_name,business{id,name}',
+      limit: 100,
+    });
 
     const accounts: MetaAdsPendingAccount[] = rows.map((row) => ({
       id: row.id,
@@ -1041,7 +1078,10 @@ export const adsService = {
     const allowed = new Set(pending.accounts.map((account) => account.id));
     const selected = externalIds.filter((id) => allowed.has(id));
     if (selected.length === 0) {
-      throw new HttpError(400, 'None of the selected ad accounts were in the Facebook Login result');
+      throw new HttpError(
+        400,
+        'None of the selected ad accounts were in the Facebook Login result'
+      );
     }
 
     // PS-04: a request that names a client explicitly may set it; otherwise the switcher client is
@@ -1101,11 +1141,12 @@ export const adsService = {
 
   /**
    * Agency sync: pulls Meta `me/adaccounts` into `ad_accounts` for this organization.
+   * Only for the operator's own workspace; any other one connects with Facebook Login.
    * Uses META_SYSTEM_USER_TOKEN for discovery only and stores that token on each upserted account.
    * Does not change customerId assignment; UI lists still come from listAccounts(scope).
    */
   async syncAccounts(organizationId: string): Promise<void> {
-    const token = bootstrapSyncToken();
+    const token = await bootstrapSyncToken(organizationId);
     const encrypted = encrypt(token);
     const result = await getPaged<{
       id: string;
@@ -1158,17 +1199,27 @@ export const adsService = {
    * Account overview. Access is checked first; the heavy Graph build is cached in Redis for 15 min
    * per account + date range (version bumped when an ad is paused/resumed).
    */
-  async overview(scope: ClientScope, accountId: string, date: AdsOverviewDateQuery): Promise<AdsOverview> {
+  async overview(
+    scope: ClientScope,
+    accountId: string,
+    date: AdsOverviewDateQuery,
+    options: { fresh?: boolean } = {}
+  ): Promise<AdsOverview> {
     await this.requireAccount(scope, accountId);
     const version = (await redis.get(`ads:overview:ver:${accountId}`).catch(() => null)) ?? '0';
-    const key = `ads:overview:${accountId}:v${version}:${JSON.stringify(date)}`;
+    const range = await adsRange(scope.organizationId, date);
+    const key = `ads:overview:${accountId}:v${version}:${JSON.stringify({ ...date, ...range })}`;
     try {
       const cached = await redis.get(key);
-      if (cached) return JSON.parse(cached) as AdsOverview;
+      if (cached) {
+        const stored = JSON.parse(cached) as AdsOverview;
+        const age = Date.now() - Date.parse(stored.fetchedAt ?? '');
+        if (!options.fresh || age < REFRESH_EVERY_MS) return stored;
+      }
     } catch {
       // Redis down: fall through to the live build.
     }
-    const result = await this.buildOverview(scope, accountId, date);
+    const result = await this.buildOverview(scope, accountId, date, range);
     try {
       await redis.set(key, JSON.stringify(result), 'EX', OVERVIEW_CACHE_SECONDS);
     } catch {
@@ -1177,126 +1228,123 @@ export const adsService = {
     return result;
   },
 
-  async buildOverview(scope: ClientScope, accountId: string, date: AdsOverviewDateQuery): Promise<AdsOverview> {
+  async buildOverview(
+    scope: ClientScope,
+    accountId: string,
+    date: AdsOverviewDateQuery,
+    range: { since: string; until: string }
+  ): Promise<AdsOverview> {
     const account = await this.requireAccount(scope, accountId);
     const token = await this.requireAccountToken(scope, accountId);
 
-    const dateParams = insightDateParams(date);
+    const dateParams = insightDateParams(range);
 
-    const [
-      totals,
-      daily,
-      campaignInsights,
-      adsetInsights,
-      adInsights,
-      campaigns,
-      adSets,
-      adsRaw,
-    ] = await Promise.all([
-      get<GraphList<GraphInsight>>(
-        token,
-        `${accountId}/insights`,
-        {
-          fields: 'spend,impressions,reach,clicks,ctr,cpc,actions',
-          ...dateParams,
-        },
-        accountId
-      ),
-      // Daily spend/clicks are stored hourly by the ads worker: read the DB for explicit ranges and
-      // only go to Graph when nothing is stored (or for date presets).
-      storedDailyInsights(scope.organizationId, accountId, date).then(
-        (stored) =>
-          stored ??
-          getPaged<GraphInsight>(
-            token,
-            `${accountId}/insights`,
-            {
-              fields: 'spend,clicks',
-              ...dateParams,
-              time_increment: 1,
-              limit: PAGE_SIZE,
-            },
-            MAX_PAGES,
-            accountId
-          ).then((data) => ({ data }))
-      ),
-      getPaged<GraphInsight>(
-        token,
-        `${accountId}/insights`,
-        {
-          fields:
-            'campaign_id,campaign_name,spend,impressions,reach,clicks,ctr,cpc,cpm,frequency,inline_link_clicks,actions',
-          level: 'campaign',
-          ...dateParams,
-          limit: PAGE_SIZE,
-        },
-        MAX_PAGES,
-        accountId
-      ).then((data) => ({ data })),
-      getPaged<GraphInsight>(
-        token,
-        `${accountId}/insights`,
-        {
-          fields:
-            'adset_id,adset_name,spend,impressions,reach,clicks,ctr,cpc,cpm,frequency,inline_link_clicks,actions',
-          level: 'adset',
-          ...dateParams,
-          limit: PAGE_SIZE,
-        },
-        MAX_PAGES,
-        accountId
-      )
-        .then((data) => ({ data }))
-        .catch(() => ({ data: [] as GraphInsight[] })),
-      getPaged<GraphInsight>(
-        token,
-        `${accountId}/insights`,
-        {
-          fields:
-            'ad_id,ad_name,spend,impressions,reach,clicks,ctr,cpc,cpm,frequency,inline_link_clicks,actions',
-          level: 'ad',
-          ...dateParams,
-          limit: PAGE_SIZE,
-        },
-        MAX_PAGES,
-        accountId
-      )
-        .then((data) => ({ data }))
-        .catch(() => ({ data: [] as GraphInsight[] })),
-      getPaged<GraphCampaign>(
-        token,
-        `${accountId}/campaigns`,
-        {
-          fields:
-            'name,effective_status,objective,daily_budget,lifetime_budget,start_time,stop_time,bid_strategy',
-          limit: PAGE_SIZE,
-        },
-        MAX_PAGES,
-        accountId
-      ),
-      getPaged<GraphAdSet>(
-        token,
-        `${accountId}/adsets`,
-        {
-          fields:
-            'name,effective_status,campaign_id,campaign{name},targeting,start_time,end_time,daily_budget,lifetime_budget,bid_strategy,attribution_spec',
-          limit: PAGE_SIZE,
-        },
-        MAX_PAGES,
-        accountId
-      ),
-      getPaged<GraphAd>(
-        token,
-        `${accountId}/ads`,
-        {
-          fields:
-            'name,effective_status,campaign_id,adset_id,campaign{name},adset{name},creative{id,name,title,body,thumbnail_url,image_url,object_story_spec,asset_feed_spec}',
-          limit: PAGE_SIZE,
-        },
-        MAX_PAGES,
-        accountId
-      ),
-    ]);
+    const [totals, daily, campaignInsights, adsetInsights, adInsights, campaigns, adSets, adsRaw] =
+      await Promise.all([
+        get<GraphList<GraphInsight>>(
+          token,
+          `${accountId}/insights`,
+          {
+            fields: 'spend,impressions,reach,clicks,ctr,cpc,actions',
+            ...dateParams,
+          },
+          accountId
+        ),
+        // Daily spend/clicks are stored hourly by the ads worker: read the DB for explicit ranges and
+        // only go to Graph when nothing is stored (or for date presets).
+        storedDailyInsights(scope.organizationId, accountId, date).then(
+          (stored) =>
+            stored ??
+            getPaged<GraphInsight>(
+              token,
+              `${accountId}/insights`,
+              {
+                fields: 'spend,clicks',
+                ...dateParams,
+                time_increment: 1,
+                limit: PAGE_SIZE,
+              },
+              MAX_PAGES,
+              accountId
+            ).then((data) => ({ data }))
+        ),
+        getPaged<GraphInsight>(
+          token,
+          `${accountId}/insights`,
+          {
+            fields:
+              'campaign_id,campaign_name,spend,impressions,reach,clicks,ctr,cpc,cpm,frequency,inline_link_clicks,actions',
+            level: 'campaign',
+            ...dateParams,
+            limit: PAGE_SIZE,
+          },
+          MAX_PAGES,
+          accountId
+        ).then((data) => ({ data })),
+        getPaged<GraphInsight>(
+          token,
+          `${accountId}/insights`,
+          {
+            fields:
+              'adset_id,adset_name,spend,impressions,reach,clicks,ctr,cpc,cpm,frequency,inline_link_clicks,actions',
+            level: 'adset',
+            ...dateParams,
+            limit: PAGE_SIZE,
+          },
+          MAX_PAGES,
+          accountId
+        )
+          .then((data) => ({ data }))
+          .catch(() => ({ data: [] as GraphInsight[] })),
+        getPaged<GraphInsight>(
+          token,
+          `${accountId}/insights`,
+          {
+            fields:
+              'ad_id,ad_name,spend,impressions,reach,clicks,ctr,cpc,cpm,frequency,inline_link_clicks,actions',
+            level: 'ad',
+            ...dateParams,
+            limit: PAGE_SIZE,
+          },
+          MAX_PAGES,
+          accountId
+        )
+          .then((data) => ({ data }))
+          .catch(() => ({ data: [] as GraphInsight[] })),
+        getPaged<GraphCampaign>(
+          token,
+          `${accountId}/campaigns`,
+          {
+            fields:
+              'name,effective_status,objective,daily_budget,lifetime_budget,start_time,stop_time,bid_strategy',
+            limit: PAGE_SIZE,
+          },
+          MAX_PAGES,
+          accountId
+        ),
+        getPaged<GraphAdSet>(
+          token,
+          `${accountId}/adsets`,
+          {
+            fields:
+              'name,effective_status,campaign_id,campaign{name},targeting,start_time,end_time,daily_budget,lifetime_budget,bid_strategy,attribution_spec',
+            limit: PAGE_SIZE,
+          },
+          MAX_PAGES,
+          accountId
+        ),
+        getPaged<GraphAd>(
+          token,
+          `${accountId}/ads`,
+          {
+            fields:
+              'name,effective_status,campaign_id,adset_id,campaign{name},adset{name},creative{id,name,title,body,thumbnail_url,image_url,object_story_spec,asset_feed_spec}',
+            limit: PAGE_SIZE,
+          },
+          MAX_PAGES,
+          accountId
+        ),
+      ]);
 
     const insightByCampaign = new Map(campaignInsights.data.map((row) => [row.campaign_id, row]));
     const insightByAdSet = new Map(adsetInsights.data.map((row) => [row.adset_id, row]));
@@ -1371,6 +1419,7 @@ export const adsService = {
         cpm: extras.cpm,
         ctr: insight ? stats.ctr : null,
         cpc: insight ? stats.cpc : null,
+        linkClicks: extras.linkClicks,
         leads: stats.leads,
         costPerLead: stats.costPerLead,
         startsAt: formatEnds(adset.start_time),
@@ -1430,6 +1479,7 @@ export const adsService = {
     const insightLeadsByAd = new Map(
       [...insightByAd.entries()].map(([id, row]) => [id, leadsOf(row.actions)])
     );
+    const period = zonedDayRange(range.since, range.until, await orgTimeZone(scope.organizationId));
     const leads = await fetchLeadsForAds(
       token,
       accountId,
@@ -1439,7 +1489,8 @@ export const adsService = {
         adsetId: ad.adsetId,
         adsetName: ad.adsetName,
       })),
-      insightLeadsByAd
+      insightLeadsByAd,
+      period
     );
 
     const dailyPoints: AdsDailyPoint[] = daily.data.map((row) => ({
@@ -1451,8 +1502,9 @@ export const adsService = {
     return {
       account,
       datePreset: date.mode === 'preset' ? date.datePreset : null,
-      since: date.mode === 'range' ? date.since : null,
-      until: date.mode === 'range' ? date.until : null,
+      fetchedAt: new Date().toISOString(),
+      since: range.since,
+      until: range.until,
       totals: toTotals(totals.data[0]),
       daily: dailyPoints,
       campaigns: campaignItems,
@@ -1572,7 +1624,7 @@ export const adsService = {
     await this.requireAccount(scope, accountId);
     const token = await this.requireAccountToken(scope, accountId);
 
-    const dateParams = insightDateParams(date);
+    const dateParams = insightDateParams(await adsRange(scope.organizationId, date));
     const fields = 'spend,impressions,reach,clicks,ctr,cpc,actions';
 
     const [totalsRaw, historyRaw] = await Promise.all([
@@ -1623,7 +1675,8 @@ export const adsService = {
   ): Promise<AdsReportResult> {
     await this.requireAccount(scope, accountId);
     const token = await this.requireAccountToken(scope, accountId);
-    const dateParams = insightDateParams(date);
+    const range = await adsRange(scope.organizationId, date);
+    const dateParams = insightDateParams(range);
     const dims = graphBreakdowns(breakdown);
     const fields =
       level === 'adset'
@@ -1648,7 +1701,7 @@ export const adsService = {
       );
 
     const current = await fetchRows(dateParams);
-    const previousRange = compare ? previousAdsRange(date) : null;
+    const previousRange = compare ? previousAdsRange(range) : null;
     const previous = previousRange
       ? await fetchRows({
           time_range: JSON.stringify({ since: previousRange.since, until: previousRange.until }),
@@ -1699,8 +1752,8 @@ export const adsService = {
     return {
       level,
       breakdown,
-      since: date.mode === 'range' ? date.since : null,
-      until: date.mode === 'range' ? date.until : null,
+      since: range.since,
+      until: range.until,
       datePreset: date.mode === 'preset' ? date.datePreset : null,
       compareSince: previousRange?.since ?? null,
       compareUntil: previousRange?.until ?? null,
