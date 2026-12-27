@@ -5,6 +5,7 @@ import { cn } from '@/shared/lib/cn';
 import type { AnalyticsPost, AnalyticsPostMetrics } from '../../types/analytics';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { ProviderMark } from '../channels/provider-mark';
+import { PostExtraChips } from './post-extra-chips';
 
 interface PostPerformanceProps {
   posts: AnalyticsPost[];
@@ -130,6 +131,7 @@ export function PostPerformance({ posts }: PostPerformanceProps) {
                       </div>
                     ))}
                   </dl>
+                  <PostExtraChips extra={post.extra} />
                 </div>
               </div>
             </li>
