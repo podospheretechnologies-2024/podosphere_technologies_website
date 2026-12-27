@@ -29,7 +29,7 @@ export function dailyStats(
   );
 }
 
-/** The numbers only some post types have, for the ones this post has. */
+/** The numbers only some post types have, for the ones this post has. The lists hold no stories. */
 export function postExtraStats(extra: PostExtraMetrics | null): { label: string; value: string }[] {
   if (!extra) return [];
   const count = (value: number | undefined) =>
@@ -47,10 +47,6 @@ export function postExtraStats(extra: PostExtraMetrics | null): { label: string;
     ['Follows', count(extra.follows)],
     ['Profile visits', count(extra.profileVisits)],
     ['Reposts', count(extra.reposts)],
-    ['Taps forward', count(extra.navigation?.tap_forward)],
-    ['Taps back', count(extra.navigation?.tap_back)],
-    ['Exits', count(extra.navigation?.tap_exit)],
-    ['Link clicks', count(extra.linkClicks)],
     ['Reactions', count(reactions)],
   ];
   return stats.flatMap(([label, value]) => (value === undefined ? [] : [{ label, value }]));

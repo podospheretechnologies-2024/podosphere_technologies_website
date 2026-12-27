@@ -22,6 +22,7 @@ describe('daily and post numbers', () => {
 
   it('gives a post chips only for what it has', () => {
     expect(postExtraStats(null)).toEqual([]);
+    expect(postExtraStats({ navigation: { tap_exit: 5 }, linkClicks: 2 })).toEqual([]);
     expect(
       postExtraStats({
         watchTimeAvgMs: 8400,
