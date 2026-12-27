@@ -40,7 +40,8 @@ vi.mock('@/modules/social/components/clients/portal-access-modal', () => ({
 import ClientsPage from './page';
 
 describe('Clients page', () => {
-  const rows = renderToStaticMarkup(createElement(ClientsPage)).split('<tr').slice(2);
+  const page = renderToStaticMarkup(createElement(ClientsPage));
+  const rows = page.split('<tr').slice(2);
 
   it('offers the magic link only for clients this person may approve for', () => {
     expect(
@@ -49,5 +50,12 @@ describe('Clients page', () => {
       [true, true],
       [true, false],
     ]);
+  });
+
+  it('lets a narrow screen scroll sideways to the buttons', () => {
+    const box = /<div class="([^"]*)"><table class="([^"]*)"/.exec(page)!;
+    expect(box[1]).toContain('overflow-x-auto');
+    expect(box[1]).not.toContain('overflow-hidden');
+    expect(box[2]).toContain('min-w-');
   });
 });

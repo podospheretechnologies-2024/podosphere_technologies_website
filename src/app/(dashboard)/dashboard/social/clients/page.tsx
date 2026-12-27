@@ -749,8 +749,8 @@ export default function ClientsPage() {
         </p>
       ) : null}
 
-      <div className="bg-surface overflow-hidden rounded-xl border">
-        <table className="w-full text-left text-sm">
+      <div className="bg-surface overflow-x-auto rounded-xl border">
+        <table className="w-full min-w-[56rem] text-left text-sm">
           <thead className="bg-surface-muted/50 border-b text-xs uppercase">
             <tr>
               <th className="text-muted-foreground px-6 py-4 font-medium">Client Name</th>
