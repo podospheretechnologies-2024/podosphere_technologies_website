@@ -9,6 +9,7 @@ import { startIntegrationWorker } from '@/modules/social/server/integrations/int
 import { startAlertWorker } from '@/modules/social/server/alerts/alert.worker';
 import { startReportWorker } from '@/modules/social/server/reports/report.worker';
 import { startWeeklyPlanWorker } from '@/modules/social/server/ai/weekly-plan.worker';
+import { startTrendWorker } from '@/modules/social/server/trends/trend.worker';
 import { startGrowthWorker } from '@/modules/social/server/growth/growth.worker';
 import { startOrderFlowWorker } from '@/modules/social/server/whatsapp/order-flow.worker';
 import { startGoogleSheetsWorker } from '@/modules/social/server/google-sheets/google-sheets.worker';
@@ -31,6 +32,7 @@ async function main() {
     await startGoogleSheetsWorker(), // Google Sheets sync every 15 min
     await startPodoCrmPingWorker(), // PodoCRM link keep-alive ping, daily
     await startInboxWorker(), // auto replies to Instagram and Facebook chats
+    await startTrendWorker(), // Trends page: feeds, Google searches, posts above usual, daily
     await startOpsPortalWorker(), // signed webhooks to the Operations portal
   ];
   console.log('[worker] started');

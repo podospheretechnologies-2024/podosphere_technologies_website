@@ -10,6 +10,8 @@ export interface FeedItem {
   title: string;
   url: string;
   description: string;
+  /** Null when the feed gives none. */
+  date?: Date | null;
 }
 
 export interface Feed {
@@ -49,6 +51,14 @@ function toText(value: string | null): string {
   return value ? htmlToText(decodeEntities(value)).replace(/\s+/g, ' ').trim() : '';
 }
 
+function readDate(item: string): Date | null {
+  const text = ['pubDate', 'published', 'updated', 'dc:date']
+    .map((tag) => readTag(item, tag))
+    .find(Boolean);
+  const date = text ? new Date(text) : null;
+  return date && !Number.isNaN(date.getTime()) ? date : null;
+}
+
 function parseItem(item: string, baseUrl: URL): FeedItem | null {
   const link = readLink(item);
   if (!link) {
@@ -73,6 +83,7 @@ function parseItem(item: string, baseUrl: URL): FeedItem | null {
     title: toText(readTag(item, 'title')) || url,
     url,
     description: description.slice(0, MAX_DESCRIPTION_LENGTH),
+    date: readDate(item),
   };
 }
 
