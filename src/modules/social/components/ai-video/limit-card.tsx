@@ -46,7 +46,13 @@ export function LimitCard({
             ? data.canManage
               ? 'AI voice and video are off for this client. Set a limit to switch them on.'
               : 'AI voice and video are off for this client. Ask an admin to set a monthly limit.'
-            : `Used ${formatAiCost(data.spentUsd)} of ${formatAiCost(data.limitUsd)} this month. Google charges the client’s own Gemini key.`}
+            : `Used ${formatAiCost(data.spentUsd)} of ${formatAiCost(data.limitUsd)} this month.${
+                data.payer === null
+                  ? ''
+                  : data.payer === 'client'
+                    ? ' Google charges this client’s own Gemini key.'
+                    : ' Google charges your agency’s Gemini key.'
+              }`}
         </p>
         {error && (
           <p role="alert" className="text-danger mt-1 text-sm">

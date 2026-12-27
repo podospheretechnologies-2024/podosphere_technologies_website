@@ -20,6 +20,8 @@ export interface VoiceRequest {
   voiceId: string;
   /** How it should sound, in plain English. */
   style: string;
+  /** The service must stop there, so a run cannot cost more than was booked. */
+  maxTokens: number;
 }
 
 export interface ClipRequest {

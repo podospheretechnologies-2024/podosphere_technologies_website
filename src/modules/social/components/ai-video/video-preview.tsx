@@ -21,7 +21,9 @@ export function VideoPreview({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const clipRef = useRef<HTMLVideoElement>(null);
-  const [playing, setPlaying] = useState(false);
+  // The plan that is playing: any change in the form stops the sound instead of starting it again.
+  const [playingPlan, setPlayingPlan] = useState<VideoPlan | null>(null);
+  const playing = playingPlan === plan;
   const mouth = useMemo(() => mouthFrames(plan.voice), [plan.voice]);
   const { width, height } = VIDEO_SIZES[plan.look.shape];
   const hasSound = plan.voice !== null || clipUrl !== null;
@@ -78,7 +80,7 @@ export function VideoPreview({
     const tick = () => {
       const time = audio.currentTime - startedAt;
       if (time >= seconds) {
-        setPlaying(false);
+        setPlayingPlan(null);
         return;
       }
       draw(time);
@@ -114,7 +116,7 @@ export function VideoPreview({
           variant="secondary"
           size="sm"
           disabled={!hasSound}
-          onClick={() => setPlaying((value) => !value)}
+          onClick={() => setPlayingPlan(playing ? null : plan)}
         >
           {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
           {playing ? 'Stop' : 'Play preview'}

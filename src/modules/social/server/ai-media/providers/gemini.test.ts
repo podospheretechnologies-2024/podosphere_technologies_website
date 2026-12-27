@@ -12,7 +12,7 @@ vi.stubGlobal('fetch', fetchMock);
 afterEach(() => fetchMock.mockReset());
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-const voice = { script: 'Namaste', voiceId: 'Kore', style: 'warm' };
+const voice = { script: 'Namaste', voiceId: 'Kore', style: 'warm', maxTokens: 100 };
 const clip = { prompt: 'A shop', seconds: 8, shape: 'portrait' as const, reference: null };
 
 async function failure(work: Promise<unknown>): Promise<AiMediaError> {
@@ -45,6 +45,10 @@ describe('voice', () => {
     expect((await failure(geminiMedia.makeVoice('key', 'tts', voice))).charged).toBe(false);
     fetchMock.mockResolvedValueOnce(json({ candidates: [] }));
     expect((await failure(geminiMedia.makeVoice('key', 'tts', voice))).charged).toBe(true);
+    fetchMock.mockResolvedValueOnce(json({ candidates: [{ finishReason: 'MAX_TOKENS' }] }));
+    const cut = await failure(geminiMedia.makeVoice('key', 'tts', voice));
+    expect(cut.message).toMatch(/too long/);
+    expect(cut.charged).toBe(true);
     fetchMock.mockRejectedValueOnce(new Error('socket'));
     expect((await failure(geminiMedia.makeVoice('key', 'tts', voice))).charged).toBe(true);
   });

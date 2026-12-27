@@ -9,8 +9,8 @@ import {
   AI_SCRIPT_MAX_LENGTH,
   AI_VOICE_STYLES,
   AI_VOICES,
+  usualVoiceSeconds,
   voiceCostUsd,
-  voiceSeconds,
 } from '../../config/ai-media';
 import { useAiStatus } from '../../hooks/use-ai-status';
 import { generateReel } from '../../lib/ai.client';
@@ -92,7 +92,7 @@ export function VoiceForm({
         />
         <span className="text-muted-foreground mt-1 block font-normal">
           {text
-            ? `${text.length}/${AI_SCRIPT_MAX_LENGTH} letters, about ${Math.round(voiceSeconds(text) * 0.75)} seconds`
+            ? `${text.length}/${AI_SCRIPT_MAX_LENGTH} letters, about ${usualVoiceSeconds(text)} seconds`
             : `Up to ${AI_SCRIPT_MAX_LENGTH} letters`}
         </span>
       </label>

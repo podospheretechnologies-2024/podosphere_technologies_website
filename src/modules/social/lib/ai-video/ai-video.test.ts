@@ -51,6 +51,11 @@ describe('captions', () => {
     expect(cues.map((cue) => cue.text)).toEqual(['नमस्ते।', 'आप कैसे हैं?']);
   });
 
+  it('does not leave one word alone', () => {
+    const cues = buildCaptions('2027 mein poora system banaiye.', { start: 0, end: 2 });
+    expect(cues.map((cue) => cue.text)).toEqual(['2027 mein poora', 'system banaiye.']);
+  });
+
   it('leaves out delivery hints', () => {
     expect(spokenText('Ruko <short pause> suno')).toBe('Ruko suno');
     expect(buildCaptions('  ', { start: 0, end: 1 })).toEqual([]);

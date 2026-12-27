@@ -162,7 +162,13 @@ export function VideoBuilder({
     setFinished(null);
     setSaved(null);
     try {
-      const blob = await renderVideo(plan, setProgress, controller.signal);
+      const blob = await renderVideo(
+        plan,
+        (share) => {
+          if (!controller.signal.aborted) setProgress(share);
+        },
+        controller.signal
+      );
       setFinished({ blob, url: URL.createObjectURL(blob), plan, jobIds });
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -187,7 +193,8 @@ export function VideoBuilder({
       setSaved(
         await saveAiVideo(clientId, {
           video: finished.blob,
-          fileName: `ai-video ${name.slice(0, 80)}.mp4`,
+          // By letters, not code units: half an emoji cannot be sent.
+          fileName: `ai-video ${Array.from(name).slice(0, 60).join('')}.mp4`,
           jobIds: finished.jobIds,
         })
       );
@@ -289,7 +296,7 @@ export function VideoBuilder({
       {progress === null ? (
         <Button
           onClick={() => void make()}
-          disabled={loading || jobIds.length === 0}
+          disabled={loading || saving || jobIds.length === 0}
           variant={finished && !outdated ? 'secondary' : 'primary'}
         >
           {jobIds.length === 0

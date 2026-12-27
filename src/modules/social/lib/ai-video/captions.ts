@@ -6,6 +6,7 @@ export interface CaptionCue {
 
 const MAX_WORDS = 5;
 const MAX_LETTERS = 30;
+const ENDS_SENTENCE = /[.!?।…]$/;
 /** A comma or full stop is heard as a pause, so it counts like some extra letters. */
 const PAUSE_WEIGHT = { comma: 4, stop: 9 };
 
@@ -18,7 +19,7 @@ export function spokenText(script: string): string {
 }
 
 function weight(text: string): number {
-  if (/[.!?।…]$/.test(text)) return text.length + PAUSE_WEIGHT.stop;
+  if (ENDS_SENTENCE.test(text)) return text.length + PAUSE_WEIGHT.stop;
   if (/[,;:–—-]$/.test(text)) return text.length + PAUSE_WEIGHT.comma;
   return text.length;
 }
@@ -32,26 +33,31 @@ export function buildCaptions(
   range: { start: number; end: number }
 ): CaptionCue[] {
   const words = spokenText(script).split(' ').filter(Boolean);
-  const chunks: string[] = [];
+  const chunks: string[][] = [];
   let current: string[] = [];
+  const close = () => {
+    if (current.length === 0) return;
+    const before = chunks.at(-1);
+    // One word alone flashes by: it takes a word over from the caption before it.
+    if (current.length === 1 && before && before.length > 2 && !ENDS_SENTENCE.test(before.at(-1)!)) {
+      current.unshift(before.pop()!);
+    }
+    chunks.push(current);
+    current = [];
+  };
   for (const word of words) {
-    const next = [...current, word].join(' ');
-    if (current.length > 0 && (current.length >= MAX_WORDS || next.length > MAX_LETTERS)) {
-      chunks.push(current.join(' '));
-      current = [];
-    }
+    const letters = [...current, word].join(' ').length;
+    if (current.length >= MAX_WORDS || letters > MAX_LETTERS) close();
     current.push(word);
-    if (/[.!?।…]$/.test(word)) {
-      chunks.push(current.join(' '));
-      current = [];
-    }
+    if (ENDS_SENTENCE.test(word)) close();
   }
-  if (current.length > 0) chunks.push(current.join(' '));
+  close();
+  const texts = chunks.map((chunk) => chunk.join(' '));
 
-  const total = chunks.reduce((sum, chunk) => sum + weight(chunk), 0);
+  const total = texts.reduce((sum, chunk) => sum + weight(chunk), 0);
   const length = Math.max(0, range.end - range.start);
   let at = range.start;
-  return chunks.map((text) => {
+  return texts.map((text) => {
     const start = at;
     at += (weight(text) / total) * length;
     return { text, start, end: at };

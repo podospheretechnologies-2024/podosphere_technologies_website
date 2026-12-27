@@ -59,6 +59,7 @@ export function RunsList({
         {jobs.map((job) => {
           const picked = job.id === (job.kind === 'voice' ? voiceJobId : clipJobId);
           const pick = job.kind === 'voice' ? onPickVoice : onPickClip;
+          const usable = job.status === 'ready' && !job.consentWithdrawn;
           const waiting = job.status === 'queued' || job.status === 'running';
           return (
             <li
@@ -81,7 +82,12 @@ export function RunsList({
                   {job.error} {job.costUsd > 0 && `Counted: ${formatAiCost(job.costUsd)}.`}
                 </p>
               )}
-              {job.status === 'ready' &&
+              {job.consentWithdrawn && (
+                <p className="text-warning text-xs">
+                  The person in this clip took their consent back, so it cannot be used.
+                </p>
+              )}
+              {usable &&
                 (job.kind === 'voice' ? (
                   <audio
                     controls
@@ -100,7 +106,7 @@ export function RunsList({
                 ))}
               {!waiting && (
                 <div className="flex flex-wrap items-center gap-2">
-                  {job.status === 'ready' && (
+                  {usable && (
                     <Button
                       size="sm"
                       variant={picked ? 'primary' : 'secondary'}

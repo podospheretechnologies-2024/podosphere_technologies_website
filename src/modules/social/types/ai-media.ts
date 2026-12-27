@@ -13,6 +13,8 @@ export interface AiMediaJobItem {
   costUsd: number;
   seconds: number | null;
   error: string | null;
+  /** The real person in this clip took their consent back, so it cannot be used any more. */
+  consentWithdrawn: boolean;
   createdAt: string;
 }
 
@@ -26,8 +28,8 @@ export interface AiConsentItem {
 
 export interface AiMediaOverview {
   clientName: string;
-  /** False when this client has no Gemini key. */
-  keyReady: boolean;
+  /** Whose Gemini key is charged: the client's own or the agency's. Null = there is none. */
+  payer: 'client' | 'agency' | null;
   limitUsd: number;
   spentUsd: number;
   /** OWNER / ADMIN: sets the limit and approves consents. */

@@ -94,8 +94,15 @@ export async function renderVideo(
       : null;
   const track = (await input?.getPrimaryVideoTrack()) ?? null;
   if (input && !track) throw new Error('The clip could not be read.');
-  const sink = track ? new media.CanvasSink(track, { poolSize: 2 }) : null;
+  const sink = track ? new media.CanvasSink(track, { poolSize: 3 }) : null;
   const clipLength = track ? await track.computeDuration() : 0;
+  // A voice longer than the clip starts the clip again. A clip on its own ends on its last picture.
+  const clipTime = (time: number) =>
+    plan.voice && clipLength > 0 ? time % clipLength : Math.min(time, clipLength - 0.001);
+  const clipFrames = sink?.canvasesAtTimestamps(
+    Array.from({ length: frames }, (_, frame) => Math.max(0, clipTime(frame / VIDEO_FPS)))
+  );
+  let behind: CanvasImageSource & { width: number; height: number } | null = image;
 
   const target = new media.BufferTarget();
   const output = new media.Output({
@@ -121,11 +128,10 @@ export async function renderVideo(
       soundSource.close();
     }
     for (let frame = 0; frame < frames; frame++) {
-      if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      signal.throwIfAborted();
       const time = frame / VIDEO_FPS;
-      // A voice longer than the clip starts the clip again.
-      const clipFrame = sink ? await sink.getCanvas(clipLength > 0 ? time % clipLength : 0) : null;
-      const behind = clipFrame?.canvas ?? image;
+      // A gap in the clip keeps the picture before it.
+      behind = (await clipFrames?.next())?.value?.canvas ?? behind;
       drawVideoFrame(ctx, {
         look: plan.look,
         time,
@@ -136,12 +142,15 @@ export async function renderVideo(
       await picture.add(time, 1 / VIDEO_FPS);
       if (frame % 10 === 0) onProgress(frame / frames);
     }
+    signal.throwIfAborted();
     picture.close();
     await output.finalize();
+    signal.throwIfAborted();
   } catch (error) {
     await output.cancel().catch(() => undefined);
     throw error;
   } finally {
+    await clipFrames?.return();
     input?.dispose();
     image?.close();
   }

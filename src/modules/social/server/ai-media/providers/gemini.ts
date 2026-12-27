@@ -79,8 +79,13 @@ interface InlineAudio {
   mimeType: string;
 }
 
+function finishReason(answer: unknown): string | undefined {
+  return (answer as { candidates?: { finishReason?: string }[] } | null)?.candidates?.[0]
+    ?.finishReason;
+}
+
 function findAudio(answer: unknown): InlineAudio | null {
-  const parts = (answer as { candidates?: { content?: { parts?: Json[] } }[] }).candidates?.[0]
+  const parts = (answer as { candidates?: { content?: { parts?: Json[] } }[] } | null)?.candidates?.[0]
     ?.content?.parts;
   for (const part of parts ?? []) {
     const inline = part.inlineData;
@@ -162,7 +167,7 @@ export const geminiMedia: AiMediaProvider = {
   voiceModel: () => getServerEnv().GEMINI_TTS_MODEL,
   clipModel: () => getServerEnv().GEMINI_VIDEO_MODEL,
 
-  async makeVoice(apiKey, model, { script, voiceId, style }) {
+  async makeVoice(apiKey, model, { script, voiceId, style, maxTokens }) {
     const response = await call(
       apiKey,
       `models/${encodeURIComponent(model)}:generateContent`,
@@ -170,13 +175,21 @@ export const geminiMedia: AiMediaProvider = {
         contents: [{ role: 'user', parts: [{ text: script, speech_metadata: { style } }] }],
         generationConfig: {
           responseModalities: ['AUDIO'],
+          maxOutputTokens: maxTokens,
           speechConfig: { voiceConfig: { voice: voiceId } },
         },
       },
       VOICE_TIMEOUT_MS,
       'voice'
     );
-    const audio = findAudio(await response.json().catch(() => null));
+    const answer: unknown = await response.json().catch(() => null);
+    if (finishReason(answer) === 'MAX_TOKENS') {
+      throw new AiMediaError(
+        'The voice became too long and was cut off. Write numbers as words and take out pauses.',
+        true
+      );
+    }
+    const audio = findAudio(answer);
     if (!audio) {
       throw new AiMediaError('Google sent no voice for this text. Change the text and try again.', true);
     }

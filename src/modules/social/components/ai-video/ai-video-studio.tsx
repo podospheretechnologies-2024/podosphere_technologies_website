@@ -63,7 +63,9 @@ function ClientStudio({ clientId }: { clientId: string }) {
   const refresh = () => void mutate();
   const leftUsd = Math.max(0, data.limitUsd - data.spentUsd);
   const ready = (id: string | null) =>
-    data.jobs.find((job) => job.id === id && job.status === 'ready') ?? null;
+    data.jobs.find(
+      (job) => job.id === id && job.status === 'ready' && !job.consentWithdrawn
+    ) ?? null;
   const startedVoice = (id: string) => {
     setVoiceJobId(id);
     refresh();
@@ -75,7 +77,7 @@ function ClientStudio({ clientId }: { clientId: string }) {
 
   return (
     <div className="space-y-5">
-      {!data.keyReady && (
+      {data.payer === null && (
         <Card className="border-warning/40">
           <p className="text-sm">
             This client has no Gemini key, so voice and clips cannot be made yet. An admin adds it
@@ -83,7 +85,7 @@ function ClientStudio({ clientId }: { clientId: string }) {
             <Link href="/dashboard/social/ai" className="text-primary underline">
               AI assistant page
             </Link>
-            .
+            . That key then also writes this client’s texts.
           </p>
         </Card>
       )}
@@ -100,7 +102,7 @@ function ClientStudio({ clientId }: { clientId: string }) {
             <div hidden={tab !== 'voice'}>
               <VoiceForm
                 clientId={clientId}
-                canMake={data.keyReady}
+                canMake={data.payer !== null}
                 leftUsd={leftUsd}
                 onStarted={startedVoice}
               />
@@ -108,7 +110,7 @@ function ClientStudio({ clientId }: { clientId: string }) {
             <div hidden={tab !== 'clip'}>
               <ClipForm
                 clientId={clientId}
-                canMake={data.keyReady}
+                canMake={data.payer !== null}
                 leftUsd={leftUsd}
                 consents={data.consents.filter((consent) => consent.status === 'approved')}
                 onStarted={startedClip}

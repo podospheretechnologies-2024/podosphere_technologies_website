@@ -3,7 +3,7 @@ import sharp from 'sharp';
 import type { SocialAiMediaJob } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
-import { AI_VOICE_STYLES, voiceCostUsd } from '../../config/ai-media';
+import { AI_VOICE_STYLES, maxVoiceTokens, voiceCostUsd } from '../../config/ai-media';
 import type { ClipOptions, VoiceOptions } from '../../types/ai-media';
 import { aiSettingsService } from '../ai/ai-settings.service';
 import { mediaRepository } from '../media/media.repository';
@@ -37,6 +37,7 @@ async function runVoice(
     script: job.prompt,
     voiceId: options.voiceId,
     style: style.hint,
+    maxTokens: maxVoiceTokens(job.prompt),
   });
   const seconds = wavSeconds(wav);
   if (!seconds) throw new AiMediaError('The voice file from Google could not be read.', true);
@@ -76,7 +77,12 @@ async function runClip(
   if (job.consentId) {
     // It may have been withdrawn while the run was waiting.
     const consent = await prisma.socialAiConsent.findFirst({
-      where: { id: job.consentId, customerId: job.customerId, status: 'APPROVED' },
+      where: {
+        id: job.consentId,
+        organizationId: job.organizationId,
+        customerId: job.customerId,
+        status: 'APPROVED',
+      },
       select: { id: true },
     });
     if (!consent) throw new AiMediaError('The person’s consent is not approved any more.', false);
@@ -107,9 +113,9 @@ export async function runAiMediaJob(jobId: string): Promise<void> {
   try {
     const provider = providerById(job.provider);
     if (!provider) throw new AiMediaError('This AI service is not available any more.', false);
-    const apiKey = await aiSettingsService.resolveGeminiKey(scopeOf(job));
-    if (!apiKey) throw new AiMediaError('This client has no Gemini key any more.', false);
-    const result = await (job.kind === 'VOICE' ? runVoice : runClip)(job, provider, apiKey);
+    const key = await aiSettingsService.resolveGeminiKey(scopeOf(job));
+    if (!key) throw new AiMediaError('This client has no Gemini key any more.', false);
+    const result = await (job.kind === 'VOICE' ? runVoice : runClip)(job, provider, key.apiKey);
     await prisma.socialAiMediaJob.update({
       where: { id: jobId },
       data: { ...result, status: 'READY', error: null },

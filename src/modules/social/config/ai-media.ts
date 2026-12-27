@@ -53,18 +53,30 @@ const CLIP_TOKENS_PER_SECOND = 5_792; // 720p
 /** Only for "about ₹…" next to the dollar price. */
 export const USD_TO_INR = 93;
 
-/** Slow speech, so the price on the button is the most it should cost. */
-const LETTERS_PER_SECOND = 10;
+/** Slow speech plus some spare, so the price on the button is the most it can cost. */
+const SLOW_LETTERS_PER_SECOND = 8;
+const SPARE_SECONDS = 3;
+const USUAL_LETTERS_PER_SECOND = 13;
 
 function roundUp(usd: number): number {
   return Math.ceil(usd * 10_000) / 10_000;
 }
 
-export function voiceSeconds(script: string): number {
-  return Math.max(1, script.trim().length / LETTERS_PER_SECOND);
+/** Longest voice a script may become; the service is told to stop there. */
+export function maxVoiceSeconds(script: string): number {
+  return Math.ceil(SPARE_SECONDS + script.trim().length / SLOW_LETTERS_PER_SECOND);
 }
 
-export function voiceCostUsd(script: string, seconds = voiceSeconds(script)): number {
+export function maxVoiceTokens(script: string): number {
+  return maxVoiceSeconds(script) * VOICE_TOKENS_PER_SECOND;
+}
+
+/** For "about 20 seconds" under the text. */
+export function usualVoiceSeconds(script: string): number {
+  return Math.max(1, Math.round(script.trim().length / USUAL_LETTERS_PER_SECOND));
+}
+
+export function voiceCostUsd(script: string, seconds = maxVoiceSeconds(script)): number {
   return roundUp(
     seconds * VOICE_TOKENS_PER_SECOND * VOICE_USD_PER_TOKEN +
       script.length * VOICE_TEXT_USD_PER_TOKEN

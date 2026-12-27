@@ -162,7 +162,7 @@ export function ConsentsCard({
             <input
               key={fileKey}
               type="file"
-              accept="video/mp4,video/webm,audio/*"
+              accept="video/mp4,video/quicktime,video/webm,audio/*"
               onChange={(event) => setRecording(event.target.files?.[0] ?? null)}
               className="mt-1 block w-full text-sm font-normal"
             />

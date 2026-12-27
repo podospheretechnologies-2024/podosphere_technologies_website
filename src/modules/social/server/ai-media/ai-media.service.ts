@@ -1,5 +1,10 @@
 import 'server-only';
-import type { Prisma, SocialAiConsent, SocialAiMediaJob } from '@/generated/prisma/client';
+import type {
+  Prisma,
+  SocialAiConsent,
+  SocialAiConsentStatus,
+  SocialAiMediaJob,
+} from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
@@ -27,6 +32,7 @@ const LIST_SIZE = 20;
 /** A run that takes longer lost its worker (e.g. a restart). */
 const STUCK_RUNNING_MS = 15 * 60 * 1000;
 const STUCK_QUEUED_MS = 60 * 60 * 1000;
+const QUEUE_WAIT_MS = 5_000;
 const DEFAULT_PRIMARY = '#2233FF';
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -70,7 +76,9 @@ async function closeStuckRuns(customerId: string): Promise<void> {
   });
 }
 
-function toJobItem(job: SocialAiMediaJob): AiMediaJobItem {
+type JobRow = SocialAiMediaJob & { consent?: { status: SocialAiConsentStatus } | null };
+
+function toJobItem(job: JobRow): AiMediaJobItem {
   return {
     id: job.id,
     kind: job.kind === 'VOICE' ? 'voice' : 'clip',
@@ -80,6 +88,7 @@ function toJobItem(job: SocialAiMediaJob): AiMediaJobItem {
     costUsd: job.costUsd.toNumber(),
     seconds: job.seconds?.toNumber() ?? null,
     error: job.error,
+    consentWithdrawn: Boolean(job.consent && job.consent.status !== 'APPROVED'),
     createdAt: job.createdAt.toISOString(),
   };
 }
@@ -92,6 +101,18 @@ function toConsentItem(consent: SocialAiConsent): AiConsentItem {
     status: consent.status.toLowerCase() as AiConsentItem['status'],
     createdAt: consent.createdAt.toISOString(),
   };
+}
+
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`No answer in ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 interface NewRun {
@@ -156,7 +177,8 @@ async function startRun(
   });
 
   try {
-    await enqueueAiMedia(job.id);
+    // Without Redis `add` waits instead of failing. A late delivery finds the row closed below.
+    await within(QUEUE_WAIT_MS, enqueueAiMedia(job.id));
   } catch (error) {
     console.error('[ai-media] could not queue', error);
     await prisma.socialAiMediaJob.updateMany({
@@ -168,9 +190,10 @@ async function startRun(
   return toJobItem(job);
 }
 
-async function findJob({ scope, customerId }: AiMediaClient, id: string): Promise<SocialAiMediaJob> {
+async function findJob({ scope, customerId }: AiMediaClient, id: string) {
   const job = await prisma.socialAiMediaJob.findFirst({
     where: { id, organizationId: scope.organizationId, customerId, deletedAt: null },
+    include: { consent: { select: { status: true } } },
   });
   if (!job) throw new HttpError(404, 'Not found');
   return job;
@@ -189,18 +212,22 @@ export const aiMediaService = {
       spentThisMonth(prisma, customerId),
       brandKitService.get(scope),
       prisma.socialAiMediaJob.findMany({
-        where: { customerId, deletedAt: null },
+        where: { organizationId: scope.organizationId, customerId, deletedAt: null },
+        include: { consent: { select: { status: true } } },
         orderBy: { createdAt: 'desc' },
         take: LIST_SIZE,
       }),
-      prisma.socialAiConsent.findMany({ where: { customerId }, orderBy: { createdAt: 'desc' } }),
+      prisma.socialAiConsent.findMany({
+        where: { organizationId: scope.organizationId, customerId },
+        orderBy: { createdAt: 'desc' },
+      }),
     ]);
     if (!customer) throw new HttpError(404, 'Not found');
     const primary = kit.primary_colour.trim();
     const onPrimary = kit.text_colour.trim();
     return {
       clientName: customer.name,
-      keyReady: geminiKey !== null,
+      payer: geminiKey && (geminiKey.source === 'client' ? 'client' : 'agency'),
       limitUsd: customer.aiMediaMonthlyLimitUsd.toNumber(),
       spentUsd,
       canManage,
@@ -239,7 +266,12 @@ export const aiMediaService = {
     const consentId = body.referenceMediaId && body.realPerson ? body.consentId! : null;
     if (consentId) {
       const consent = await prisma.socialAiConsent.findFirst({
-        where: { id: consentId, customerId: client.customerId, status: 'APPROVED' },
+        where: {
+          id: consentId,
+          organizationId: client.scope.organizationId,
+          customerId: client.customerId,
+          status: 'APPROVED',
+        },
         select: { id: true },
       });
       if (!consent) throw new HttpError(403, 'This person’s consent is not approved.');
@@ -263,6 +295,9 @@ export const aiMediaService = {
   async file(client: AiMediaClient, id: string, range: string | null): Promise<Response> {
     const job = await findJob(client, id);
     if (job.status !== 'READY' || !job.fileKey) throw new HttpError(404, 'Not found');
+    if (job.consent && job.consent.status !== 'APPROVED') {
+      throw new HttpError(403, 'The person in this clip took their consent back.');
+    }
     return privateFile(job.fileKey, range);
   },
 
@@ -288,6 +323,7 @@ export const aiMediaService = {
     const jobs = await prisma.socialAiMediaJob.findMany({
       where: {
         id: { in: jobIds },
+        organizationId: client.scope.organizationId,
         customerId: client.customerId,
         status: 'READY',
         deletedAt: null,

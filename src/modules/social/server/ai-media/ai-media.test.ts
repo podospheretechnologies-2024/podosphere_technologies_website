@@ -43,7 +43,7 @@ vi.mock('@/shared/lib/prisma', () => {
 });
 
 import { prisma } from '@/shared/lib/prisma';
-import { clipCostUsd, voiceCostUsd } from '../../config/ai-media';
+import { clipCostUsd, maxVoiceSeconds, maxVoiceTokens, voiceCostUsd } from '../../config/ai-media';
 import { aiSettingsService } from '../ai/ai-settings.service';
 import { mediaRepository } from '../media/media.repository';
 import { mediaService } from '../media/media.service';
@@ -79,7 +79,7 @@ function month(limitUsd: number, spentUsd: number) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(aiSettingsService.resolveGeminiKey).mockResolvedValue('key');
+  vi.mocked(aiSettingsService.resolveGeminiKey).mockResolvedValue({ apiKey: 'key', source: 'client' });
   vi.mocked(enqueueAiMedia).mockResolvedValue({} as never);
   jobs.create.mockImplementation(({ data }: { data: Record<string, unknown> }) => ({
     ...data,
@@ -127,6 +127,15 @@ describe('starting a paid run', () => {
   });
 });
 
+describe('the price', () => {
+  it('leaves room for numbers that are spoken as many words', () => {
+    // Ten digits read one by one take about 6 seconds at most.
+    expect(maxVoiceSeconds('98765')).toBeGreaterThanOrEqual(3);
+    expect(maxVoiceTokens(script)).toBe(maxVoiceSeconds(script) * 25);
+    expect(voiceCostUsd(script, maxVoiceSeconds(script))).toBe(voiceCostUsd(script));
+  });
+});
+
 describe('real people', () => {
   it('must be declared for every reference picture', () => {
     const withPicture = { ...clipBody, referenceMediaId: 'm1' };
@@ -143,6 +152,7 @@ describe('real people', () => {
     await expect(aiMediaService.makeClip(client, 'u', body)).rejects.toThrow(/not approved/);
     expect(db.socialAiConsent.findFirst.mock.calls[0][0].where).toEqual({
       id: 'k1',
+      organizationId: 'org',
       customerId: 'c1',
       status: 'APPROVED',
     });
@@ -154,6 +164,15 @@ describe('real people', () => {
       aiMediaService.saveVideo(client, ['j1'], { fileName: 'a.mp4', body: null })
     ).rejects.toThrow(/Ravi/);
     expect(mediaService.upload).not.toHaveBeenCalled();
+  });
+
+  it('are not shown any more after the consent is withdrawn', async () => {
+    jobs.findFirst.mockResolvedValue({
+      status: 'READY',
+      fileKey: 'k.mp4',
+      consent: { status: 'WITHDRAWN' },
+    });
+    await expect(aiMediaService.file(client, 'j1', null)).rejects.toThrow(/consent back/);
   });
 
   it('are never invented to look like someone', () => {
