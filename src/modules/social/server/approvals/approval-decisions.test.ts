@@ -100,9 +100,10 @@ function approval(on: boolean) {
 const versionOf = (...rows: ReturnType<typeof row>[]) => postVersion(rows as VersionRow[]);
 /** The agency user may do only this for client-a. */
 const permissions = (...allowed: string[]) =>
-  vi
-    .mocked(requireClient)
-    .mockResolvedValue({ can: (wanted: string) => allowed.includes(wanted) } as never);
+  vi.mocked(requireClient).mockResolvedValue({
+    user: { id: 'user-1' },
+    can: (wanted: string) => allowed.includes(wanted),
+  } as never);
 
 const written = (call = 0) => db.socialPost!.updateMany!.mock.calls[call]?.[0];
 

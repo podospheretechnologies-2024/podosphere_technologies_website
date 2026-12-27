@@ -66,6 +66,11 @@ function listFilter(filter: PostListFilter): {
       return { where: { state: 'QUEUE' }, orderBy: 'asc' };
     case 'draft':
       return { where: { state: 'DRAFT' }, orderBy: 'asc' };
+    // No date: a post keeps waiting, also when its planned time has passed.
+    case 'with_client':
+      return { where: { state: 'DRAFT', approvalStep: 'CLIENT' }, orderBy: 'asc' };
+    case 'change_asked':
+      return { where: { state: 'DRAFT', approvalStep: 'REJECTED' }, orderBy: 'asc' };
     case 'published':
       return { where: { state: 'PUBLISHED' }, orderBy: 'desc' };
     case 'error':

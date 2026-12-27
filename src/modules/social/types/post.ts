@@ -61,6 +61,20 @@ export interface PostListPage {
   results: PostListItem[];
 }
 
+/** What happened, or would happen, to one post of "Send to client" for several posts. */
+export interface SendManyResult {
+  group: string;
+  name: string;
+  ok: boolean;
+  /** Why it cannot go. */
+  error?: string;
+}
+
+export interface SendManyResponse {
+  clientName: string;
+  results: SendManyResult[];
+}
+
 export interface PostThreadItem {
   content: string;
   media: PostMedia[];

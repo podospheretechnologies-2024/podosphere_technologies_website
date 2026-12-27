@@ -489,14 +489,20 @@ export const approvalService = {
     });
   },
 
+  /** Throws the reason why a draft group cannot go to the client. Changes nothing. */
+  async checkSubmitToClient(organizationId: string, customerId: string, group: string) {
+    const { rows } = await loadDraftGroup(organizationScope(organizationId, customerId), group);
+    const next = resolveAgencyApprovalTransition(rows[0].approvalStep, 'submit_client');
+    await assertPublishable(organizationId, rows, 'This post cannot go to the client yet.');
+    return { rows, next };
+  },
+
   /**
    * Move a draft group to the client's approval queue. No session needed, so background jobs can
    * call it; callers check access and alert the client themselves (once per batch).
    */
   async submitToClient(organizationId: string, customerId: string, group: string): Promise<void> {
-    const { rows } = await loadDraftGroup(organizationScope(organizationId, customerId), group);
-    const next = resolveAgencyApprovalTransition(rows[0].approvalStep, 'submit_client');
-    await assertPublishable(organizationId, rows, 'This post cannot go to the client yet.');
+    const { rows, next } = await this.checkSubmitToClient(organizationId, customerId, group);
     await setGroupStep(
       organizationId,
       group,
@@ -576,7 +582,7 @@ export const approvalService = {
 
     if (next.approvalStep === 'INTERNAL' || next.approvalStep === 'CLIENT') {
       void notificationService
-        .approvalNeeded(scope.organizationId, customerId, group, next.approvalStep)
+        .approvalNeeded(scope.organizationId, customerId, group, next.approvalStep, access.user.id)
         .catch((err) => console.error('[approvals] approval_needed notify failed', err));
     }
 

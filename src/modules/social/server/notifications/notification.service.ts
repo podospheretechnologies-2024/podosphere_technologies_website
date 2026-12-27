@@ -9,13 +9,18 @@ import {
   clientChatLink,
   clientLink,
   clientRequestsLink,
+  postLink,
   type SocialNotificationType,
 } from '../../config/notifications';
+import { postTitle } from '../../lib/post-title';
 import type { BellClients } from './bell-clients';
 
 const LIST_LIMIT = 30;
 const DEDUPE_HOURS = 24;
 const ADS_LINK = '/dashboard/social/ads';
+const MARK_READ_BATCH = 1000;
+/** Any of these on a client makes a member part of the team behind its posts. */
+const POST_TEAM_RIGHTS = ['draft', 'publish', 'approve'];
 
 export type CreateNotificationInput = {
   organizationId: string;
@@ -26,11 +31,18 @@ export type CreateNotificationInput = {
   customerId?: string | null;
   /** When true (default), email OWNER/ADMIN if RESEND_API_KEY is set. Soft-fails. */
   email?: boolean;
+  /** Also email the members who make, publish or approve posts of `customerId`. */
+  emailPostTeam?: boolean;
+  /** Who caused it. A member gets no email about what they just did themselves. */
+  byUserId?: string;
   /** Skip create when the same type was already written recently (default false). */
   dedupeHours?: number | false;
   /** Narrows the dedupe to notifications that start with this text, e.g. one channel. */
   dedupePrefix?: string;
 };
+
+/** Who is looking at the bell. Alerts from before they joined count as read for them. */
+export type BellReader = { id: string; createdAt: Date };
 
 export type NotificationDto = {
   id: string;
@@ -60,6 +72,50 @@ async function orgAdminEmails(organizationId: string): Promise<string[]> {
   return users.map((u) => u.email).filter(Boolean);
 }
 
+/** Agency members only: a client's own portal logins are not users of the workspace. */
+async function postTeamEmails(
+  organizationId: string,
+  customerId: string,
+  exceptUserId?: string
+): Promise<string[]> {
+  const members = await prisma.socialClientMember.findMany({
+    where: {
+      organizationId,
+      customerId,
+      user: { organizationId, deletedAt: null, role: 'MEMBER' },
+    },
+    select: { userId: true, permissions: true, user: { select: { email: true } } },
+  });
+  return members
+    .filter(
+      ({ userId, permissions }) =>
+        userId !== exceptUserId &&
+        Array.isArray(permissions) &&
+        POST_TEAM_RIGHTS.some((right) => permissions.includes(right))
+    )
+    .map(({ user }) => user.email)
+    .filter(Boolean);
+}
+
+/** The first words of this client's post. An alert goes out without them rather than not at all. */
+async function titleOfPost(
+  organizationId: string,
+  customerId: string | null,
+  group: string
+): Promise<string | null> {
+  try {
+    const post = await prisma.socialPost.findFirst({
+      where: { organizationId, customerId, group, deletedAt: null, parentPostId: null },
+      orderBy: { createdAt: 'asc' },
+      select: { content: true },
+    });
+    return postTitle(post?.content);
+  } catch (error) {
+    console.error('[notifications] could not read the post', error);
+    return null;
+  }
+}
+
 async function recentlyNotified(
   organizationId: string,
   type: SocialNotificationType,
@@ -80,20 +136,26 @@ async function recentlyNotified(
   return Boolean(existing);
 }
 
-function toDto(row: {
-  id: string;
-  type: string;
-  content: string;
-  link: string | null;
-  readAt: Date | null;
-  createdAt: Date;
-}): NotificationDto {
+function toDto(
+  row: {
+    id: string;
+    type: string;
+    content: string;
+    link: string | null;
+    readAt: Date | null;
+    createdAt: Date;
+    reads?: { readAt: Date }[];
+  },
+  reader?: BellReader
+): NotificationDto {
+  const beforeTheyJoined = reader && row.createdAt < reader.createdAt ? row.createdAt : null;
+  const readAt = row.readAt ?? row.reads?.[0]?.readAt ?? beforeTheyJoined;
   return {
     id: row.id,
     type: row.type,
     content: row.content,
     link: row.link,
-    readAt: row.readAt?.toISOString() ?? null,
+    readAt: readAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -136,6 +198,17 @@ function visibleWhere({
   };
 }
 
+/** Not read by this person. `readAt` is only set on alerts read before reads were kept per person. */
+function unreadWhere(reader: BellReader): Prisma.SocialNotificationWhereInput {
+  return {
+    readAt: null,
+    createdAt: { gte: reader.createdAt },
+    reads: { none: { userId: reader.id } },
+  };
+}
+
+const NOBODY_READ_IT = { readAt: null, reads: { none: {} } };
+
 /** The unchanging start of a budget alert (`Campaign "X"`, `AI spend`): the amounts after it move. */
 export function budgetSubject(content: string): string {
   return content.split(/ (?:has spent|is at) /)[0];
@@ -143,7 +216,7 @@ export function budgetSubject(content: string): string {
 
 export const notificationService = {
   /**
-   * Persist a SocialNotification and optionally email org owners/admins.
+   * Persist a SocialNotification and optionally email org owners/admins and the client's team.
    * Email never throws; DB write errors are logged and rethrown by callers that care.
    */
   async create(input: CreateNotificationInput): Promise<NotificationDto | null> {
@@ -171,9 +244,14 @@ export const notificationService = {
       },
     });
 
-    if (input.email !== false) {
+    const emailPostTeam = input.emailPostTeam && input.customerId;
+    if (input.email !== false || emailPostTeam) {
       try {
-        const to = await orgAdminEmails(input.organizationId);
+        const [admins, team] = await Promise.all([
+          input.email !== false ? orgAdminEmails(input.organizationId) : [],
+          emailPostTeam ? postTeamEmails(input.organizationId, emailPostTeam, input.byUserId) : [],
+        ]);
+        const to = [...new Set([...admins, ...team])];
         if (to.length > 0) {
           const label = NOTIFICATION_TYPE_LABELS[input.type] ?? input.type;
           await sendNotificationEmail({
@@ -195,6 +273,7 @@ export const notificationService = {
   async list(
     organizationId: string,
     clients: BellClients,
+    reader: BellReader,
     options?: { unreadOnly?: boolean; limit?: number }
   ): Promise<{ items: NotificationDto[]; unreadCount: number }> {
     const limit = Math.min(options?.limit ?? LIST_LIMIT, 50);
@@ -202,12 +281,13 @@ export const notificationService = {
       organizationId,
       deletedAt: null,
       ...visibleWhere(clients),
-      ...(options?.unreadOnly ? { readAt: null } : {}),
+      ...(options?.unreadOnly ? unreadWhere(reader) : {}),
     };
 
     const [rows, unreadCount] = await Promise.all([
       prisma.socialNotification.findMany({
         where,
+        include: { reads: { where: { userId: reader.id }, select: { readAt: true } } },
         orderBy: { createdAt: 'desc' },
         take: limit,
       }),
@@ -215,66 +295,112 @@ export const notificationService = {
         where: {
           organizationId,
           deletedAt: null,
-          readAt: null,
+          ...unreadWhere(reader),
           ...visibleWhere(clients),
         },
       }),
     ]);
 
-    return { items: rows.map(toDto), unreadCount };
+    return { items: rows.map((row) => toDto(row, reader)), unreadCount };
   },
 
+  /** Read for this person only; the others still see it as new. */
   async markRead(
     organizationId: string,
     clients: BellClients,
+    reader: BellReader,
     id: string
   ): Promise<NotificationDto | null> {
     const existing = await prisma.socialNotification.findFirst({
       where: { id, organizationId, deletedAt: null, ...visibleWhere(clients) },
+      include: { reads: { where: { userId: reader.id }, select: { readAt: true } } },
     });
     if (!existing) return null;
-    if (existing.readAt) return toDto(existing);
+    const dto = toDto(existing, reader);
+    if (dto.readAt) return dto;
 
-    const updated = await prisma.socialNotification.update({
-      where: { id },
-      data: { readAt: new Date() },
+    const readAt = new Date();
+    await prisma.socialNotificationRead.createMany({
+      data: [{ notificationId: id, userId: reader.id, readAt }],
+      skipDuplicates: true,
     });
-    return toDto(updated);
+    return { ...dto, readAt: readAt.toISOString() };
   },
 
-  async markAllRead(organizationId: string, clients: BellClients): Promise<{ updated: number }> {
-    const result = await prisma.socialNotification.updateMany({
-      where: { organizationId, deletedAt: null, readAt: null, ...visibleWhere(clients) },
-      data: { readAt: new Date() },
+  async markAllRead(
+    organizationId: string,
+    clients: BellClients,
+    reader: BellReader
+  ): Promise<{ updated: number }> {
+    const unread = await prisma.socialNotification.findMany({
+      where: { organizationId, deletedAt: null, ...unreadWhere(reader), ...visibleWhere(clients) },
+      select: { id: true },
     });
-    return { updated: result.count };
+    for (let start = 0; start < unread.length; start += MARK_READ_BATCH) {
+      await prisma.socialNotificationRead.createMany({
+        data: unread
+          .slice(start, start + MARK_READ_BATCH)
+          .map(({ id }) => ({ notificationId: id, userId: reader.id })),
+        skipDuplicates: true,
+      });
+    }
+    return { updated: unread.length };
   },
 
   /** Convenience helpers used at hook points. */
 
-  approvalNeeded(
+  async approvalNeeded(
     organizationId: string,
     customerId: string,
     group: string,
-    step: 'INTERNAL' | 'CLIENT'
+    step: 'INTERNAL' | 'CLIENT',
+    byUserId?: string
   ) {
     const who = step === 'INTERNAL' ? 'internal review' : 'client approval';
+    const title = await titleOfPost(organizationId, customerId, group);
     return this.create({
       organizationId,
       type: 'approval_needed',
-      content: `A post is waiting for ${who} (group ${group.slice(0, 8)}…).`,
-      link: `/dashboard/social/calendar`,
+      content: `${title ? `The post ${title}` : 'A post'} is waiting for ${who}.`,
+      link: postLink(group),
       customerId,
+      emailPostTeam: true,
+      byUserId,
     });
   },
 
-  postFailed(organizationId: string, customerId: string | null, platform: string, message: string) {
+  /** Several posts went to the client at once: one message instead of one per post. */
+  sentManyToClient(
+    organizationId: string,
+    batch: { customerId: string; customerName: string; sent: number; byUserId?: string }
+  ) {
+    const posts = batch.sent === 1 ? '1 post is' : `${batch.sent} posts are`;
+    return this.create({
+      organizationId,
+      type: 'approval_needed',
+      content: `${posts} waiting for approval by ${batch.customerName}.`,
+      link: '/dashboard/social/calendar',
+      customerId: batch.customerId,
+      emailPostTeam: true,
+      byUserId: batch.byUserId,
+    });
+  },
+
+  async postFailed(
+    organizationId: string,
+    customerId: string | null,
+    platform: string,
+    message: string,
+    group?: string
+  ) {
+    const title = group ? await titleOfPost(organizationId, customerId, group) : null;
     return this.create({
       organizationId,
       type: 'post_failed',
-      content: `Publish failed on ${platform}: ${message.slice(0, 280)}`,
-      link: `/dashboard/social/calendar`,
+      content: `Publish failed on ${platform}${title ? ` for ${title}` : ''}: ${message.slice(0, 280)}`,
+      link: group ? postLink(group) : '/dashboard/social/calendar',
       customerId,
+      emailPostTeam: true,
     });
   },
 
@@ -442,7 +568,7 @@ export const notificationService = {
   },
 
   /** A client approved or rejected a post in the portal. */
-  clientDecided(
+  async clientDecided(
     organizationId: string,
     decision: {
       customerId: string;
@@ -452,15 +578,19 @@ export const notificationService = {
       group: string;
     }
   ) {
-    const reason = decision.reason?.trim();
+    const reason = decision.reason?.trim().slice(0, 280);
+    const title = await titleOfPost(organizationId, decision.customerId, decision.group);
+    const post = title ? `the post ${title}` : 'a post';
+    const approved = decision.decision === 'approved';
     return this.create({
       organizationId,
       type: 'client_decided',
       content:
-        `${decision.customerName} ${decision.decision} a post (group ${decision.group.slice(0, 8)}…).` +
-        (reason ? ` Reason: ${reason.slice(0, 280)}` : ''),
-      link: '/dashboard/social/calendar',
+        `${decision.customerName} ${approved ? 'approved' : 'asked for a change on'} ${post}.` +
+        (reason ? ` ${approved ? '' : 'Reason: '}${reason}` : ''),
+      link: postLink(decision.group),
       customerId: decision.customerId,
+      emailPostTeam: true,
     });
   },
 
@@ -476,11 +606,12 @@ export const notificationService = {
       content: `${decision.customerName} approved ${count}. The calendar shows when each one goes out.`,
       link: '/dashboard/social/calendar',
       customerId: decision.customerId,
+      emailPostTeam: true,
     });
   },
 
   /** A scheduled post was held back: not approved by the client, or not finished. */
-  publishHeld(
+  async publishHeld(
     organizationId: string,
     post: {
       customerId: string | null;
@@ -493,12 +624,14 @@ export const notificationService = {
       post.reason === 'open_hold'
         ? 'because its text still starts with [HOLD]. Finish that part first'
         : 'because the client has not approved it';
+    const title = await titleOfPost(organizationId, post.customerId, post.group);
     return this.create({
       organizationId,
       type: 'approval_needed',
-      content: `A post for ${post.customerName} was not published, ${why} (group ${post.group.slice(0, 8)}…). It is back in internal review.`,
-      link: '/dashboard/social/calendar',
+      content: `${title ? `The post ${title}` : 'A post'} for ${post.customerName} was not published, ${why}. It is back in internal review.`,
+      link: postLink(post.group),
       customerId: post.customerId,
+      emailPostTeam: true,
     });
   },
 
@@ -520,9 +653,9 @@ export const notificationService = {
         createdAt: { gte: new Date(Date.now() - CHAT_ALERT_MINUTES * 60_000) },
       },
       orderBy: { createdAt: 'desc' },
-      select: { readAt: true },
+      select: { readAt: true, reads: { select: { userId: true }, take: 1 } },
     });
-    if (last && !last.readAt) return null;
+    if (last && !last.readAt && last.reads.length === 0) return null;
     return this.create({
       organizationId,
       type: 'client_message',
@@ -533,27 +666,36 @@ export const notificationService = {
   },
 
   /**
-   * A client left a note on a post that waits for their approval. In the app only, and one unread
-   * bell per post: a client may leave many notes in a row.
+   * A client left a note on a post that waits for their approval. In the app, and by email to the
+   * members who work on it, not to owners and admins. One bell and one email per post until
+   * someone has read it: a client may leave many notes in a row.
    */
   async clientNote(
     organizationId: string,
     note: { customerId: string; customerName: string; group: string }
   ): Promise<NotificationDto | null> {
     const type = 'client_note';
-    const content = `${note.customerName} left a note on a post (group ${note.group.slice(0, 8)}…). Open it in the Calendar.`;
+    const link = postLink(note.group);
     const unread = await prisma.socialNotification.findFirst({
-      where: { organizationId, type, content, readAt: null, deletedAt: null },
+      where: {
+        organizationId,
+        type,
+        link: clientLink(link, note.customerId),
+        deletedAt: null,
+        ...NOBODY_READ_IT,
+      },
       select: { id: true },
     });
     if (unread) return null;
+    const title = await titleOfPost(organizationId, note.customerId, note.group);
     return this.create({
       organizationId,
       type,
-      content,
-      link: '/dashboard/social/calendar',
+      content: `${note.customerName} left a note on ${title ? `the post ${title}` : 'a post'}.`,
+      link,
       customerId: note.customerId,
       email: false,
+      emailPostTeam: true,
     });
   },
 

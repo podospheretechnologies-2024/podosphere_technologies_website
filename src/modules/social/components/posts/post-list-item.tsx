@@ -4,27 +4,14 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
+import { POST_STATUS, postStatus } from '../../config/post-status';
 import { lastChangeRequest } from '../../lib/client-notes';
 import type { approvalButtons } from '../../lib/post-rights';
 import { approveConfirmText, formatPostDate } from '../../lib/posts.client';
-import type { ApprovalStep, PostListItem as PostListItemData, PostState } from '../../types/post';
+import type { PostListItem as PostListItemData } from '../../types/post';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { TagChip } from '../settings/tag-chip';
 import { ClientNotesList } from './client-notes-list';
-
-const stateStyles: Record<PostState, { label: string; className: string }> = {
-  draft: { label: 'Draft', className: 'bg-surface-muted text-muted-foreground' },
-  queue: { label: 'Scheduled', className: 'bg-primary/10 text-primary' },
-  published: { label: 'Published', className: 'bg-success/10 text-success' },
-  error: { label: 'Failed', className: 'bg-danger/10 text-danger' },
-};
-
-const approvalStyles: Record<ApprovalStep, { label: string; className: string }> = {
-  INTERNAL: { label: 'Internal review', className: 'bg-amber-500/10 text-amber-700' },
-  CLIENT: { label: 'Client review', className: 'bg-sky-500/10 text-sky-700' },
-  APPROVED: { label: 'Approved', className: 'bg-success/10 text-success' },
-  REJECTED: { label: 'Rejected', className: 'bg-danger/10 text-danger' },
-};
 
 interface PostListItemProps {
   post: PostListItemData;
@@ -32,6 +19,9 @@ interface PostListItemProps {
   onEdit?: (group: string) => void;
   onDelete?: (post: PostListItemData) => void;
   onRetry?: (post: PostListItemData) => void;
+  onDuplicate?: (group: string) => void;
+  /** Tick box for "Send to client"; left out when this post cannot be picked. */
+  pick?: { checked: boolean; onChange: () => void };
   /** Review buttons this user may press on this post. */
   approval: ReturnType<typeof approvalButtons>;
   onApprovalAction: (
@@ -46,11 +36,12 @@ export function PostListItem({
   onEdit,
   onDelete,
   onRetry,
+  onDuplicate,
+  pick,
   approval: buttons,
   onApprovalAction,
 }: PostListItemProps) {
-  const state = stateStyles[post.state];
-  const approval = post.approvalStep ? approvalStyles[post.approvalStep] : null;
+  const status = POST_STATUS[postStatus(post)];
   const extras = [
     post.media.length > 0 && `${post.media.length} media`,
     post.commentsCount > 0 && `${post.commentsCount} comment${post.commentsCount === 1 ? '' : 's'}`,
@@ -63,6 +54,16 @@ export function PostListItem({
       : null;
   return (
     <li className="border-border bg-surface flex gap-4 rounded-xl border p-4">
+      {pick && (
+        <input
+          type="checkbox"
+          checked={pick.checked}
+          disabled={busy}
+          onChange={pick.onChange}
+          aria-label={`Pick this post of ${post.channel.name} to send to the client`}
+          className="accent-primary mt-2.5 size-4 shrink-0"
+        />
+      )}
       <ChannelAvatar name={post.channel.name} picture={post.channel.picture} />
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -72,14 +73,9 @@ export function PostListItem({
           <time dateTime={post.publishDate} className="text-muted-foreground">
             {formatPostDate(post.publishDate)}
           </time>
-          <span className={cn('rounded-md px-2 py-0.5 font-medium', state.className)}>
-            {state.label}
+          <span className={cn('rounded-md px-2 py-0.5 font-medium', status.badge)}>
+            {status.label}
           </span>
-          {approval && (
-            <span className={cn('rounded-md px-2 py-0.5 font-medium', approval.className)}>
-              {approval.label}
-            </span>
-          )}
         </div>
         <p className="line-clamp-2 text-sm break-words whitespace-pre-line">
           {post.content || <span className="text-muted-foreground italic">Media only</span>}
@@ -185,8 +181,8 @@ export function PostListItem({
           </div>
         )}
       </div>
-      {(onEdit || onDelete) && (
-        <div className="flex shrink-0 items-start gap-1">
+      {(onEdit || onDelete || onDuplicate) && (
+        <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-start">
           {onRetry && post.state === 'error' && (
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => onRetry(post)}>
               Try again
@@ -195,6 +191,16 @@ export function PostListItem({
           {onEdit && post.state !== 'published' && (
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => onEdit(post.group)}>
               Edit
+            </Button>
+          )}
+          {onDuplicate && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => onDuplicate(post.group)}
+            >
+              Duplicate
             </Button>
           )}
           {onDelete && (

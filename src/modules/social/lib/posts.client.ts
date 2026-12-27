@@ -3,7 +3,7 @@ import { mutate } from 'swr';
 import { apiFetch } from '@/shared/lib/fetcher';
 import { POSTS_API_ROUTE } from '../hooks/use-posts';
 import { isLateApproval } from '../server/approvals/late-approval';
-import type { SavePostInput } from '../types/post';
+import type { SavePostInput, SendManyResponse } from '../types/post';
 
 const DATETIME_LOCAL_FORMAT = 'YYYY-MM-DDTHH:mm';
 
@@ -39,6 +39,19 @@ export function postApprovalAction(
       body: JSON.stringify({ action, reason }),
     }
   );
+}
+
+/** Sends several drafts of one client to them. Without `send` it only says which ones can go. */
+export function sendPostsToClient(
+  customerId: string,
+  groups: string[],
+  send: boolean
+): Promise<SendManyResponse> {
+  return apiFetch<SendManyResponse>(`${POSTS_API_ROUTE}/send-to-client`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ customerId, groups, send }),
+  });
 }
 
 export function reschedulePost(group: string, date: Date): Promise<void> {
