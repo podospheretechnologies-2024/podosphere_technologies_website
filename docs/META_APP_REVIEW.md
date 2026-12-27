@@ -63,8 +63,9 @@ Configure in Meta App Dashboard → Webhooks (or Graph subscriptions). Handlers 
 
 | Object | Callback URL | Handler | Fields (code) |
 |--------|--------------|---------|----------------|
-| Page | `{APP_URL}/api/webhooks/meta` | `src/app/api/webhooks/meta/route.ts` | `feed`, `messages`, `leadgen` — `PAGE_WEBHOOK_FIELDS` in `src/modules/social/server/integrations/providers/meta/meta-webhook-subscribe.ts` |
-| Instagram | same URL | same route (`object=instagram`) | `comments`, `messages` — `INSTAGRAM_WEBHOOK_FIELDS` in same file |
+| Page | `{APP_URL}/api/webhooks/meta` | `src/app/api/webhooks/meta/route.ts` | `feed`, `messages`, `leadgen`, plus `mention`, `ratings`, `messaging_postbacks`, `messaging_referrals`, `message_reactions`, `message_reads`, `message_deliveries`, `message_edits`, `leadgen_update` — see `src/modules/social/server/integrations/providers/meta/meta-webhook-subscribe.ts` |
+| Instagram | same URL | same route (`object=instagram`) | `comments`, `messages`, plus `mentions`, `live_comments`, `message_reactions`, `messaging_postbacks`, `messaging_referral`, `messaging_seen`, `story_insights` — same file |
+| Ad account | same URL | same route (`object=ad_account`) | `with_issues_ad_objects`, `in_process_ad_objects`, `effective_status`, `ad_recommendations`, `creative_fatigue` — same file |
 | WhatsApp | `{APP_URL}/api/webhooks/whatsapp` | `src/app/api/webhooks/whatsapp/route.ts` | Cloud API `whatsapp_business_account` (ingest in `whatsapp-webhook.service.ts`) |
 
 App-level subscribe helper (server): `subscribeAppPageAndInstagramWebhooks()` in `meta-webhook-subscribe.ts`.  

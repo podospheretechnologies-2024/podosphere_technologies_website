@@ -2,6 +2,7 @@ import type { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { adAccountIdSchema } from '@/modules/social/server/ads/ads.schema';
 import { adsService } from '@/modules/social/server/ads/ads.service';
+import { trySubscribeAdAccountsAfterConnect } from '@/modules/social/server/integrations/providers/meta/meta-webhook-subscribe';
 import { canUseAds } from '@/shared/config/organization';
 import { requireRole } from '@/shared/server/access';
 import { isUnassignedClientId } from '@/shared/server/client-scope';
@@ -38,6 +39,8 @@ export async function POST(request: NextRequest) {
       body.accountIds,
       body.customerId
     );
+    // Ask Meta for notices about these accounts. Runs beside the answer and never fails the connect.
+    void trySubscribeAdAccountsAfterConnect(organization.id, result.saved);
     return Response.json({ success: true, ...result });
   } catch (error) {
     return errorResponse(error);

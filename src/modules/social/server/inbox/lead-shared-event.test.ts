@@ -7,6 +7,7 @@ vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialIntegration: { findFirst: vi.fn() },
     socialLead: { findFirst: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
+    socialLeadForm: { findMany: vi.fn() },
   },
 }));
 vi.mock('../ai/claude.client', () => ({ askClaude: vi.fn(), isClaudeConfigured: () => false }));
@@ -25,7 +26,7 @@ vi.mock('../whatsapp/lead-whatsapp.service', () => ({
   leadWhatsAppService: { onNewLead: vi.fn() },
 }));
 vi.mock('../podocrm/podocrm-lead-sync.service', () => ({
-  podoCrmLeadSyncService: { isLinked: async () => false },
+  podoCrmLeadSyncService: { takesLeadsOf: async () => false },
 }));
 const leadCreated = vi.fn();
 vi.mock('../ops-portal/portal-events.service', () => ({
@@ -67,5 +68,26 @@ describe('a form lead', () => {
     expect(plain).not.toHaveProperty('answers');
     const [full] = await inboxService.listLeads(scope, { withAnswers: true });
     expect(full).toMatchObject({ answers: [{ question: 'City', answer: 'Jaipur' }] });
+  });
+
+  it('can be listed by form, inside the scope, and older leads get the form’s name', async () => {
+    db.socialLead.findMany.mockResolvedValue([
+      { id: 'lead-1', payload: { form_id: 'f1' }, createdAt: new Date() },
+    ]);
+    db.socialLeadForm.findMany.mockResolvedValue([{ formId: 'f1', name: 'Diwali offer' }]);
+    const scope = { organizationId: 'org-a', customerIds: ['c1'] };
+    const [lead] = await inboxService.listLeads(scope, { formId: 'f1' });
+    expect(lead).toMatchObject({ formId: 'f1', formName: 'Diwali offer', recovered: false });
+    expect(db.socialLead.findMany.mock.calls[0]![0].where).toEqual({
+      organizationId: 'org-a',
+      customerId: { in: ['c1'] },
+      OR: [
+        { formId: 'f1' },
+        { formId: null, payload: { path: '$.form_id', equals: 'f1' } },
+      ],
+    });
+    expect(db.socialLeadForm.findMany.mock.calls[0]![0].where).toMatchObject({
+      organizationId: 'org-a',
+    });
   });
 });

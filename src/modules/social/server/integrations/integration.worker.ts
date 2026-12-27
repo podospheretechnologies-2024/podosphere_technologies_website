@@ -11,6 +11,11 @@ import { prisma } from '@/shared/lib/prisma';
 
 async function processDataDeletion(integrationId: string) {
   console.log(`[integration-worker] Deleting data for integration ${integrationId}...`);
+  // Webhook events hang on the account id, not on the channel's row.
+  const channel = await prisma.socialIntegration.findUnique({
+    where: { id: integrationId },
+    select: { organizationId: true, internalId: true, providerIdentifier: true },
+  });
   // Hard delete to fulfill Meta data deletion requirements
   await prisma.$transaction([
     prisma.socialPostError.deleteMany({ where: { post: { integrationId } } }),
@@ -18,7 +23,20 @@ async function processDataDeletion(integrationId: string) {
     prisma.socialPost.deleteMany({ where: { integrationId } }),
     prisma.socialExternalPost.deleteMany({ where: { integrationId } }),
     prisma.socialInsightDaily.deleteMany({ where: { integrationId } }),
+    prisma.socialAudienceSnapshot.deleteMany({ where: { integrationId } }),
     prisma.socialSyncState.deleteMany({ where: { integrationId } }),
+    prisma.socialLeadForm.deleteMany({ where: { integrationId } }),
+    ...(channel
+      ? [
+          prisma.socialMetaEvent.deleteMany({
+            where: {
+              organizationId: channel.organizationId,
+              accountId: channel.internalId,
+              object: channel.providerIdentifier === 'instagram' ? 'instagram' : 'page',
+            },
+          }),
+        ]
+      : []),
     prisma.socialWebhookIntegration.deleteMany({ where: { integrationId } }),
     prisma.socialIntegration.deleteMany({ where: { id: integrationId } }),
   ]);

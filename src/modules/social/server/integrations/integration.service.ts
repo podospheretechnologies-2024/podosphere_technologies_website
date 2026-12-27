@@ -167,7 +167,10 @@ async function persistConnectedAccounts(
     if (isMetaPagesProvider(identifier)) {
       const meta = details.metadata as { facebookPageId?: string } | undefined;
       const pageId = identifier === 'facebook' ? details.internalId : meta?.facebookPageId;
-      void trySubscribePageAfterConnect(pageId, details.accessTokenPlain);
+      void trySubscribePageAfterConnect(pageId, details.accessTokenPlain, {
+        organizationId,
+        id: saved.id,
+      });
 
       // ~90-day media/insights backfill (analytics worker skips if already done).
       void getAnalyticsQueue()

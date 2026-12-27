@@ -1,5 +1,8 @@
 import type { NextRequest } from 'next/server';
-import { podoCrmWhatsAppLinkSchema } from '@/modules/social/server/podocrm/podocrm-whatsapp-sync.schema';
+import {
+  podoCrmLeadScopeSchema,
+  podoCrmWhatsAppLinkSchema,
+} from '@/modules/social/server/podocrm/podocrm-whatsapp-sync.schema';
 import { podoCrmWhatsAppSyncService } from '@/modules/social/server/podocrm/podocrm-whatsapp-sync.service';
 import { getCurrentOrganization } from '@/shared/server/current-organization';
 import { requireRole } from '@/shared/server/access';
@@ -27,6 +30,17 @@ export async function POST(request: NextRequest) {
 
     const parsed = podoCrmWhatsAppLinkSchema.parse(body);
     return Response.json(await podoCrmWhatsAppSyncService.link(organization.id, parsed.code));
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const organization = await getCurrentOrganization();
+    await requireRole('ADMIN');
+    const { leadScope } = podoCrmLeadScopeSchema.parse(await request.json().catch(() => ({})));
+    return Response.json(await podoCrmWhatsAppSyncService.setLeadScope(organization.id, leadScope));
   } catch (error) {
     return errorResponse(error);
   }

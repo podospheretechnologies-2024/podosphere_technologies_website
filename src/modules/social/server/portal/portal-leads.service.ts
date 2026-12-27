@@ -5,6 +5,7 @@ import { HttpError } from '@/shared/server/http-error';
 import type { PortalSession } from '../approvals/approval.service';
 import { LEAD_STAGES, type LeadStage } from '../inbox/inbox.schema';
 import { computeLeadScore, scoreReasonsToJson } from '../inbox/lead-score';
+import { leadFormService } from '../leads/lead-form.service';
 
 export type PortalLeadRow = {
   id: string;
@@ -14,6 +15,8 @@ export type PortalLeadRow = {
   phone: string | null;
   stage: string;
   score: number | null;
+  /** Lead form it came from; only in the list. */
+  formName?: string | null;
   createdAt: string;
 };
 
@@ -67,9 +70,14 @@ export const portalLeadsService = {
         phone: true,
         stage: true,
         score: true,
+        formId: true,
         createdAt: true,
       },
     });
+    const formNames = await leadFormService.namesByFormId(
+      session.organizationId,
+      rows.flatMap((row) => row.formId ?? [])
+    );
 
     const byStage: Record<string, number> = {};
     for (const row of rows) {
@@ -78,7 +86,10 @@ export const portalLeadsService = {
 
     return {
       totals: { all: rows.length, byStage },
-      leads: rows.map(mapLead),
+      leads: rows.map((row) => ({
+        ...mapLead(row),
+        formName: formNames.get(row.formId ?? '') ?? null,
+      })),
     };
   },
 

@@ -49,6 +49,13 @@ export const podoCrmWhatsAppSyncRepository = {
     });
   },
 
+  setLeadScope(organizationId: string, leadScope: string) {
+    return prisma.socialPodoCrmWhatsAppSync.update({
+      where: { organizationId },
+      data: { leadScope, leadScopeSetAt: new Date() },
+    });
+  },
+
   delete(organizationId: string) {
     return prisma.socialPodoCrmWhatsAppSync.deleteMany({ where: { organizationId } });
   },

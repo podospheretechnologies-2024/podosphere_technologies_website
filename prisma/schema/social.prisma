@@ -916,6 +916,10 @@ model SocialPodoCrmWhatsAppSync {
   phoneNumberId    String
   podocrmCompanyId String
   podocrmBaseUrl   String    @db.VarChar(512)
+  /// Whose leads go to PodoCRM: a client's id, or "all". Empty until an admin chooses: none go.
+  leadScope        String?   @map("lead_scope")
+  /// Leads from before the choice never go out by themselves.
+  leadScopeSetAt   DateTime? @map("lead_scope_set_at")
   linkedAt         DateTime  @default(now())
   lastPingAt       DateTime?
   createdAt        DateTime  @default(now())
@@ -1221,7 +1225,8 @@ model SocialInsightDaily {
   id            String   @id @default(uuid())
   integrationId String
   date          DateTime @db.Date
-  /// Canonical keys: followers | reach | impressions | profile_views | website_clicks
+  /// followers | reach | impressions | profile_views | website_clicks, and the further keys of
+  /// `account-insights.ts`, e.g. `accounts_engaged` or `reach.non_followers`.
   metric        String   @db.VarChar(40)
   value         Decimal  @db.Decimal(20, 4)
   fetchedAt     DateTime @updatedAt
@@ -1252,6 +1257,8 @@ model SocialExternalPost {
   engagement     Int?
   clicks         Int?
   metricsAt      DateTime?
+  /// More numbers of the post (watch time, skip rate, follows, story taps...), see PostExtraMetrics.
+  extraMetrics   Json?     @map("extra_metrics")
 
   @@unique([integrationId, externalId])
   @@index([integrationId, publishedAt])
@@ -1666,6 +1673,10 @@ model SocialLead {
   waRepliedAt    DateTime? @map("wa_replied_at")
   waError        String?   @map("wa_error") @db.VarChar(500)
   payload        Json
+  /// Meta lead form the lead came from (see SocialLeadForm).
+  formId         String?   @map("form_id") @db.VarChar(64)
+  /// Set when the catch-up job found the lead, because its webhook never arrived.
+  catchUpAt      DateTime? @map("catch_up_at")
   createdAt      DateTime  @default(now())
 
   organization Organization    @relation(fields: [organizationId], references: [id])
@@ -1682,6 +1693,7 @@ model SocialLead {
   @@index([organizationId, score])
   @@index([organizationId, crmSyncedAt])
   @@index([organizationId, assigneeId])
+  @@index([organizationId, formId])
   @@map("social_leads")
 }
 
@@ -1932,6 +1944,70 @@ model SocialOpsPortalLink {
   organization Organization @relation(fields: [organizationId], references: [id])
 
   @@map("social_ops_portal_links")
+}
+
+/// Who follows, or reacts to, an Instagram account: one row per month, group and breakdown.
+model SocialAudienceSnapshot {
+  id            String   @id @default(uuid())
+  integrationId String
+  /// First day of the month (UTC). Overwritten daily while the month runs.
+  month         DateTime @db.Date
+  /// follower | engaged
+  kind          String   @db.VarChar(16)
+  /// age | gender | age_gender | city | country
+  breakdown     String   @db.VarChar(16)
+  /// [{ key, value }], Meta gives at most 45.
+  rows          Json
+  fetchedAt     DateTime @updatedAt @map("fetched_at")
+
+  @@unique([integrationId, month, kind, breakdown])
+  @@map("social_audience_snapshots")
+}
+
+/// What Meta's webhooks send besides messages, comments and leads: mentions, ratings, story
+/// results, ad notices... Kept raw, so a new kind of event is never lost. Cleaned up by age.
+model SocialMetaEvent {
+  id             String    @id @default(uuid())
+  organizationId String
+  customerId     String?   @map("customer_id")
+  /// page | instagram | ad_account
+  object         String    @db.VarChar(16)
+  field          String    @db.VarChar(48)
+  /// Page, Instagram account or ad account ("act_...") the event is about.
+  accountId      String    @map("account_id") @db.VarChar(64)
+  /// Inbox chat the event belongs to, e.g. the one an ad started.
+  threadId       String?   @map("thread_id") @db.VarChar(36)
+  dedupeKey      String    @unique @map("dedupe_key") @db.VarChar(64)
+  payload        Json
+  eventAt        DateTime  @map("event_at")
+  handledAt      DateTime? @map("handled_at")
+  handledAs      String?   @map("handled_as") @db.VarChar(24)
+  error          String?   @db.VarChar(500)
+  createdAt      DateTime  @default(now())
+
+  @@index([organizationId, object, field, createdAt])
+  @@index([threadId])
+  @@index([handledAt, createdAt])
+  @@map("social_meta_events")
+}
+
+/// Lead form of a Facebook Page: its name, and how far the catch-up job has read its leads.
+model SocialLeadForm {
+  id             String    @id @default(uuid())
+  organizationId String
+  integrationId  String
+  formId         String    @map("form_id") @db.VarChar(64)
+  name           String    @db.VarChar(255)
+  status         String?   @db.VarChar(24)
+  leadsCount     Int?      @map("leads_count")
+  catchUpCursor  DateTime? @map("catch_up_cursor")
+  lastCatchUpAt  DateTime? @map("last_catch_up_at")
+  lastError      String?   @map("last_error") @db.VarChar(500)
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([integrationId, formId])
+  @@index([organizationId])
+  @@map("social_lead_forms")
 }
 
 /// Every change to a Meta ad account made from Podo Social, also the ones that failed. Never holds a token.
