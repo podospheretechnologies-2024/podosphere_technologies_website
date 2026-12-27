@@ -58,6 +58,7 @@ export interface LeadCampaignDraft {
   headline: string;
   button: AdsLeadButton;
   picture: Pick<MediaItem, 'id' | 'name' | 'url'> | null;
+  notSpecialCategory: boolean;
 }
 
 export const EMPTY_LEAD_CAMPAIGN: LeadCampaignDraft = {
@@ -72,6 +73,7 @@ export const EMPTY_LEAD_CAMPAIGN: LeadCampaignDraft = {
   headline: '',
   button: 'LEARN_MORE',
   picture: null,
+  notSpecialCategory: false,
 };
 
 /** The first thing that is still missing, in the order of the form. Null when all is there. */
@@ -87,6 +89,7 @@ export function leadCampaignProblem(draft: LeadCampaignDraft, currency: string):
   if (!draft.message.trim()) return 'Enter the text of the ad.';
   if (!draft.headline.trim()) return 'Enter a headline.';
   if (!draft.picture) return 'Choose a picture.';
+  if (!draft.notSpecialCategory) return 'Confirm what the ad is not about.';
   return null;
 }
 
@@ -138,7 +141,8 @@ export function LeadCampaignSummary({
         ))}
       </dl>
       <p className="text-sm font-medium">
-        Everything is created paused. Nothing is spent until you switch it on.
+        Everything is created paused. Nothing is spent until the campaign, the ad set and the ad are
+        all turned on.
       </p>
     </>
   );
@@ -235,8 +239,8 @@ export function AdsCreateLeadCampaign({
 
   async function create() {
     const budget = typedNumber(draft.budget);
-    if (busy || problem || budget === null || !draft.picture) return;
-    const { picture } = draft;
+    const { picture, notSpecialCategory } = draft;
+    if (busy || problem || budget === null || !picture || !notSpecialCategory) return;
     setBusy(true);
     setError(null);
     try {
@@ -254,9 +258,10 @@ export function AdsCreateLeadCampaign({
           headline: draft.headline.trim(),
           mediaId: picture.id,
           button: draft.button,
+          notSpecialCategory,
           confirm: true,
         });
-        return `Created ${draft.name.trim()}, paused. You find it under Paused; nothing is spent until you switch it on.`;
+        return `Created ${draft.name.trim()}, paused. You find it under Paused; nothing is spent until the campaign, the ad set and the ad are all turned on.`;
       });
       onClose();
     } catch (failure) {
@@ -423,6 +428,15 @@ export function AdsCreateLeadCampaign({
               chosen={draft.picture?.id ?? null}
               onChoose={(media) => set({ picture: media })}
             />
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={draft.notSpecialCategory}
+                onChange={(event) => set({ notSpecialCategory: event.target.checked })}
+              />
+              This ad is not about housing, jobs, finance or politics
+            </label>
           </>
         )}
         {error && (

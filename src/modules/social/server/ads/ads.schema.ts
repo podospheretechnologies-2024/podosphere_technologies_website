@@ -98,6 +98,10 @@ export const adsLeadCampaignBodySchema = z
     headline: z.string().trim().min(1, 'Enter a headline').max(255),
     mediaId: z.string().min(1, 'Choose a picture').max(64),
     button: z.enum(leadButtons),
+    // The campaign is declared to Meta without a special ad category, so a person has to say so.
+    notSpecialCategory: z.literal(true, {
+      message: 'Confirm that this ad is not about housing, jobs, finance or politics',
+    }),
     confirm: confirmed,
   })
   .refine((value) => value.ageMin <= value.ageMax, {

@@ -227,18 +227,19 @@ export function AdsChangeDialog({
       <>
         <p className="text-sm font-medium break-words">{change.name}</p>
         <p className="text-sm">
-          The copy and everything in it is paused. Nothing is spent until you switch it on.
+          The copy and everything in it is paused. Nothing is spent until its campaign, ad set and
+          ad are all turned on.
         </p>
       </>
     );
     run = async () => {
-      await duplicateAdsEntity(accountId, {
+      const { note } = await duplicateAdsEntity(accountId, {
         kind: change.kind,
         id: change.id,
         requestId,
         confirm: true,
       });
-      return `Made a paused copy of ${change.name}. You find it under Paused.`;
+      return `Made a paused copy of ${change.name}. You find it under Paused.${note ? ` ${note}` : ''}`;
     };
   }
 

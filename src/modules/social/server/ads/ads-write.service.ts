@@ -106,7 +106,9 @@ type LogPatch = Partial<{
   before: Prisma.InputJsonObject;
   after: Prisma.InputJsonObject;
   createdIds: AdsCreatedObject[];
-  result: 'partial';
+  result: 'partial' | 'unsure';
+  /** Said in the log also when the change went through. */
+  error: string;
 }>;
 
 /**
@@ -137,7 +139,7 @@ async function logged<T>(
       organizationId: account.organizationId,
       adAccountId: account.id,
       userId,
-      result: 'failed',
+      result: 'unsure',
       error: 'Not finished',
     },
     select: { id: true },
@@ -161,7 +163,7 @@ async function logged<T>(
     await close('ok');
     return value;
   } catch (error) {
-    await close('failed', errorText(error));
+    await close(error instanceof UnsureError ? 'unsure' : 'failed', errorText(error));
     throw error;
   } finally {
     // Also after a failure: part of it may be in place.
@@ -326,31 +328,95 @@ async function once<T>(
   }
 }
 
-/** The daily budget this object had at the first change of the last 24 hours, if there was one. */
-async function budgetADayAgo(account: WriteAccount, entityId: string): Promise<number | null> {
+/**
+ * The lowest daily budget this object had at a change of the last 24 hours, if there was one. A copy
+ * made in that time counts with the budget of its source, or copying would get around the limit.
+ */
+async function lowestRecentBudget(account: WriteAccount, entityId: string): Promise<number | null> {
   const rows = await prisma.adChangeLog.findMany({
     where: {
       organizationId: account.organizationId,
       adAccountId: account.id,
-      entityId,
-      action: 'budget',
+      OR: [{ action: 'budget', entityId }, { action: 'duplicate' }],
       createdAt: { gte: new Date(Date.now() - DAY_MS) },
     },
-    orderBy: { createdAt: 'asc' },
-    select: { before: true },
+    select: { action: true, before: true, createdIds: true },
   });
-  // `before` is what Meta answered at that moment, so refused changes count as well.
-  for (const { before } of rows) {
-    const value = (before as { dailyBudget?: unknown } | null)?.dailyBudget;
-    if (typeof value === 'number' && value > 0) return value;
-  }
-  return null;
+  const budgets = rows
+    .map((row) =>
+      row.action === 'budget'
+        ? // What Meta answered at that moment, so refused changes count as well.
+          (row.before as { dailyBudget?: unknown } | null)?.dailyBudget
+        : (row.createdIds as AdsCreatedObject[] | null)?.find((made) => made.id === entityId)
+            ?.dailyBudget
+    )
+    .filter((value): value is number => typeof value === 'number' && value > 0);
+  return budgets.length ? Math.min(...budgets) : null;
 }
 
-/** Newest first, so an ad goes before its ad set. Gives back what Meta did not delete. */
+interface CopyChild {
+  id: string;
+  status?: string;
+  daily_budget?: string;
+}
+
+/** The ad sets and ads under this object; per level at most one more than a copy may have. */
+async function childrenOf(
+  token: string,
+  accountId: string,
+  kind: AdsWriteKind,
+  id: string
+): Promise<(CopyChild & { level: 'adset' | 'ad' })[]> {
+  const levels =
+    kind === 'campaign' ? (['adset', 'ad'] as const) : kind === 'adset' ? (['ad'] as const) : [];
+  const lists = await Promise.all(
+    levels.map(async (level) => {
+      const { data } = await adsGraphGet<GraphList<CopyChild>>(
+        token,
+        `${id}/${level}s`,
+        {
+          fields: level === 'adset' ? 'id,status,daily_budget' : 'id,status',
+          limit: MAX_COPY_CHILDREN + 1,
+        },
+        accountId
+      );
+      return data.map((child) => ({ ...child, level }));
+    })
+  );
+  return lists.flat();
+}
+
+const parts = (count: number) => `${count} part${count === 1 ? '' : 's'} of the copy`;
+
+/** Pauses what is on inside a fresh copy. Gives what to tell the person; null when all was paused. */
+async function pauseChildren(
+  account: WriteAccount,
+  token: string,
+  children: CopyChild[]
+): Promise<{ note: string | null; sure: boolean }> {
+  const on = children.filter((child) => child.status !== 'PAUSED');
+  if (on.length === 0) return { note: null, sure: true };
+  const results = await Promise.allSettled(
+    on.map((child) => change(account, token, child.id, { status: 'PAUSED' }))
+  );
+  const stillOn = on.filter((_, index) => results[index].status === 'rejected');
+  if (stillOn.length === 0) {
+    return { note: `Paused now: ${parts(on.length)} that came out switched on.`, sure: true };
+  }
+  const names = stillOn.map((child) => child.id).join(', ');
+  return {
+    note: `Could not pause ${parts(stillOn.length)} (${names}). Do that in Meta Ads Manager before you turn on the copy.`,
+    sure: false,
+  };
+}
+
+/**
+ * Newest first, so an ad goes before its ad set. Gives back what Meta did not delete. A creative
+ * stays: Meta may have given one that was there before, and other ads may use it. It costs nothing.
+ */
 async function undo(token: string, created: AdsCreatedObject[]): Promise<AdsCreatedObject[]> {
   const left: AdsCreatedObject[] = [];
-  for (const item of [...created].reverse()) {
+  for (const item of created.filter(({ level }) => level !== 'creative').reverse()) {
     try {
       const answer = await graphDelete<{ success?: boolean }>(adsGraphConfig(), item.id, token);
       if (answer?.success !== true) left.push(item);
@@ -388,13 +454,15 @@ export const adsWriteService = {
     status: 'ACTIVE' | 'PAUSED'
   ): Promise<{ updated: string[]; failed: { id: string; error: string }[] }> {
     const account = await writeAccount(scope, accountId);
-    const token = await adsService.requireAccountToken(scope, accountId);
+    let tokenRead: Promise<string> | undefined;
     const setOne = (id: string) =>
       logged(
         account,
         userId,
         { action: 'status', level: kind, entityId: id, after: { status } },
         async (note) => {
+          // Read once, but inside the logged part: a missing token is a failed change as well.
+          const token = await (tokenRead ??= adsService.requireAccountToken(scope, accountId));
           const live = await assertEntityInAccount(token, accountId, kind, id);
           note({ entityName: live.name, before: { status: live.status } });
           await change(account, token, id, { status });
@@ -464,8 +532,7 @@ export const adsWriteService = {
           }
           if (next === live.dailyBudget) throw new HttpError(422, 'That is the budget already');
 
-          const dayAgo = await budgetADayAgo(account, id);
-          const lowest = Math.min(now, dayAgo ?? now);
+          const lowest = Math.min(now, (await lowestRecentBudget(account, id)) ?? now);
           const highest = lowest * (1 + ADS_MAX_BUDGET_INCREASE);
           // Lowering is always fine, also when the budget is above the limit by now.
           if (next > live.dailyBudget && amount > highest) {
@@ -474,7 +541,7 @@ export const adsWriteService = {
               `A daily budget can at most double within 24 hours: up to ${highest} ${account.currency} now. Change more in Meta Ads Manager.`
             );
           }
-          // Before the lock goes: the next change reads the value of a day ago from this row.
+          // Before the lock goes: the next change reads the old budget from this row.
           await keep();
           await change(account, token, id, { daily_budget: next });
         });
@@ -505,13 +572,16 @@ export const adsWriteService = {
     );
   },
 
-  /** A paused copy with everything under it, next to the original. */
+  /**
+   * A paused copy with everything under it, next to the original. `note` says what the person has to
+   * know about the parts inside.
+   */
   async duplicate(
     scope: ClientScope,
     accountId: string,
     userId: string,
     input: { kind: AdsWriteKind; id: string; requestId: string }
-  ): Promise<{ id: string }> {
+  ): Promise<{ id: string; note: string | null }> {
     const account = await writeAccount(scope, accountId);
     const { kind, id } = input;
     return once(account, input, () =>
@@ -519,28 +589,39 @@ export const adsWriteService = {
         account,
         userId,
         { action: 'duplicate', level: kind, entityId: id, after: { status: 'PAUSED' } },
-        async (note) => {
+        async (note, keep) => {
           const token = await adsService.requireAccountToken(scope, accountId);
           const live = await assertEntityInAccount(token, accountId, kind, id);
           note({ entityName: live.name });
 
-          const edges = kind === 'campaign' ? ['adsets', 'ads'] : kind === 'adset' ? ['ads'] : [];
-          const lists = await Promise.all(
-            edges.map((edge) =>
-              adsGraphGet<GraphList<{ id: string }>>(
-                token,
-                `${id}/${edge}`,
-                { fields: 'id', limit: MAX_COPY_CHILDREN + 1 },
-                accountId
-              )
-            )
-          );
-          if (lists.reduce((sum, list) => sum + list.data.length, 0) > MAX_COPY_CHILDREN) {
+          const sourceParts = await childrenOf(token, accountId, kind, id);
+          if (sourceParts.length > MAX_COPY_CHILDREN) {
             throw new HttpError(
               422,
               'This one is too large to copy here. Copy it in Meta Ads Manager.'
             );
           }
+
+          // The copy starts with the budgets of its source, so the limit has to know where they came
+          // from. Read before the copy exists: afterwards nothing may fail anymore.
+          const lowestOf = async (sourceId: string, budget: number | null) => {
+            if (!budget) return undefined;
+            const now = fromMetaMinorUnits(budget, account.currency);
+            return Math.min(now, (await lowestRecentBudget(account, sourceId)) ?? now);
+          };
+          const ownLowest = await lowestOf(id, live.dailyBudget);
+          const setBudgets: { budget: number | null; lowest: number }[] = [];
+          for (const part of sourceParts) {
+            const budget = minorUnits(part.daily_budget);
+            const lowest = await lowestOf(part.id, budget);
+            if (lowest !== undefined) setBudgets.push({ budget, lowest });
+          }
+          /** Meta does not say which ad set a copied one came from: it has the same budget. */
+          const lowestForCopy = (budget: number | null) => {
+            if (!budget || !setBudgets.length) return undefined;
+            const same = setBudgets.filter((source) => source.budget === budget);
+            return Math.min(...(same.length ? same : setBudgets).map((source) => source.lowest));
+          };
 
           const look = 'There may be a paused copy. Look in Meta Ads Manager before you try again.';
           const answer = await send<Record<string, unknown>>(
@@ -552,16 +633,40 @@ export const adsWriteService = {
           );
           const copy = answer[`copied_${kind}_id`];
           if (typeof copy !== 'string' || !copy) throw new UnsureError(look);
-          note({ createdIds: [{ level: kind, id: copy }] });
-          return { id: copy };
+          const created: AdsCreatedObject[] = [{ level: kind, id: copy, dailyBudget: ownLowest }];
+          note({ createdIds: created });
+          // The copy exists: an error from here on would invite a second one.
+          await keep().catch(() => undefined);
+
+          const copied = await childrenOf(token, accountId, kind, copy).catch(() => []);
+          for (const { level, id: partId, daily_budget } of copied) {
+            created.push({
+              level,
+              id: partId,
+              dailyBudget: lowestForCopy(minorUnits(daily_budget)),
+            });
+          }
+          const paused = await pauseChildren(account, token, copied);
+          const complete = copied.length >= sourceParts.length;
+          const said = [
+            paused.note,
+            complete
+              ? null
+              : 'Could not check that everything in the copy is paused. Look in Meta Ads Manager before you turn it on.',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          if (said) note({ error: said.slice(0, 500) });
+          if (!complete || !paused.sure) note({ result: 'unsure' });
+          return { id: copy, note: said || null };
         }
       )
     );
   },
 
   /**
-   * A complete lead campaign, every part PAUSED. When a step fails, the parts made by this call are
-   * deleted again; whatever could not be deleted is named in the error and in the log.
+   * A complete lead campaign, every part PAUSED. When a step fails, the campaign, ad set and ad made
+   * by this call are deleted again; what could not be deleted is named in the error and in the log.
    */
   async createLeadCampaign(
     scope: ClientScope,
@@ -579,9 +684,14 @@ export const adsWriteService = {
           level: 'campaign',
           entityId: '',
           entityName: input.name,
-          after: { status: 'PAUSED', dailyBudget: input.dailyBudget, formId: input.formId },
+          after: {
+            status: 'PAUSED',
+            dailyBudget: input.dailyBudget,
+            formId: input.formId,
+            notSpecialCategory: input.notSpecialCategory,
+          },
         },
-        async (note) => {
+        async (note, keep) => {
           // Everything that can be checked is checked before the first object exists.
           const dailyBudget = toMetaMinorUnits(input.dailyBudget, account.currency);
           if (dailyBudget === null) {
@@ -623,6 +733,12 @@ export const adsWriteService = {
             );
             if (!id) throw new UnsureError(look);
             created.push({ level, id });
+            note({
+              createdIds: [image, ...created],
+              ...(level === 'campaign' ? { entityId: id } : {}),
+            });
+            // After every step, so a crash leaves nothing in Meta that the log does not name.
+            await keep();
             return id;
           };
 
@@ -630,6 +746,7 @@ export const adsWriteService = {
             const campaignId = await create('campaign', 'campaigns', {
               name: input.name,
               objective: 'OUTCOME_LEADS',
+              // The person confirmed this: `notSpecialCategory` is required.
               special_ad_categories: [],
               buying_type: 'AUCTION',
               is_adset_budget_sharing_enabled: false,
@@ -675,14 +792,15 @@ export const adsWriteService = {
               creative: { creative_id: creativeId },
               status: 'PAUSED',
             });
-            note({ entityId: campaignId, createdIds: [image, ...created] });
             return { campaignId, adsetId, adId };
           } catch (error) {
             const campaignId = created.find((item) => item.level === 'campaign')?.id;
             const left = await undo(token, created);
-            if (campaignId) note({ entityId: campaignId });
+            const kept = created.filter((item) => item.level === 'creative');
+            note({ createdIds: [image, ...kept, ...left] });
             if (left.length === 0) {
-              // A part without a clear answer hangs under the campaign and went with it.
+              // An ad set or ad without a clear answer hangs under the campaign and went with it; a
+              // creative does not, but it runs nothing.
               if (campaignId && error instanceof UnsureError) {
                 throw new HttpError(
                   502,
@@ -691,11 +809,11 @@ export const adsWriteService = {
               }
               throw error;
             }
-            note({ createdIds: [image, ...left], result: 'partial' });
-            const parts = left.map((item) => `${LABELS[item.level]} ${item.id}`).join(', ');
+            note({ result: 'partial' });
+            const names = left.map((item) => `${LABELS[item.level]} ${item.id}`).join(', ');
             throw new LeftoverError(
               502,
-              `Left in Meta, paused: ${parts}. Delete it in Meta Ads Manager. Reason: ${errorText(error)}`
+              `Left in Meta, paused: ${names}. Delete it in Meta Ads Manager. Reason: ${errorText(error)}`
             );
           }
         }

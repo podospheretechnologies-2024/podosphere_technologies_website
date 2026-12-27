@@ -342,6 +342,8 @@ export type AdsCreatedLevel = 'campaign' | 'adset' | 'ad' | 'creative' | 'image'
 export interface AdsCreatedObject {
   level: AdsCreatedLevel;
   id: string;
+  /** Of a copy: the lowest daily budget its source had in the 24 hours before. */
+  dailyBudget?: number;
 }
 
 export interface AdsChangeLogItem {
@@ -353,7 +355,8 @@ export interface AdsChangeLogItem {
   before: Record<string, unknown>;
   after: Record<string, unknown>;
   created: AdsCreatedObject[];
-  result: 'ok' | 'failed' | 'partial';
+  /** `unsure`: no clear answer from Meta, or never finished. */
+  result: 'ok' | 'failed' | 'partial' | 'unsure';
   error: string | null;
   createdAt: string;
   /** Null when the person is not in this workspace (support access). */

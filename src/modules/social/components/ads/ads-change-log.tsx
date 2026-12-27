@@ -25,6 +25,7 @@ const RESULTS: Record<AdsChangeLogItem['result'], { label: string; tone: string 
   ok: { label: 'Done', tone: 'good' },
   failed: { label: 'Not done', tone: 'bad' },
   partial: { label: 'Partly done', tone: 'warn' },
+  unsure: { label: 'Check in Meta', tone: 'warn' },
 };
 
 const levelName = (level: string) => LEVELS[level as AdsCreatedLevel] ?? level;

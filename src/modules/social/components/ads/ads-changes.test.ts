@@ -106,10 +106,12 @@ describe('change log', () => {
             created: [{ level: 'campaign', id: 'c1' }],
             userName: null,
           }),
+          item({ id: '2', result: 'unsure', error: 'Not finished' }),
         ],
       })
     );
     expect(html).toContain('Partly done');
+    expect(html).toContain('Check in Meta');
     expect(html).toContain('Campaign c1');
     expect(html).toContain('Support');
   });
@@ -125,6 +127,7 @@ describe('new lead campaign', () => {
     message: 'Text',
     headline: 'Head',
     picture: { id: 'm', name: 'a.jpg', url: '/a.jpg' },
+    notSpecialCategory: true,
   };
 
   it('names the first thing that is missing', () => {
@@ -132,6 +135,10 @@ describe('new lead campaign', () => {
     expect(leadCampaignProblem({ ...draft, budget: '0' }, 'INR')).toContain('above 0');
     expect(leadCampaignProblem({ ...draft, ageMin: 40, ageMax: 30 }, 'INR')).toContain('age');
     expect(leadCampaignProblem(draft, 'INR')).toBeNull();
+    expect(EMPTY_LEAD_CAMPAIGN.notSpecialCategory).toBe(false);
+    expect(leadCampaignProblem({ ...draft, notSpecialCategory: false }, 'INR')).toBe(
+      'Confirm what the ad is not about.'
+    );
   });
 
   it('says in the summary that nothing is spent yet', () => {
@@ -144,7 +151,7 @@ describe('new lead campaign', () => {
       })
     );
     expect(html).toContain(
-      'Everything is created paused. Nothing is spent until you switch it on.'
+      'Nothing is spent until the campaign, the ad set and the ad are all turned on.'
     );
     expect(html).toContain('₹300, up to ₹9,000 over 30 days once it is on');
     expect(html).toContain('India');

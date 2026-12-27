@@ -119,9 +119,9 @@ beforeEach(() => {
   mock(prisma.adChangeLog.findMany).mockImplementation(async ({ where }) =>
     db.log.filter(
       (row) =>
-        row.entityId === where.entityId &&
-        row.action === where.action &&
-        (row.createdAt as Date) >= where.createdAt.gte
+        where.OR.some((either: Record<string, unknown>) =>
+          Object.entries(either).every(([key, value]) => row[key] === value)
+        ) && (row.createdAt as Date) >= where.createdAt.gte
     )
   );
   mock(graphGet).mockImplementation(async (_config, path: string) => {
@@ -251,7 +251,7 @@ describe('daily budget', () => {
 
   it('has the value of before in the log when the change goes out, for the next click', async () => {
     mock(graphPost).mockImplementation(async () => {
-      expect(lastLog()).toMatchObject({ before: { dailyBudget: 300 }, result: 'failed' });
+      expect(lastLog()).toMatchObject({ before: { dailyBudget: 300 }, result: 'unsure' });
       return { success: true };
     });
     await to(500, 300);
@@ -275,12 +275,56 @@ describe('daily budget', () => {
     for (const answer of [() => Promise.reject(new Error('socket hang up')), async () => ({})]) {
       mock(graphPost).mockImplementationOnce(answer);
       expect((await fail(to(310, 300))).message).toContain('may be in place');
+      expect(lastLog()).toMatchObject({ result: 'unsure' });
     }
     expect(graphPost).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts from the lowest budget of the last 24 hours, not from the oldest row', async () => {
+    // Two changes at one moment: the row of the later one can carry the earlier time.
+    const row = { entityId: '10', action: 'budget', createdAt: new Date() };
+    db.log.push({ ...row, before: { dailyBudget: 600 } }, { ...row, before: { dailyBudget: 300 } });
+    live['10'].daily_budget = '60000';
+    expect((await fail(to(700, 600))).message).toContain('up to 600 INR');
   });
 });
 
 describe('log of a failed change', () => {
+  it('has a row for every object when the token is missing', async () => {
+    mock(prisma.adAccount.findFirst).mockResolvedValue({ ...account, accessTokenEncrypted: null });
+    const { updated, failed } = await adsWriteService.setEntityStatus(
+      scope,
+      ACT,
+      'u',
+      'campaign',
+      ['10', '11'],
+      'ACTIVE'
+    );
+    expect(updated).toEqual([]);
+    expect(failed.map((item) => item.id)).toEqual(['10', '11']);
+    expect(db.log.map((row) => [row.entityId, row.result])).toEqual([
+      ['10', 'failed'],
+      ['11', 'failed'],
+    ]);
+    expect(graphPost).not.toHaveBeenCalled();
+  });
+
+  it("shows Meta's own explanation, without the token", async () => {
+    mock(graphPost).mockRejectedValue(
+      new GraphApiError(
+        'Invalid parameter',
+        400,
+        100,
+        undefined,
+        undefined,
+        undefined,
+        'The budget is below the minimum. secret-token'
+      )
+    );
+    const work = adsWriteService.rename(scope, ACT, 'u', { kind: 'campaign', id: '10', name: 'N' });
+    expect((await fail(work)).message).toBe('Meta: The budget is below the minimum. [hidden]');
+  });
+
   it('keeps the reason without the token', async () => {
     mock(graphPost).mockRejectedValue(
       new GraphApiError('Bad call with access_token=secret-token and secret-token', 400, 1885)
@@ -305,18 +349,108 @@ describe('copy', () => {
   const copy = (requestId = 'r1', kind: 'campaign' | 'ad' = 'campaign') =>
     adsWriteService.duplicate(scope, ACT, 'u', { kind, id: '10', requestId });
 
-  beforeEach(() => mock(graphPost).mockResolvedValue({ copied_campaign_id: '11' }));
+  // In braces: vitest runs a returned function as cleanup.
+  beforeEach(() => {
+    mock(graphPost).mockResolvedValue({ copied_campaign_id: '11' });
+  });
 
   it('makes a paused deep copy, once for a repeated request', async () => {
-    expect(await copy()).toEqual({ id: '11' });
-    expect(await copy()).toEqual({ id: '11' });
+    expect(await copy()).toEqual({ id: '11', note: null });
+    expect(await copy()).toEqual({ id: '11', note: null });
     expect(posts()).toEqual([
       { path: '10/copies', body: { status_option: 'PAUSED', deep_copy: true } },
     ]);
     expect(lastLog()).toMatchObject({
       createdIds: [{ level: 'campaign', id: '11' }],
       result: 'ok',
+      error: null,
     });
+  });
+
+  /** Campaign 10 with one ad set and one ad, and what its copy 11 holds. */
+  const withParts = (copied: { sets: () => unknown[]; ads: () => unknown[] }) => {
+    const edges: Record<string, () => unknown[]> = {
+      '10/adsets': () => [{ id: '20', status: 'ACTIVE', daily_budget: '60000' }],
+      '10/ads': () => [{ id: '30', status: 'ACTIVE' }],
+      '11/adsets': copied.sets,
+      '11/ads': copied.ads,
+    };
+    mock(graphGet).mockImplementation(async (_config, path: string) =>
+      path.includes('/') ? { data: edges[path]?.() ?? [] } : live[path]
+    );
+    mock(graphPost).mockImplementation(async (_config, path: string) =>
+      path.endsWith('/copies') ? { copied_campaign_id: '11' } : { success: true }
+    );
+  };
+  const pausedSet = { id: '21', status: 'PAUSED', daily_budget: '60000' };
+  const pausedAd = { id: '31', status: 'PAUSED' };
+
+  it('pauses a part that came out switched on, and says so', async () => {
+    withParts({ sets: () => [pausedSet], ads: () => [{ id: '31', status: 'ACTIVE' }] });
+    const { note } = await copy();
+    expect(note).toBe('Paused now: 1 part of the copy that came out switched on.');
+    expect(posts().slice(1)).toEqual([{ path: '31', body: { status: 'PAUSED' } }]);
+    expect(lastLog()).toMatchObject({ result: 'ok', error: note });
+    expect(lastLog().createdIds).toMatchObject([{ id: '11' }, { id: '21' }, { id: '31' }]);
+  });
+
+  it('says plainly when the parts cannot be read or paused, and makes no second copy', async () => {
+    const unread = () => {
+      throw new Error('timeout');
+    };
+    for (const sets of [unread, () => []]) {
+      withParts({ sets, ads: () => [pausedAd] });
+      const { id, note } = await copy(`r-${sets === unread}`);
+      expect(id).toBe('11');
+      expect(note).toContain('Could not check that everything in the copy is paused.');
+      expect(lastLog()).toMatchObject({ result: 'unsure', error: note });
+    }
+    withParts({ sets: () => [pausedSet], ads: () => [{ id: '31', status: 'ACTIVE' }] });
+    mock(graphPost).mockImplementation(async (_config, path: string) =>
+      path.endsWith('/copies') ? { copied_campaign_id: '11' } : { success: false }
+    );
+    const { note } = await copy('r3');
+    expect(note).toContain('Could not pause 1 part of the copy (31)');
+    expect(lastLog()).toMatchObject({ result: 'unsure', error: note });
+  });
+
+  it('keeps the budget limit for the copy and for the ad sets in it', async () => {
+    const budget = (kind: 'campaign' | 'adset', id: string, amount: number, now: number) =>
+      adsWriteService.changeDailyBudget(scope, ACT, 'u', {
+        kind,
+        id,
+        amount,
+        expectedCurrent: now,
+      });
+    // Both were raised from 300 to 600 today, and then copied.
+    const row = { action: 'budget', createdAt: new Date(), before: { dailyBudget: 300 } };
+    db.log.push({ ...row, entityId: '10' }, { ...row, entityId: '20' });
+    live['10'].daily_budget = '60000';
+    live['11'] = campaign({ id: '11', daily_budget: '60000' });
+    live['21'] = {
+      id: '21',
+      account_id: '1',
+      name: 'Set',
+      campaign_id: '11',
+      billing_event: 'IMPRESSIONS',
+      daily_budget: '60000',
+    };
+    withParts({ sets: () => [pausedSet], ads: () => [pausedAd] });
+    await copy();
+    expect((await fail(budget('campaign', '11', 1200, 600))).message).toContain('up to 600 INR');
+    expect((await fail(budget('adset', '21', 1200, 600))).message).toContain('up to 600 INR');
+    // Not by lowering it first either.
+    await budget('adset', '21', 500, 600);
+    live['21'].daily_budget = '50000';
+    expect((await fail(budget('adset', '21', 1000, 500))).message).toContain('up to 600 INR');
+  });
+
+  it('answers with the copy when the log fails after it was made', async () => {
+    mock(prisma.adChangeLog.update).mockRejectedValue(new Error('db down'));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await copy()).toEqual({ id: '11', note: null });
+    expect(await copy()).toEqual({ id: '11', note: null });
+    expect(graphPost).toHaveBeenCalledTimes(1);
   });
 
   it('makes one copy for two clicks at the same moment, also from two tabs', async () => {
@@ -338,12 +472,13 @@ describe('copy', () => {
   it('keeps refusing the same request after an unclear answer, and allows it after a clear no', async () => {
     mock(graphPost).mockRejectedValueOnce(new GraphApiError('Service unavailable', 503, 2));
     expect((await fail(copy())).message).toContain('may be a paused copy');
+    expect(lastLog()).toMatchObject({ result: 'unsure' });
     await fail(copy());
     expect(graphPost).toHaveBeenCalledTimes(1);
 
     mock(graphPost).mockRejectedValueOnce(new GraphApiError('Invalid parameter', 400, 100));
     await fail(copy('r2'));
-    expect(await copy('r2')).toEqual({ id: '11' });
+    expect(await copy('r2')).toMatchObject({ id: '11' });
   });
 
   it('creates nothing when double clicks cannot be checked', async () => {
@@ -367,6 +502,7 @@ describe('new lead campaign', () => {
     headline: 'Head',
     mediaId: 'm1',
     button: 'SIGN_UP',
+    notSpecialCategory: true,
     confirm: true,
   };
   const create = (over: Partial<AdsLeadCampaignBody> = {}) =>
@@ -417,7 +553,11 @@ describe('new lead campaign', () => {
       targeting: { geo_locations: { countries: ['IN'] }, age_min: 21, age_max: 55 },
     });
     expect(body.ads).toMatchObject({ adset_id: 's1', creative: { creative_id: 'cr1' } });
-    expect(lastLog()).toMatchObject({ entityId: 'c1', result: 'ok' });
+    expect(lastLog()).toMatchObject({
+      entityId: 'c1',
+      result: 'ok',
+      after: { notSpecialCategory: true },
+    });
     expect(lastLog().createdIds).toHaveLength(5);
   });
 
@@ -430,13 +570,36 @@ describe('new lead campaign', () => {
     expect((await fail(create({ dailyBudget: 900 }))).status).toBe(409);
   });
 
-  it('deletes in reverse order only what it made when a step fails', async () => {
+  it('names every part in the log right after it was made, also for a crash', async () => {
+    const known: unknown[] = [];
+    const meta = vi.mocked(graphPost).getMockImplementation()!;
+    vi.mocked(graphPost).mockImplementation(async (...args) => {
+      known.push(((lastLog().createdIds ?? []) as { id: string }[]).map((made) => made.id));
+      expect(lastLog()).toMatchObject({ result: 'unsure', error: 'Not finished' });
+      return meta(...args);
+    });
+    await create();
+    // adimages, campaigns, adsets, adcreatives, ads
+    expect(known).toEqual([[], [], ['h1', 'c1'], ['h1', 'c1', 's1'], ['h1', 'c1', 's1', 'cr1']]);
+  });
+
+  it('takes everything back when the log cannot be written halfway', async () => {
+    mock(prisma.adChangeLog.update).mockRejectedValueOnce(new Error('db down'));
+    await fail(create());
+    expect(edges()).toEqual(['adimages', 'campaigns']);
+    expect(mock(graphDelete).mock.calls.map(([, id]) => id)).toEqual(['c1']);
+  });
+
+  it('deletes in reverse order only what it made when a step fails, and never the creative', async () => {
     metaWith('ads', () => Promise.reject(new GraphApiError('Invalid parameter', 400, 100)));
     expect((await fail(create())).message).toContain('Invalid parameter');
-    expect(mock(graphDelete).mock.calls.map(([, id]) => id)).toEqual(['cr1', 's1', 'c1']);
+    expect(mock(graphDelete).mock.calls.map(([, id]) => id)).toEqual(['s1', 'c1']);
     expect(lastLog()).toMatchObject({
       result: 'failed',
-      createdIds: [{ level: 'image', id: 'h1' }],
+      createdIds: [
+        { level: 'image', id: 'h1' },
+        { level: 'creative', id: 'cr1' },
+      ],
     });
     metaWith();
     expect(await create()).toMatchObject({ campaignId: 'c1' });
@@ -448,10 +611,12 @@ describe('new lead campaign', () => {
     const error = await fail(create());
     expect(error.message).toContain('campaign c1');
     expect(error.message).not.toContain('s1');
+    expect(error.message).not.toContain('cr1');
     expect(lastLog()).toMatchObject({
       result: 'partial',
       createdIds: [
         { level: 'image', id: 'h1' },
+        { level: 'creative', id: 'cr1' },
         { level: 'campaign', id: 'c1' },
       ],
     });

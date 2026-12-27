@@ -2028,7 +2028,7 @@ model AdChangeLog {
   after          Json
   /// Objects Meta made for this change: { level, id }[].
   createdIds     Json?
-  /// ok | failed | partial (something was left behind in Meta)
+  /// ok | failed | partial (something was left behind in Meta) | unsure (no clear answer, or never finished)
   result         String   @db.VarChar(12)
   error          String?  @db.VarChar(500)
   createdAt      DateTime @default(now())

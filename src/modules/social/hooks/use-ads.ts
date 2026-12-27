@@ -219,7 +219,7 @@ export const renameAdsEntity = (
 export const duplicateAdsEntity = (
   accountId: string,
   body: { kind: AdsWriteKind; id: string; requestId: string } & Confirmed
-) => postAdsChange<{ id: string }>(accountId, 'duplicate', body);
+) => postAdsChange<{ id: string; note: string | null }>(accountId, 'duplicate', body);
 
 export interface AdsLeadCampaignInput extends Confirmed {
   requestId: string;
@@ -234,6 +234,7 @@ export interface AdsLeadCampaignInput extends Confirmed {
   headline: string;
   mediaId: string;
   button: AdsLeadButton;
+  notSpecialCategory: true;
 }
 
 export const createAdsLeadCampaign = (accountId: string, body: AdsLeadCampaignInput) =>

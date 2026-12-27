@@ -72,6 +72,7 @@ const ROUTES = [
       headline: 'Head',
       mediaId: 'm',
       button: 'SIGN_UP',
+      notSpecialCategory: true,
     },
     'createLeadCampaign',
   ],
@@ -118,4 +119,20 @@ describe.each(ROUTES)('POST %s', (name, POST, body, method) => {
     expect((await run(bad)).status).toBe(400);
     expect(adsWriteService[method]).not.toHaveBeenCalled();
   });
+});
+
+it('creates no lead campaign without the tick about special ad categories', async () => {
+  session.role = 'ADMIN';
+  vi.clearAllMocks();
+  for (const notSpecialCategory of [undefined, false]) {
+    const response = await leadCampaign(
+      new NextRequest('https://social.example.com/api/social/ads/accounts/act_1/lead-campaign', {
+        method: 'POST',
+        body: JSON.stringify({ ...ROUTES[4][2], notSpecialCategory, confirm: true }),
+      }),
+      { params: Promise.resolve({ id: 'act_1' }) }
+    );
+    expect(response.status).toBe(400);
+  }
+  expect(adsWriteService.createLeadCampaign).not.toHaveBeenCalled();
 });
