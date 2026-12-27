@@ -4,15 +4,10 @@ import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
-import type {
-  AdsAdItem,
-  AdsAdSetItem,
-  AdsCampaignItem,
-  AdsDailyPoint,
-  AdsTotals,
-} from '../../types/ads';
+import type { AdsAdItem, AdsAdSetItem, AdsDailyPoint, AdsTotals } from '../../types/ads';
 import type {
   GoogleAdsAccountItem,
+  GoogleAdsCampaignItem,
   GoogleAdsOverview,
   GoogleAdsStatusResponse,
 } from '../../types/google-ads';
@@ -20,7 +15,8 @@ import { adsRange } from '../ads/ads-range';
 import type { AdsOverviewDateQuery } from '../ads/ads.schema';
 import { googleAdsOAuthState } from './google-ads-oauth-state';
 
-// Read-only: nothing here creates, edits or pauses Google Ads entities.
+// Connecting and reading. Everything that changes an account is in google-ads-write.service.ts, the
+// extra tables of the Ads page are in google-ads-report.service.ts.
 // Access level is per Google Cloud project (developer tokens were sunset 9 Sep 2026), so
 // GOOGLE_ADS_DEVELOPER_TOKEN is optional and only sent when set. The OAuth client is
 // GOOGLE_ADS_CLIENT_* when set, else the shared GOOGLE_CLIENT_*. See docs/GOOGLE_ADS_SETUP.md.
@@ -34,13 +30,19 @@ const ROW_LIMIT = 500;
 
 const SCOPES = ['openid', 'email', 'profile', 'https://www.googleapis.com/auth/adwords'] as const;
 
-interface Metrics {
+export interface Metrics {
   costMicros?: string | number;
   impressions?: string | number;
   clicks?: string | number;
   ctr?: number;
   averageCpc?: string | number;
   conversions?: number;
+  conversionsValue?: number;
+  conversionsValuePerCost?: number;
+  conversionsFromInteractionsRate?: number;
+  searchImpressionShare?: number;
+  searchBudgetLostImpressionShare?: number;
+  searchRankLostImpressionShare?: number;
 }
 
 interface GaqlCustomer {
@@ -52,13 +54,40 @@ interface GaqlCustomer {
   status?: string;
 }
 
-interface GaqlRow {
+interface Keyword {
+  text?: string;
+  matchType?: string;
+}
+
+interface RecommendationMetrics {
+  impressions?: number;
+  clicks?: number;
+  costMicros?: string | number;
+  conversions?: number;
+  conversionsValue?: number;
+}
+
+export interface GaqlRow {
   customer?: GaqlCustomer;
   customerClient?: GaqlCustomer;
-  campaign?: { id?: string; name?: string; status?: string; advertisingChannelType?: string };
-  campaignBudget?: { amountMicros?: string | number };
-  adGroup?: { id?: string; name?: string; status?: string };
+  campaign?: {
+    resourceName?: string;
+    id?: string;
+    name?: string;
+    status?: string;
+    advertisingChannelType?: string;
+    biddingStrategyType?: string;
+  };
+  campaignBudget?: {
+    resourceName?: string;
+    amountMicros?: string | number;
+    explicitlyShared?: boolean;
+    period?: string;
+    referenceCount?: string | number;
+  };
+  adGroup?: { resourceName?: string; id?: string; name?: string; status?: string };
   adGroupAd?: {
+    resourceName?: string;
     status?: string;
     ad?: {
       id?: string;
@@ -66,7 +95,39 @@ interface GaqlRow {
       responsiveSearchAd?: { headlines?: { text?: string }[]; descriptions?: { text?: string }[] };
     };
   };
-  segments?: { date?: string };
+  adGroupCriterion?: {
+    criterionId?: string;
+    status?: string;
+    keyword?: Keyword;
+    qualityInfo?: { qualityScore?: number };
+    ageRange?: { type?: string };
+    gender?: { type?: string };
+  };
+  searchTermView?: { searchTerm?: string; status?: string };
+  geoTargetConstant?: { id?: string; canonicalName?: string };
+  currencyConstant?: { billableUnitMicros?: string | number };
+  recommendation?: {
+    type?: string;
+    campaign?: string;
+    campaigns?: string[];
+    dismissed?: boolean;
+    impact?: { baseMetrics?: RecommendationMetrics; potentialMetrics?: RecommendationMetrics };
+  };
+  leadFormSubmissionData?: {
+    id?: string;
+    submissionDateTime?: string;
+    leadFormSubmissionFields?: { fieldType?: string; fieldValue?: string }[];
+    customLeadFormSubmissionFields?: { questionText?: string; fieldValue?: string }[];
+  };
+  segments?: {
+    date?: string;
+    device?: string;
+    hour?: number;
+    geoTargetCity?: string;
+    conversionActionName?: string;
+    conversionActionCategory?: string;
+    keyword?: { info?: Keyword };
+  };
   metrics?: Metrics;
 }
 
@@ -117,7 +178,7 @@ function redirectUri(): string {
   return new URL('/api/social/ads/google/callback', getServerEnv().APP_URL).toString();
 }
 
-const num = (value: string | number | undefined) =>
+export const num = (value: string | number | undefined) =>
   value === undefined || value === '' ? 0 : Number(value);
 
 async function tokenRequest(body: URLSearchParams, failure: string) {
@@ -133,6 +194,17 @@ async function tokenRequest(body: URLSearchParams, failure: string) {
     expires_in?: number;
     scope?: string;
   };
+}
+
+/** Google's own HTTP status beside the one we answer with: a change has to know what happened. */
+export class GoogleAdsError extends HttpError {
+  constructor(
+    status: number,
+    message: string,
+    readonly googleStatus: number
+  ) {
+    super(status, message);
+  }
 }
 
 async function getValidAccessToken(connection: ConnectionRow): Promise<string> {
@@ -197,13 +269,20 @@ async function adsRequest<T>(
       body?.error?.details?.[0]?.errors?.[0]?.message ??
       body?.error?.message ??
       response.statusText;
+    const fail = (status: number, message: string) =>
+      new GoogleAdsError(status, message, response.status);
     if (response.status === 401) {
-      throw new HttpError(401, 'Google session expired. Please connect Google Ads again.');
+      throw fail(401, 'Google session expired. Please connect Google Ads again.');
     }
     if (response.status === 429) {
-      throw new HttpError(429, 'Google Ads rate limit reached. Try again in a few minutes.');
+      throw fail(429, 'Google Ads rate limit reached. Try again in a few minutes.');
     }
-    throw new HttpError(response.status === 403 ? 403 : 502, `Google Ads: ${detail}`);
+    // The text goes to the screen and to the change log: never with a token in it.
+    const safe = [accessToken, developerToken].reduce<string>(
+      (text, secret) => (secret ? text.replaceAll(secret, '[hidden]') : text),
+      detail
+    );
+    throw fail(response.status === 403 ? 403 : 502, `Google Ads: ${safe}`);
   }
   return (await response.json()) as T;
 }
@@ -212,15 +291,39 @@ async function gaql(
   customerId: string,
   accessToken: string,
   loginCustomerId: string | undefined,
-  query: string
+  query: string,
+  signal?: AbortSignal
 ): Promise<GaqlRow[]> {
   const batches = await adsRequest<{ results?: GaqlRow[] }[]>(
     `customers/${customerId}/googleAds:searchStream`,
     accessToken,
     loginCustomerId,
-    { method: 'POST', body: JSON.stringify({ query }) }
+    { method: 'POST', body: JSON.stringify({ query }), signal }
   );
   return batches.flatMap((batch) => batch.results ?? []);
+}
+
+/** One Google Ads account of this scope, ready to ask. */
+export async function openGoogleAdsAccount(scope: ClientScope, googleCustomerId: string) {
+  const row = await prisma.socialGoogleAdsAccount.findFirst({
+    where: { googleCustomerId, ...scopeWhere(scope) },
+    include: { connection: true },
+  });
+  if (!row) throw new HttpError(404, 'Google Ads account not found');
+  const accessToken = await getValidAccessToken(row.connection);
+  const login = row.loginCustomerId ?? undefined;
+  return {
+    row,
+    run: (query: string, signal?: AbortSignal) =>
+      gaql(googleCustomerId, accessToken, login, query, signal),
+    /** The path comes after `customers/<id>/`, so a call can't leave this account. */
+    post: <T>(path: string, body: unknown, signal?: AbortSignal) =>
+      adsRequest<T>(`customers/${googleCustomerId}/${path}`, accessToken, login, {
+        method: 'POST',
+        body: JSON.stringify(body),
+        signal,
+      }),
+  };
 }
 
 function toTotals(metrics: Metrics | undefined): AdsTotals {
@@ -238,7 +341,7 @@ function toTotals(metrics: Metrics | undefined): AdsTotals {
   };
 }
 
-function normalizeStatus(status: string | undefined): string {
+export function normalizeStatus(status: string | undefined): string {
   if (status === 'ENABLED') return 'ACTIVE';
   return status ?? 'UNKNOWN';
 }
@@ -520,19 +623,11 @@ export const googleAdsService = {
     googleCustomerId: string,
     date: AdsOverviewDateQuery
   ): Promise<GoogleAdsOverview> {
-    const row = await prisma.socialGoogleAdsAccount.findFirst({
-      where: { googleCustomerId, ...scopeWhere(scope) },
-      include: { connection: true },
-    });
-    if (!row) throw new HttpError(404, 'Google Ads account not found');
-
-    const accessToken = await getValidAccessToken(row.connection);
-    const login = row.loginCustomerId ?? undefined;
+    const { row, run } = await openGoogleAdsAccount(scope, googleCustomerId);
     const { since, until } = await adsRange(row.organizationId, date);
     const during = `segments.date BETWEEN '${since}' AND '${until}'`;
     const metricFields =
       'metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.ctr, metrics.average_cpc, metrics.conversions';
-    const run = (query: string) => gaql(googleCustomerId, accessToken, login, query);
 
     const [totalsRows, dailyRows, campaignRows, adGroupRows, adRows] = await Promise.all([
       run(`SELECT ${metricFields} FROM customer WHERE ${during}`),
@@ -540,7 +635,7 @@ export const googleAdsService = {
         `SELECT segments.date, metrics.cost_micros, metrics.clicks FROM customer WHERE ${during} ORDER BY segments.date`
       ),
       run(
-        `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, campaign_budget.amount_micros, ${metricFields} FROM campaign WHERE ${during} AND campaign.status != 'REMOVED' ORDER BY metrics.cost_micros DESC LIMIT ${ROW_LIMIT}`
+        `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, campaign_budget.amount_micros, campaign_budget.explicitly_shared, ${metricFields} FROM campaign WHERE ${during} AND campaign.status != 'REMOVED' ORDER BY metrics.cost_micros DESC LIMIT ${ROW_LIMIT}`
       ),
       run(
         `SELECT ad_group.id, ad_group.name, ad_group.status, campaign.id, campaign.name, ${metricFields} FROM ad_group WHERE ${during} AND ad_group.status != 'REMOVED' ORDER BY metrics.cost_micros DESC LIMIT ${ROW_LIMIT}`
@@ -559,7 +654,7 @@ export const googleAdsService = {
     const byActiveThenSpend = <T extends { status: string; spend: number }>(a: T, b: T) =>
       Number(b.status === 'ACTIVE') - Number(a.status === 'ACTIVE') || b.spend - a.spend;
 
-    const campaigns: AdsCampaignItem[] = campaignRows
+    const campaigns: GoogleAdsCampaignItem[] = campaignRows
       .map((r) => {
         const stats = toTotals(r.metrics);
         const budgetAmount = r.campaignBudget?.amountMicros
@@ -573,6 +668,7 @@ export const googleAdsService = {
           budgetAmount,
           budgetType: budgetAmount === null ? null : ('daily' as const),
           budgetLabel: budgetAmount === null ? null : formatBudget(budgetAmount, row.currency),
+          sharedBudget: r.campaignBudget?.explicitlyShared ?? null,
           spend: stats.spend,
           impressions: stats.impressions,
           clicks: stats.clicks,

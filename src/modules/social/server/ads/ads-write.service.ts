@@ -58,6 +58,7 @@ const LABELS: Record<AdsCreatedObject['level'], string> = {
   ad: 'ad',
   creative: 'ad text and picture',
   image: 'picture',
+  negative: 'negative keyword',
 };
 
 /** A create that failed and could not be cleaned up. */
