@@ -57,9 +57,23 @@ describe('copyOfPost', () => {
 
   it('never lands on the time slot of the original or in the past', () => {
     const dateOf = (publishDate: string) =>
-      copyOfPost({ ...original, publishDate }, NOW).publishDate;
+      copyOfPost({ ...original, recurrence: null, publishDate }, NOW).publishDate;
     expect(dateOf(at('2027-01-08'))).toBe(at('2027-01-09'));
     expect(dateOf(at('2026-12-01'))).toBe(at('2027-01-05'));
     expect(dateOf(at('2026-12-01', '18:00'))).toBe(at('2027-01-04', '18:00'));
+  });
+
+  it.each(['daily', 'weekly', 'monthly'] as const)(
+    'leaves the date open for a post that repeats %s',
+    (rule) => {
+      const recurrence = { ...original.recurrence!, rule };
+      expect(copyOfPost({ ...original, recurrence }, NOW).publishDate).toBe('');
+    }
+  );
+
+  // The series moves on to its next run, so an earlier run no longer says that it repeats.
+  it.each(['published', 'error'] as const)('leaves the date open for a %s post', (state) => {
+    const earlierRun = { ...original, state, recurrence: null, publishDate: at('2027-01-03') };
+    expect(copyOfPost(earlierRun, NOW).publishDate).toBe('');
   });
 });

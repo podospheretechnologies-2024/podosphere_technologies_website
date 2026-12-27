@@ -207,9 +207,10 @@ function ComposerForm({
   const [tagsOpen, setTagsOpen] = useState(false);
   const [recurrenceOpen, setRecurrenceOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [date, setDate] = useState(() =>
-    initial ? toDateTimeLocal(initial.publishDate) : (defaultDate ?? nextPostSlot())
-  );
+  const [date, setDate] = useState(() => {
+    if (!initial) return defaultDate ?? nextPostSlot();
+    return initial.publishDate ? toDateTimeLocal(initial.publishDate) : '';
+  });
   const [saving, setSaving] = useState<PostSaveType | null>(null);
   const [splitting, setSplitting] = useState(false);
   const [aiDraftOpen, setAiDraftOpen] = useState(false);

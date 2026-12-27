@@ -68,6 +68,13 @@ describe('PostComposer', () => {
     expect(out).not.toMatch(/>Update<|Looks good to me/);
   });
 
+  it('leaves the date of a copy empty when it could be a run of the series', () => {
+    const date = (props: { group: string | null; copyFrom?: string }) =>
+      /<input[^>]*id="post-date"[^>]*>/.exec(composer(props))![0];
+    expect(date({ group: null, copyFrom: 'g1' })).toContain('value=""');
+    expect(date({ group: 'g1' })).toContain('value="2026-12-01T');
+  });
+
   it('still edits the post itself', () => {
     const out = composer({ group: 'g1' });
     expect(out).toContain('Edit post');
