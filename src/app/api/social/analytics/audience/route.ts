@@ -5,6 +5,7 @@ import {
   parseCompetitorMedia,
   topPostsThisMonth,
 } from '@/modules/social/server/analytics/competitor-media';
+import { channelAudiences } from '@/modules/social/server/analytics/audience.service';
 import { competitorService } from '@/modules/social/server/analytics/competitor.service';
 import { isClaudeConfigured } from '@/modules/social/server/ai/claude.client';
 
@@ -14,16 +15,27 @@ export async function GET() {
 
     const integrations = await prisma.socialIntegration.findMany({
       where: { ...scopeWhere(scope), deletedAt: null },
-      select: { id: true, name: true, providerIdentifier: true },
+      select: {
+        id: true,
+        name: true,
+        providerIdentifier: true,
+        internalId: true,
+        accessToken: true,
+        refreshNeeded: true,
+        additionalSettings: true,
+      },
     });
 
     const integrationIds = integrations.map((item) => item.id);
-    const dailyInsights = integrationIds.length
-      ? await prisma.socialInsightDaily.findMany({
-          where: { integrationId: { in: integrationIds }, metric: 'followers' },
-          orderBy: { date: 'asc' },
-        })
-      : [];
+    const [dailyInsights, audiences] = await Promise.all([
+      integrationIds.length
+        ? prisma.socialInsightDaily.findMany({
+            where: { integrationId: { in: integrationIds }, metric: 'followers' },
+            orderBy: { date: 'asc' },
+          })
+        : [],
+      channelAudiences(scope.organizationId, integrations),
+    ]);
 
     const latestFollowers: Record<string, number> = {};
     for (const row of dailyInsights) {
@@ -37,9 +49,14 @@ export async function GET() {
     });
 
     return Response.json({
-      integrations: integrations.map((channel) => ({
-        ...channel,
-        followers: latestFollowers[channel.id] ?? 0,
+      // Named one by one: the row also holds the channel's token.
+      integrations: integrations.map(({ id, name, providerIdentifier }) => ({
+        id,
+        name,
+        providerIdentifier,
+        followers: latestFollowers[id] ?? 0,
+        demographics: audiences.get(id)?.demographics ?? null,
+        access: audiences.get(id)?.access ?? null,
       })),
       totalAudienceSize: Object.values(latestFollowers).reduce((sum, value) => sum + value, 0),
       dailyInsights: dailyInsights.map((row) => ({
