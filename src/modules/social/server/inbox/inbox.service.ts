@@ -32,6 +32,7 @@ import { isAutoReplyOn, mayAnswerComment, queueAutoReply, queueEcho } from './in
 import { foundTextIn, showsSearch } from './found-text';
 import { channelFor } from './inbox-channels';
 import { callGraph, graphConfig, resolveChannel } from './meta-channel';
+import { assertInboxAssignee, listInboxMembers } from './inbox-members';
 import { commentNeedsReply } from './inbox-sla';
 import { leadAnswers } from './lead-answers';
 import { forgetUnsent, metaTime, storeInbound } from './store-inbound';
@@ -508,13 +509,7 @@ export async function backfillInboxContactNames(limit = 500): Promise<{ checked:
 }
 
 export const inboxService = {
-  async listMembers(scope: ClientScope) {
-    return prisma.user.findMany({
-      where: { organizationId: scope.organizationId, deletedAt: null },
-      select: { id: true, name: true, email: true },
-      orderBy: { name: 'asc' },
-    });
-  },
+  listMembers: listInboxMembers,
 
   async listThreads(
     scope: ClientScope,
@@ -617,16 +612,12 @@ export const inboxService = {
   ) {
     const existing = await prisma.socialInboxThread.findFirst({
       where: { id, ...scopeWhere(scope) },
-      select: { id: true },
+      select: { id: true, customerId: true },
     });
     if (!existing) throw new HttpError(404, 'Thread not found');
 
     if (input.assigneeId) {
-      const member = await prisma.user.findFirst({
-        where: { id: input.assigneeId, organizationId: scope.organizationId, deletedAt: null },
-        select: { id: true },
-      });
-      if (!member) throw new HttpError(400, 'Assignee is not a member of this organization');
+      await assertInboxAssignee(scope.organizationId, input.assigneeId, [existing.customerId]);
     }
 
     const labels = input.labels ? uniqueLabels(input.labels) : null;
