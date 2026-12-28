@@ -130,17 +130,23 @@ export function ChatThread({
     });
   }
 
-  async function send(mode: ComposerMode, text: string) {
+  async function send(mode: ComposerMode, text: string, files: string[]) {
     if (mode === 'note') {
       const note = await addInboxNote(id, text);
       void mutate((current) => current && { ...current, notes: [...current.notes, note] });
-      return;
+      return null;
     }
-    const { message, ...item } = await sendInboxReply(id, text, mode);
+    const result = await sendInboxReply(id, text, mode, files);
     void mutate(
-      (current) => current && { ...current, ...item, messages: [...current.messages, message] }
+      (current) =>
+        current && {
+          ...current,
+          ...result,
+          messages: [...current.messages, ...result.messages],
+        }
     );
     onChanged();
+    return result;
   }
 
   // Deleted by the visitor while it was open here, or a link to a chat of another client.

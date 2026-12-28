@@ -42,6 +42,7 @@ vi.mock('./inbox-auto.trigger', async (original) => ({
   queueEcho: (...args: unknown[]) => queueEcho(...args),
 }));
 
+import { Prisma } from '@/generated/prisma/client';
 import { inboxService } from './inbox.service';
 
 const dm = {
@@ -170,6 +171,7 @@ describe('inboxService.ingestPageWebhook', () => {
         direction: 'inbound',
         kind: 'dm',
         body: `[Image] ${url}`,
+        media: [{ type: 'image', url, name: null }],
         externalId: 'mid-1',
         // When the person sent it, not when Meta delivered it.
         createdAt: new Date(payload.entry[0].messaging[0].timestamp),
@@ -212,6 +214,19 @@ describe('inboxService.ingestPageWebhook', () => {
     expect(messageCreate.mock.calls[0][0].data.body).toBe(body);
   });
 
+  it('keeps a photo that came with text, and leaves the media column alone without one', async () => {
+    const url = 'https://scontent.xx.fbcdn.net/a.jpg';
+    await inboxService.ingestPageWebhook(
+      instagramDm({ text: 'This one?', attachments: [{ type: 'image', payload: { url } }] })
+    );
+    expect(messageCreate.mock.calls[0][0].data).toMatchObject({
+      body: 'This one?',
+      media: [{ type: 'image', url, name: null }],
+    });
+    await inboxService.ingestPageWebhook(instagramDm({ text: 'Hi' }));
+    expect(messageCreate.mock.calls[1][0].data).not.toHaveProperty('media');
+  });
+
   it.each([{ is_deleted: true }, { is_echo: true, attachments: [{ type: 'image' }] }, {}])(
     'stores nothing for %j',
     async (message) => {
@@ -230,7 +245,7 @@ describe('inboxService.ingestPageWebhook', () => {
     });
     expect(messageUpdate).toHaveBeenCalledWith({
       where: { id: 'message-1' },
-      data: { body: '[Message unsent by the person]' },
+      data: { body: '[Message unsent by the person]', media: Prisma.DbNull },
     });
     expect(messageCreate).not.toHaveBeenCalled();
   });

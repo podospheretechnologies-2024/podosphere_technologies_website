@@ -3,6 +3,8 @@ import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { readInboxMessage } from '../../lib/inbox-media';
+import type { InboxMediaItem } from '../../types/inbox';
 import type { PortalSession } from '../approvals/approval.service';
 import { inboxService } from '../inbox/inbox.service';
 
@@ -20,7 +22,9 @@ export type PortalInboxThreadRow = {
 export type PortalInboxMessageRow = {
   id: string;
   direction: string;
+  /** The text without the pictures and files, so it can be empty. */
   body: string;
+  media: InboxMediaItem[];
   createdAt: string;
 };
 
@@ -189,6 +193,7 @@ export const portalInboxService = {
             direction: true,
             sentBy: true,
             body: true,
+            media: true,
             createdAt: true,
           },
         },
@@ -201,7 +206,7 @@ export const portalInboxService = {
       messages: thread.messages.map((message) => ({
         id: message.id,
         direction: message.direction,
-        body: message.body,
+        ...readInboxMessage(message.body, message.media),
         createdAt: message.createdAt.toISOString(),
       })),
     };
@@ -250,6 +255,7 @@ export const portalInboxService = {
         id: result.message.id,
         direction: result.message.direction,
         body: result.message.body,
+        media: result.message.media,
         createdAt: result.message.createdAt,
       },
     };

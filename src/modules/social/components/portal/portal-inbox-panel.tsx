@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
+import { MessageMedia } from '../inbox/message-media';
 import type {
   PortalInboxMessageRow,
   PortalInboxSummary,
@@ -224,7 +225,10 @@ export function PortalInboxPanel({
                                 : 'bg-surface-muted text-foreground'
                             }`}
                           >
-                            <p className="whitespace-pre-wrap break-words">{message.body}</p>
+                            <MessageMedia media={message.media} />
+                            {message.body ? (
+                              <p className="whitespace-pre-wrap break-words">{message.body}</p>
+                            ) : null}
                             <p
                               className={`mt-1 text-[10px] ${
                                 outbound ? 'text-background/70' : 'text-muted-foreground'
