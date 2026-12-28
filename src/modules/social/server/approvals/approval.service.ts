@@ -522,13 +522,13 @@ export const approvalService = {
         audience: SESSION_AUDIENCE,
       }));
     } catch {
-      throw new HttpError(401, 'Invalid or expired session');
+      throw new HttpError(401, 'Please sign in again.');
     }
 
     const approverId = payload.sub as string;
     const approver = await loadApprover(approverId);
     if (payload.ver !== approver.tokenVersion) {
-      throw new HttpError(401, 'This session was revoked. Ask for a new magic link.');
+      throw new HttpError(401, 'Please sign in again.');
     }
     return {
       ...toPortalSession(approver),
