@@ -30,6 +30,17 @@ export function unsupportedByName(file: { name: string; type: string }): Unsuppo
   return BY_EXTENSION[file.name.split('.').pop()?.toLowerCase() ?? ''] ?? null;
 }
 
+/** For a client who picks a PDF for their media library. The text above is for the team. */
+export function portalPdfHelp(
+  file: { name: string; type: string },
+  chatOpen: boolean
+): string | null {
+  if (unsupportedByName(file) !== 'pdf') return null;
+  return `Only photos and MP4 videos can go here. ${
+    chatOpen ? 'Send PDFs in Chat.' : 'Send the PDF to your agency by email.'
+  }`;
+}
+
 const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1']);
 
 /** From the first bytes of the file, whatever it is called. */

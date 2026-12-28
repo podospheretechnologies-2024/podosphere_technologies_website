@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => ({
     socialIntegration: { findMany: vi.fn() },
     adAccount: { findMany: vi.fn() },
     adInsightDaily: { groupBy: vi.fn() },
-    socialPost: { count: vi.fn() },
+    socialPost: { findMany: vi.fn() },
     socialLead: { count: vi.fn() },
     socialInboxThread: { count: vi.fn() },
   },
@@ -64,6 +64,8 @@ vi.mock('../whatsapp/agency-whatsapp.service', () => ({
 import { Prisma } from '@/generated/prisma/client';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { emptyBrandKit } from '../../config/brand-kit';
+import { aiSettingsService } from '../ai/ai-settings.service';
+import { askClaude } from '../ai/claude.client';
 import { reportService } from './report.service';
 
 const { db, sendEmail } = mocks;
@@ -124,9 +126,9 @@ describe('making a report', () => {
     db.organization.findUnique.mockResolvedValue({ name: 'Agency' });
     db.socialIntegration.findMany.mockResolvedValue([]);
     db.adAccount.findMany.mockResolvedValue([]);
-    for (const model of [db.socialPost, db.socialLead, db.socialInboxThread]) {
-      model.count.mockResolvedValue(0);
-    }
+    db.socialPost.findMany.mockResolvedValue([]);
+    db.socialLead.count.mockResolvedValue(0);
+    db.socialInboxThread.count.mockResolvedValue(0);
     db.socialClientReport.create.mockImplementation(async ({ data }) => ({ id: 'new', ...data }));
     const { renderReportPdf } = await import('./report-pdf.process');
     vi.mocked(renderReportPdf).mockResolvedValue(Buffer.from('pdf'));
@@ -138,6 +140,51 @@ describe('making a report', () => {
     expect(db.socialClientReport.create.mock.calls[0][0].data).not.toHaveProperty('sentAt');
     expect(sendEmail).not.toHaveBeenCalled();
     expect(mocks.sendMonthlyReport).not.toHaveBeenCalled();
+  });
+});
+
+describe('what a report tells about the ads', () => {
+  async function make(portalTabs: unknown) {
+    db.socialCustomer.findFirst.mockResolvedValue({ id: 'client-a', name: 'Client A', portalTabs });
+    db.socialIntegration.findMany.mockResolvedValue([]);
+    db.adAccount.findMany.mockResolvedValue([{ id: 'ad-1', currency: 'INR' }]);
+    db.adInsightDaily.groupBy.mockResolvedValue([
+      { adAccountId: 'ad-1', _sum: { spend: 55740, clicks: 12, impressions: 340, leads: 9 } },
+    ]);
+    // `distinct` on the group: one row per post, however many channels it went to.
+    db.socialPost.findMany.mockImplementation(async ({ distinct }) =>
+      Array(distinct?.[0] === 'group' ? 2 : 4).fill({ group: 'g' })
+    );
+    db.socialLead.count.mockResolvedValue(3);
+    db.socialInboxThread.count.mockResolvedValue(1);
+    db.socialClientReport.create.mockImplementation(async ({ data }) => ({ id: 'new', ...data }));
+    vi.mocked(aiSettingsService.isTextConfigured).mockResolvedValue(true);
+    vi.mocked(askClaude).mockRejectedValue(new Error('no key'));
+    const { renderReportPdf } = await import('./report-pdf.process');
+    vi.mocked(renderReportPdf).mockResolvedValue(Buffer.from('pdf'));
+    await reportService.generateMonthlyPdf({ organizationId: 'org-a', customerId: 'client-a' });
+    return {
+      metrics: vi.mocked(renderReportPdf).mock.calls[0][0].metrics,
+      body: db.socialClientReport.create.mock.calls[0][0].data.body as string,
+      facts: vi.mocked(askClaude).mock.calls.map(([call]) => call.input).join(),
+    };
+  }
+
+  it('names the spend, and counts a post on two channels once', async () => {
+    const { metrics, body, facts } = await make(null);
+    expect(metrics).toMatchObject({
+      publishedPosts: 2,
+      adSpend: [{ currency: 'INR', amount: 55740 }],
+    });
+    expect(body).toContain('Ad spend: Rs 55,740');
+    expect(facts).toContain('55,740');
+  });
+
+  it('says nothing about it when the agency hides ad spend from this client', async () => {
+    const { metrics, body, facts } = await make({ adSpendVisible: false });
+    expect(metrics).toMatchObject({ adSpend: null, adClicks: 12, adLeads: 9 });
+    expect(body + facts).not.toMatch(/spend|55,?740/i);
+    expect(facts).toContain('Ad clicks: 12');
   });
 });
 
@@ -294,6 +341,16 @@ describe('sending a report', () => {
         leads: 4,
         spend: [{ currency: 'INR', amount: 1000 }],
         costPerLead: [{ currency: 'INR', amount: 250 }],
+      });
+    });
+
+    it('leaves out what the ads cost when the agency hides it from this client', async () => {
+      db.socialCustomer.findFirst.mockResolvedValue({ portalTabs: { adSpendVisible: false } });
+      await reportService.send(scope, 'report-1', 'user-1');
+      expect(mocks.sendMonthlyReport.mock.calls[0][0]).toMatchObject({
+        leads: 4,
+        spend: null,
+        costPerLead: [],
       });
     });
 

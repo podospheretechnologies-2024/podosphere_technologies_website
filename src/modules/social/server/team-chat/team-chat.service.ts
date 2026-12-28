@@ -28,6 +28,7 @@ import {
   markTeamRead,
   newestMessages,
   olderThan,
+  openTeamFile,
   peopleById,
   removeTeamMessage,
 } from './team-messages';
@@ -50,6 +51,8 @@ const chatWhere = (user: TeamUser) => ({
 
 /** Files of one chat cannot be used in another chat or in a client chat. */
 const fileScope = (chatId: string) => `team-chat:${chatId}`;
+
+const openChat = (id: string) => ({ id, route: `/api/social/team-chat/${id}` });
 
 function toMember(userId: string, isAdmin: boolean, people: People): TeamChatMemberItem {
   const person = people.get(userId);
@@ -263,7 +266,8 @@ export const teamChatService = {
   async getPage(user: TeamUser, chatId: string, before?: string | null): Promise<TeamChatPage> {
     const chat = await requireMemberChat(user, chatId);
     const edge = before ? await findTeamMessage(user, chatId, before) : null;
-    const page = await newestMessages(user, chatId, edge ? olderThan(edge) : {}, CHAT_PAGE_SIZE);
+    const older = edge ? olderThan(edge) : {};
+    const page = await newestMessages(user, openChat(chatId), older, CHAT_PAGE_SIZE);
     return { chat: withRights(user, chat), messages: page.messages, hasMore: page.more };
   },
 
@@ -273,7 +277,7 @@ export const teamChatService = {
     if (chat.kind === 'DIRECT' && here.length < 2) {
       throw new HttpError(409, `${chat.title} no longer has an account in this workspace.`);
     }
-    return createTeamMessage(user, chatId, fileScope(chatId), here, body);
+    return createTeamMessage(user, openChat(chatId), fileScope(chatId), here, body);
   },
 
   async upload(user: TeamUser, chatId: string, input: ChatUpload): Promise<UploadedChatFile> {
@@ -282,6 +286,11 @@ export const teamChatService = {
       { organizationId: user.organizationId, customerId: fileScope(chatId) },
       input
     );
+  },
+
+  async file(user: TeamUser, chatId: string, messageId: string, index: string): Promise<Response> {
+    await requireMemberChat(user, chatId);
+    return openTeamFile(user, chatId, messageId, index);
   },
 
   async markRead(user: TeamUser, chatId: string, messageId: string): Promise<void> {

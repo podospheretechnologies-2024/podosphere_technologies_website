@@ -102,7 +102,12 @@ export function Modal({
             <h2 className="text-lg font-semibold">{title}</h2>
             {description && <p className="text-muted-foreground mt-1 text-sm">{description}</p>}
           </div>
-          <Button variant="ghost" size="sm" onClick={handlers.close} aria-label="Close">
+          <Button
+            variant="ghost"
+            onClick={handlers.close}
+            aria-label="Close"
+            className="-mt-2 -mr-2 shrink-0"
+          >
             ✕
           </Button>
         </div>
