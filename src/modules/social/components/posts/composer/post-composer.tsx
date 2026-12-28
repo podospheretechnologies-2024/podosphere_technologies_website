@@ -1,7 +1,7 @@
 'use client';
 
 import { Calendar, ChevronDown, Clock, Repeat, Sparkles, Tag } from 'lucide-react';
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
@@ -34,7 +34,6 @@ import {
   savePost,
   toDateTimeLocal,
 } from '../../../lib/posts.client';
-import { saveAltText } from '../../../lib/post-helper.client';
 import { mediaInput, withPostFormat } from '../../../lib/post-media';
 import { tagsAfterMediaChange } from '../../../lib/tag-pins';
 import type { CaptionTonePresetId } from '../../../server/ai/presets';
@@ -64,10 +63,12 @@ import {
   toRecurrenceDraft,
   type RecurrenceDraft,
 } from './recurrence-picker';
+import { saveProblem } from './save-problem';
 import { SignatureSelect } from './signature-select';
 import { TagPicker } from './tag-picker';
 import { TemplateBar } from './template-bar';
 import { ThreadItemEditor, type ThreadItemDraft } from './thread-item-editor';
+import { UnfinishedFields } from './unfinished-fields';
 import { UtmShortLink } from './utm-short-link';
 
 function initialFirstComment(posts: PostGroup['posts'] | undefined): string {
@@ -237,7 +238,12 @@ function ComposerForm({
   const [generatingAi, setGeneratingAi] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [videoLengths, setVideoLengths] = useState<Record<string, number>>({});
-  const [altTexts, setAltTexts] = useState<Record<string, string>>({});
+  // Only read when somebody saves, so nothing has to be drawn again for it.
+  const unfinished = useRef(new Map<string, string>());
+  const reportUnfinished = useCallback((field: string, fieldProblem: string | null) => {
+    if (fieldProblem) unfinished.current.set(field, fieldProblem);
+    else unfinished.current.delete(field);
+  }, []);
   const content: ComposerContent = {
     selectedIds,
     items,
@@ -246,7 +252,6 @@ function ComposerForm({
     options,
     recurrence,
     date,
-    altTexts,
   };
   const [opened] = useState(content);
   const { data: aiStatus } = useAiStatus();
@@ -445,22 +450,14 @@ function ComposerForm({
     });
   }
 
-  function showAlt(mediaId: string, alt: string) {
+  /** The alt text is saved with this post. The library and other posts keep theirs. */
+  function setAlt(mediaId: string, alt: string) {
     setItems((current) =>
       current.map((item) => ({
         ...item,
         media: item.media.map((entry) => (entry.id === mediaId ? { ...entry, alt } : entry)),
       }))
     );
-  }
-
-  /** The post takes the alt text from the media library, so what was typed is saved there first. */
-  async function saveAltTexts() {
-    const attached = new Set(items.flatMap((item) => item.media.map((media) => media.id)));
-    for (const [mediaId, alt] of Object.entries(altTexts)) {
-      if (attached.has(mediaId)) await saveAltText(postClientId, mediaId, alt.trim());
-    }
-    setAltTexts({});
   }
 
   function insertSignature(signature: string) {
@@ -548,23 +545,18 @@ function ComposerForm({
   }
 
   async function submit(type: PostSaveType) {
-    if (selectedIds.length === 0) {
-      setError('Select at least one channel');
-      return;
-    }
-    if (type !== 'now' && !date) {
-      setError('Pick a date and time');
-      return;
-    }
-    if (type !== 'draft' && problem) {
-      setError(problem);
-      return;
-    }
+    const wrong = saveProblem({
+      type,
+      channels: selectedIds.length,
+      date,
+      unfinished: unfinished.current.values(),
+      refused: problem,
+    });
+    setError(wrong);
+    if (wrong) return;
 
-    setError(null);
     setSaving(type);
     try {
-      await saveAltTexts();
       await savePost(
         {
           type,
@@ -651,10 +643,7 @@ function ComposerForm({
                       onVideoLength={(mediaId, seconds) =>
                         setVideoLengths((current) => ({ ...current, [mediaId]: seconds }))
                       }
-                      onAlt={(mediaId, alt) => {
-                        setAltTexts((current) => ({ ...current, [mediaId]: alt }));
-                        showAlt(mediaId, alt);
-                      }}
+                      onAlt={setAlt}
                       onMoveUp={() => moveItem(index, index - 1)}
                       onMoveDown={() => moveItem(index, index + 1)}
                       onRemove={
@@ -760,13 +749,7 @@ function ComposerForm({
                 setItems(([first, ...rest]) => [{ ...first, content }, ...rest])
               }
               onFirstComment={setFirstComment}
-              onAlt={(mediaId, alt) => {
-                // Saved already, so an older text that was typed must not come after it.
-                setAltTexts((current) =>
-                  Object.fromEntries(Object.entries(current).filter(([id]) => id !== mediaId))
-                );
-                showAlt(mediaId, alt);
-              }}
+              onAlt={setAlt}
             />
 
             {showsFirstComment && (
@@ -794,13 +777,15 @@ function ComposerForm({
               </label>
             )}
 
-            <ChannelOptionsArea
-              channels={selectedChannels}
-              value={optionsHere}
-              onChange={(id, next) => setOptions((current) => ({ ...current, [id]: next }))}
-              media={items[0]?.media ?? []}
-              disabled={busy}
-            />
+            <UnfinishedFields value={reportUnfinished}>
+              <ChannelOptionsArea
+                channels={selectedChannels}
+                value={optionsHere}
+                onChange={(id, next) => setOptions((current) => ({ ...current, [id]: next }))}
+                media={items[0]?.media ?? []}
+                disabled={busy}
+              />
+            </UnfinishedFields>
           </section>
 
           {settingsChannel && (

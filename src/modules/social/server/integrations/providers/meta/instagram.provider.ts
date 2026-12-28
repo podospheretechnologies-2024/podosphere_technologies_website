@@ -13,16 +13,17 @@ import {
   isMetaPostImageMime,
 } from '../../../media/ensure-instagram-jpeg';
 import { INSTAGRAM_FULL_VOLUME, type InstagramOptions } from '../../../../config/channel-options';
-import { instagramOptionsProblem } from '../../../../config/publish-rules/instagram';
+import { instagramOptionProblems } from '../../../../config/publish-rules/instagram';
 import type { GraphPage } from './graph-client';
 import {
   carouselOptionParams,
   explainRefusal,
-  isParameterError,
+  extrasMayBeWhy,
   LeftOut,
   ownPageId,
   singleOptionParams,
   slideExtras,
+  withoutWrongExtras,
   type ContainerParams,
   type InstagramExtras,
 } from './instagram-options';
@@ -104,21 +105,22 @@ export class InstagramProvider extends MetaProviderBase {
     rawMedia.forEach((entry) => this.assertPublishable(entry));
 
     // Meta's image_url publish path expects JPEG; PNG is converted first.
-    const media = await Promise.all(rawMedia.map((entry) => ensureInstagramPublishImage(entry)));
+    const files = await Promise.all(rawMedia.map((entry) => ensureInstagramPublishImage(entry)));
 
-    const isStory = media.some((entry) => entry.format === 'story');
-    if (isStory && media.length > 1) {
+    const isStory = files.some((entry) => entry.format === 'story');
+    if (isStory && files.length > 1) {
       throw new BadBodyError(this.identifier, 'An Instagram story can have one image or video');
     }
 
-    const optionsProblem = instagramOptionsProblem(item);
+    const { collaborators, trial, sound } = instagramOptionProblems(item);
+    const optionsProblem = collaborators ?? trial ?? sound;
     if (optionsProblem) {
       throw new BadBodyError(this.identifier, optionsProblem);
     }
 
-    const options = item.options?.instagram;
     const pageId = ownPageId(target.settings);
     const leftOut = new LeftOut();
+    const { options, media } = withoutWrongExtras({ ...item, media: files }, leftOut);
     if (options?.locationId && options.locationId !== pageId) {
       // The channel was connected to another Page since.
       leftOut.add({ location_id: options.locationId }, null, null);
@@ -219,8 +221,8 @@ export class InstagramProvider extends MetaProviderBase {
       : undefined;
   }
 
-  // Instagram processes containers asynchronously and rejects publishing one that
-  // is not finished yet.
+  // Nobody sees a container yet. So when one with tags, a location or an alt text does not work out,
+  // it is made once more without them: a post on time is worth more than a tag.
   private async createContainer(
     target: PublishTarget,
     params: ContainerParams,
@@ -228,7 +230,30 @@ export class InstagramProvider extends MetaProviderBase {
     leftOut: LeftOut,
     slide: number | null = null
   ): Promise<string> {
-    const id = await this.startContainer(target, params, extras, leftOut, slide);
+    const withoutExtras = () =>
+      this.buildContainer(target, params).catch((error: unknown) => {
+        throw explainRefusal(error, params);
+      });
+    if (Object.keys(extras).length === 0) return withoutExtras();
+    try {
+      return await this.buildContainer(target, { ...params, ...extras });
+    } catch (error) {
+      if (!extrasMayBeWhy(error, target)) throw error;
+      const id = await withoutExtras();
+      leftOut.add(extras, slide, error);
+      return id;
+    }
+  }
+
+  // Instagram processes containers asynchronously and rejects publishing one that
+  // is not finished yet.
+  private async buildContainer(target: PublishTarget, params: ContainerParams): Promise<string> {
+    const { id } = await this.graph<GraphCreated>(`${target.internalId}/media`, {
+      action: 'upload media',
+      token: target.accessToken,
+      method: 'POST',
+      params,
+    });
 
     const deadline = Date.now() + CONTAINER_PROCESSING_TIMEOUT_MS;
     while (Date.now() < deadline) {
@@ -250,37 +275,6 @@ export class InstagramProvider extends MetaProviderBase {
     }
 
     throw new BadBodyError(this.identifier, 'Instagram took too long to process the media');
-  }
-
-  // Nobody sees a container yet, so when Instagram refuses a tag, the location or an alt text it is
-  // made once more without them. A post on time is worth more than a tag.
-  private async startContainer(
-    target: PublishTarget,
-    params: ContainerParams,
-    extras: InstagramExtras,
-    leftOut: LeftOut,
-    slide: number | null
-  ): Promise<string> {
-    const start = async (all: ContainerParams) => {
-      const { id } = await this.graph<GraphCreated>(`${target.internalId}/media`, {
-        action: 'upload media',
-        token: target.accessToken,
-        method: 'POST',
-        params: all,
-      });
-      return id;
-    };
-    try {
-      return await start({ ...params, ...extras });
-    } catch (error) {
-      if (!isParameterError(error)) throw error;
-      if (Object.keys(extras).length === 0) throw explainRefusal(error, params);
-      const id = await start(params).catch((again: unknown) => {
-        throw explainRefusal(again, params);
-      });
-      leftOut.add(extras, slide, error);
-      return id;
-    }
   }
 
   // A container can be published only once. After an unclear answer its status shows

@@ -12,8 +12,6 @@ export interface ComposerContent {
   options: OptionsByChannel;
   recurrence: RecurrenceDraft;
   date: string;
-  /** Alt texts that were typed and are not saved yet, by media id. */
-  altTexts?: Record<string, string>;
 }
 
 function snapshot({ selectedIds, items, tagIds, ...rest }: ComposerContent): string {
@@ -24,7 +22,7 @@ function snapshot({ selectedIds, items, tagIds, ...rest }: ComposerContent): str
     items: items.map(({ content, media, delay }) => [
       content,
       delay,
-      media.map((item) => [item.id, item.format]),
+      media.map((item) => [item.id, item.format, item.alt?.trim() || null]),
     ]),
   });
 }

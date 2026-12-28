@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   freePlace,
+  isDrag,
   isPictureFull,
   nudge,
   pinProblem,
@@ -37,6 +38,12 @@ describe('where a tag is', () => {
     const box = { left: 0, top: 0, width: 100, height: 100 };
     expect(placeOfTap(box, { clientX: -5, clientY: 101 })).toEqual({ x: 0, y: 1 });
     expect(placeOfTap({ ...box, width: 0 }, { clientX: 0, clientY: 10 }).x).toBe(0.5);
+  });
+
+  it('moves with a finger that goes somewhere, not with one that trembles', () => {
+    const from = { clientX: 100, clientY: 100 };
+    expect(isDrag(from, { clientX: 102, clientY: 98 })).toBe(false);
+    expect(isDrag(from, { clientX: 100, clientY: 90 })).toBe(true);
   });
 
   it('moves with the arrow keys, in bigger steps with Shift', () => {

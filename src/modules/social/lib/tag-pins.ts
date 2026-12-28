@@ -41,6 +41,16 @@ export function placeOfTap(
   };
 }
 
+/** A finger is never quite still, so a move this small is still a tap. */
+const TAP_PIXELS = 4;
+
+export function isDrag(
+  from: { clientX: number; clientY: number },
+  to: { clientX: number; clientY: number }
+): boolean {
+  return Math.hypot(to.clientX - from.clientX, to.clientY - from.clientY) > TAP_PIXELS;
+}
+
 const ARROWS: Record<string, readonly [number, number]> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
@@ -75,6 +85,20 @@ export function usernameProblem(typed: string, others: readonly string[]): strin
   return others.some((other) => readInstagramUsername(other) === name)
     ? `@${name} is here already`
     : null;
+}
+
+/** What to do about a name that was typed and is not in the post, or null for an empty field. */
+export function unfinishedNameProblem(
+  title: string,
+  typed: string,
+  names: readonly string[]
+): string | null {
+  const text = typed.trim();
+  if (!text) return null;
+  const wrong = usernameProblem(text, names);
+  return wrong
+    ? `${title}: "${text}" was not added. ${wrong}. Correct it or empty the field`
+    : `${title}: "${text}" is typed but not added yet. Press Add, or empty the field`;
 }
 
 export function pinProblem(pin: TagPin, pins: readonly TagPin[]): string | null {

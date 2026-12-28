@@ -38,12 +38,14 @@ export function uploadAnswers(clientId: string, file: File): Promise<PostHelperI
   });
 }
 
-/** Without a client the one in the client switcher counts. */
-export function saveAltText(
-  clientId: string | null,
-  mediaId: string,
-  alt: string
-): Promise<unknown> {
-  const client = clientId ? `?client=${encodeURIComponent(clientId)}` : '';
-  return sendJson(`/api/social/media/${mediaId}${client}`, 'PATCH', { alt });
+/**
+ * Saves an alt text on the picture in the media library, for posts that are made with it later. The
+ * post itself has its own, so the error says that nothing is lost there.
+ */
+export async function keepInLibrary(clientId: string, mediaId: string, alt: string): Promise<void> {
+  const url = `/api/social/media/${mediaId}?client=${encodeURIComponent(clientId)}`;
+  await sendJson(url, 'PATCH', { alt }).catch((error: unknown) => {
+    const why = error instanceof Error ? ` ${error.message}` : '';
+    throw new Error(`The text is in this post, but it was not saved in the media library.${why}`);
+  });
 }

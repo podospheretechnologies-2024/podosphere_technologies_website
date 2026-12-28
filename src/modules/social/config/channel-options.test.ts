@@ -231,6 +231,10 @@ describe('the options of an Instagram post', () => {
     [{ collaborators: [{ $ne: 1 }] }, /./],
     [{ collaborators: 'asha' }, /./],
     [{ userTags: Array.from({ length: 21 }, (_, at) => tag(`n${at}`)) }, /up to 20 tagged/],
+    [
+      { userTags: Array.from({ length: 201 }, (_, at) => tag('a', `m${at}`)) },
+      /up to 200 tagged people/,
+    ],
     [{ userTags: [tag('a', 'm1', { x: 1.2, y: 0 })] }, /./],
     [{ userTags: [tag('a', 'm1', { x: 0.2 })] }, /both sides/],
     [{ userTags: [{ username: 'a' }] }, /./],
@@ -246,6 +250,23 @@ describe('the options of an Instagram post', () => {
       Array.from({ length: 20 }, (_, at) => tag(`n${at}`, id))
     );
     expect(problem({ userTags: many })).toBeUndefined();
+    const full = Array.from({ length: 200 }, (_, at) => tag(`n${at % 20}`, `m${at % 10}`));
+    expect(problem({ userTags: full })).toBeUndefined();
+  });
+
+  it('refuses a very long list without comparing everybody with everybody', () => {
+    let read = 0;
+    const counted = Array.from({ length: 20_000 }, (_, at) => ({
+      username: `n${at}`,
+      x: 0.5,
+      y: 0.5,
+      get mediaId() {
+        read += 1;
+        return 'm1';
+      },
+    }));
+    expect(problem({ userTags: counted })).toMatch(/up to 200 tagged people/);
+    expect(read).toBeLessThan(10 * counted.length);
   });
 
   it('is a new version of the post when anything changes, but not the name of the place', () => {

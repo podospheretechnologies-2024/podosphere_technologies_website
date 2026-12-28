@@ -2,6 +2,7 @@ import type { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { MEDIA_ALT_TEXT_MAX_LENGTH } from '@/modules/social/config/media';
 import { mediaService } from '@/modules/social/server/media/media.service';
+import { DRAFT_WORK } from '@/modules/social/server/posts/post-access';
 import { getClientScope } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
 
@@ -20,7 +21,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<'/api/social
   try {
     const { id } = await ctx.params;
     const scope = await getClientScope(
-      'draft',
+      DRAFT_WORK,
       request.nextUrl.searchParams.get('client') ?? undefined
     );
     const { alt } = altSchema.parse(await request.json());

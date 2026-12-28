@@ -294,6 +294,14 @@ describe('CSV import', () => {
     expect(postRepository.createGroups).not.toHaveBeenCalled();
   });
 
+  it('settles the alt text of an added picture with the post', async () => {
+    const file = { id: 'm1', url: '/a.jpg', type: 'image', format: 'post', alt: 'A mug' };
+    mocked(mediaService.uploadFromUrl).mockResolvedValueOnce(file);
+    await create([createRow({ mediaUrls: ['https://example.com/a.jpg'] })], 'draft');
+    const media = [{ id: 'm1', alt: 'A mug', ownAlt: true }];
+    expect(savedGroups()[0]).toMatchObject({ threads: [{ values: [{ media }] }] });
+  });
+
   it('keeps a media link that cannot be added in the brief of the draft', async () => {
     const url = 'https://example.com/gone.jpg';
     mocked(mediaService.uploadFromUrl).mockRejectedValue(new Error('404'));

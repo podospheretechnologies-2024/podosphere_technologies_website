@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readPostMedia, withPostFormat } from './post-media';
+import { readPostMedia, withPostFormat, mediaInput } from './post-media';
 
 describe('readPostMedia', () => {
   it('reads stored images and videos and drops unsafe addresses', () => {
@@ -40,5 +40,22 @@ describe('withPostFormat', () => {
       ])
     ).toEqual(['post', 'post']);
     expect(formats([{ type: 'image', format: 'reel' }])).toEqual(['post']);
+  });
+});
+
+describe('mediaInput', () => {
+  it('sends the alt text of each picture as it is shown, also when there is none', () => {
+    const file = (id: string, type: 'image' | 'video', alt: string | null) => ({ id, type, alt });
+    expect(
+      mediaInput([
+        file('a', 'image', ' A vase '),
+        file('b', 'image', null),
+        file('v', 'video', 'x'),
+      ])
+    ).toEqual({
+      mediaIds: ['a', 'b', 'v'],
+      mediaFormats: { a: 'post', b: 'post', v: 'post' },
+      mediaAlts: { a: 'A vase', b: '' },
+    });
   });
 });

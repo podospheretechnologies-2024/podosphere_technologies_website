@@ -64,7 +64,7 @@ async function loadItem(provider: SocialProvider, post: PublishablePost): Promis
   const storage = getStorage();
   const appUrl = getServerEnv().APP_URL;
 
-  function toMedia({ id, type, alt, format }: Omit<PostMedia, 'url'>): PublishMedia {
+  function toMedia({ id, type, alt, ownAlt, format }: Omit<PostMedia, 'url'>): PublishMedia {
     const row = rowById.get(id);
     if (!row) {
       throw new BadBodyError(provider.identifier, 'An attached media file was deleted');
@@ -77,6 +77,7 @@ async function loadItem(provider: SocialProvider, post: PublishablePost): Promis
       format: readMediaFormat(format) ?? (row.format.toLowerCase() as MediaFormat),
       mimeType: row.mimeType ?? 'application/octet-stream',
       alt,
+      ...(ownAlt ? { ownAlt } : {}),
       url: new URL(row.path, appUrl).toString(),
       read: () => storage.read(row.name),
       open: () => storage.open(row.name),
@@ -165,12 +166,14 @@ interface Published {
 
 async function publishToProvider(
   provider: SocialProvider,
-  post: PublishablePost
+  post: PublishablePost,
+  isLastAttempt: boolean
 ): Promise<Published> {
   const target = {
     internalId: post.integration.internalId,
     accessToken: await integrationService.getAccessToken(post.integration),
     settings: integrationSettings(post.integration.additionalSettings),
+    isLastAttempt,
   };
   const item = await loadItem(provider, post);
 
@@ -333,7 +336,7 @@ export const publishService = {
 
     let published: Published;
     try {
-      published = await publishToProvider(provider, post);
+      published = await publishToProvider(provider, post, isLastAttempt);
     } catch (error) {
       if (error instanceof RefreshTokenError || error instanceof DisconnectError) {
         await integrationRepository.markRefreshNeeded(post.integration.id);

@@ -62,6 +62,7 @@ export function CollaboratorsSection({ value, onChange, media, problem, disabled
   return (
     <OptionSection title="Collaborators" problem={problem}>
       <NameList
+        title="Collaborators"
         label="Add a collaborator"
         names={names}
         max={INSTAGRAM_MAX_COLLABORATORS}
@@ -100,6 +101,7 @@ export function TagsSection({ value, onChange, media, problem, disabled }: Secti
     <OptionSection title="Tag people" problem={problem}>
       {video ? (
         <NameList
+          title="Tag people"
           label="Tag somebody in this video"
           names={tags.map((tag) => tag.username)}
           max={INSTAGRAM_MAX_TAGS}

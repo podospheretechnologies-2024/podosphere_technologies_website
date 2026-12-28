@@ -11,8 +11,13 @@ vi.mock('../../../media/ensure-instagram-jpeg', () => ({
 }));
 
 const { InstagramProvider } = await import('./instagram.provider');
-const { BadBodyError, RefreshTokenError, TransientProviderError, UnconfirmedPublishError } =
-  await import('../../core/provider.errors');
+const {
+  BadBodyError,
+  RateLimitError,
+  RefreshTokenError,
+  TransientProviderError,
+  UnconfirmedPublishError,
+} = await import('../../core/provider.errors');
 
 const fetchMock = vi.fn();
 const target = { internalId: 'ig-1', accessToken: 'token' };
@@ -164,7 +169,7 @@ describe('a sound from Instagram', () => {
 });
 
 describe('the options of an Instagram post', () => {
-  const picture = { ...item.media[0], id: 'p1', alt: 'A clay vase' };
+  const picture = { ...item.media[0], id: 'p1', alt: 'A clay vase', ownAlt: true };
   const second = { ...picture, id: 'p2', url: 'https://app.test/b.jpg', alt: null };
   const video = { ...picture, id: 'v1', type: 'video' as const, url: 'https://app.test/v.mp4' };
   const own = { ...target, settings: { facebookPageId: 'page-1' } };
@@ -172,6 +177,11 @@ describe('the options of an Instagram post', () => {
   const published = {
     'ig-1/media_publish': [[200, { id: 'm1' }]] as [number, unknown][],
     m1: [[200, { permalink: 'https://instagram.com/p/1' }]] as [number, unknown][],
+  };
+  /** Everything that a post can also go out without; the alt text is on the picture. */
+  const everything = {
+    userTags: [{ mediaId: 'p1', username: 'ravi', ...at }],
+    locationId: 'page-1',
   };
   const refused = (code: number, message = 'Invalid user'): [number, unknown] => [
     400,
@@ -181,9 +191,13 @@ describe('the options of an Instagram post', () => {
   async function send(
     media: PublishItem['media'],
     instagram: object | undefined,
-    { answers = [created], to = own }: { answers?: [number, unknown][]; to?: typeof own } = {}
+    {
+      answers = [created],
+      states = [finished],
+      to = own,
+    }: { answers?: [number, unknown][]; states?: [number, unknown][]; to?: PublishTarget } = {}
   ) {
-    const used = graph({ 'ig-1/media': answers, c1: [finished], ...published });
+    const used = graph({ 'ig-1/media': answers, c1: states, ...published });
     const post = { content: 'Hi', media, ...(instagram ? { options: { instagram } } : {}) };
     const result = await publish(post, to);
     const sent = fetchMock.mock.calls
@@ -368,32 +382,166 @@ describe('the options of an Instagram post', () => {
     expect(used['ig-1/media_publish']).toBeUndefined();
   });
 
+  // What Meta answers, and how often it is asked before the tags are given up.
+  const FAILURES = [
+    ['a refused field', [refused(100)]],
+    ['an invalid user', [refused(110)]],
+    ['a missing permission', [refused(10)]],
+    ['a permission error', [refused(200)]],
+    ['no reason', [refused(-1)]],
+    ['a picture it cannot take', [refused(36000)]],
+    ['an unknown error', [refused(1), refused(1), refused(1)]],
+    ['a service that is down', [metaDown, metaDown, metaDown]],
+  ] as [string, [number, unknown][]][];
+
+  it.each(FAILURES)('cannot stop a picture: %s', async (_what, failures) => {
+    const options = { ...everything, collaborators: ['asha'] };
+    const { result, sent, used } = await send([picture], options, {
+      answers: [...failures, created],
+    });
+    expect(result).toMatchObject({
+      releaseId: 'm1',
+      warning: expect.stringMatching(/without the tagged people and the location and the alt text/),
+    });
+    expect(sent).toHaveLength(failures.length + 1);
+    for (const params of sent.slice(0, -1)) expect(params).toHaveProperty('user_tags');
+    expect(sent.at(-1)).toEqual({
+      image_url: picture.url,
+      caption: 'Hi',
+      collaborators: ['asha'],
+    });
+    expect(used['ig-1/media_publish']).toBe(1);
+  });
+
+  it.each(FAILURES)(
+    'cannot stop a carousel, on a slide or around it: %s',
+    async (_what, failures) => {
+      const slide = await send([picture, second], everything, {
+        answers: [...failures, created],
+      });
+      expect(slide.result).toMatchObject({ warning: expect.stringMatching(/\(slide 1\)/) });
+      expect(slide.sent).toHaveLength(failures.length + 3);
+      expect(slide.sent.at(-1)).toMatchObject({ children: 'c1,c1', location_id: 'page-1' });
+      expect(slide.used['ig-1/media_publish']).toBe(1);
+
+      fetchMock.mockClear();
+      const around = await send([picture, second], everything, {
+        answers: [created, created, ...failures, created],
+      });
+      expect(around.result).toMatchObject({
+        warning: expect.stringMatching(/without the location\./),
+      });
+      expect(around.sent.at(-1)).toEqual({
+        media_type: 'CAROUSEL',
+        children: 'c1,c1',
+        caption: 'Hi',
+      });
+      expect(around.used['ig-1/media_publish']).toBe(1);
+    }
+  );
+
+  it('cannot stop a post whose file is not processed with them', async () => {
+    const broken: [number, unknown] = [200, { status_code: 'ERROR', status: 'Error: 2207082' }];
+    const single = await send([picture], everything, { states: [broken, finished] });
+    expect(single.result).toMatchObject({
+      warning: expect.stringMatching(/alt text\. Instagram could not process the media/),
+    });
+    expect(single.sent.map((params) => 'user_tags' in params)).toEqual([true, false]);
+    expect(single.used['ig-1/media_publish']).toBe(1);
+
+    fetchMock.mockClear();
+    const states = [finished, broken, finished];
+    const carousel = await send([picture, { ...second, alt: 'B' }], everything, { states });
+    expect(carousel.result).toMatchObject({ warning: expect.stringMatching(/\(slide 2\)/) });
+    expect(carousel.sent).toHaveLength(4);
+    expect(carousel.used['ig-1/media_publish']).toBe(1);
+
+    fetchMock.mockClear();
+    const without = await send([second], undefined, { states: [broken] });
+    expect(without.result).toBeInstanceOf(BadBodyError);
+    expect(without.sent).toHaveLength(1);
+  });
+
+  it('keep collaborators and the trial, also when the post fails with them', async () => {
+    const reel = { trial: 'MANUAL', userTags: [{ mediaId: 'v1', username: 'ravi' }] };
+    const { sent } = await send([video], reel, { answers: [refused(10), created] });
+    expect(sent[1]).toHaveProperty('trial_params');
+    expect(sent[1]).not.toHaveProperty('user_tags');
+    fetchMock.mockClear();
+    const options = { ...everything, collaborators: ['asha'] };
+    const {
+      result,
+      sent: again,
+      used,
+    } = await send([picture], options, {
+      answers: [refused(100)],
+    });
+    expect(String(result)).toMatch(/@asha as collaborators/);
+    expect(again.map((params) => params.collaborators)).toEqual([['asha'], ['asha']]);
+    expect(used['ig-1/media_publish']).toBeUndefined();
+  });
+
   it.each([
     ['a dead login', [refused(190)], RefreshTokenError, 1],
-    ['a rate limit', [refused(4)], TransientProviderError, 3],
-    ['Meta being down', [metaDown], TransientProviderError, 3],
-    ['a picture it cannot fetch', [refused(9004)], BadBodyError, 1],
+    ['a rate limit', [refused(4)], RateLimitError, 3],
   ])('are not left out because of %s', async (_what, answers, kind, calls) => {
-    const userTags = [{ mediaId: 'p1', username: 'asha', ...at }];
-    const { result, sent } = await send(
-      [picture],
-      { userTags },
-      {
-        answers: answers as [number, unknown][],
-      }
-    );
+    const { result, sent, used } = await send([picture], everything, {
+      answers: answers as [number, unknown][],
+    });
     expect(result).toBeInstanceOf(kind);
     expect(sent).toHaveLength(calls);
     for (const params of sent) expect(params).toHaveProperty('user_tags');
+    expect(used['ig-1/media_publish']).toBeUndefined();
   });
 
-  it('are not sent again after no answer at all', async () => {
+  it('are never the reason for a second try once the post may be live', async () => {
+    const used = graph({
+      'ig-1/media': [created],
+      c1: [finished],
+      'ig-1/media_publish': [refused(100)],
+    });
+    const post = { content: 'Hi', media: [picture], options: { instagram: everything } };
+    expect(await publish(post, own)).toBeInstanceOf(BadBodyError);
+    expect(used).toMatchObject({ 'ig-1/media': 1, 'ig-1/media_publish': 1 });
+  });
+
+  it('wait for the queue when there is no answer, and go only on its last try', async () => {
+    const post = { content: 'Hi', media: [picture], options: { instagram: everything } };
     fetchMock.mockRejectedValue(new TypeError('timed out'));
-    const options = { instagram: { userTags: [{ mediaId: 'p1', username: 'asha', ...at }] } };
-    expect(await publish({ content: 'Hi', media: [picture], options }, own)).toBeInstanceOf(
-      TransientProviderError
-    );
+    expect(await publish(post, own)).toBeInstanceOf(TransientProviderError);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockReset();
+    graph({ 'ig-1/media': [created], c1: [finished], ...published });
+    fetchMock.mockRejectedValueOnce(new TypeError('timed out'));
+    expect(await publish(post, { ...own, isLastAttempt: true })).toMatchObject({
+      releaseId: 'm1',
+      warning: expect.stringMatching(/Instagram could not be reached\./),
+    });
+  });
+
+  it('are left out when they do not fit the files, instead of failing the post', async () => {
+    const long = { ...second, alt: 'x'.repeat(1001) };
+    const lost = { userTags: [{ mediaId: 'gone', username: 'ravi', ...at }] };
+    const { result, sent } = await send([picture, long], lost);
+    expect(result).toMatchObject({
+      releaseId: 'm1',
+      warning: expect.stringMatching(/without the tagged people and the alt text\. Somebody/),
+    });
+    expect(sent.map((params) => params.alt_text)).toEqual(['A clay vase', undefined, undefined]);
+    fetchMock.mockClear();
+    const story = await send([{ ...picture, format: 'story' }], { locationId: 'page-1' });
+    expect(story.sent).toEqual([{ media_type: 'STORIES', image_url: picture.url }]);
+  });
+
+  it('send no alt text for a post from before it was settled with the post', async () => {
+    const old = { ...picture, ownAlt: undefined };
+    for (const media of [[old], [old, second]]) {
+      fetchMock.mockClear();
+      const { result, sent } = await send(media, undefined);
+      for (const params of sent) expect(params).not.toHaveProperty('alt_text');
+      expect(result).not.toHaveProperty('warning');
+    }
   });
 
   it('never use the place of another Page', async () => {

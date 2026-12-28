@@ -33,6 +33,8 @@ export const ID_MAX_LENGTH = 64;
 /** Limits from Meta's "IG User Media" page. The tags are per picture or video. */
 export const INSTAGRAM_MAX_COLLABORATORS = 3;
 export const INSTAGRAM_MAX_TAGS = 20;
+/** More than a full carousel can have; a longer list is not from this app. */
+export const INSTAGRAM_MAX_POST_TAGS = 200;
 const INSTAGRAM_LOCATION_NAME_MAX_LENGTH = 180;
 /** Who decides that a trial reel goes to everyone: a person in the app, or Instagram itself. */
 export const INSTAGRAM_TRIALS = ['MANUAL', 'SS_PERFORMANCE'] as const;
@@ -161,12 +163,16 @@ export const instagramOptionsSchema = z.object({
     .optional(),
   userTags: z
     .array(instagramTagSchema)
+    .max(INSTAGRAM_MAX_POST_TAGS, `A post can have up to ${INSTAGRAM_MAX_POST_TAGS} tagged people`)
     .refine(
-      (tags) =>
-        tags.every(
-          ({ mediaId }) =>
-            tags.filter((tag) => tag.mediaId === mediaId).length <= INSTAGRAM_MAX_TAGS
-        ),
+      (tags) => {
+        const perFile = new Map<string, number>();
+        return tags.every(({ mediaId }) => {
+          const count = (perFile.get(mediaId) ?? 0) + 1;
+          perFile.set(mediaId, count);
+          return count <= INSTAGRAM_MAX_TAGS;
+        });
+      },
       { message: `Instagram takes up to ${INSTAGRAM_MAX_TAGS} tagged people on one picture` }
     )
     .optional(),

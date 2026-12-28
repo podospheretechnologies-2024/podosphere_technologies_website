@@ -67,7 +67,7 @@ interface ThreadItemEditorProps {
   onChange: (item: ThreadItemDraft) => void;
   /** Tells how long a video is, once the browser has read it. */
   onVideoLength?: (mediaId: string, seconds: number) => void;
-  /** Somebody typed another alt text. It belongs to the picture, so it is saved there. */
+  /** Somebody typed another alt text for this post. */
   onAlt?: (mediaId: string, alt: string) => void;
   onRemove?: () => void;
   onMoveUp?: () => void;

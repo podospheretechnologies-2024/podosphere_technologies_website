@@ -278,3 +278,75 @@ describe('saving the options of an Instagram post', () => {
     );
   });
 });
+
+describe('the alt text of a post', () => {
+  const IG = { ...YT, id: 'ig', name: 'Shop', providerIdentifier: 'instagram' };
+  const post = (mediaAlts?: Record<string, string>, type = 'draft') =>
+    savePostSchema.parse({
+      type,
+      date: DATE,
+      posts: [{ integrationId: 'ig', values: [{ content: 'New', mediaIds: ['a'], mediaAlts }] }],
+    });
+  const inLibrary = (alt: string | null) =>
+    library({ ...picture, id: 'a', customerId: 'client-a', mimeType: 'image/jpeg', alt } as never);
+  const media = () => saved().media[0];
+  const old = (alt: string, fields: object = {}) =>
+    stored(
+      {},
+      {
+        integrationId: 'ig',
+        integration: IG,
+        content: 'New',
+        media: [{ id: 'a', type: 'image', format: 'post', alt }],
+        ...fields,
+      }
+    );
+
+  beforeEach(() => {
+    db.socialIntegration!.findMany!.mockResolvedValue([IG]);
+    inLibrary('From the library');
+  });
+
+  it('is the one that was sent with it, also when that is none', async () => {
+    await postService.create(scope, post({ a: ' A vase ' }));
+    expect(media()).toMatchObject({ alt: 'A vase', ownAlt: true });
+    db.socialPost!.create!.mockClear();
+    await postService.create(scope, post({ a: '' }));
+    expect(media()).toMatchObject({ alt: null, ownAlt: true });
+    expect(() => post({ a: 'x'.repeat(501) })).toThrow(/at most 500/);
+  });
+
+  it('starts as the one of the library, and stays when that one changes', async () => {
+    await postService.create(scope, post());
+    expect(media()).toMatchObject({ alt: 'From the library', ownAlt: true });
+    old('Of this post', { media: [{ ...media(), alt: 'Of this post' }] });
+    db.socialPost!.create!.mockClear();
+    await postService.update(scope, 'group-1', post());
+    expect(media()).toMatchObject({ alt: 'Of this post', ownAlt: true });
+    expect(saved().approvalStep).toBe('CLIENT');
+  });
+
+  it('of an old post counts as its own only once somebody saved it with the post', async () => {
+    old('Automatic');
+    await postService.update(scope, 'group-1', post());
+    expect(media()).toMatchObject({ alt: 'Automatic' });
+    expect(media()).not.toHaveProperty('ownAlt');
+    db.socialPost!.create!.mockClear();
+    await postService.update(scope, 'group-1', post({ a: 'Automatic' }));
+    expect(media()).toMatchObject({ alt: 'Automatic', ownAlt: true });
+  });
+
+  it('asks a client who approved the post again, but not when nothing changed', async () => {
+    db.socialCustomer!.findMany!.mockResolvedValue([{ id: 'client-a', name: 'Brand A' }]);
+    old('Automatic', {
+      state: 'QUEUE',
+      approvalStep: 'APPROVED',
+      customer: { clientApprovalSince: new Date('2026-12-01T00:00:00Z') },
+    });
+    await postService.update(scope, 'group-1', post({ a: 'Automatic' }, 'schedule'));
+    expect(saved()).toMatchObject({ state: 'QUEUE', approvalStep: 'APPROVED' });
+    db.socialPost!.create!.mockClear();
+    await postService.update(scope, 'group-1', post({ a: 'A vase' }, 'schedule'));
+    expect(saved()).toMatchObject({ state: 'DRAFT', approvalStep: 'CLIENT' });
+  });
+});

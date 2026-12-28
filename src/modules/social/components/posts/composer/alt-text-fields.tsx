@@ -45,7 +45,7 @@ export function AltTextFields({
         <div id={id} className="border-border space-y-3 rounded-lg border p-3">
           <p className="text-muted-foreground text-xs">
             Say in a sentence what the picture shows. It is read out to people who cannot see it, on
-            Instagram, Facebook, Threads and LinkedIn. Not on stories.
+            Instagram, Facebook, Threads and LinkedIn. Not on stories. It counts for this post only.
           </p>
           {pictures.map(({ item, name }) => (
             <div key={item.id} className="flex gap-3">

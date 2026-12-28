@@ -222,6 +222,8 @@ describe('InstagramTagDialog', () => {
     expect(out).toContain('left:25%;top:80%');
     expect(out).toContain('aria-label="Tag 1, asha: 25% from the left, 80% from the top"');
     expect(out).toContain('value="asha"');
+    // Without this a finger on a pin scrolls the page instead of moving the pin.
+    expect(out).toMatch(/aria-label="Tag 1,[^>]*touch-none/);
     expect(out).not.toContain('value="ravi"');
     expect(out).toMatch(/aria-pressed="true" aria-label="Slide 1, 1 tagged"/);
     expect(out).toContain('aria-label="Slide 3, 1 tagged"');

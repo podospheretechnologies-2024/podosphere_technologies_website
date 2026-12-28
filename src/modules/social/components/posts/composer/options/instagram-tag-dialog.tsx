@@ -9,6 +9,7 @@ import { cn } from '@/shared/lib/cn';
 import { INSTAGRAM_MAX_TAGS, type InstagramTag } from '../../../../config/channel-options';
 import {
   freePlace,
+  isDrag,
   isPictureFull,
   nudge,
   pinProblem,
@@ -101,7 +102,7 @@ export function InstagramTagDialog({ pictures, tags, onSave, onClose }: TagDialo
       open
       size="lg"
       title="Tag people"
-      description="Tap the picture where somebody is, then type their Instagram name."
+      description="Tap the picture where somebody is, then type their Instagram name. Drag a number to move it."
       onClose={onClose}
       mayClose={mayClose}
     >
@@ -221,6 +222,9 @@ function PinnedPicture({
   onRemove: (key: string) => void;
   onPick: (key: string) => void;
 }) {
+  /** Where a finger or the mouse took hold of a pin. */
+  const held = useRef<{ clientX: number; clientY: number } | null>(null);
+  const dragged = useRef(false);
   return (
     <div className="text-center">
       <div className="relative inline-block max-w-full">
@@ -240,7 +244,28 @@ function PinnedPicture({
           <button
             key={pin.key}
             type="button"
-            onClick={() => onPick(pin.key)}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              held.current = { clientX: event.clientX, clientY: event.clientY };
+              dragged.current = false;
+            }}
+            onPointerMove={(event) => {
+              if (!held.current || !(dragged.current || isDrag(held.current, event))) return;
+              dragged.current = true;
+              // The box around the picture is as large as the picture.
+              const box = event.currentTarget.parentElement!.getBoundingClientRect();
+              onMove(pin.key, placeOfTap(box, event));
+            }}
+            onLostPointerCapture={() => {
+              held.current = null;
+            }}
+            onClick={(event) => {
+              // Letting go of a pin can be a click too, but nobody wants to type then. A click of
+              // the keyboard has no detail.
+              if (!dragged.current || event.detail === 0) onPick(pin.key);
+              dragged.current = false;
+            }}
             onKeyDown={(event) => {
               if (event.key === 'Delete' || event.key === 'Backspace') {
                 event.preventDefault();
@@ -253,9 +278,9 @@ function PinnedPicture({
               onMove(pin.key, place);
             }}
             aria-label={`Tag ${index + 1}${pin.username ? `, ${pin.username}` : ''}: ${percent(pin.x)}% from the left, ${percent(pin.y)}% from the top`}
-            title="Move with the arrow keys"
+            title="Drag it, or move it with the arrow keys"
             style={{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }}
-            className="focus-visible:ring-primary absolute flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-black/80 text-xs font-semibold text-white tabular-nums shadow outline-none focus-visible:ring-4"
+            className="focus-visible:ring-primary absolute flex size-7 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none items-center justify-center rounded-full border-2 border-white bg-black/80 text-xs font-semibold text-white tabular-nums shadow outline-none focus-visible:ring-4"
           >
             {index + 1}
           </button>
