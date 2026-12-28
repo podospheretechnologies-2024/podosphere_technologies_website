@@ -255,6 +255,24 @@ describe('inboxService.reply with files', () => {
     expect(again.unsent).toBeNull();
   });
 
+  it('sends no file twice when the answer of the first try got lost', async () => {
+    const files = [await tokenOf(PDF, 'prices.pdf'), await tokenOf(MP4, 'shop.mp4')];
+    await inboxService.reply(scope, 'thread-1', '', { files: files.slice(0, 1) });
+    const [{ data }] = db.messageCreate.mock.calls[0];
+    db.thread.mockResolvedValue(chat({ messages: [inbound('dm', 1), data] }));
+    fetchMock.mockClear();
+
+    await expect(inboxService.reply(scope, 'thread-1', 'Hi', { files })).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('Already sent in this chat: prices.pdf.'),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    // The same picture picked again is an upload of its own, and may go out again.
+    const again = [await tokenOf(PDF, 'prices.pdf'), files[1]];
+    await inboxService.reply(scope, 'thread-1', '', { files: again });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('starts no new part once Meta takes too long', async () => {
     const files = [await tokenOf(PDF), await tokenOf(MP4)];
     const now = Date.now();

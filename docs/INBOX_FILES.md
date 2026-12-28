@@ -37,7 +37,8 @@ Read on Dec 28, 2026. The app uses the Facebook login version: `graph.facebook.c
 - The stricter limit counts for both: pictures JPEG or PNG up to 8 MB (GIF as it is on Messenger), MP4 and PDF up to 25 MB, 10 files in one reply. WebP, AVIF, TIFF and pictures over 8 MB become a JPEG. HEIC and MOV are refused with advice.
 - `POST /api/social/inbox/{id}/files` stores one file and answers with a signed token for that chat only (24 hours). `POST .../reply` takes the tokens in `files`. Same right as a reply.
 - The file is stored like post media, at an address nobody can guess but anyone with the link can open: Meta has to fetch it. It gets no media library row.
-- Each file is a message of its own, in order, and the text comes last. So every message has its own id, an echo is recognised, and a send that stops half way is shown as it is: "2 of 3 sent", with only the rest kept in the composer.
+- Each file is a message of its own, in order, and the text comes last. So every message has its own id, an echo is recognised, and a send that stops half way is shown as it is: "2 of 3 sent", with only the rest kept in the upload tray.
+- The same upload is never sent twice in a chat. When a web server in between gave up and the person presses send again, the answer names the files that already went out.
 - Everything we can check is checked before the first file goes out. No new part starts after 30 seconds, so the request is not cut off without an answer.
 
 ## Showing them

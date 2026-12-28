@@ -300,6 +300,28 @@ function partProblem(error: unknown): string {
   return 'Meta did not answer, so look in the app whether the next one arrived.';
 }
 
+/**
+ * Every upload has its own address, so the same one again is a second try after a lost answer: a web
+ * server in between gave up, but the files still went out. The person must not get them twice.
+ */
+function assertNotSentYet(
+  messages: { direction: string; body: string; media?: unknown }[],
+  files: InboxMediaItem[]
+): void {
+  if (files.length === 0) return;
+  const sent = new Set(
+    messages
+      .filter(({ direction }) => direction === 'outbound')
+      .flatMap(({ body, media }) => readInboxMessage(body, media).media.map(({ url }) => url))
+  );
+  const again = files.filter(({ url }) => sent.has(url)).map(({ name }) => name ?? 'A file');
+  if (again.length === 0) return;
+  throw new HttpError(
+    409,
+    `Already sent in this chat: ${again.join(', ')}. Nothing went out now. Remove what was sent, then send the rest.`
+  );
+}
+
 /** Checked before a file goes out, so its text is not refused after it. */
 function assertTextFits(platform: string, text: string): void {
   const long =
@@ -725,6 +747,7 @@ export const inboxService = {
       assertTextFits(thread.platform, body);
     }
     const files = await inboxFileService.resolve(thread, tokens);
+    assertNotSentYet(thread.messages, files);
 
     const sendText = () =>
       kind === 'comment'
