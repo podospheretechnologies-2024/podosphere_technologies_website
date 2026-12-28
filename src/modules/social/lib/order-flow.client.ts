@@ -23,6 +23,8 @@ export type OrderFlowPatchInput = {
   onlyIf?: OrderFlowOnlyIf;
   variableMap?: OrderFlowVariableMap;
   stopIf?: OrderFlowStopIf;
+  /** Send it only when it changed: owners and admins may change it. */
+  cancelOnNo?: boolean;
 };
 
 export type OrderFlowActivityQuery = {

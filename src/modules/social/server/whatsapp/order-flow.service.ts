@@ -140,6 +140,7 @@ function toDetail(row: {
   onlyIf: unknown;
   variableMap: unknown;
   stopIf: unknown;
+  cancelOnNo: boolean;
 }): OrderFlowDetail {
   const key = row.flowKey as OrderFlowKey;
   const def = ORDER_FLOW_BY_KEY[key];
@@ -157,6 +158,7 @@ function toDetail(row: {
     onlyIf: parseOnlyIf(row.onlyIf),
     variableMap: parseVariableMap(row.variableMap),
     stopIf: parseStopIf(row.stopIf),
+    cancelOnNo: row.cancelOnNo,
     marketingHours: def.marketingHours,
     defaultDelay: def.defaultDelay,
   };
@@ -326,6 +328,10 @@ export const orderFlowService = {
       throw new HttpError(400, 'Choose an approved template before enabling this flow.');
     }
 
+    if (input.cancelOnNo && flowKey !== 'order_confirmed_cod') {
+      throw new HttpError(400, 'Only the COD confirmation can cancel an order.');
+    }
+
     const updated = await orderFlowRepository.updateFlow(row.id, {
       enabled: input.enabled,
       templateName: input.templateName,
@@ -345,6 +351,7 @@ export const orderFlowService = {
               )
             : undefined,
       stopIf: input.stopIf,
+      cancelOnNo: input.cancelOnNo,
     });
     return toDetail(updated);
   },

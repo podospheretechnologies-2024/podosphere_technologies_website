@@ -149,6 +149,8 @@ export function OrderFlowEditor({
     onOrderPlaced: true,
     onStopReply: true,
   });
+  const [cancelOnNo, setCancelOnNo] = useState(false);
+  const [savedCancelOnNo, setSavedCancelOnNo] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [testPhone, setTestPhone] = useState('');
   const [saving, setSaving] = useState(false);
@@ -170,6 +172,8 @@ export function OrderFlowEditor({
       onOrderPlaced: detail.stopIf.onOrderPlaced !== false,
       onStopReply: detail.stopIf.onStopReply !== false,
     });
+    setCancelOnNo(detail.cancelOnNo);
+    setSavedCancelOnNo(detail.cancelOnNo);
     setHydrated(true);
   }, [detail, hydrated, definition.defaultDelay]);
 
@@ -236,7 +240,9 @@ export function OrderFlowEditor({
           : { minCartValue: null, paymentType: 'any' },
         variableMap,
         stopIf,
+        cancelOnNo: cancelOnNo === savedCancelOnNo ? undefined : cancelOnNo,
       });
+      setSavedCancelOnNo(cancelOnNo);
       await onSaved();
       setMessage({ ok: true, text: 'Saved.' });
     } catch (err) {
@@ -531,6 +537,26 @@ export function OrderFlowEditor({
               the customer replies STOP
             </label>
           </section>
+
+          {flowKey === 'order_confirmed_cod' && (
+            <section className="space-y-2">
+              <p className="text-sm font-medium">When the customer replies NO</p>
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4"
+                  checked={cancelOnNo}
+                  onChange={(event) => setCancelOnNo(event.target.checked)}
+                />
+                Cancel the order in Shopify by itself
+              </label>
+              <p className="text-muted-foreground text-xs">
+                {cancelOnNo
+                  ? 'Only an unpaid order that nobody has started to pack or ship. The stock goes back and it cannot be undone. The store’s Shopify app needs the write_orders permission: add it to the app, then connect the store again. Owners and admins can change this.'
+                  : 'Off: your team gets an alert and cancels the order in Shopify.'}
+              </p>
+            </section>
+          )}
 
           <section className="border-border space-y-2 border-t pt-4">
             <p className="text-sm font-medium">Send a test to my number</p>

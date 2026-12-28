@@ -81,6 +81,9 @@ model SocialWhatsAppOrderFlow {
   variableMap      Json?
   /// Stop conditions: { onOrderPlaced?: bool, onStopReply?: bool }
   stopIf           Json?
+  /// order_confirmed_cod only: a customer's NO cancels the unshipped, unpaid order in Shopify.
+  /// Off: the team gets an alert and cancels it themselves.
+  cancelOnNo       Boolean  @default(false)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -147,6 +150,9 @@ model SocialWhatsAppOrderMessage {
   recoveredAt    DateTime?
   recoveredTotal Decimal?  @db.Decimal(14, 2)
   resultLabel    String?   @db.VarChar(120)
+  /// The customer's answer to the COD question: yes | no
+  customerReply  String?   @db.VarChar(8)
+  repliedAt      DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 

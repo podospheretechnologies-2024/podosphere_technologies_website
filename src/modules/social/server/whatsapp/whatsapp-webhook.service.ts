@@ -6,25 +6,11 @@ import { isWhatsAppUserId } from '../../config/whatsapp';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
 import { autoReplyService } from './auto-reply.service';
+import { codReplyService } from './cod-reply.service';
 import { leadWhatsAppService } from './lead-whatsapp.service';
 import { orderFlowRepository } from './order-flow.repository';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 import { verifyMetaHubSignature } from './meta-webhook-signature';
-
-/**
- * Stub: COD confirmation YES/NO replies.
- * Full handling (Shopify order note/tag/cancel) waits on write scopes + product decision.
- */
-async function maybeHandleCodYesNoReply(_input: {
-  organizationId: string;
-  customerId: string | null;
-  waId: string;
-  body: string;
-}): Promise<void> {
-  const token = _input.body.trim().toUpperCase().replace(/[.!]+$/, '');
-  if (token !== 'YES' && token !== 'NO') return;
-  // TODO(order-flows): look up recent order_confirmed_cod message for this waId and act.
-}
 
 const DEFAULT_PODOCRM_WHATSAPP_WEBHOOK_URL =
   'https://podocrm.podospheretechnologies.com/api/whatsapp/webhook';
@@ -54,6 +40,8 @@ interface WebhookMessage {
   id: string;
   timestamp: string;
   type: string;
+  /** The message this one answers: a swipe reply or a pressed button. */
+  context?: { id?: string };
   text?: { body?: string };
   image?: { caption?: string };
   button?: { text?: string };
@@ -379,6 +367,21 @@ export const whatsappWebhookService = {
             });
           }
           if (isNew) {
+            // Before the automatic answer, which would become the last message they got from us.
+            const codReply = await codReplyService
+              .find({
+                organizationId,
+                conversationId: conversation.id,
+                waId,
+                body,
+                quotedWamid: message.context?.id ?? null,
+                sentAt: timestamp,
+              })
+              .catch((error: unknown) => {
+                console.error(`[order-flows] could not match a COD answer to message ${message.id}`, error);
+                return null;
+              });
+            if (codReply) void codReplyService.apply(codReply);
             await autoReplyService.maybeReply({
               organizationId,
               customerId,
@@ -394,17 +397,6 @@ export const whatsappWebhookService = {
               phoneNumberId: webhookPhoneNumberId,
               waId,
               message: { id: saved.id, text: body, type: message.type, createdAt: timestamp },
-            });
-
-            // COD confirmation YES/NO → tag Shopify order (Phase 4 of order-flows plan).
-            // TODO(order-flows): when the last outbound COD confirm template is recent for this
-            // waId, map YES → keep / NO → cancel (or note) on the matching SocialWhatsAppOrderMessage
-            // and optionally tag the Shopify order. Stub only until Meta App Review + Shopify write scopes.
-            void maybeHandleCodYesNoReply({
-              organizationId,
-              customerId,
-              waId,
-              body,
             });
 
             // A reply stops the lead's follow-ups; a chat from an ad becomes a lead.
