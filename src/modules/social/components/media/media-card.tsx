@@ -49,6 +49,7 @@ export function MediaCard({
           </p>
           <p className="text-muted-foreground text-xs">
             {formatLabel} · {formatFileSize(media.fileSize)}
+            {media.aiGenerated && ' · AI-made'}
             {clientLabel ? ` · ${clientLabel}` : ''}
           </p>
         </div>

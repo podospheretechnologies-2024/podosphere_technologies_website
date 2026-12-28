@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/shared/lib/cn';
+import { AI_MEDIA_PAGE } from '../../../config/ai-media';
 import { MEDIA_FORMAT_OPTIONS, type MediaFormat } from '../../../config/media';
 import { POST_MAX_MEDIA } from '../../../config/posts';
 import { withPostFormat } from '../../../lib/post-media';
@@ -471,7 +472,12 @@ export function ThreadItemEditor({
           />
           <ToolbarButton label="Integrations" icon={<Plug className="size-3.5" />} disabled />
           <ToolbarButton label="AI Image" icon={<Sparkles className="size-3.5" />} disabled />
-          <ToolbarButton label="AI Video" icon={<Video className="size-3.5" />} disabled />
+          <ToolbarButton
+            label="AI Video"
+            icon={<Video className="size-3.5" />}
+            // In a new tab, so the post that is being written stays open.
+            onClick={() => window.open(AI_MEDIA_PAGE, '_blank', 'noopener')}
+          />
 
           <div className="ml-auto flex items-center gap-0.5">
             <FormatButton

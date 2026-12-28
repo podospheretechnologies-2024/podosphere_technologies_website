@@ -69,6 +69,46 @@ export function fromMetaMinorUnits(amount: number, currency: string): number {
   return META_WHOLE_UNIT_CURRENCIES.has(currency.toUpperCase()) ? amount : amount / 100;
 }
 
+/**
+ * The other way round: an amount a person typed, in the units Meta takes. Null when it is not a
+ * usable amount: zero, negative, or with more decimals than the currency has.
+ */
+export function toMetaMinorUnits(amount: number, currency: string): number | null {
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const units = META_WHOLE_UNIT_CURRENCIES.has(currency.toUpperCase()) ? amount : amount * 100;
+  const whole = Math.round(units);
+  // 19.99 * 100 is 1998.9999999999998, so allow the rounding of the computer and nothing more.
+  if (!Number.isSafeInteger(whole) || whole < 1 || Math.abs(units - whole) > 1e-4) {
+    return null;
+  }
+  return whole;
+}
+
+/** What to type instead when `toMetaMinorUnits` gives null. */
+export function budgetAmountHint(currency: string): string {
+  return META_WHOLE_UNIT_CURRENCIES.has(currency.toUpperCase())
+    ? 'Enter a whole amount above 0.'
+    : 'Enter an amount above 0, with at most 2 decimals.';
+}
+
+/** 1.0 = a daily budget can at most double, in one change and within 24 hours. */
+export const ADS_MAX_BUDGET_INCREASE = 1.0;
+
+/** Meta may start the learning phase again after a larger step than this. */
+export const ADS_LEARNING_BUDGET_CHANGE = 0.2;
+
+/** Buttons that Meta allows on an ad with a lead form. */
+export const ADS_LEAD_BUTTONS = [
+  { value: 'LEARN_MORE', label: 'Learn more' },
+  { value: 'SIGN_UP', label: 'Sign up' },
+  { value: 'GET_QUOTE', label: 'Get quote' },
+  { value: 'APPLY_NOW', label: 'Apply now' },
+  { value: 'SUBSCRIBE', label: 'Subscribe' },
+  { value: 'DOWNLOAD', label: 'Download' },
+] as const;
+
+export type AdsLeadButton = (typeof ADS_LEAD_BUTTONS)[number]['value'];
+
 export function isPausedAdsStatus(status: string): boolean {
   return PAUSED_STATUSES.has(status);
 }

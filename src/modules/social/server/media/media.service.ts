@@ -35,6 +35,8 @@ interface UploadMediaInput {
   body: ReadableStream<Uint8Array> | null;
   declaredSize?: number;
   format?: MediaFormat;
+  /** Made with AI voice or video (see server/ai-media). */
+  aiGenerated?: boolean;
 }
 
 const formatToDb: Record<MediaFormat, SocialMediaFormat> = {
@@ -86,6 +88,7 @@ function toMediaItem(media: SocialMedia): MediaItem {
     variantUrl: media.variantPath,
     variantKey: readVariantKey(media.variantKey),
     customerId: media.customerId,
+    aiGenerated: media.aiGenerated,
     createdAt: media.createdAt.toISOString(),
   };
 }
@@ -161,6 +164,7 @@ export const mediaService = {
     body,
     declaredSize,
     format = DEFAULT_MEDIA_FORMAT,
+    aiGenerated = false,
   }: UploadMediaInput): Promise<MediaItem> {
     if (!body) {
       throw new HttpError(400, 'No file was uploaded');
@@ -211,6 +215,7 @@ export const mediaService = {
         format: formatToDb[format],
         mimeType: detected.mimeType,
         fileSize: buffer.byteLength,
+        aiGenerated,
         status: 'READY',
       });
 
@@ -261,6 +266,7 @@ export const mediaService = {
       format: formatToDb[format],
       mimeType: detected.mimeType,
       fileSize: size,
+      aiGenerated,
       status: 'READY',
     });
 

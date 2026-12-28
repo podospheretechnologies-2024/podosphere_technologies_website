@@ -77,6 +77,7 @@ function toFrameMedia(media: PostMedia, format: MediaFormat): MediaItem {
     variantUrl: null,
     variantKey: null,
     customerId: null,
+    aiGenerated: false,
     createdAt: new Date().toISOString(),
   };
 }

@@ -9,6 +9,10 @@ import {
   AUTOMATION_QUEUE_NAME,
 } from '@/modules/social/server/automation/automation.queue';
 import {
+  AI_MEDIA_QUEUE_NAME,
+  getAiMediaQueue,
+} from '@/modules/social/server/ai-media/ai-media.queue';
+import {
   getWeeklyPlanQueue,
   AI_WEEKLY_PLAN_QUEUE_NAME,
 } from '@/modules/social/server/ai/weekly-plan.queue';
@@ -22,6 +26,10 @@ import {
   getIntegrationQueue,
   INTEGRATION_QUEUE_NAME,
 } from '@/modules/social/server/integrations/integration.queue';
+import {
+  getMetaEventQueue,
+  META_EVENT_QUEUE_NAME,
+} from '@/modules/social/server/meta-events/meta-event.queue';
 import {
   getOpsPortalQueue,
   OPS_PORTAL_QUEUE_NAME,
@@ -116,11 +124,13 @@ async function getQueueDepths(): Promise<Record<string, JobCounts>> {
     [ALERT_QUEUE_NAME, getAlertQueue()],
     [REPORT_QUEUE_NAME, getReportQueue()],
     [AI_WEEKLY_PLAN_QUEUE_NAME, getWeeklyPlanQueue()],
+    [AI_MEDIA_QUEUE_NAME, getAiMediaQueue()],
     [GROWTH_QUEUE_NAME, getGrowthQueue()],
     [ORDER_FLOW_QUEUE_NAME, getOrderFlowQueue()],
     [GOOGLE_SHEETS_QUEUE_NAME, getGoogleSheetsQueue()],
     [PODOCRM_PING_QUEUE_NAME, getPodoCrmPingQueue()],
     [INBOX_QUEUE_NAME, getInboxQueue()],
+    [META_EVENT_QUEUE_NAME, getMetaEventQueue()],
     [OPS_PORTAL_QUEUE_NAME, getOpsPortalQueue()],
   ] as const;
 

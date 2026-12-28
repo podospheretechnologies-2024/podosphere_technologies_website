@@ -2,10 +2,12 @@ import type { NextRequest } from 'next/server';
 import { z } from 'zod';
 import {
   subscribeAppPageAndInstagramWebhooks,
+  subscribeScopedAdAccounts,
   subscribeScopedMetaPages,
 } from '@/modules/social/server/integrations/providers/meta/meta-webhook-subscribe';
-import { requirePlatformAdmin } from '@/shared/server/access';
-import { getClientScope } from '@/shared/server/client-scope';
+import type { WebhookRefreshResult } from '@/modules/social/types/meta-events';
+import { requireRole } from '@/shared/server/access';
+import { scopeFromAccess, resolveSelectedClientId } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
 
 const bodySchema = z
@@ -16,31 +18,33 @@ const bodySchema = z
   .optional();
 
 /**
- * Subscribe Meta Page + Instagram webhooks to POST /api/webhooks/meta.
+ * Subscribe Meta Page, Instagram and ad account webhooks to POST /api/webhooks/meta.
  *
- * - App-level: POST /{app-id}/subscriptions for objects `page` and `instagram`
- * - Page-level: POST /{page-id}/subscribed_apps for each connected Page
+ * - Page-level: POST /{page-id}/subscribed_apps for each connected Page of the client on screen,
+ *   and the same for its ad accounts. For workspace owners and admins.
+ * - App-level: POST /{app-id}/subscriptions. One setting for every workspace on this server, so it
+ *   only runs for a platform admin, and the address is always this server's own.
  *
- * Mirrors WhatsApp's POST /api/social/whatsapp/settings webhook configure.
- * The app-level part is one setting for every workspace on this server, so only a platform admin
- * may run it, and the address is always this server's own.
- * Missing Meta tokens/env return ok:false entries — does not fail CI hard.
+ * What Meta refuses comes back as ok:false or in `refused`, never as an error.
  */
 export async function POST(request: NextRequest) {
   try {
-    await requirePlatformAdmin();
-    const scope = await getClientScope('inbox');
+    const access = await requireRole('ADMIN');
+    const scope = scopeFromAccess(access, await resolveSelectedClientId(), 'inbox');
     const json = await request.json().catch(() => ({}));
     const body = bodySchema.parse(json) ?? { subscribePages: true };
 
-    const app = await subscribeAppPageAndInstagramWebhooks();
-    const pages = body.subscribePages !== false ? await subscribeScopedMetaPages(scope) : [];
+    const app = access.isPlatformAdmin ? await subscribeAppPageAndInstagramWebhooks() : [];
+    const [pages, adAccounts] = body.subscribePages
+      ? await Promise.all([subscribeScopedMetaPages(scope), subscribeScopedAdAccounts(scope)])
+      : [[], []];
 
     return Response.json({
       app,
       pages,
-      ok: [...app, ...pages].some((r) => r.ok),
-    });
+      adAccounts,
+      ok: [...app, ...pages, ...adAccounts].some((r) => r.ok),
+    } satisfies WebhookRefreshResult);
   } catch (error) {
     return errorResponse(error);
   }

@@ -57,6 +57,7 @@ vi.mock('./integration.repository', () => ({
 }));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
+    socialSyncState: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     organization: { findUnique: vi.fn() },
     socialIntegration: { findMany: vi.fn(), count: vi.fn() },
   },
