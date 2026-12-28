@@ -30,6 +30,10 @@ interface PostsListProps {
   /** Show only this channel's posts. */
   channel?: { id: string; name: string } | null;
   onShowAllChannels?: () => void;
+  /** Show only posts with this tag. */
+  tagId?: string | null;
+  /** Takes the channel and the tag away. */
+  onClearFilters?: () => void;
   onEdit?: (group: string) => void;
   onDuplicate?: (group: string) => void;
   /** The one client on screen; without it posts cannot be sent in one go. */
@@ -52,6 +56,8 @@ export function PostsList({
   client,
   channel,
   onShowAllChannels,
+  tagId,
+  onClearFilters,
 }: PostsListProps) {
   const rights = usePostRights();
   const [filter, setFilter] = useState<PostListFilter>('all');
@@ -62,7 +68,7 @@ export function PostsList({
   const [picked, setPicked] = useState<string[]>([]);
   const sendsMany = rights.canApprove && client;
 
-  const { data, error, isLoading, mutate } = usePostsList(page, filter, channel?.id);
+  const { data, error, isLoading, mutate } = usePostsList(page, filter, channel?.id, tagId);
   const pages = data?.pages ?? 0;
 
   function changeFilter(next: PostListFilter) {
@@ -226,6 +232,11 @@ export function PostsList({
         />
       ) : isLoading && !data ? (
         <p className="text-muted-foreground text-sm">Loading posts…</p>
+      ) : data && data.results.length === 0 && (channel || tagId) ? (
+        <EmptyState
+          title="No posts match"
+          action={<Button onClick={onClearFilters}>Clear filters</Button>}
+        />
       ) : data && data.results.length === 0 ? (
         <EmptyState title="No posts here" description={emptyMessages[filter]} />
       ) : (
