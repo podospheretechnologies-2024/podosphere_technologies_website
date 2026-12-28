@@ -129,6 +129,10 @@ model SocialCustomer {
   autoPlanImages         Boolean @default(false) @map("auto_plan_images")
   /// Client approval: null = off. A post made after this moment is only published once it is APPROVED.
   clientApprovalSince    DateTime? @map("client_approval_since")
+  /// Remind the client by email and in their Chat tab while posts wait for their approval.
+  approvalReminderEnabled Boolean   @default(false) @map("approval_reminder_enabled")
+  /// When the last such reminder was claimed. Setting it is the lock, so none is sent twice.
+  approvalReminderLastAt  DateTime? @map("approval_reminder_last_at")
   /// Off = the client's WhatsApp keyword rules answer nobody. The rules stay stored.
   whatsappAutoReplyEnabled Boolean @default(false) @map("whatsapp_auto_reply_enabled")
   /// Client id in the agency's Operations portal when the two are linked (unique per organization).
@@ -183,6 +187,7 @@ model SocialCustomer {
   clientDocuments       SocialClientDocument[]
   teamChats             SocialTeamChat[]
   clientMessageReads    SocialClientMessageRead[]
+  approvalReminders     SocialApprovalReminder[]
   opsClients            OpsClient[]
   inboxAutoSettings     SocialInboxAutoSettings?
   inboxAutoRules        SocialInboxAutoRule[]
@@ -1281,7 +1286,7 @@ model AdAccount {
   @@map("ad_accounts")
 }
 
-// Google Ads connector: one OAuth connection per organization (read-only reporting).
+// Google Ads connector: one OAuth connection per organization.
 model SocialGoogleAdsConnection {
   id              String    @id @default(uuid())
   organizationId  String    @unique
@@ -1458,6 +1463,29 @@ model SocialClientMessageRead {
   @@unique([customerId, readerType, readerId])
   @@index([organizationId])
   @@map("social_client_message_reads")
+}
+
+/// One automatic "posts wait for your approval" reminder to a client, written before it is sent.
+model SocialApprovalReminder {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  /// pending | sent | failed. A pending one may have been sent, so only a failed one is not counted.
+  status         String   @default("pending") @db.VarChar(16)
+  /// How many posts waited.
+  waiting        Int
+  /// Portal logins it was emailed to.
+  emails         Int      @default(0)
+  /// It is also a line in the client's Chat tab.
+  chat           Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, createdAt])
+  @@index([organizationId])
+  @@map("social_approval_reminders")
 }
 
 enum SocialTeamChatKind {
@@ -1791,7 +1819,9 @@ model SocialInboxMessage {
   direction  String
   body       String    @db.Text
   externalId String?
-  // Set when this inbound comment is hidden on Meta (is_hidden=true).
+  // Comments: the post it was written under, as Meta names it. Null when Meta did not say.
+  postExternalId String? @map("post_external_id") @db.VarChar(191)
+  // Set when this inbound comment is hidden or deleted on Meta.
   hiddenAt   DateTime?
   // 'comment' | 'dm': one person's comments and direct messages share a chat. Null on old rows.
   kind       String?   @db.VarChar(16)
@@ -1872,6 +1902,8 @@ model SocialInboxAutoRule {
   active         Boolean   @default(true)
   source         String    @db.VarChar(16) // 'comment' | 'dm' | 'both'
   platform       String?   @db.VarChar(16) // null = Instagram and Facebook
+  // Only for comments under this post (its id at Meta). Null = under every post.
+  postExternalId String?   @map("post_external_id") @db.VarChar(191)
   trigger        String    @map("trigger_type") @db.VarChar(16) // 'keyword' | 'first_message' | 'any'
   keywords       Json // string[]
   when           String    @default("always") @map("when_active") @db.VarChar(16) // 'always' | 'open_hours' | 'closed_hours'
@@ -2340,23 +2372,24 @@ model SocialLeadForm {
   @@map("social_lead_forms")
 }
 
-/// Every change to a Meta ad account made from Podo Social, also the ones that failed. Never holds a token.
+/// Every change to a Meta or Google ad account made from Podo Social, also the ones that failed. Never holds a token.
 model AdChangeLog {
   id             String   @id @default(uuid())
   organizationId String
+  /// AdAccount.id, or `google:<customer id>` for a Google Ads account (that row is made anew on a reconnect)
   adAccountId    String
   /// The person who pressed the button (for support access: the support person).
   userId         String
-  /// status | budget | rename | duplicate | create_lead_campaign
+  /// status | budget | rename | duplicate | create_lead_campaign | exclude_term
   action         String   @db.VarChar(24)
-  /// campaign | adset | ad
+  /// campaign | adset | ad | ad_group (Google)
   level          String   @db.VarChar(16)
-  /// Meta id; empty when nothing was created.
+  /// Meta or Google id; empty when nothing was created.
   entityId       String
   entityName     String   @db.VarChar(512)
   before         Json
   after          Json
-  /// Objects Meta made for this change: { level, id }[].
+  /// Objects Meta or Google made for this change: { level, id }[].
   createdIds     Json?
   /// ok | failed | partial (something was left behind in Meta) | unsure (no clear answer, or never finished)
   result         String   @db.VarChar(12)

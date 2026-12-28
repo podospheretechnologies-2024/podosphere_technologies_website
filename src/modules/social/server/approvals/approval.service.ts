@@ -461,8 +461,14 @@ async function queueApprovedGroup(organizationId: string, group: string) {
 }
 
 export const approvalService = {
-  /** Mint the one-time link sent to the client (e.g. by email/WhatsApp). Never store the raw token. */
-  async generateMagicLink(approverId: string): Promise<string> {
+  /**
+   * Mint the one-time link sent to the client (e.g. by email/WhatsApp). Never store the raw token.
+   * `openCalendar`: signing in lands on the posts that wait for them instead of the first tab.
+   */
+  async generateMagicLink(
+    approverId: string,
+    { openCalendar = false }: { openCalendar?: boolean } = {}
+  ): Promise<string> {
     const approver = await loadApprover(approverId);
 
     const token = await new SignJWT({
@@ -478,7 +484,7 @@ export const approvalService = {
       .setExpirationTime('72h')
       .sign(SECRET);
 
-    return `${getServerEnv().APP_URL}/api/approver/verify?token=${token}`;
+    return `${getServerEnv().APP_URL}/api/approver/verify?token=${token}${openCalendar ? '&open=calendar' : ''}`;
   },
 
   /**

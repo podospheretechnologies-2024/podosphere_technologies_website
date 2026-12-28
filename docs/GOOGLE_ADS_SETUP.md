@@ -10,8 +10,10 @@ Do **not** change Google console settings from this doc — use it to verify wha
 > (YouTube, Business Profile, Sheets), so neither can break the other.
 > What remains is the **Explorer access application** and connecting once.
 
-The connector is **read-only**: it never creates, edits or pauses Google Ads entities.
-See the header comment in `src/modules/social/server/google-ads/google-ads.service.ts`.
+The connector reads, and since 27 Dec 2026 an **admin** can also make three kinds of change from the
+Google tab: pause or turn on (campaign, ad group, ad), change a campaign's own daily budget, and
+exclude a search term. Everything else stays in Google Ads. See §8 for the safety rules, §9 for what
+is confirmed by Google's docs, and §10 for the first try on a real account.
 
 ---
 
@@ -25,6 +27,9 @@ See the header comment in `src/modules/social/server/google-ads/google-ads.servi
 | Access-token refresh | `getValidAccessToken` (refresh token stored encrypted) |
 | Account discovery | `discoverAccounts` — `customer` then `customer_client` for manager logins |
 | Spend / campaigns / ad groups / ads | `googleAdsService.overview` (GAQL via `googleAds:searchStream`) |
+| Extra tables, read when a tab is opened | `google-ads-report.service.ts` → `accounts/[id]/report?view=…` |
+| Changes (admin only) | `google-ads-write.service.ts` → `accounts/[id]/status`, `/budget`, `/exclude-term` |
+| Log of the changes | `ad_change_logs` with `adAccountId = google:<customer id>` → `accounts/[id]/change-log` |
 | Map an account to a Podo client | `assignAccount` → `social_google_ads_accounts.customerId` |
 | Status + missing-env surface | `getStatus` → `src/modules/social/components/ads/google-ads-panel.tsx` |
 
@@ -41,7 +46,7 @@ Google **sunset developer tokens on 9 September 2026**. API access level is now 
 | Level | Covers | Notes |
 |-------|--------|-------|
 | Test | Test accounts only | Granted by completing API sign-up |
-| **Explorer** | Test + production | Capped ~2,880 operations/day. **Enough for this read-only dashboard.** |
+| **Explorer** | Test + production | Capped ~2,880 operations/day. **Enough for this dashboard.** |
 | Basic | Test + production | Higher cap; also requires completed brand verification |
 | Standard | Test + production | No operation cap |
 
@@ -49,8 +54,12 @@ Google **sunset developer tokens on 9 September 2026**. API access level is now 
 → **Google Ads API** → **Access levels** → **Manage** → apply for **Explorer**.
 Apply there, not in the Google Ads API Center.
 
-Because `overview` issues 5 GAQL calls per account per page load, Explorer's daily cap is the
-number to watch if many accounts are refreshed often — not a blocker at current client counts.
+`overview` issues 5 GAQL calls per account per page load. An extra tab issues 1 call when it is
+opened (2 for search terms, places and campaign numbers) and is not read again until "Read again",
+other dates or a change made here.
+A pause or an excluded term takes 3 calls (read, check, change), a budget 4, and the overview is read
+again after each. Explorer's daily cap is the number to watch if many accounts are refreshed often —
+not a blocker at current client counts.
 
 ---
 
@@ -155,6 +164,85 @@ the UI is the message Google returned.
       so YouTube / Business Profile / Sheets stop depending on a personal Gmail
 - [ ] `v24` is pinned; move to `v25`/`v26` before the ~May 2027 sunset
 
+---
+
+## 8. Changes from Podo Social: the safety rules
+
+Same rules as the Meta side (`server/ads/ads-write.service.ts`); the shared part is
+`server/ads/ads-change.ts`.
+
+- Only `OWNER`/`ADMIN`, only in the client scope, and only with `confirm: true` in the request, which
+  the dialog sends after the person said yes.
+- The live object is read first and must be in that customer account, by its resource name.
+- One change at a time per object (Redis lock).
+- Every change has a row in `ad_change_logs`, written before Google is asked, also when it fails.
+- Google checks the change with `validateOnly: true`; only then the same operation is sent for real,
+  once. A timeout, a 5xx, a 499 or an answer without a result is stored as `unsure` and never repeated.
+- Budget: only when `campaign_budget.explicitly_shared` is `false`, `reference_count` is not above 1
+  and `period` is `DAILY`. The amount must be a multiple of `currency_constant.billable_unit_micros`.
+  Another live value than the person saw gives 409. At most double within 24 hours, counted from the
+  lowest budget in the log, also after a disconnect and reconnect.
+- An excluded term is a negative keyword, exact match unless the person chooses phrase. Broad is not
+  offered. It is undone in Google Ads.
+
+Form answers are read live and shown, never stored or passed on. They need the "View ads" and the
+"Leads" right on the client.
+
+---
+
+## 9. What Google's docs confirm
+
+Read on 27 Dec 2026, all under `https://developers.google.com/google-ads/api/`. **Nothing here was
+tried on a live account yet.**
+
+| Used for | Page |
+|----------|------|
+| `POST /v24/customers/{id}/googleAds:mutate`, `mutateOperations` | `rest/examples`, `docs/campaigns/search-campaigns/getting-started`, `docs/mutating/bulk-mutate`, `diff-tool/v25/versus-v24/diffs/full/services/google_ads_service` |
+| `update`/`updateMask` in REST, snake case inside the mask | `rest/common/mutate`, `rest/examples`, `rest/design/json-mappings` |
+| `validateOnly` checks fully and executes nothing; all or nothing without `partialFailure` | `docs/concepts/api-structure`, `docs/mutating/bulk-mutate`, `samples/validate-ad` |
+| Pause and turn on | `docs/ads/mutate-ads`, `samples/pause-ad`, `rest/design/resource-names` |
+| Negative keywords on a campaign and an ad group | `samples/add-campaign-targeting-criteria`, `docs/campaigns/search-campaigns/getting-started`, `diff-tool/…/resources/ad_group_criterion` |
+| Budget fields, shared or not, smallest unit | `fields/v24/campaign_budget`, `docs/campaigns/budgets/create-budgets`, `docs/campaigns/budgets/share-budgets`, `fields/v24/currency_constant`, `docs/common-errors` |
+| Which errors leave the outcome open | `docs/best-practices/understand-api-errors`, `docs/best-practices/error-types` |
+| Search terms, keywords, age, gender | `docs/query/cookbook`, `docs/reporting/segmentation`, `fields/v24/search_term_view`, `fields/v24/keyword_view`, `docs/reporting/criteria-metrics` |
+| Device and hour | `docs/reporting/segmentation`, `fields/v24/campaign`, `fields/v16/campaign` |
+| Places and their names | `docs/experiments/pull-geo-data`, `fields/v26/geographic_view`, `fields/v24/geo_target_constant` |
+| Conversion value, ROAS, impression share and its edge values | `diff-tool/…/common/metrics`, `fields/v24/campaign`, `fields/v23/campaign` |
+| Conversions by action | `docs/conversions/reporting` |
+| Recommendations | `docs/recommendations`, `fields/v25/recommendation`, `diff-tool/…/resources/recommendation` |
+| Form answers | `fields/v24/lead_form_submission_data`, `rest/reference/rest/v20/LeadFormSubmissionData` |
+| Query rules | `docs/query/grammar` |
+
+Not certain until the first live try:
+
+- The two JSON names `campaignCriterionOperation` and `adGroupCriterionOperation` follow from the
+  documented `campaign_criterion_operation` / `ad_group_criterion_operation` and the camel case rule;
+  no REST sample shows them. A wrong name fails at the check, before anything changes.
+- `search_impression_share` and `search_rank_lost_impression_share` together with `FROM campaign`: the
+  pages list the metrics, but the part that shows them for campaigns could not be read. They are asked
+  in a query of their own, so a refusal only leaves those columns empty.
+- That Google sends `explicitlyShared: false` and does not leave it out. If it is left out, the budget
+  button does not show and the server refuses.
+
+Left out because it is not confirmed or not wanted: spend per conversion action, search terms of
+Performance Max (`search_term_view` has none), a check whether a negative keyword is there already,
+applying recommendations, creating campaigns, keyword planner.
+
+---
+
+## 10. First live try
+
+Use a **test account** or a paused campaign with a small budget of its own, and look in Google Ads
+after each step.
+
+1. Open every tab once and compare spend with Google Ads for the same dates.
+2. Pause a campaign, then turn it on again. Look at the **Changes** tab.
+3. Raise a budget a little, then lower it again.
+4. Try a campaign with a shared budget: there must be no **Budget** button.
+5. Exclude a harmless term in one ad group and find it under negative keywords in Google Ads.
+
 Config is covered by `src/modules/social/server/google-ads/google-ads-config.test.ts`.
+Changes, tables and rights: `google-ads-write.service.test.ts`, `google-ads-report.service.test.ts`,
+`src/app/api/social/ads/google/accounts/[id]/google-ads-routes.test.ts`.
 
 See also: `SOCIAL_PENDING.md`, `docs/ops-runbook.md`, `.env.example`.
