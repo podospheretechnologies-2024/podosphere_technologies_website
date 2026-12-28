@@ -26,8 +26,7 @@ export async function DELETE(request: NextRequest, ctx: Context) {
     const { id } = await ctx.params;
     const { gc } = await growthRequest('approve');
     const files = new URL(request.url).searchParams.get('files') === '1';
-    await creatorRemovalService.removeCollab(gc, id, { files });
-    return Response.json({ ok: true });
+    return Response.json(await creatorRemovalService.removeCollab(gc, id, { files }));
   } catch (error) {
     return errorResponse(error);
   }

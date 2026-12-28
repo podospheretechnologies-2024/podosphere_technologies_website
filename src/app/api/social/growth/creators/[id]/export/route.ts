@@ -11,11 +11,11 @@ export async function GET(
 ) {
   try {
     const { id } = await ctx.params;
-    const { gc, canDraft, isAdmin } = await growthRequest('approve');
-    if (!canDraft) {
+    const viewer = await growthRequest('approve');
+    if (!viewer.canDraft) {
       throw new HttpError(403, 'The file holds contact details, so it also needs the Draft right.');
     }
-    const data = await creatorRemovalService.exportCreator(gc, id, isAdmin);
+    const data = await creatorRemovalService.exportCreator(viewer.gc, id, viewer);
     const name = campaignSlug(data.creator.name) || 'data';
     return new Response(JSON.stringify(data, null, 2), {
       headers: {

@@ -129,81 +129,82 @@ export function AddCreator({
       }
     >
       <form
-        className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
           void add();
         }}
       >
-        <SegmentedControl label="Who" options={MODES} value={mode} onChange={setMode} />
-        {mode === 'new' ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Name">
-              <Input
-                required
-                value={form.name}
-                maxLength={120}
-                onChange={(e) => set('name', e.target.value)}
-              />
+        <fieldset disabled={isBusy} className="flex min-w-0 flex-col gap-4">
+          <SegmentedControl label="Who" options={MODES} value={mode} onChange={setMode} />
+          {mode === 'new' ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Name">
+                <Input
+                  required
+                  value={form.name}
+                  maxLength={120}
+                  onChange={(e) => set('name', e.target.value)}
+                />
+              </Field>
+              <Field label="Instagram (optional)">
+                <Input
+                  value={form.instagram}
+                  maxLength={65}
+                  placeholder="@name"
+                  autoCapitalize="none"
+                  onChange={(e) => set('instagram', e.target.value)}
+                />
+              </Field>
+            </div>
+          ) : (
+            <PickCreator picked={picked} onPick={setPicked} />
+          )}
+          <Field label="What is it for?">
+            <Input
+              required
+              value={form.title}
+              maxLength={160}
+              placeholder="Diwali gift box reel"
+              onChange={(e) => set('title', e.target.value)}
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Deal">
+              <select
+                className={selectClass}
+                value={form.dealType}
+                onChange={(e) => set('dealType', e.target.value)}
+              >
+                {CREATOR_DEALS.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </Field>
-            <Field label="Instagram (optional)">
-              <Input
-                value={form.instagram}
-                maxLength={65}
-                placeholder="@name"
-                autoCapitalize="none"
-                onChange={(e) => set('instagram', e.target.value)}
-              />
+            <Field label="Stage">
+              <select
+                className={selectClass}
+                value={form.stage}
+                onChange={(e) => set('stage', e.target.value)}
+              >
+                {CREATOR_STAGES.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </Field>
           </div>
-        ) : (
-          <PickCreator picked={picked} onPick={setPicked} />
-        )}
-        <Field label="What is it for?">
-          <Input
-            required
-            value={form.title}
-            maxLength={160}
-            placeholder="Diwali gift box reel"
-            onChange={(e) => set('title', e.target.value)}
-          />
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Deal">
-            <select
-              className={selectClass}
-              value={form.dealType}
-              onChange={(e) => set('dealType', e.target.value)}
-            >
-              {CREATOR_DEALS.map(({ id, label }) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Stage">
-            <select
-              className={selectClass}
-              value={form.stage}
-              onChange={(e) => set('stage', e.target.value)}
-            >
-              {CREATOR_STAGES.map(({ id, label }) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-        <ErrorLine error={error} />
-        <Button
-          type="submit"
-          className="self-start"
-          disabled={isBusy || (mode === 'existing' && !picked)}
-        >
-          {isBusy ? 'Adding…' : 'Add'}
-        </Button>
+          <ErrorLine error={error} />
+          <Button
+            type="submit"
+            className="self-start"
+            disabled={isBusy || (mode === 'existing' && !picked)}
+          >
+            {isBusy ? 'Adding…' : 'Add'}
+          </Button>
+        </fieldset>
       </form>
     </Modal>
   );

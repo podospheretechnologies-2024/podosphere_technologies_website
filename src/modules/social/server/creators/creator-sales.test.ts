@@ -15,7 +15,16 @@ vi.mock('../growth/shopify.service', () => ({}));
 vi.mock('../growth/growth.queue', () => ({ enqueuePostSalesSync: vi.fn() }));
 
 import { postSalesService } from '../post-sales/post-sales.service';
-import { A, B, gcOf, resetDb, rowsOf, transactionOf, type FakeDb } from './creators.fixture';
+import {
+  A,
+  B,
+  gcOf,
+  resetDb,
+  rowsOf,
+  transactionOf,
+  viewerOf,
+  type FakeDb,
+} from './creators.fixture';
 import { creatorsService } from './creators.service';
 
 const add = rowsOf(db);
@@ -139,7 +148,7 @@ it('gives each order at most one creator, beside what the post got', async () =>
     [null, null],
   ]);
   expect(db.socialPostSale!.rows[1]).toMatchObject({ postGroup: 'p1', creatorCollabId: 'kabir' });
-  const { collabs } = await creatorsService.panel(gc, { canDraft: true, isAdmin: false });
+  const { collabs } = await creatorsService.panel(gc, viewerOf());
   const priya = collabs.find((row) => row.id === 'priya')!;
   // Orders 1 and 6 by code, 3 by click; 7 is cancelled and 4 only an earlier click.
   expect(priya.sales).toMatchObject({

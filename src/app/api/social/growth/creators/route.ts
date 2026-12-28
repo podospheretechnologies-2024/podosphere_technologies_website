@@ -8,9 +8,10 @@ import type { CreatorsPanel } from '@/modules/social/types/creators';
 /** The creators of this client: stages, deliverables, codes and the orders they brought. */
 export async function GET() {
   try {
-    const { gc, canDraft, canReview, isAdmin } = await growthRequest('view');
+    const viewer = await growthRequest('view');
+    const { canDraft, canReview, isAdmin } = viewer;
     return Response.json({
-      ...(await creatorsService.panel(gc, { canDraft, isAdmin })),
+      ...(await creatorsService.panel(viewer.gc, viewer)),
       canEdit: canDraft,
       canApprove: canReview,
       isAdmin,

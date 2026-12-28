@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal } from '@/shared/components/ui/modal';
 import { cn } from '@/shared/lib/cn';
 import { stageLabel } from '../../config/creators';
@@ -23,6 +23,13 @@ const TABS: { id: DrawerTab; label: string }[] = [
   { id: 'sales', label: 'Sales' },
   { id: 'messages', label: 'Messages' },
 ];
+
+/** Where an arrow key leads from this tab, round and round; null for any other key. */
+export function tabAfter(key: string, current: DrawerTab): DrawerTab | null {
+  const index = TABS.findIndex(({ id }) => id === current);
+  const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: TABS.length - 1 }[key];
+  return next === undefined ? null : TABS[(next + TABS.length) % TABS.length]!.id;
+}
 
 export interface SectionProps {
   collab: CreatorCollab;
@@ -49,9 +56,11 @@ export function CreatorDrawer({
   panel: CreatorsPanel;
   initialTab: DrawerTab;
   onChanged: () => Promise<unknown>;
-  onClose: () => void;
+  /** `keptFiles`: names of files that had to stay when the creator was deleted. */
+  onClose: (keptFiles?: string[]) => void;
 }) {
   const [tab, setTab] = useState(initialTab);
+  const activeTab = useRef<HTMLButtonElement>(null);
   /** "deliverables:<id>" and the like. */
   const [unsaved, setUnsaved] = useState<readonly string[]>([]);
   const hasUnsaved = unsaved.length > 0;
@@ -68,6 +77,11 @@ export function CreatorDrawer({
     window.addEventListener('beforeunload', ask);
     return () => window.removeEventListener('beforeunload', ask);
   }, [hasUnsaved]);
+
+  // On a phone the row of tabs is wider than the screen.
+  useEffect(() => {
+    activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [tab]);
 
   const section = { collab, panel, onChanged, onUnsaved };
   const content: Record<DrawerTab, React.ReactNode> = {
@@ -86,7 +100,7 @@ export function CreatorDrawer({
       placement="right"
       title={collab.creator.name}
       description={`${collab.title} · ${stageLabel(collab.stage)}`}
-      onClose={onClose}
+      onClose={() => onClose()}
       mayClose={() => !hasUnsaved || window.confirm(LEAVE)}
     >
       <div
@@ -102,7 +116,17 @@ export function CreatorDrawer({
             id={`creator-tab-${id}`}
             aria-selected={tab === id}
             aria-controls={`creator-panel-${id}`}
+            ref={tab === id ? activeTab : undefined}
+            // One stop for the Tab key; the arrow keys go from one tab to the next.
+            tabIndex={tab === id ? 0 : -1}
             onClick={() => setTab(id)}
+            onKeyDown={(e) => {
+              const next = tabAfter(e.key, id);
+              if (!next) return;
+              e.preventDefault();
+              setTab(next);
+              document.getElementById(`creator-tab-${next}`)?.focus();
+            }}
             className={cn(
               '-mb-px h-10 border-b-2 px-2 text-sm whitespace-nowrap',
               tab === id

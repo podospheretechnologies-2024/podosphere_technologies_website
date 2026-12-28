@@ -34,6 +34,30 @@ export interface CreatorsOf {
   customerId?: string;
 }
 
+/** What the person who asks may do and see. */
+export interface CreatorViewer {
+  canDraft: boolean;
+  canReview: boolean;
+  isAdmin: boolean;
+  canSeeClient: (customerId: string) => boolean;
+}
+
+/**
+ * Phone, email and notes are the same for every client a creator works with, so they are only for
+ * people who may see all of those clients.
+ */
+export const seesEveryClient = (viewer: CreatorViewer, customerIds: readonly string[]) =>
+  viewer.isAdmin || customerIds.every((id) => viewer.canSeeClient(id));
+
+/** Every client of the agency this creator works with. */
+export async function clientsOfCreator(organizationId: string, creatorId: string) {
+  const rows = await prisma.socialCreatorCollab.groupBy({
+    by: ['customerId'],
+    where: { organizationId, creatorId },
+  });
+  return rows.map((row) => row.customerId);
+}
+
 export const dayOf = (date: Date | null) => date?.toISOString().slice(0, 10) ?? null;
 const numberOf = (value: { toNumber(): number } | null) => value?.toNumber() ?? null;
 
@@ -186,6 +210,7 @@ function toDeliverable(
   const file = files.get(row.mediaId ?? '');
   return {
     id: row.id,
+    updatedAt: row.updatedAt.toISOString(),
     kind: row.kind as DeliverableKind,
     dueDate: dayOf(row.dueDate),
     status: row.status as DeliverableStatus,
@@ -213,37 +238,43 @@ export function toCollab(
   view: {
     timeZone: string;
     currency: string;
-    showContact: boolean;
-    /** Null when the viewer does not see every client. */
-    otherClients: number | null;
+    viewer: CreatorViewer;
+    /** The other clients this creator works with. */
+    elsewhere: readonly string[];
   }
 ): CreatorCollab {
-  const { timeZone, currency, showContact, otherClients } = view;
+  const { timeZone, currency, viewer, elsewhere } = view;
   const today = todayIn(timeZone);
+  // Money and terms are for the people who work with them, not for everybody who may look.
+  const showTerms = viewer.canDraft || viewer.canReview;
   const deal = {
-    feeAmount: numberOf(collab.feeAmount),
-    commissionPercent: numberOf(collab.commissionPercent),
-    productValue: numberOf(collab.productValue),
+    feeAmount: showTerms ? numberOf(collab.feeAmount) : null,
+    commissionPercent: showTerms ? numberOf(collab.commissionPercent) : null,
+    productValue: showTerms ? numberOf(collab.productValue) : null,
   };
   return {
     id: collab.id,
+    updatedAt: collab.updatedAt.toISOString(),
     title: collab.title,
     stage: collab.stage as CreatorStage,
     stageChangedAt: collab.stageChangedAt.toISOString(),
     dealType: collab.dealType as CreatorDeal,
     ...deal,
-    agreedNote: collab.agreedNote,
+    agreedNote: showTerms ? collab.agreedNote : null,
     creator: {
       id: creator.id,
+      updatedAt: creator.updatedAt.toISOString(),
       name: creator.name,
       instagram: creator.instagram,
       youtube: creator.youtube,
       otherHandle: creator.otherHandle,
       city: creator.city,
-      contact: showContact
-        ? { phone: creator.phone, email: creator.email, notes: creator.notes }
-        : null,
-      otherClients,
+      contact:
+        viewer.canDraft && seesEveryClient(viewer, elsewhere)
+          ? { phone: creator.phone, email: creator.email, notes: creator.notes }
+          : null,
+      worksElsewhere: elsewhere.length > 0,
+      otherClients: viewer.isAdmin ? elsewhere.length : null,
     },
     deliverables: deliverables.map((row) => toDeliverable(row, records, today)),
     codes: codes.map(({ id, code, startsAt }) => ({
@@ -257,7 +288,7 @@ export function toCollab(
       clicks: link.clicks,
     },
     sales,
-    estimate: estimateCost(deal, sales.total.sales, currency),
+    estimate: showTerms ? estimateCost(deal, sales.total.sales, currency) : null,
     waiting: waitingOf(
       {
         stage: collab.stage as CreatorStage,

@@ -11,6 +11,7 @@ import { buildDestinationUrl } from '../short-links/short-link.service';
 import { shortLinkRepository } from '../short-links/short-link.repository';
 import {
   A,
+  admin,
   B,
   C,
   decimal,
@@ -18,6 +19,7 @@ import {
   resetDb,
   rowsOf,
   transactionOf,
+  viewerOf,
   type FakeDb,
 } from './creators.fixture';
 import { createCollabSchema, updateDeliverableSchema } from './creators.schema';
@@ -26,10 +28,14 @@ import { creatorsService } from './creators.service';
 const add = rowsOf(db);
 const gc = gcOf(A);
 const fetchSpy = vi.spyOn(globalThis, 'fetch');
-const panel = (canDraft = true, isAdmin = false) =>
-  creatorsService.panel(gc, { canDraft, isAdmin });
-const update = (body: unknown) =>
-  creatorsService.updateDeliverable(gc, 'd1', updateDeliverableSchema.parse(body), 'u1');
+const panel = (viewer = viewerOf()) => creatorsService.panel(gc, viewer);
+/** `updatedAt` of every row in the fixture. */
+const updatedAt = new Date('2026-12-01');
+const seen = { updatedAt: updatedAt.toISOString() };
+const update = (body: object) =>
+  creatorsService.updateDeliverable(
+    ...([gc, 'd1', updateDeliverableSchema.parse({ ...seen, ...body }), 'u1'] as const)
+  );
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-28T06:00:00Z') });
@@ -78,18 +84,57 @@ describe('what the tab shows', () => {
     expect(JSON.stringify(seen)).not.toMatch(/there|THERE|secret|stranger/);
     expect(seen.collabs[0]!.creator.otherClients).toBeNull();
     // An owner or admin sees every client anyway.
-    expect((await panel(true, true)).collabs[0]!.creator.otherClients).toBe(1);
+    expect((await panel(admin)).collabs[0]!.creator.otherClients).toBe(1);
   });
 
   it('keeps phone, email and notes from people who may not draft', async () => {
     add.creator('priya');
     add.collab('w1', 'priya');
-    expect((await panel(true)).collabs[0]!.creator.contact).toEqual({
+    expect((await panel()).collabs[0]!.creator.contact).toEqual({
       ...{ phone: '+91 90000 00000', email: 'priya@mail.test', notes: 'Notes on priya' },
     });
-    const viewer = await panel(false);
+    const viewer = await panel(viewerOf(['client-a'], { canDraft: false }));
     expect(viewer.collabs[0]!.creator).toMatchObject({ instagram: 'priya.makes', contact: null });
     expect(JSON.stringify(viewer)).not.toMatch(/90000|mail\.test|Notes on/);
+  });
+
+  it('shows the contact only to people who see every client the creator works with', async () => {
+    add.creator('priya');
+    add.collab('w1', 'priya');
+    add.collab('there', 'priya', B);
+    const member = await panel();
+    expect(member.collabs[0]!.creator).toMatchObject({ contact: null, worksElsewhere: true });
+    expect(JSON.stringify(member)).not.toMatch(/90000|mail\.test|Notes on|client-b/);
+    for (const viewer of [viewerOf(['client-a', 'client-b']), admin]) {
+      expect((await panel(viewer)).collabs[0]!.creator.contact).toMatchObject({
+        notes: 'Notes on priya',
+      });
+    }
+
+    const change = (body: object, viewer = viewerOf()) =>
+      creatorsService.updateCreator(gc, 'priya', { updatedAt, ...body }, viewer);
+    const person = db.socialCreator!.rows[0]!;
+    for (const body of [{ phone: null }, { email: 'x@y.test' }, { notes: 'Mine' }]) {
+      await expect(change({ city: 'Delhi', ...body })).rejects.toMatchObject({ status: 403 });
+    }
+    expect(person).toMatchObject({ city: 'Jaipur', notes: 'Notes on priya' });
+    await change({ city: 'Delhi' });
+    await change({ notes: 'Ours' }, viewerOf(['client-a', 'client-b']));
+    expect(person).toMatchObject({ city: 'Delhi', notes: 'Ours' });
+  });
+
+  it('keeps fees and terms from people who may only look', async () => {
+    add.creator('priya');
+    const deal = { feeAmount: decimal(5000), commissionPercent: decimal(10) };
+    add.collab('w1', 'priya', { ...deal, productValue: decimal(700), agreedNote: 'Secret deal' });
+    const look = await panel(viewerOf(['client-a'], { canDraft: false }));
+    expect(look.collabs[0]).toMatchObject({
+      ...{ feeAmount: null, commissionPercent: null, productValue: null },
+      ...{ agreedNote: null, estimate: null },
+    });
+    expect(JSON.stringify(look)).not.toMatch(/5000|700|Secret/);
+    const approver = await panel(viewerOf(['client-a'], { canDraft: false, canReview: true }));
+    expect(approver.collabs[0]).toMatchObject({ feeAmount: 5000, agreedNote: 'Secret deal' });
   });
 
   it('works without a store', async () => {
@@ -148,10 +193,10 @@ describe('only this client', () => {
     add.code('THERE', 'there', B);
     const before = JSON.stringify(db);
     for (const attempt of [
-      () => creatorsService.updateCreator(gc, 'kabir', { name: 'X' }),
-      () => creatorsService.updateCollab(gc, 'there', { stage: 'closed' }),
+      () => creatorsService.updateCreator(gc, 'kabir', { updatedAt, name: 'X' }, admin),
+      () => creatorsService.updateCollab(gc, 'there', { updatedAt, stage: 'closed' }),
       () => creatorsService.addDeliverable(gc, 'there', { kind: 'reel' }),
-      () => creatorsService.updateDeliverable(gc, 'd-there', { status: 'posted' }, 'u1'),
+      () => creatorsService.updateDeliverable(gc, 'd-there', { updatedAt, status: 'posted' }, 'u1'),
       () => creatorsService.removeDeliverable(gc, 'd-there'),
       () => creatorsService.addCode(gc, 'there', { code: 'X10' }),
       () => creatorsService.removeCode(gc, 'code-THERE'),
@@ -173,9 +218,9 @@ describe('stage and deliverables', () => {
 
   it('starts the clock of a stage only when it changes', async () => {
     const collab = db.socialCreatorCollab!.rows[0]!;
-    await creatorsService.updateCollab(gc, 'w1', { stage: 'agreed', title: 'New' });
+    await creatorsService.updateCollab(gc, 'w1', { updatedAt, stage: 'agreed', title: 'New' });
     expect(collab).toMatchObject({ title: 'New', stageChangedAt: new Date('2026-12-01') });
-    await creatorsService.updateCollab(gc, 'w1', { stage: 'product_sent' });
+    await creatorsService.updateCollab(gc, 'w1', { updatedAt, stage: 'product_sent' });
     expect(collab.stageChangedAt).toEqual(new Date('2026-12-28T06:00:00Z'));
   });
 
@@ -197,9 +242,11 @@ describe('stage and deliverables', () => {
 
   it('takes https links to posts only', () => {
     for (const postUrl of ['http://a.in', 'javascript:alert(1)', 'a.in', 'https://u:p@a.in']) {
-      expect(() => updateDeliverableSchema.parse({ postUrl })).toThrow(/https:\/\//);
+      expect(() => updateDeliverableSchema.parse({ ...seen, postUrl })).toThrow(/https:\/\//);
     }
-    expect(updateDeliverableSchema.parse({ postUrl: '' })).toEqual({ postUrl: null });
+    expect(updateDeliverableSchema.parse({ ...seen, postUrl: '' })).toEqual({
+      ...{ postUrl: null, updatedAt },
+    });
   });
 
   it('takes a file of this client only, which is then no longer due', async () => {
@@ -214,7 +261,10 @@ describe('stage and deliverables', () => {
     add.media('m1');
     add.media('m2');
     await update({ mediaId: 'm1' });
-    const reuse = { allowed: true, scope: 'Own Instagram', proof: 'WhatsApp', until: '2027-01-31' };
+    const reuse = {
+      ...{ allowed: true, mediaId: 'm1', scope: 'Own Instagram', proof: 'WhatsApp' },
+      until: '2027-01-31',
+    };
     await update({ reuse: { ...reuse, by: 'somebody', at: '2020-01-01' } });
     const recorded = { reuseById: 'u1', reuseAt: new Date('2026-12-28T06:00:00Z') };
     expect(row()).toMatchObject({ reuseAllowed: true, reuseScope: 'Own Instagram', ...recorded });
@@ -233,9 +283,74 @@ describe('stage and deliverables', () => {
     // It was given for that file, not for another one.
     await update({ mediaId: 'm2' });
     expect(row()).toMatchObject({ reuseAllowed: false, reuseProof: null, reuseById: null });
-    expect(() => updateDeliverableSchema.parse({ reuse: { ...reuse, proof: ' ' } })).toThrow(
-      /how the creator gave permission/
-    );
+    expect(() =>
+      updateDeliverableSchema.parse({ ...seen, reuse: { ...reuse, proof: ' ' } })
+    ).toThrow(/how the creator gave permission/);
+  });
+});
+
+describe('two people at once', () => {
+  const later = new Date('2026-12-28T05:00:00Z');
+  const newer = { updatedAt: later.toISOString() };
+  const allowed = { allowed: true, scope: 'Own Instagram', proof: 'WhatsApp', until: null };
+  beforeEach(() => {
+    add.creator('priya', { updatedAt: later });
+    add.collab('w1', 'priya', { updatedAt: later });
+    add.deliverable('d1', 'w1', { mediaId: 'm1', updatedAt: later });
+    ['m1', 'm2'].forEach((id) => add.media(id));
+  });
+  const row = () => db.socialCreatorDeliverable!.rows[0]!;
+
+  it('never writes over what the person has not seen', async () => {
+    const before = JSON.stringify(db);
+    const stale = { status: 409, message: expect.stringContaining('Somebody else changed this') };
+    for (const attempt of [
+      () => update({ status: 'posted' }),
+      () => update({ mediaId: 'm2' }),
+      () => creatorsService.updateCollab(gc, 'w1', { updatedAt, stage: 'closed' }),
+      () => creatorsService.updateCreator(gc, 'priya', { updatedAt, notes: null }, viewerOf()),
+    ]) {
+      await expect(attempt()).rejects.toMatchObject(stale);
+    }
+    expect(JSON.stringify(db)).toBe(before);
+    expect(() => updateDeliverableSchema.parse({ status: 'posted' })).toThrow();
+    await update({ ...newer, status: 'posted' });
+    expect(row().status).toBe('posted');
+  });
+
+  it('notices a change between reading and writing as well', async () => {
+    const { updateMany } = db.socialCreatorDeliverable!;
+    db.socialCreatorDeliverable!.updateMany = async (args) => {
+      row().updatedAt = new Date();
+      return updateMany(args);
+    };
+    await expect(update({ ...newer, status: 'posted' })).rejects.toMatchObject({ status: 409 });
+    expect(row().status).toBe('due');
+  });
+
+  it('takes a permission only for the file it was given for', async () => {
+    const otherFile = { status: 409, message: expect.stringContaining('one file only') };
+    // A colleague put m1 there; the permission was typed for the file before.
+    const old = { ...newer, reuse: { ...allowed, mediaId: 'm0' } };
+    await expect(update(old)).rejects.toMatchObject(otherFile);
+    const both = { ...newer, mediaId: 'm2', reuse: { ...allowed, mediaId: 'm1' } };
+    await expect(update(both)).rejects.toMatchObject(otherFile);
+    expect(row()).toMatchObject({ mediaId: 'm1', reuseAllowed: false });
+    expect(() => updateDeliverableSchema.parse({ ...newer, reuse: allowed })).toThrow();
+
+    await update({ ...newer, reuse: { ...allowed, mediaId: 'm1' } });
+    expect(row().reuseAllowed).toBe(true);
+    await update({ ...newer, mediaId: 'm2' });
+    expect(row()).toMatchObject({ mediaId: 'm2', reuseAllowed: false, reuseScope: null });
+  });
+
+  it('changes only the fields that were sent', async () => {
+    Object.assign(row(), { status: 'posted', postUrl: 'https://a.in/', disclosure: 'seen' });
+    await update({ ...newer, dueDate: '2027-01-09' });
+    expect(row()).toMatchObject({
+      ...{ status: 'posted', postUrl: 'https://a.in/', disclosure: 'seen' },
+      dueDate: new Date('2027-01-09'),
+    });
   });
 });
 

@@ -5,14 +5,18 @@ import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import {
   ADD_UP_NOTE,
+  CONTACT_ELSEWHERE,
   CREATOR_DEALS,
+  dealLabel,
   DISCLOSURE_NOTE,
   ESTIMATE_NOTE,
   RATIO_NOTE,
 } from '../../config/creators';
 import { formatMoneyParts } from '../../lib/money-parts';
+import type { CreatorCollab, CreatorsPanel } from '../../types/creators';
 import type { SalesSum } from '../../types/post-sales';
 import {
+  ConflictNote,
   dayText,
   Notice,
   numberOrNull,
@@ -35,24 +39,45 @@ import {
 } from './growth-ui';
 
 export function SaveRow({
+  label = 'Save',
   isBusy,
   isChanged,
-  error,
+  error = null,
+  conflicts,
+  onTakeSaved,
 }: {
+  label?: string;
   isBusy: boolean;
   isChanged: boolean;
-  error: string | null;
+  error?: string | null;
+  /** What somebody else saved meanwhile in fields that were typed in here. */
+  conflicts: { label: string; value: string }[];
+  onTakeSaved: () => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <Button type="submit" size="sm" disabled={isBusy || !isChanged}>
-        {isBusy ? 'Saving…' : 'Save'}
-      </Button>
-      {isChanged && !isBusy && <span className="text-warning text-xs">Not saved yet</span>}
-      <ErrorLine error={error} />
+    <div className="flex flex-col gap-3">
+      <ConflictNote items={conflicts} onTakeSaved={onTakeSaved} />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" size="sm" disabled={isBusy || !isChanged}>
+          {isBusy ? 'Saving…' : label}
+        </Button>
+        {isChanged && !isBusy && <span className="text-warning text-xs">Not saved yet</span>}
+        <ErrorLine error={error} />
+      </div>
     </div>
   );
 }
+
+const PERSON_LABELS = {
+  name: 'Name',
+  city: 'City',
+  instagram: 'Instagram',
+  youtube: 'YouTube',
+  phone: 'Phone',
+  email: 'Email',
+  otherHandle: 'Other profile',
+  notes: 'Notes',
+};
 
 export function DetailsSection({
   collab,
@@ -60,28 +85,30 @@ export function DetailsSection({
   onChanged,
   onUnsaved,
   onRemoved,
-}: SectionProps & { onRemoved: () => void }) {
+}: SectionProps & { onRemoved: OnRemoved }) {
   const { creator } = collab;
   const { contact } = creator;
-  const { form, set, isChanged, clear } = useEdits(
-    {
-      name: creator.name,
-      instagram: creator.instagram ?? '',
-      youtube: creator.youtube ?? '',
-      otherHandle: creator.otherHandle ?? '',
-      city: creator.city ?? '',
-      phone: contact?.phone ?? '',
-      email: contact?.email ?? '',
-      notes: contact?.notes ?? '',
-    },
+  const saved = {
+    name: creator.name,
+    instagram: creator.instagram ?? '',
+    youtube: creator.youtube ?? '',
+    otherHandle: creator.otherHandle ?? '',
+    city: creator.city ?? '',
+    phone: contact?.phone ?? '',
+    email: contact?.email ?? '',
+    notes: contact?.notes ?? '',
+  };
+  const { form, set, changes, isChanged, conflicts, clear, takeSaved } = useEdits(
+    saved,
     (isUnsaved) => onUnsaved('details', isUnsaved)
   );
   const { isBusy, error, run } = useAction(onChanged);
   const save = async () => {
-    if (await run(() => growthCall(`/creators/${creator.id}`, 'PATCH', form))) clear();
+    const body = { ...changes, updatedAt: creator.updatedAt };
+    if (await run(() => growthCall(`/creators/${creator.id}`, 'PATCH', body))) clear();
   };
-  const field = (key: keyof typeof form, label: string, max: number, extra = {}) => (
-    <Field label={label}>
+  const field = (key: keyof typeof form, max: number, extra = {}) => (
+    <Field label={PERSON_LABELS[key]}>
       <Input
         value={form[key]}
         maxLength={max}
@@ -95,34 +122,47 @@ export function DetailsSection({
     <div className="flex flex-col gap-6">
       {panel.canEdit ? (
         <form
-          className="flex flex-col gap-3"
           onSubmit={(e) => {
             e.preventDefault();
             void save();
           }}
         >
-          <div className="grid gap-3 sm:grid-cols-2">
-            {field('name', 'Name', 120, { required: true })}
-            {field('city', 'City', 80)}
-            {field('instagram', 'Instagram', 65, { placeholder: '@name', autoCapitalize: 'none' })}
-            {field('youtube', 'YouTube', 121, { placeholder: '@channel', autoCapitalize: 'none' })}
-            {field('phone', 'Phone', 32, { type: 'tel' })}
-            {field('email', 'Email', 191, { type: 'email' })}
-          </div>
-          {field('otherHandle', 'Other profile', 120)}
-          <Field label="Notes">
-            <textarea
-              className={textareaClass}
-              value={form.notes}
-              maxLength={5000}
-              onChange={(e) => set('notes', e.target.value)}
+          {/* Closed while saving, so nothing typed meanwhile gets lost. */}
+          <fieldset disabled={isBusy} className="flex min-w-0 flex-col gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              {field('name', 120, { required: true })}
+              {field('city', 80)}
+              {field('instagram', 65, { placeholder: '@name', autoCapitalize: 'none' })}
+              {field('youtube', 121, { placeholder: '@channel', autoCapitalize: 'none' })}
+              {contact && field('phone', 32, { type: 'tel' })}
+              {contact && field('email', 191, { type: 'email' })}
+            </div>
+            {field('otherHandle', 120)}
+            {contact ? (
+              <Field label="Notes">
+                <textarea
+                  className={textareaClass}
+                  value={form.notes}
+                  maxLength={5000}
+                  onChange={(e) => set('notes', e.target.value)}
+                />
+              </Field>
+            ) : (
+              <Notice>{CONTACT_ELSEWHERE}</Notice>
+            )}
+            <p className="text-muted-foreground text-xs">
+              These details are the same for every client this creator works with. Put what only
+              concerns {panel.clientName} under Agreement.
+            </p>
+            <SaveRow
+              {...{ isBusy, isChanged, error }}
+              conflicts={conflicts.map((key) => ({
+                label: PERSON_LABELS[key],
+                value: saved[key],
+              }))}
+              onTakeSaved={() => takeSaved(conflicts)}
             />
-          </Field>
-          <p className="text-muted-foreground text-xs">
-            These details are the same for every client this creator works with. Put what only
-            concerns {panel.clientName} under Agreement.
-          </p>
-          <SaveRow isBusy={isBusy} isChanged={isChanged} error={error} />
+          </fieldset>
         </form>
       ) : (
         <>
@@ -134,7 +174,11 @@ export function DetailsSection({
               ['City', creator.city],
             ]}
           />
-          <Empty>Phone, email and notes are only shown to people who may draft.</Empty>
+          <Empty>
+            {creator.worksElsewhere
+              ? CONTACT_ELSEWHERE
+              : 'Phone, email and notes are only shown to people who may draft.'}
+          </Empty>
         </>
       )}
       {panel.canApprove && (
@@ -144,7 +188,22 @@ export function DetailsSection({
   );
 }
 
+/** Gets the names of files that had to stay. */
+type OnRemoved = (keptFiles: string[]) => void;
 type RemoveWhat = 'collab' | 'creator' | 'everywhere';
+
+/** The person goes with their last work for the agency, and with them contact and notes. */
+export function isPersonDeleted(
+  what: RemoveWhat,
+  { id, creator }: CreatorCollab,
+  { collabs }: Pick<CreatorsPanel, 'collabs'>
+): boolean {
+  if (what === 'everywhere') return true;
+  if (creator.worksElsewhere) return false;
+  return (
+    what === 'creator' || collabs.every((row) => row.id === id || row.creator.id !== creator.id)
+  );
+}
 
 /** Hand over or delete what is kept about the person. */
 function RemoveCreator({
@@ -152,7 +211,7 @@ function RemoveCreator({
   panel,
   onChanged,
   onRemoved,
-}: Pick<SectionProps, 'collab' | 'panel' | 'onChanged'> & { onRemoved: () => void }) {
+}: Pick<SectionProps, 'collab' | 'panel' | 'onChanged'> & { onRemoved: OnRemoved }) {
   const { creator } = collab;
   const [isAsking, setIsAsking] = useState(false);
   const [what, setWhat] = useState<RemoveWhat>('collab');
@@ -172,13 +231,22 @@ function RemoveCreator({
       : []),
   ];
 
+  const isPersonGone = isPersonDeleted(what, collab, panel);
+
   const remove = async () => {
     const query = new URLSearchParams({
       ...(what === 'everywhere' ? { everywhere: '1' } : {}),
       ...(files ? { files: '1' } : {}),
     });
     const path = what === 'collab' ? `collabs/${collab.id}` : creator.id;
-    if (await run(() => growthCall(`/creators/${path}?${query}`, 'DELETE'))) onRemoved();
+    let keptFiles: string[] = [];
+    const isRemoved = await run(async () => {
+      ({ keptFiles } = await growthCall<{ keptFiles: string[] }>(
+        `/creators/${path}?${query}`,
+        'DELETE'
+      ));
+    });
+    if (isRemoved) onRemoved(keptFiles);
   };
 
   return (
@@ -202,7 +270,7 @@ function RemoveCreator({
       </div>
       {isAsking && (
         <div className="border-danger/40 flex flex-col gap-3 rounded-lg border p-3 text-sm">
-          <fieldset className="flex flex-col gap-1">
+          <fieldset disabled={isBusy} className="flex flex-col gap-1">
             <legend className="mb-1 font-semibold">What should be deleted?</legend>
             {options.map(({ id, label }) => (
               <label key={id} className="flex items-start gap-2">
@@ -222,15 +290,24 @@ function RemoveCreator({
               type="checkbox"
               className="mt-1"
               checked={files}
+              disabled={isBusy}
               onChange={(e) => setFiles(e.target.checked)}
             />
             <span>
               Also delete the files they sent
               <span className="text-muted-foreground block text-xs">
-                They go out of the media library. Posts that already use them keep them.
+                They go out of the media library. A file that a draft, a planned post or other work
+                with a creator still uses is kept, and you will see which.
               </span>
             </span>
           </label>
+          {isPersonGone && (
+            <p role="note" className="bg-warning/10 rounded-lg px-3 py-2">
+              {what === 'collab' && `This is the only work with ${creator.name}. `}
+              {creator.name} is deleted {what === 'collab' ? 'as well' : 'completely'}, with
+              profile, contact details and notes.
+            </p>
+          )}
           <p className="text-muted-foreground text-xs">
             Deliverables and codes are deleted, and the tracked link stops working: people who open
             it no longer reach the store. The orders stay in the store&apos;s numbers, without the
@@ -258,8 +335,8 @@ function RemoveCreator({
   );
 }
 
-export function DisclosureNote({ dealType }: { dealType: string }) {
-  if (dealType !== 'paid' && dealType !== 'gifted') return null;
+/** Money, a gift or a commission: every deal of the desk makes the post an ad. */
+export function DisclosureNote() {
   return (
     <p role="note" className="bg-warning/10 rounded-lg px-3 py-2 text-sm">
       {DISCLOSURE_NOTE}
@@ -269,29 +346,40 @@ export function DisclosureNote({ dealType }: { dealType: string }) {
 
 export function AgreementSection({ collab, panel, onChanged, onUnsaved }: SectionProps) {
   const { currency } = panel.store;
-  const { form, set, isChanged, clear } = useEdits(
-    {
-      title: collab.title,
-      dealType: collab.dealType as string,
-      feeAmount: textOf(collab.feeAmount),
-      commissionPercent: textOf(collab.commissionPercent),
-      productValue: textOf(collab.productValue),
-      agreedNote: collab.agreedNote ?? '',
-    },
+  const labels = {
+    title: 'What is it for?',
+    dealType: 'Deal',
+    feeAmount: `Fee (${currency})`,
+    commissionPercent: 'Commission (% of sales)',
+    productValue: `Value of the product (${currency})`,
+    agreedNote: 'What was agreed',
+  };
+  const saved = {
+    title: collab.title,
+    dealType: collab.dealType as string,
+    feeAmount: textOf(collab.feeAmount),
+    commissionPercent: textOf(collab.commissionPercent),
+    productValue: textOf(collab.productValue),
+    agreedNote: collab.agreedNote ?? '',
+  };
+  const { form, set, changes, isChanged, conflicts, clear, takeSaved } = useEdits(
+    saved,
     (isUnsaved) => onUnsaved('agreement', isUnsaved)
   );
   const { isBusy, error, run } = useAction(onChanged);
   const save = async () => {
     const body = {
-      ...form,
-      feeAmount: numberOrNull(form.feeAmount),
-      commissionPercent: numberOrNull(form.commissionPercent),
-      productValue: numberOrNull(form.productValue),
+      ...changes,
+      ...(['feeAmount', 'commissionPercent', 'productValue'] as const).reduce(
+        (sum, key) => (key in changes ? { ...sum, [key]: numberOrNull(form[key]) } : sum),
+        {}
+      ),
+      updatedAt: collab.updatedAt,
     };
     if (await run(() => growthCall(`/creators/collabs/${collab.id}`, 'PATCH', body))) clear();
   };
-  const number = (key: 'feeAmount' | 'commissionPercent' | 'productValue', label: string) => (
-    <Field label={label}>
+  const number = (key: 'feeAmount' | 'commissionPercent' | 'productValue') => (
+    <Field label={labels[key]}>
       <Input
         type="number"
         min={0}
@@ -304,6 +392,20 @@ export function AgreementSection({ collab, panel, onChanged, onUnsaved }: Sectio
     </Field>
   );
 
+  if (!panel.canEdit && !panel.canApprove) {
+    return (
+      <div className="flex flex-col gap-3">
+        <DisclosureNote />
+        <KeyValues
+          items={[
+            [labels.title, collab.title],
+            [labels.dealType, dealLabel(collab.dealType)],
+          ]}
+        />
+        <Empty>Fee, commission and notes are only shown to people who may draft or approve.</Empty>
+      </div>
+    );
+  }
   return (
     <form
       onSubmit={(e) => {
@@ -311,10 +413,10 @@ export function AgreementSection({ collab, panel, onChanged, onUnsaved }: Sectio
         void save();
       }}
     >
-      <fieldset disabled={!panel.canEdit} className="flex flex-col gap-3">
-        <DisclosureNote dealType={form.dealType} />
+      <fieldset disabled={!panel.canEdit || isBusy} className="flex min-w-0 flex-col gap-3">
+        <DisclosureNote />
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
-          <Field label="What is it for?">
+          <Field label={labels.title}>
             <Input
               required
               value={form.title}
@@ -322,7 +424,7 @@ export function AgreementSection({ collab, panel, onChanged, onUnsaved }: Sectio
               onChange={(e) => set('title', e.target.value)}
             />
           </Field>
-          <Field label="Deal">
+          <Field label={labels.dealType}>
             <select
               className={selectClass}
               value={form.dealType}
@@ -337,11 +439,11 @@ export function AgreementSection({ collab, panel, onChanged, onUnsaved }: Sectio
           </Field>
         </div>
         <div className="grid items-end gap-3 sm:grid-cols-3">
-          {number('feeAmount', `Fee (${currency})`)}
-          {number('commissionPercent', 'Commission (% of sales)')}
-          {number('productValue', `Value of the product (${currency})`)}
+          {number('feeAmount')}
+          {number('commissionPercent')}
+          {number('productValue')}
         </div>
-        <Field label="What was agreed">
+        <Field label={labels.agreedNote}>
           <textarea
             className={`${textareaClass} min-h-32`}
             value={form.agreedNote}
@@ -353,7 +455,16 @@ export function AgreementSection({ collab, panel, onChanged, onUnsaved }: Sectio
         <p className="text-muted-foreground text-xs">
           Only a note for your team and the numbers for the estimate. Nothing is paid from here.
         </p>
-        {panel.canEdit && <SaveRow isBusy={isBusy} isChanged={isChanged} error={error} />}
+        {panel.canEdit && (
+          <SaveRow
+            {...{ isBusy, isChanged, error }}
+            conflicts={conflicts.map((key) => ({
+              label: labels[key],
+              value: key === 'dealType' ? dealLabel(saved[key]) : saved[key],
+            }))}
+            onTakeSaved={() => takeSaved(conflicts)}
+          />
+        )}
       </fieldset>
     </form>
   );
@@ -435,6 +546,7 @@ export function CodeSection({ collab, panel, onChanged, onUnsaved }: SectionProp
           >
             <Field label="Code from Shopify">
               <Input
+                disabled={action.isBusy}
                 value={code.form.code}
                 maxLength={64}
                 autoComplete="off"
@@ -445,6 +557,7 @@ export function CodeSection({ collab, panel, onChanged, onUnsaved }: SectionProp
             <Field label="Counts from (empty = today)">
               <Input
                 type="date"
+                disabled={action.isBusy}
                 value={code.form.startsOn}
                 onChange={(e) => code.set('startsOn', e.target.value)}
               />
@@ -489,6 +602,7 @@ export function CodeSection({ collab, panel, onChanged, onUnsaved }: SectionProp
             <Field label="Page of the store (empty = home page)">
               <Input
                 type="url"
+                disabled={action.isBusy}
                 value={page.form.url}
                 placeholder={store.url ?? undefined}
                 onChange={(e) => page.set('url', e.target.value)}
@@ -519,7 +633,10 @@ export function SalesSection({ collab, panel }: SectionProps) {
   const { sales, estimate, codes, link, commissionPercent, feeAmount, productValue } = collab;
   const { store, ordersReadAt } = panel;
   const { currency } = store;
-  const hasCost = estimate.cost > 0;
+  // The parts of the cost are typed in the currency of the store, so only sales in it count.
+  const ownSales = sales.total.sales.filter((part) => part.currency === currency);
+  const hasOtherSales = ownSales.length < sales.total.sales.length;
+  const hasCost = estimate !== null && estimate.cost > 0;
   const perOne = (value: number) =>
     new Intl.NumberFormat('en-IN', {
       ...{ style: 'currency', currency, maximumFractionDigits: 2 },
@@ -590,35 +707,43 @@ export function SalesSection({ collab, panel }: SectionProps) {
         </p>
       </section>
 
-      <section className="bg-surface-muted flex flex-col gap-2 rounded-lg p-3 text-sm">
-        <h3 className="font-semibold">
-          Estimated cost: {hasCost ? money(estimate.cost, currency) : '–'}
-        </h3>
-        {hasCost ? (
-          <p className="text-muted-foreground text-xs">
-            {[
-              feeAmount && `Fee ${money(feeAmount, currency)}`,
-              commissionPercent &&
-                `${commissionPercent}% of ${formatMoneyParts(sales.total.sales) || money(0, currency)}`,
-              productValue && `product ${money(productValue, currency)}`,
-            ]
-              .filter(Boolean)
-              .join(' + ')}
-          </p>
-        ) : (
-          <p className="text-muted-foreground text-xs">
-            Fill in the fee, commission or value of the product under Agreement.
-          </p>
-        )}
-        {estimate.salesPerUnit !== null && (
-          <p>
-            Tracked sales per {money(1, currency)} of estimated cost:{' '}
-            <b className="tabular-nums">{perOne(estimate.salesPerUnit)}</b>
-            <span className="text-muted-foreground block text-xs">{RATIO_NOTE}</span>
-          </p>
-        )}
-        <p className="text-muted-foreground text-xs">{ESTIMATE_NOTE}</p>
-      </section>
+      {estimate && (
+        <section className="bg-surface-muted flex flex-col gap-2 rounded-lg p-3 text-sm">
+          <h3 className="font-semibold">
+            Estimated cost: {hasCost ? money(estimate.cost, currency) : '–'}
+          </h3>
+          {hasCost ? (
+            <p className="text-muted-foreground text-xs">
+              {[
+                feeAmount && `Fee ${money(feeAmount, currency)}`,
+                commissionPercent &&
+                  `${commissionPercent}% of ${formatMoneyParts(ownSales) || money(0, currency)}`,
+                productValue && `product ${money(productValue, currency)}`,
+              ]
+                .filter(Boolean)
+                .join(' + ')}
+            </p>
+          ) : (
+            <p className="text-muted-foreground text-xs">
+              Fill in the fee, commission or value of the product under Agreement.
+            </p>
+          )}
+          {estimate.salesPerUnit !== null && (
+            <p>
+              Tracked sales per {money(1, currency)} of estimated cost:{' '}
+              <b className="tabular-nums">{perOne(estimate.salesPerUnit)}</b>
+              <span className="text-muted-foreground block text-xs">{RATIO_NOTE}</span>
+            </p>
+          )}
+          {hasOtherSales && (
+            <p>
+              This estimate uses only the sales in {currency}, the currency of the store. Sales in
+              other currencies are left out.
+            </p>
+          )}
+          <p className="text-muted-foreground text-xs">{ESTIMATE_NOTE}</p>
+        </section>
+      )}
     </div>
   );
 }

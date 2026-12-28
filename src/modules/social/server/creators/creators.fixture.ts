@@ -60,6 +60,7 @@ export function rowsOf(db: FakeDb) {
         ...{ postedAt: null, disclosure: 'not_checked', mediaId: null, reuseAllowed: false },
         ...{ reuseScope: null, reuseProof: null, reuseUntil: null, reuseById: null },
         ...{ reuseAt: null, statusChangedAt: new Date('2026-12-27T06:00:00Z') },
+        updatedAt: new Date('2026-12-01'),
         ...extra,
       }),
     code: (code: string, collabId: string, extra: Row = {}) =>
@@ -98,6 +99,14 @@ export function rowsOf(db: FakeDb) {
       }),
   };
 }
+
+/** Somebody who may draft for these clients. */
+export const viewerOf = (clients: string[] = ['client-a'], extra: object = {}) => ({
+  ...{ canDraft: true, canReview: false, isAdmin: false },
+  canSeeClient: (id: string) => clients.includes(id),
+  ...extra,
+});
+export const admin = viewerOf([], { canReview: true, isAdmin: true });
 
 export const gcOf = (client: { organizationId: string; customerId: string }, name = 'Asha') => ({
   ...client,

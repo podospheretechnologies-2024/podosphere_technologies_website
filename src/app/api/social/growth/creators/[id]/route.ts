@@ -14,9 +14,9 @@ type Context = RouteContext<'/api/social/growth/creators/[id]'>;
 export async function PATCH(request: NextRequest, ctx: Context) {
   try {
     const { id } = await ctx.params;
-    const { gc } = await growthRequest('draft');
+    const viewer = await growthRequest('draft');
     const body = updateCreatorSchema.parse(await request.json());
-    await creatorsService.updateCreator(gc, id, body);
+    await creatorsService.updateCreator(viewer.gc, id, body, viewer);
     return Response.json({ ok: true });
   } catch (error) {
     return errorResponse(error);
@@ -33,8 +33,7 @@ export async function DELETE(request: NextRequest, ctx: Context) {
       everywhere: searchParams.get('everywhere') === '1',
       files: searchParams.get('files') === '1',
     });
-    await creatorRemovalService.removeCreator(gc, id, options, isAdmin);
-    return Response.json({ ok: true });
+    return Response.json(await creatorRemovalService.removeCreator(gc, id, options, isAdmin));
   } catch (error) {
     return errorResponse(error);
   }

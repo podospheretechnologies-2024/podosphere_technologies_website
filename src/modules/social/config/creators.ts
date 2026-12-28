@@ -58,5 +58,7 @@ export const ADD_UP_NOTE = "Orders here can also be in Sales from posts. Don't a
 export const ESTIMATE_NOTE =
   'Estimate from what you typed. Order totals include shipping and tax and change with returns. Nothing is paid from here.';
 export const RATIO_NOTE = 'Product cost and margin are not included.';
+/** Instead of phone, email and notes, for people who do not see every client the creator works with. */
+export const CONTACT_ELSEWHERE = 'Contact is with the team of another client.';
 export const DISCLOSURE_NOTE =
-  "Paid or gifted posts in India need a clear label, such as #ad or Instagram's Paid partnership. Check the post and tick what you saw.";
+  "Paid, gifted or commission posts in India need a clear label, such as #ad or Instagram's Paid partnership. Check the post and tick what you saw.";

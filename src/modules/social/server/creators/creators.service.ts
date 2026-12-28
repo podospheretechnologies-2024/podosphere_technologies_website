@@ -6,6 +6,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 import { campaignSlug } from '../../lib/campaign-slug';
 import type { CreatorSearchHit, CreatorsPanel } from '../../types/creators';
+import { CONTACT_ELSEWHERE } from '../../config/creators';
 import { dayToDate } from '../growth/growth-metrics';
 import type { GrowthClient } from '../growth/growth-scope';
 import { mediaRepository } from '../media/media.repository';
@@ -13,7 +14,15 @@ import { isStoreUrl } from '../post-sales/post-links';
 import { postSalesRepository } from '../post-sales/post-sales.repository';
 import { insertShortLink, shortUrlFor } from '../short-links/short-link.service';
 import { creatorReadFrom, releaseCreatorSales } from './creator-sales.repository';
-import { creatorStore, dayOf, loadCollabs, toCollab } from './creators.data';
+import {
+  clientsOfCreator,
+  creatorStore,
+  dayOf,
+  loadCollabs,
+  seesEveryClient,
+  toCollab,
+  type CreatorViewer,
+} from './creators.data';
 import type {
   CreateCollabBody,
   CreateCreatorCodeBody,
@@ -24,6 +33,10 @@ import type {
 } from './creators.schema';
 
 const NOT_FOUND = 'This creator was not found for this client.';
+const STALE =
+  'Somebody else changed this in the meantime. The newest version is loaded now, so look at it again before you save.';
+const OTHER_FILE =
+  'The file changed in the meantime, and a permission counts for one file only. Look at the new file, then write its permission down.';
 const SEARCH_LIMIT = 10;
 const LINK_SOURCE = 'creator';
 const LINK_MEDIUM = 'influencer';
@@ -42,31 +55,34 @@ export async function findDeliverable(gc: GrowthClient, id: string) {
   return row;
 }
 
+/** Nothing was written: the row is no longer the one the person was looking at. */
+function assertWritten({ count }: { count: number }) {
+  if (count === 0) throw new HttpError(409, STALE);
+}
+
 const isTaken = (error: unknown) => (error as { code?: string } | null)?.code === 'P2002';
 
 export const creatorsService = {
   /** Everything the tab shows for one client. */
   async panel(
     gc: GrowthClient,
-    { canDraft, isAdmin }: { canDraft: boolean; isAdmin: boolean }
+    viewer: CreatorViewer
   ): Promise<Omit<CreatorsPanel, 'canEdit' | 'canApprove' | 'isAdmin'>> {
     const [{ store, currency, timeZone }, loaded] = await Promise.all([
       creatorStore(gc),
       loadCollabs(ownOf(gc)),
     ]);
     const creatorIds = [...new Set(loaded.records.map(({ creator }) => creator.id))];
-    // Only for people who see every client anyway.
-    const elsewhere =
-      isAdmin && creatorIds.length
-        ? await prisma.socialCreatorCollab.groupBy({
-            by: ['creatorId', 'customerId'],
-            where: {
-              organizationId: gc.organizationId,
-              creatorId: { in: creatorIds },
-              customerId: { not: gc.customerId },
-            },
-          })
-        : [];
+    const elsewhere = creatorIds.length
+      ? await prisma.socialCreatorCollab.groupBy({
+          by: ['creatorId', 'customerId'],
+          where: {
+            organizationId: gc.organizationId,
+            creatorId: { in: creatorIds },
+            customerId: { not: gc.customerId },
+          },
+        })
+      : [];
     return {
       clientName: gc.customerName,
       store: {
@@ -80,10 +96,10 @@ export const creatorsService = {
         toCollab(record, loaded, {
           timeZone,
           currency,
-          showContact: canDraft,
-          otherClients: isAdmin
-            ? elsewhere.filter((row) => row.creatorId === record.creator.id).length
-            : null,
+          viewer,
+          elsewhere: elsewhere
+            .filter((row) => row.creatorId === record.creator.id)
+            .map((row) => row.customerId),
         })
       ),
     };
@@ -132,24 +148,40 @@ export const creatorsService = {
   },
 
   /** The person, for every client of the agency. Only somebody this client works with. */
-  async updateCreator(gc: GrowthClient, id: string, body: UpdateCreatorBody): Promise<void> {
-    const here = await prisma.socialCreatorCollab.count({
-      where: { creatorId: id, ...ownOf(gc) },
-    });
-    if (!here) throw new HttpError(404, NOT_FOUND);
-    await prisma.socialCreator.updateMany({
-      where: { id, organizationId: gc.organizationId },
-      data: body,
-    });
+  async updateCreator(
+    gc: GrowthClient,
+    id: string,
+    { updatedAt, ...body }: UpdateCreatorBody,
+    viewer: CreatorViewer
+  ): Promise<void> {
+    const { organizationId, customerId } = gc;
+    const clients = await clientsOfCreator(organizationId, id);
+    if (!clients.includes(customerId)) throw new HttpError(404, NOT_FOUND);
+    const isContact = [body.phone, body.email, body.notes].some((value) => value !== undefined);
+    if (isContact && !seesEveryClient(viewer, clients)) {
+      throw new HttpError(403, CONTACT_ELSEWHERE);
+    }
+    assertWritten(
+      await prisma.socialCreator.updateMany({
+        where: { id, organizationId, updatedAt },
+        data: body,
+      })
+    );
   },
 
-  async updateCollab(gc: GrowthClient, id: string, body: UpdateCollabBody): Promise<void> {
+  async updateCollab(
+    gc: GrowthClient,
+    id: string,
+    { updatedAt, ...body }: UpdateCollabBody
+  ): Promise<void> {
     const collab = await findCollab(gc, id);
     const isMoved = body.stage !== undefined && body.stage !== collab.stage;
-    await prisma.socialCreatorCollab.updateMany({
-      where: { id, ...ownOf(gc) },
-      data: { ...body, ...(isMoved ? { stageChangedAt: new Date() } : {}) },
-    });
+    assertWritten(
+      await prisma.socialCreatorCollab.updateMany({
+        where: { id, ...ownOf(gc), updatedAt },
+        data: { ...body, ...(isMoved ? { stageChangedAt: new Date() } : {}) },
+      })
+    );
   },
 
   async addDeliverable(
@@ -167,15 +199,18 @@ export const creatorsService = {
   async updateDeliverable(
     gc: GrowthClient,
     id: string,
-    { reuse, dueDate, postedAt, ...body }: UpdateDeliverableBody,
+    { updatedAt, reuse, dueDate, postedAt, ...body }: UpdateDeliverableBody,
     userId: string
   ): Promise<void> {
     const row = await findDeliverable(gc, id);
+    const isNewFile = body.mediaId !== undefined && body.mediaId !== row.mediaId;
+    if (reuse && (isNewFile || reuse.mediaId !== row.mediaId)) throw new HttpError(409, OTHER_FILE);
+    // What follows goes by the row as it is now, so it has to be the one the person saw.
+    if (row.updatedAt.getTime() !== updatedAt.getTime()) throw new HttpError(409, STALE);
     const data: Prisma.SocialCreatorDeliverableUpdateManyMutationInput = { ...body };
     if (dueDate !== undefined) data.dueDate = dueDate ? dayToDate(dueDate) : null;
     if (postedAt !== undefined) data.postedAt = postedAt ? dayToDate(postedAt) : null;
 
-    const isNewFile = body.mediaId !== undefined && body.mediaId !== row.mediaId;
     if (body.mediaId && isNewFile) {
       const media = await mediaRepository.findById(gc.scope, body.mediaId);
       if (!media) throw new HttpError(404, 'This file is not in the media library of this client.');
@@ -194,10 +229,8 @@ export const creatorsService = {
       data.disclosure = 'not_checked';
     }
 
-    const isOtherFile = isNewFile && row.mediaId !== null;
     if (reuse?.allowed) {
       const isSame =
-        !isOtherFile &&
         row.reuseAllowed &&
         row.reuseScope === reuse.scope &&
         row.reuseProof === reuse.proof &&
@@ -212,14 +245,19 @@ export const creatorsService = {
           reuseAt: new Date(),
         });
       }
-    } else if (reuse || isOtherFile) {
-      // Taken back, or given for a file that is no longer here.
+    } else if (reuse || isNewFile) {
+      // Taken back, or given for the file that was there before.
       Object.assign(data, {
         ...{ reuseAllowed: false, reuseScope: null, reuseProof: null },
         ...{ reuseUntil: null, reuseById: null, reuseAt: null },
       });
     }
-    await prisma.socialCreatorDeliverable.updateMany({ where: { id, ...ownOf(gc) }, data });
+    assertWritten(
+      await prisma.socialCreatorDeliverable.updateMany({
+        where: { id, ...ownOf(gc), updatedAt },
+        data,
+      })
+    );
   },
 
   async removeDeliverable(gc: GrowthClient, id: string): Promise<void> {

@@ -41,6 +41,12 @@ const amount = (label: string) =>
     .nullable()
     .optional();
 const day = z.iso.date('Pick a date');
+/** `updatedAt` of what the person was looking at, so that nobody overwrites what they never saw. */
+const seen = {
+  updatedAt: z.iso
+    .datetime('Load the page again, then save.')
+    .transform((value) => new Date(value)),
+};
 
 const person = {
   name: required(120, 'Enter the name of the creator'),
@@ -85,8 +91,12 @@ export const createCollabSchema = z
     message: 'Pick a creator or enter a new one',
   });
 
-export const updateCreatorSchema = z.object(person).partial();
-export const updateCollabSchema = z.object({ ...collab, stage: ids(CREATOR_STAGES) }).partial();
+/** Changes hold only what was changed: everything left out stays as it is. */
+export const updateCreatorSchema = z.object(person).partial().extend(seen);
+export const updateCollabSchema = z
+  .object({ ...collab, stage: ids(CREATOR_STAGES) })
+  .partial()
+  .extend(seen);
 
 export const searchCreatorsSchema = z.object({
   q: z.string().trim().min(2, 'Type at least 2 letters').max(120),
@@ -117,18 +127,20 @@ export const updateDeliverableSchema = z
     postedAt: day.nullable(),
     disclosure: ids(DISCLOSURES),
     mediaId: id.nullable(),
-    /** Who wrote it down and when is set by the server. */
+    /** For the file `mediaId` and no other. Who wrote it down and when is set by the server. */
     reuse: z.discriminatedUnion('allowed', [
-      z.object({ allowed: z.literal(false) }),
+      z.object({ allowed: z.literal(false), mediaId: id }),
       z.object({
         allowed: z.literal(true),
+        mediaId: id,
         scope: required(255, 'Say what the file may be used for'),
         proof: required(255, 'Say how the creator gave permission'),
         until: day.nullable().default(null),
       }),
     ]),
   })
-  .partial();
+  .partial()
+  .extend(seen);
 
 export const createCreatorCodeSchema = z.object({
   code: postCodeSchema.shape.code,

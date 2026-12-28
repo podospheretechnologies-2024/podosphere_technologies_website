@@ -18,8 +18,12 @@ function releaseSales(where: Prisma.SocialPostSaleWhereInput) {
 }
 
 /** Has the orders that changed since then read again, or from further back if that was asked before. */
-function readAgain(store: { id: string } | { customerId: string }, since: Date) {
-  return prisma.socialShopifyStore.updateMany({
+function readAgain(
+  store: { id: string } | { customerId: string },
+  since: Date,
+  db: Pick<Prisma.TransactionClient, 'socialShopifyStore'> = prisma
+) {
+  return db.socialShopifyStore.updateMany({
     where: {
       ...store,
       OR: [{ postSalesBackfillFrom: null }, { postSalesBackfillFrom: { gt: since } }],

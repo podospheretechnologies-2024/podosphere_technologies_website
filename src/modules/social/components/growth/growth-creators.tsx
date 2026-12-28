@@ -41,6 +41,29 @@ function OrdersNotice({ data }: { data: CreatorsPanel }) {
   return null;
 }
 
+/** The drawer may have been opened from far down the list. */
+const showOnce = (element: HTMLElement | null) => element?.scrollIntoView({ block: 'center' });
+
+export function KeptFiles({ names, onHide }: { names: string[]; onHide: () => void }) {
+  if (names.length === 0) return null;
+  return (
+    <div
+      role="status"
+      ref={showOnce}
+      className="bg-warning/10 flex flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-sm"
+    >
+      <span className="min-w-0 break-words">
+        Deleted. {names.length === 1 ? 'This file was' : 'These files were'} kept in the media
+        library, because a draft, a planned post or other work with a creator still uses{' '}
+        {names.length === 1 ? 'it' : 'them'}: <b>{names.join(', ')}</b>
+      </span>
+      <Button size="sm" variant="ghost" className="h-7" onClick={onHide}>
+        OK
+      </Button>
+    </div>
+  );
+}
+
 function StageFilter({
   collabs,
   value,
@@ -89,6 +112,8 @@ export function CreatorsTab() {
   const [stage, setStage] = useState<CreatorStage | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [open, setOpen] = useState<{ id: string; tab: DrawerTab } | null>(null);
+  /** After a deletion: files that stayed because something still uses them. */
+  const [keptFiles, setKeptFiles] = useState<string[]>([]);
   const action = useAction(() => mutate());
 
   if (!data) {
@@ -104,10 +129,16 @@ export function CreatorsTab() {
   const openCollab = collabs.find((row) => row.id === open?.id);
   const show = (id: string, tab: DrawerTab = 'details') => setOpen({ id, tab });
   const move = (id: string, next: CreatorStage) =>
-    void action.run(() => growthCall(`/creators/collabs/${id}`, 'PATCH', { stage: next }));
+    void action.run(() =>
+      growthCall(`/creators/collabs/${id}`, 'PATCH', {
+        stage: next,
+        updatedAt: collabs.find((row) => row.id === id)!.updatedAt,
+      })
+    );
 
   return (
     <div className="flex flex-col gap-4">
+      <KeptFiles names={keptFiles} onHide={() => setKeptFiles([])} />
       {collabs.length > 0 && <WaitingCard collabs={collabs} onOpen={show} />}
 
       <Panel
@@ -183,7 +214,10 @@ export function CreatorsTab() {
           panel={data}
           initialTab={open.tab}
           onChanged={() => mutate()}
-          onClose={() => setOpen(null)}
+          onClose={(kept) => {
+            setOpen(null);
+            if (kept) setKeptFiles(kept);
+          }}
         />
       )}
     </div>

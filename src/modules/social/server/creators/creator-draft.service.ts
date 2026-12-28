@@ -91,7 +91,10 @@ export async function draftFromDeliverable(
     data: {
       description: [
         `Content of ${creator.name} (Creators: ${collab.title}).`,
-        `Allowed for: ${row.reuseScope}. ${until ? `Until ${until}.` : 'No end date was agreed.'}`,
+        `Allowed for: ${row.reuseScope}.`,
+        until
+          ? `The permission ends: do not post it after ${until}.`
+          : 'No end date was agreed for the permission.',
       ].join('\n'),
     },
   });

@@ -23,9 +23,13 @@ export interface CreatorContact {
 }
 
 export interface CreatorPerson extends CreatorSearchHit {
+  /** Sent back with a change, so that nobody overwrites what they never saw. */
+  updatedAt: string;
   city: string | null;
-  /** Null for people who may not draft. */
+  /** Null for people who may not draft, or do not see every client the creator works with. */
   contact: CreatorContact | null;
+  /** The creator also works with another client of the agency. */
+  worksElsewhere: boolean;
   /** Other clients of the agency this creator works with. Null for people who do not see them all. */
   otherClients: number | null;
 }
@@ -44,6 +48,7 @@ export interface CreatorReuse {
 
 export interface CreatorDeliverable {
   id: string;
+  updatedAt: string;
   kind: DeliverableKind;
   /** YYYY-MM-DD */
   dueDate: string | null;
@@ -89,10 +94,12 @@ export interface CreatorEstimate {
 /** One collaboration of the selected client. */
 export interface CreatorCollab {
   id: string;
+  updatedAt: string;
   title: string;
   stage: CreatorStage;
   stageChangedAt: string;
   dealType: CreatorDeal;
+  /** Fee, commission, value of the product and note: null for people who may only look. */
   feeAmount: number | null;
   commissionPercent: number | null;
   productValue: number | null;
@@ -102,7 +109,8 @@ export interface CreatorCollab {
   codes: { id: string; code: string; startsOn: string }[];
   link: { shortUrl: string; targetUrl: string; clicks: number } | null;
   sales: CreatorSales;
-  estimate: CreatorEstimate;
+  /** Null for people who may only look. */
+  estimate: CreatorEstimate | null;
   waiting: WaitingItem[];
 }
 

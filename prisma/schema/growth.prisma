@@ -249,7 +249,7 @@ model SocialCreator {
   youtube        String?  @db.VarChar(120)
   /// Any other profile, as typed.
   otherHandle    String?  @db.VarChar(120)
-  /// phone, email and notes are only shown to people who may draft.
+  /// phone, email and notes are only shown to people who may draft for every client of the creator.
   phone          String?  @db.VarChar(32)
   email          String?  @db.VarChar(191)
   city           String?  @db.VarChar(80)

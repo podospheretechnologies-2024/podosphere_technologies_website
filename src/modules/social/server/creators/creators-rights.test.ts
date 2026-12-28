@@ -64,16 +64,20 @@ const request = (body?: unknown, query = '') =>
     ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
   }) as never;
 const ctx = { params: Promise.resolve({ id: 'x1' }) } as never;
+const seen = { updatedAt: '2026-12-01T00:00:00.000Z' };
 const collab = { title: 'Reel', dealType: 'paid' };
 const calls: Record<string, [() => Promise<Response>, ReturnType<typeof vi.fn>]> = {
   panel: [() => panel(), service.panel],
   search: [() => search(request(undefined, '?q=priya')), service.search],
   create: [() => create(request({ creatorId: 'p', collab })), service.create],
-  updateCreator: [() => updateCreator(request({ name: 'P' }), ctx), service.updateCreator],
-  updateCollab: [() => updateCollab(request({ stage: 'agreed' }), ctx), service.updateCollab],
+  updateCreator: [() => updateCreator(request({ ...seen, name: 'P' }), ctx), service.updateCreator],
+  updateCollab: [
+    () => updateCollab(request({ ...seen, stage: 'agreed' }), ctx),
+    service.updateCollab,
+  ],
   addDeliverable: [() => addDeliverable(request({ kind: 'reel' }), ctx), service.addDeliverable],
   updateDeliverable: [
-    () => updateDeliverable(request({ status: 'posted' }), ctx),
+    () => updateDeliverable(request({ ...seen, status: 'posted' }), ctx),
     service.updateDeliverable,
   ],
   addCode: [() => addCode(request({ code: ' priya10 ' }), ctx), service.addCode],
@@ -127,7 +131,10 @@ describe('who may do what on the Creators tab', () => {
       ...{ canEdit: false, canApprove: false, isAdmin: false },
     });
     const here = expect.objectContaining({ organizationId: 'org-a', customerId: 'client-a' });
-    expect(service.panel).toHaveBeenCalledWith(here, { canDraft: false, isAdmin: false });
+    const viewer = expect.objectContaining({ canDraft: false, canReview: false, isAdmin: false });
+    expect(service.panel).toHaveBeenCalledWith(here, viewer);
+    const { canSeeClient } = service.panel.mock.calls[0]![1];
+    expect(['client-a', 'client-b'].map(canSeeClient)).toEqual([true, false]);
     ['draft', 'approve'].forEach((right) => state.rights.add(right));
     await removeCreator(request(undefined, '?everywhere=1&files=1'), ctx);
     expect(removal.removeCreator).toHaveBeenCalledWith(

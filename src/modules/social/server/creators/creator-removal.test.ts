@@ -12,7 +12,18 @@ import { customerService } from '../customers/customer.service';
 import { fakeTable } from '../post-sales/post-sales.fake-db';
 import { shortLinkService } from '../short-links/short-link.service';
 import { creatorRemovalService } from './creator-removal.service';
-import { A, B, C, gcOf, resetDb, rowsOf, transactionOf, type FakeDb } from './creators.fixture';
+import {
+  A,
+  admin,
+  B,
+  C,
+  gcOf,
+  resetDb,
+  rowsOf,
+  transactionOf,
+  viewerOf,
+  type FakeDb,
+} from './creators.fixture';
 
 const add = rowsOf(db);
 const gc = gcOf(A);
@@ -88,6 +99,46 @@ describe('deleting a creator', () => {
     expect(db.socialMedia!.rows.every((row) => row.deletedAt)).toBe(true);
   });
 
+  it('keeps files that something unfinished still uses, and names them', async () => {
+    const file = (name: string) => {
+      add.media(name);
+      add.deliverable(`d-${name}`, 'p-here', { mediaId: name });
+    };
+    ['draft', 'planned', 'failed', 'cover', 'shared', 'published', 'gone'].forEach(file);
+    add.deliverable('d-other', 'k-here', { mediaId: 'shared' });
+    const post = (state: string, id: string, extra: object = {}) =>
+      db.socialPost!.rows.push({ ...A, state, media: [{ id }], deletedAt: null, ...extra });
+    post('DRAFT', 'draft');
+    post('QUEUE', 'planned');
+    post('ERROR', 'failed');
+    const cover = { youtube: { title: 'Gift box', thumbnailMediaId: 'cover' } };
+    post('QUEUE', 'x', { settings: { options: cover } });
+    post('PUBLISHED', 'published');
+    post('DRAFT', 'gone', { deletedAt: new Date() });
+
+    const { keptFiles } = await creatorRemovalService.removeCollab(gc, 'p-here', { files: true });
+    expect(keptFiles).toEqual(
+      ['draft', 'planned', 'failed', 'cover', 'shared'].map((n) => `${n}.mp4`)
+    );
+    const deleted = db.socialMedia!.rows.filter((row) => row.deletedAt).map((row) => row.id);
+    expect(deleted).toEqual(['m-here', 'published', 'gone']);
+  });
+
+  it('has the orders read again, as after removing a code', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-28T06:00:00Z') });
+    try {
+      const store = db.socialShopifyStore!.rows[0]!;
+      // No code and no link: no order can change.
+      await creatorRemovalService.removeCollab(gc, 'k-here', { files: false });
+      expect(store.postSalesBackfillFrom).toBeNull();
+      db.socialCreatorCollab!.rows[0]!.createdAt = new Date('2026-12-05');
+      await creatorRemovalService.removeCollab(gc, 'p-here', { files: false });
+      expect(store.postSalesBackfillFrom).toEqual(new Date('2026-12-01T00:00:00Z'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('knows nobody who does not work for this client', async () => {
     for (const id of ['stranger', 'nobody']) {
       await expect(
@@ -103,7 +154,11 @@ describe('deleting a creator', () => {
 
 describe('the export', () => {
   it('holds everything of this client, and nothing of others for a member', async () => {
-    const data = await creatorRemovalService.exportCreator(gc, 'priya', false);
+    const data = await creatorRemovalService.exportCreator(
+      gc,
+      'priya',
+      viewerOf(['client-a', 'client-b'])
+    );
     expect(data).toMatchObject({
       creator: { name: 'Creator priya', phone: '+91 90000 00000', notes: 'Notes on priya' },
       collaborations: [
@@ -119,10 +174,21 @@ describe('the export', () => {
     expect(JSON.stringify(data)).not.toMatch(/Bela|THERE|Other123|m-there/);
   });
 
+  it('leaves the contact out for a member who does not see the other client', async () => {
+    const data = await creatorRemovalService.exportCreator(gc, 'priya', viewerOf());
+    expect(data.creator).toMatchObject({
+      name: 'Creator priya',
+      contact: 'Contact is with the team of another client.',
+    });
+    expect(JSON.stringify(data)).not.toMatch(/90000|mail\.test|Notes on/);
+    const own = await creatorRemovalService.exportCreator(gc, 'kabir', viewerOf());
+    expect(own.creator).toMatchObject({ phone: '+91 90000 00000' });
+  });
+
   it('covers every client for an owner or admin', async () => {
-    const data = await creatorRemovalService.exportCreator(gc, 'priya', true);
+    const data = await creatorRemovalService.exportCreator(gc, 'priya', admin);
     expect(data.collaborations.map((row) => row.client)).toEqual(['Asha', 'Bela']);
-    await expect(creatorRemovalService.exportCreator(gc, 'stranger', true)).rejects.toMatchObject({
+    await expect(creatorRemovalService.exportCreator(gc, 'stranger', admin)).rejects.toMatchObject({
       status: 404,
     });
   });

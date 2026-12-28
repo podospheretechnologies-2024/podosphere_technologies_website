@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CreatorCollab, CreatorDeliverable, CreatorsPanel } from '../../types/creators';
 
 const answer = vi.hoisted(() => ({ data: undefined as unknown }));
+const saving = vi.hoisted(() => ({ isBusy: false }));
+vi.mock('./creators-shared', async (load) => ({
+  ...(await load<object>()),
+  useAction: () => ({ isBusy: saving.isBusy, error: null, run: vi.fn() }),
+}));
 vi.mock('./growth-api', async (load) => ({
   ...(await load<object>()),
   useGrowth: (path: string | null) => ({
@@ -12,17 +17,20 @@ vi.mock('./growth-api', async (load) => ({
   }),
 }));
 
-import type { DrawerTab } from './creators-shared';
-import { CreatorsTab } from './growth-creators';
-import { CreatorDrawer } from './growth-creators-drawer';
+import { ConflictNote, type DrawerTab } from './creators-shared';
+import { CreatorsTab, KeptFiles } from './growth-creators';
+import { deliverableBody } from './growth-creators-deliverables';
+import { CreatorDrawer, tabAfter } from './growth-creators-drawer';
+import { isPersonDeleted } from './growth-creators-sections';
 
 const rupees = (orders: number, amount: number) => ({
   orders,
   sales: orders ? [{ currency: 'INR', amount }] : [],
 });
+const updatedAt = '2026-12-28T00:00:00.000Z';
 const deliverable = (extra: Partial<CreatorDeliverable> = {}): CreatorDeliverable => ({
   ...{ id: 'd1', kind: 'reel', dueDate: '2027-01-04', status: 'due', postUrl: null },
-  ...{ postedAt: null, disclosure: 'not_checked', file: null, canDraft: false },
+  ...{ postedAt: null, disclosure: 'not_checked', file: null, canDraft: false, updatedAt },
   reuse: {
     ...{ allowed: false, scope: null, proof: null, until: null },
     ...{ recordedBy: null, recordedAt: null },
@@ -32,10 +40,10 @@ const deliverable = (extra: Partial<CreatorDeliverable> = {}): CreatorDeliverabl
 const collab = (id: string, extra: Partial<CreatorCollab> = {}): CreatorCollab => ({
   ...{ id, title: `Reel ${id}`, stage: 'agreed', stageChangedAt: '2026-12-20T00:00:00.000Z' },
   ...{ dealType: 'paid', feeAmount: null, commissionPercent: null, productValue: null },
-  ...{ agreedNote: null, deliverables: [], codes: [], link: null, waiting: [] },
+  ...{ agreedNote: null, deliverables: [], codes: [], link: null, waiting: [], updatedAt },
   creator: {
     ...{ id: `c-${id}`, name: `Creator ${id}`, instagram: `${id}.makes`, youtube: null },
-    ...{ otherHandle: null, city: null, otherClients: null },
+    ...{ otherHandle: null, city: null, otherClients: null, worksElsewhere: false, updatedAt },
     contact: { phone: '+91 90000 00000', email: null, notes: null },
   },
   sales: {
@@ -164,15 +172,87 @@ describe('the drawer', () => {
     expect(text(html)).toContain('only shown to people who may draft');
   });
 
-  it('asks for the ad label on paid and gifted work', () => {
-    const note = 'Paid or gifted posts in India need a clear label';
-    for (const [dealType, isShown] of [
-      ['paid', true],
-      ['gifted', true],
-      ['affiliate', false],
-    ] as const) {
+  it('says where the contact is when another client works with the creator as well', () => {
+    const row = collab('a');
+    const elsewhere = { ...row, creator: { ...row.creator, contact: null, worksElsewhere: true } };
+    const html = section('details', elsewhere);
+    expect(text(html)).toContain('Contact is with the team of another client.');
+    expect(text(html)).not.toMatch(/Phone|Email/);
+    expect(html).toContain('value="Creator a"');
+    expect(text(section('details', elsewhere, viewer))).toContain(
+      'Contact is with the team of another client.'
+    );
+  });
+
+  it('shows no fee, note or estimate to people who may only look', () => {
+    const row = collab('a', { estimate: null });
+    const agreement = section('agreement', row, viewer);
+    expect(agreement).not.toMatch(/<input|<textarea/);
+    expect(text(agreement)).toContain('only shown to people who may draft or approve');
+    expect(text(section('sales', row, viewer))).not.toMatch(/Estimate|Fill in the fee/);
+  });
+
+  it('takes no typing while something is saved', () => {
+    const file = { id: 'm1', name: 'reel.mp4', url: '/files/reel.mp4', gone: false };
+    const row = collab('a', { deliverables: [deliverable({ file })] });
+    const open = (tab: DrawerTab) =>
+      [
+        ...section(tab, row)
+          .replace(/<fieldset disabled=""[\s\S]*?<\/fieldset>/g, '')
+          .matchAll(/<(?:input|select|textarea)[^>]*>/g),
+      ].filter(([field]) => !/ disabled=""|type="file"/.test(field));
+    expect(open('details')).not.toEqual([]);
+    saving.isBusy = true;
+    try {
+      for (const tab of ['details', 'agreement', 'deliverables', 'code'] as const) {
+        expect([tab, open(tab)]).toEqual([tab, []]);
+      }
+    } finally {
+      saving.isBusy = false;
+    }
+  });
+
+  it('moves through its tabs with the arrow keys', () => {
+    expect(tabAfter('ArrowRight', 'details')).toBe('agreement');
+    expect(tabAfter('ArrowLeft', 'details')).toBe('messages');
+    expect(tabAfter('ArrowRight', 'messages')).toBe('details');
+    expect(tabAfter('End', 'code')).toBe('messages');
+    expect(tabAfter('Home', 'code')).toBe('details');
+    expect(tabAfter('a', 'code')).toBeNull();
+    const html = renderToStaticMarkup(
+      createElement(CreatorDrawer, {
+        ...{ collab: collab('a'), panel: panel(), initialTab: 'sales' as const },
+        ...{ onChanged: async () => undefined, onClose: () => {} },
+      })
+    );
+    expect(html.match(/role="tab"[^>]*tabindex="0"/g)).toHaveLength(1);
+    expect(html).toMatch(/id="creator-tab-sales"[^>]*tabindex="0"/);
+  });
+
+  it('sends only a day that belongs there, and clears one that was emptied', () => {
+    expect(deliverableBody({ status: 'due' }, false)).toEqual({ status: 'due' });
+    expect(deliverableBody({ dueDate: '', postedAt: '' }, true)).toEqual({
+      ...{ dueDate: null, postedAt: null },
+    });
+    expect(deliverableBody({ postedAt: '2027-01-02' }, false)).toEqual({});
+  });
+
+  it('shows what somebody else saved, and which files had to stay', () => {
+    const items = [{ label: 'Fee (INR)', value: '5000' }];
+    const note = renderToStaticMarkup(createElement(ConflictNote, { items, onTakeSaved: vi.fn() }));
+    expect(text(note)).toContain('is now: Fee (INR): 5000 Save replaces it with what you typed.');
+    const kept = renderToStaticMarkup(
+      createElement(KeptFiles, { names: ['a.mp4', 'b.mp4'], onHide: vi.fn() })
+    );
+    expect(text(kept)).toContain('These files were kept in the media library');
+    expect(text(kept)).toContain('a.mp4, b.mp4');
+  });
+
+  it('asks for the ad label on every deal', () => {
+    const note = 'Paid, gifted or commission posts in India need a clear label';
+    for (const dealType of ['paid', 'gifted', 'affiliate'] as const) {
       for (const tab of ['agreement', 'deliverables'] as const) {
-        expect(text(section(tab, collab('a', { dealType }))).includes(note)).toBe(isShown);
+        expect(text(section(tab, collab('a', { dealType })))).toContain(note);
       }
     }
     const posted = deliverable({ status: 'posted', postUrl: 'https://instagram.com/reel/x' });
@@ -195,6 +275,9 @@ describe('the drawer', () => {
     expect(ended).toContain('Permission to use the file: ended, was until 1 Dec 2026');
     expect(ended).not.toContain('Make a draft');
     expect(of({ file })).toContain('not written down');
+    // A permission is for one file, so there is none to write down without it.
+    expect(of({})).not.toContain('Permission to use the file');
+    expect(of({ file, reuse })).toContain('Another file needs a new permission.');
     expect(of({ file, reuse, canDraft: true }, viewer)).not.toMatch(/Make a draft|Save|Upload/);
   });
 
@@ -215,6 +298,16 @@ describe('the drawer', () => {
     expect(out).toContain('Tracked sales per ₹1 of estimated cost: ₹2.52');
     expect(out).toContain('Product cost and margin are not included.');
     expect(out).toContain('Nothing is paid from here.');
+
+    const sales = [
+      { currency: 'INR', amount: 12600 },
+      { currency: 'USD', amount: 90 },
+    ];
+    const mixed = { ...row, sales: { ...row.sales, total: { orders: 13, sales } } };
+    expect(out).not.toContain('uses only the sales in INR');
+    expect(text(section('sales', mixed))).toMatch(
+      /\+ 10% of ₹12,600 \+ product .*This estimate uses only the sales in INR/
+    );
 
     const none = text(section('sales', collab('a')));
     expect(none).toContain('Add a coupon code or make a link first.');
@@ -237,6 +330,18 @@ describe('the drawer', () => {
     expect(out).toContain('Nothing is sent from here.');
     expect(out).toMatch(/Hi Creator a, thank you for saying yes!.*Copy/);
     expect(out).not.toMatch(/Send now|Send message/);
+  });
+
+  it('knows when deleting work deletes the person as well', () => {
+    const [a, b] = [collab('a'), collab('b')];
+    const same = { ...b, creator: a.creator };
+    expect(isPersonDeleted('collab', a, { collabs: [a, b] })).toBe(true);
+    expect(isPersonDeleted('collab', a, { collabs: [a, same] })).toBe(false);
+    expect(isPersonDeleted('creator', a, { collabs: [a, same] })).toBe(true);
+    const shared = { ...a, creator: { ...a.creator, worksElsewhere: true } };
+    expect(isPersonDeleted('collab', shared, { collabs: [shared] })).toBe(false);
+    expect(isPersonDeleted('creator', shared, { collabs: [shared] })).toBe(false);
+    expect(isPersonDeleted('everywhere', shared, { collabs: [shared] })).toBe(true);
   });
 
   it('offers the export and the deletion to people who may approve', () => {

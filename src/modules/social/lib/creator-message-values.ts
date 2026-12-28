@@ -26,6 +26,17 @@ const KINDS: Record<
     video: ['video', 'videos'],
   },
 };
+/** The desk only knows that it is something else, so the sender has to say what. */
+const OTHER: Record<MessageLanguage, string> = {
+  en: '[what else they make]',
+  hi: '[और क्या बनाना है]',
+  hinglish: '[aur kya banana hai]',
+};
+const NO_DATE: Record<MessageLanguage, string> = {
+  en: '[date]',
+  hi: '[तारीख]',
+  hinglish: '[date]',
+};
 const COMMISSION: Record<MessageLanguage, string> = {
   en: 'commission on tracked orders',
   hi: 'कमीशन, आपके कोड या लिंक के ऑर्डर पर',
@@ -55,29 +66,46 @@ export function messageValues(
   const money = (amount: number) => formatMoneyParts([{ currency, amount }]);
   // A reminder is only about what is still to come.
   const rows = collab.deliverables.filter((row) => kind !== 'content' || row.status === 'due');
-  const deliverables = DELIVERABLE_KINDS.flatMap(({ id }) => {
-    const n = rows.filter((row) => row.kind === id).length;
-    return n && id !== 'other' ? [`${n} ${KINDS[language][id][n === 1 ? 0 : 1]}`] : [];
-  });
+  const dayText = (day: string | null) =>
+    day
+      ? new Date(`${day}T12:00:00Z`).toLocaleDateString(language === 'hi' ? 'hi-IN' : 'en-IN', {
+          ...{ day: 'numeric', month: 'long', timeZone: 'UTC' },
+        })
+      : NO_DATE[language];
+  /** "2 stories"; every other item is a gap of its own. */
+  const kindsOf = (list: typeof rows) =>
+    DELIVERABLE_KINDS.flatMap(({ id }) => {
+      const n = list.filter((row) => row.kind === id).length;
+      if (id === 'other') return Array.from({ length: n }, () => OTHER[language]);
+      return n ? [`${n} ${KINDS[language][id][n === 1 ? 0 : 1]}`] : [];
+    });
+  const dates = new Set(rows.map((row) => row.dueDate));
+  // The nearest date first, what has none last.
+  const byDate = [...dates]
+    .sort((a, b) => (a ?? '9').localeCompare(b ?? '9'))
+    .flatMap((day) =>
+      kindsOf(rows.filter((row) => row.dueDate === day)).map((what) => ({ what, day }))
+    );
+  const hasOwnDates = dates.size > 1;
   const offer = [
     collab.feeAmount ? money(collab.feeAmount) : null,
     collab.commissionPercent ? `${collab.commissionPercent}% ${COMMISSION[language]}` : null,
     collab.productValue ? PRODUCT[language](money(collab.productValue)) : null,
     collab.dealType === 'gifted' && !collab.productValue ? GIFT[language] : null,
   ].filter(Boolean);
-  const due = rows
-    .flatMap((row) => (row.status === 'due' && row.dueDate ? [row.dueDate] : []))
-    .sort()[0];
+  const [onlyDate] = dates;
   return {
     creator: collab.creator.name,
     brand,
-    deliverables: deliverables.join(', ') || null,
+    deliverables:
+      (hasOwnDates
+        ? byDate.map(({ what, day }) => `${what} (${dayText(day)})`)
+        : kindsOf(rows)
+      ).join(', ') || null,
+    plan: byDate.map(({ what, day }) => `- ${what}: ${dayText(day)}`).join('\n') || null,
     offer: offer.join(' + ') || null,
-    dueDate: due
-      ? new Date(`${due}T12:00:00Z`).toLocaleDateString(language === 'hi' ? 'hi-IN' : 'en-IN', {
-          ...{ day: 'numeric', month: 'long', timeZone: 'UTC' },
-        })
-      : null,
+    dueDate: !hasOwnDates && onlyDate ? dayText(onlyDate) : null,
+    hasOwnDates,
     code: collab.codes.map((row) => row.code).join(', ') || null,
     link: collab.link?.shortUrl ?? null,
   };

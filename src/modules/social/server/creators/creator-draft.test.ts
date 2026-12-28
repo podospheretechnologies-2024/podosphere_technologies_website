@@ -60,7 +60,9 @@ it('makes an ordinary draft for Instagram, never more', async () => {
     ],
   ]);
   // The terms are there for whoever finishes it.
-  expect(db.socialPost!.rows[0]!.description).toMatch(/Own Instagram, no ads\. Until 2027-01-31/);
+  expect(db.socialPost!.rows[0]!.description).toMatch(
+    /Own Instagram, no ads\.\nThe permission ends: do not post it after 2027-01-31\./
+  );
 });
 
 it('still works on the last day, and is dated before the permission ends', async () => {

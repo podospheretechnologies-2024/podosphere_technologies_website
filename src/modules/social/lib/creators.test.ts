@@ -119,13 +119,50 @@ describe('messages', () => {
 
   it('says what was agreed, and asks only for what is still to come', () => {
     const [en, hi, hinglish] = all('terms');
-    expect(en).toContain('1 reel, 2 stories');
     expect(en).toContain('₹8,000 + 10% commission on tracked orders');
-    expect(en).toContain('Date: 2 January');
-    expect(hi).toContain('1 रील, 2 स्टोरी');
-    expect(hinglish).toContain('1 reel, 2 stories');
+    // Every deliverable with its own date.
+    expect(en).toContain('- 1 reel: 20 December\n- 1 story: 2 January\n- 1 story: 4 January\n');
+    expect(hi).toContain('- 1 रील: 20 दिसंबर\n- 1 स्टोरी: 2 जनवरी\n- 1 स्टोरी: 4 जनवरी\n');
+    expect(hinglish).toContain('- 1 reel: 20 December\n- 1 story: 2 January\n');
     for (const text of all('content')) expect(text).not.toMatch(/reel|रील/);
     for (const text of all('sent')) expect(text).toMatch(/PRIYA10[\s\S]*app\.test\/l\/abc/);
+  });
+
+  const due = (kind: string, dueDate: string | null) => ({ kind, status: 'due', dueDate });
+  const withDue = (...rows: ReturnType<typeof due>[]) =>
+    collab({ deliverables: rows as unknown as CreatorCollab['deliverables'] });
+
+  it('reminds of one date for all, or of each with its own', () => {
+    const [en, hi, hinglish] = all('content', withDue(due('reel', '2027-01-02')));
+    expect(en).toContain('about 1 reel for Asha. We had planned it for 2 January.');
+    expect(hi).toContain(
+      '1 रील के बारे में एक छोटा सा रिमाइंडर है। इसके लिए 2 जनवरी की तारीख सोची थी।'
+    );
+    expect(hinglish).toContain(
+      '1 reel ke baare mein ek chhota sa reminder hai. Iske liye 2 January ki date sochi thi.'
+    );
+    const rows = withDue(due('story', '2027-01-04'), due('reel', '2027-01-02'), due('post', null));
+    const [several] = all('content', rows);
+    expect(several).toContain('1 reel (2 January), 1 story (4 January), 1 post ([date]) for Asha.');
+    expect(several).not.toContain('planned it for');
+  });
+
+  it('never leaves out what the desk has no word for', () => {
+    const rows = withDue(due('reel', '2027-01-02'), due('other', '2027-01-02'));
+    const [en, hi, hinglish] = all('terms', rows);
+    expect(en).toContain('- 1 reel: 2 January\n- [what else they make]: 2 January');
+    expect(hi).toContain('- [और क्या बनाना है]: 2 जनवरी');
+    expect(hinglish).toContain('- [aur kya banana hai]: 2 January');
+    expect(all('content', rows)[0]).toContain('about 1 reel, [what else they make] for');
+    for (const text of [en, hi, hinglish]) expect(hasGaps(text!)).toBe(true);
+  });
+
+  it('asks to check the terms and leaves room for a no', () => {
+    const [, hi, hinglish] = all('terms');
+    expect(hi).toContain('हमारी समझ से बात यह हुई है, कृपया देख लीजिए:');
+    expect(hinglish).toContain('Hamari samajh se baat yeh hui hai, please dekh lijiye:');
+    expect(all('first')[1]).toContain('अगर अभी संभव न हो, तो भी कोई बात नहीं');
+    expect(all('first')[2]).toContain('Agar abhi possible na ho, to bhi koi baat nahi');
   });
 
   it('leaves a gap in brackets for what is not known', () => {
@@ -133,7 +170,7 @@ describe('messages', () => {
       'terms',
       collab({ feeAmount: null, commissionPercent: null, deliverables: [] })
     );
-    expect(en).toContain('What you make: [what they make]');
+    expect(en).toContain('- [what they make]: [date]');
     expect(en).toContain('[what they get]');
     expect(hasGaps(en!)).toBe(true);
     expect(hasGaps(all('first')[0]!)).toBe(false);
