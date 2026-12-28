@@ -45,16 +45,19 @@ const formatLabel: Partial<Record<MediaFormat, string>> = {
 interface CalendarPostChipProps {
   post: PostListItem;
   onOpen: (post: PostListItem) => void;
+  /** Opens a new post filled with this one. Makes a draft, so it does not follow `canManage`. */
+  onDuplicate?: (post: PostListItem) => void;
   onDelete?: (post: PostListItem) => void;
   /** Day view uses a roomier card; week/month keep the compact chip. */
   variant?: 'compact' | 'day';
-  /** When false, no drag / edit / duplicate / delete — view only. */
+  /** When false, no drag / edit / delete — view only. */
   canManage?: boolean;
 }
 
 export function CalendarPostChip({
   post,
   onOpen,
+  onDuplicate,
   onDelete,
   variant = 'compact',
   canManage = true,
@@ -73,42 +76,13 @@ export function CalendarPostChip({
       onMouseLeave={() => setHover(false)}
     >
       {hover && (
-        <div className="border-border bg-surface absolute -top-9 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border px-1 py-1 shadow-xl">
-          <ChipAction
-            label={canManage && post.state !== 'published' ? 'Edit' : 'View'}
-            onClick={() => onOpen(post)}
-            icon={<CalendarClock className="size-3.5" />}
-          />
-          <ChipAction
-            label="Preview"
-            onClick={() => {
-              if (post.releaseUrl) {
-                window.open(post.releaseUrl, '_blank', 'noopener,noreferrer');
-              } else {
-                onOpen(post);
-              }
-            }}
-            icon={<Eye className="size-3.5" />}
-          />
-          {canManage ? (
-            <ChipAction
-              label="Duplicate"
-              onClick={() => onOpen(post)}
-              icon={<Copy className="size-3.5" />}
-            />
-          ) : null}
-          {canManage && onDelete ? (
-            <>
-              <span aria-hidden className="bg-border mx-0.5 h-4 w-px" />
-              <ChipAction
-                label="Delete"
-                onClick={() => onDelete(post)}
-                icon={<Trash2 className="size-3.5" />}
-                danger
-              />
-            </>
-          ) : null}
-        </div>
+        <ChipToolbar
+          post={post}
+          canManage={canManage}
+          onOpen={onOpen}
+          onDuplicate={onDuplicate}
+          onDelete={onDelete}
+        />
       )}
 
       <button
@@ -126,9 +100,7 @@ export function CalendarPostChip({
         title={`${stateLabel[post.state]}${label ? ` · ${label}` : ''} · ${post.channel.name}\n${previewText}`}
         className={cn(
           'bg-surface border-border flex w-full overflow-hidden border text-left shadow-sm transition',
-          isDay
-            ? cn('rounded-xl border-l-4', sideBarByState[post.state])
-            : 'flex-col rounded-lg',
+          isDay ? cn('rounded-xl border-l-4', sideBarByState[post.state]) : 'flex-col rounded-lg',
           hover && 'border-primary ring-primary/30 shadow-md ring-1',
           movable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         )}
@@ -206,6 +178,53 @@ export function CalendarPostChip({
           </p>
         </div>
       )}
+    </div>
+  );
+}
+
+export function ChipToolbar({
+  post,
+  canManage,
+  onOpen,
+  onDuplicate,
+  onDelete,
+}: Pick<CalendarPostChipProps, 'post' | 'canManage' | 'onOpen' | 'onDuplicate' | 'onDelete'>) {
+  return (
+    <div className="border-border bg-surface absolute -top-9 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border px-1 py-1 shadow-xl">
+      <ChipAction
+        label={canManage && post.state !== 'published' ? 'Edit' : 'View'}
+        onClick={() => onOpen(post)}
+        icon={<CalendarClock className="size-3.5" />}
+      />
+      <ChipAction
+        label="Preview"
+        onClick={() => {
+          if (post.releaseUrl) {
+            window.open(post.releaseUrl, '_blank', 'noopener,noreferrer');
+          } else {
+            onOpen(post);
+          }
+        }}
+        icon={<Eye className="size-3.5" />}
+      />
+      {onDuplicate ? (
+        <ChipAction
+          label="Duplicate"
+          onClick={() => onDuplicate(post)}
+          icon={<Copy className="size-3.5" />}
+        />
+      ) : null}
+      {canManage && onDelete ? (
+        <>
+          <span aria-hidden className="bg-border mx-0.5 h-4 w-px" />
+          <ChipAction
+            label="Delete"
+            onClick={() => onDelete(post)}
+            icon={<Trash2 className="size-3.5" />}
+            danger
+          />
+        </>
+      ) : null}
     </div>
   );
 }

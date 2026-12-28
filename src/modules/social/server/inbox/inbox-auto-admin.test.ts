@@ -88,6 +88,13 @@ describe('auto reply settings', () => {
     ).rejects.toThrow('not a member');
   });
 
+  it('can still be switched off when the saved person has left', async () => {
+    settingsFind.mockResolvedValue({ ...toAutoSettings(null), enabled: true, assigneeId: 'gone' });
+    const off = { ...body, enabled: false, assigneeId: 'gone' };
+    const result = await inboxAutoAdminService.saveSettings(owner, off, 'user-1');
+    expect(result.switched).toBe('off');
+  });
+
   it('need one picked client of this workspace', async () => {
     await expect(requireAutoOwner({ organizationId: 'org-1', customerIds: 'all' })).rejects.toThrow(
       'Pick one client'

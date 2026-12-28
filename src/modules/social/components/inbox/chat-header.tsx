@@ -10,6 +10,7 @@ import { MenuButton, MenuItem } from './menu-button';
 
 export interface ChatHeaderProps {
   chat: InboxThreadDetail;
+  /** The people who may open this chat. */
   members: InboxMember[];
   headingRef: RefObject<HTMLHeadingElement | null>;
   busy: boolean;

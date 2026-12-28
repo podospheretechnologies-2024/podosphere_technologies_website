@@ -2,6 +2,11 @@ import 'server-only';
 import type { Prisma } from '@/generated/prisma/client';
 import { resolveTimeZone, zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
+import {
+  describeChannelOptions,
+  optionsForProvider,
+  readChannelOptions,
+} from '../../config/channel-options';
 import { dayIn, isMonth, monthOf, monthWeeks } from '../../lib/portal-calendar';
 import { readPostMedia } from '../../lib/post-media';
 import { postLink } from '../../lib/safe-url';
@@ -13,7 +18,7 @@ import type {
 } from '../../types/portal-content';
 import type { PortalSession } from '../approvals/approval.service';
 import { postVersion } from '../approvals/post-version';
-import { CLIENT_VISIBLE_POSTS, clientView } from './portal-post-visibility';
+import { CLIENT_VISIBLE_POSTS, clientView, groupsApprovedByClient } from './portal-post-visibility';
 
 type Tenant = Pick<PortalSession, 'organizationId' | 'customerId'>;
 
@@ -36,6 +41,7 @@ const postSelect = {
   settings: true,
   error: true,
   releaseUrl: true,
+  createdAt: true,
   integration: {
     select: { name: true, username: true, picture: true, providerIdentifier: true },
   },
@@ -58,7 +64,7 @@ function commentsOf(root: PostRow, nextOf: Map<string, PostRow>): PortalPostCont
 }
 
 /** One item per post. Channels in different states (one live, one not yet) become separate items. */
-function toItems(rows: PostRow[]): PortalPostItem[] {
+function toItems(rows: PostRow[], approved: ReadonlySet<string>): PortalPostItem[] {
   const nextOf = new Map(
     rows.flatMap((row) => (row.parentPostId ? [[row.parentPostId, row]] : []))
   );
@@ -70,17 +76,22 @@ function toItems(rows: PostRow[]): PortalPostItem[] {
       )
     );
   const items = new Map<string, PortalPostItem>();
-  for (const { post, state, notes, change, working } of clientView(rows)) {
+  for (const { post, state, notes, change, working } of clientView(rows, approved)) {
     if (post.parentPostId) continue;
     const content = working ? { text: '', media: [] } : contentOf(post);
+    const provider = post.integration.providerIdentifier;
+    const details = working
+      ? []
+      : describeChannelOptions(optionsForProvider(readChannelOptions(post.settings), provider));
     const permalink = state === 'published' ? postLink(post.releaseUrl) : null;
     const channel: PortalPostChannel = {
       ...content,
       name: post.integration.name,
       username: post.integration.username,
-      provider: post.integration.providerIdentifier,
+      provider,
       picture: post.integration.picture,
       comments: working ? [] : commentsOf(post, nextOf),
+      ...(details.length > 0 ? { details } : {}),
       ...(permalink ? { permalink } : {}),
     };
     const id = `${post.group}:${state}`;
@@ -228,13 +239,17 @@ export const portalContentService = {
       loadExternal(tenant, range),
     ]);
 
+    const approved = await groupsApprovedByClient(tenant, planned);
+
     return {
       month,
       now,
       today,
       timeZone,
-      items: [...toItems(planned), ...external].sort((a, b) => a.date.localeCompare(b.date)),
-      needsYou: toItems(waiting),
+      items: [...toItems(planned, approved), ...external].sort((a, b) =>
+        a.date.localeCompare(b.date)
+      ),
+      needsYou: toItems(waiting, approved),
     };
   },
 };

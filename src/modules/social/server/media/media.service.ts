@@ -34,6 +34,8 @@ interface UploadMediaInput {
   body: ReadableStream<Uint8Array> | null;
   declaredSize?: number;
   format?: MediaFormat;
+  /** Made with AI voice or video (see server/ai-media). */
+  aiGenerated?: boolean;
 }
 
 const formatToDb: Record<MediaFormat, SocialMediaFormat> = {
@@ -85,6 +87,7 @@ function toMediaItem(media: SocialMedia): MediaItem {
     variantUrl: media.variantPath,
     variantKey: readVariantKey(media.variantKey),
     customerId: media.customerId,
+    aiGenerated: media.aiGenerated,
     createdAt: media.createdAt.toISOString(),
   };
 }
@@ -160,6 +163,7 @@ export const mediaService = {
     body,
     declaredSize,
     format = DEFAULT_MEDIA_FORMAT,
+    aiGenerated = false,
   }: UploadMediaInput): Promise<MediaItem> {
     if (!body) {
       throw new HttpError(400, 'No file was uploaded');
@@ -207,6 +211,7 @@ export const mediaService = {
         format: formatToDb[format],
         mimeType: detected.mimeType,
         fileSize: buffer.byteLength,
+        aiGenerated,
         status: 'READY',
       });
 
@@ -257,6 +262,7 @@ export const mediaService = {
       format: formatToDb[format],
       mimeType: detected.mimeType,
       fileSize: size,
+      aiGenerated,
       status: 'READY',
     });
 
@@ -377,6 +383,14 @@ export const mediaService = {
   },
 
   // Soft delete only: scheduled posts may still reference the file.
+  async setAlt(scope: ClientScope, id: string, alt: string): Promise<MediaItem> {
+    const media = await mediaRepository.findById(scope, id);
+    if (!media) {
+      throw new HttpError(404, 'This picture is not in the media library of this client');
+    }
+    return toMediaItem(await mediaRepository.update(media.id, { alt: alt || null }));
+  },
+
   async remove(scope: ClientScope, id: string): Promise<void> {
     const media = await mediaRepository.findById(scope, id);
     if (!media) {

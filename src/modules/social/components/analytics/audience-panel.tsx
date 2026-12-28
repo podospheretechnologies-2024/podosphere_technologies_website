@@ -13,6 +13,7 @@ import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useClientScope } from '../../hooks/use-client-scope';
 import { AudienceDemographics, type AudienceChannel } from './audience-demographics';
 import { MetaAccessNote } from './meta-access-note';
+import { providerLabel } from '../../lib/portal-calendar';
 
 interface CompetitorTopPost {
   id: string;
@@ -219,8 +220,8 @@ export function AudiencePanel() {
                     className="bg-surface-muted border-border rounded-xl border p-4"
                   >
                     <div className="text-foreground line-clamp-1 font-semibold">{channel.name}</div>
-                    <div className="text-muted-foreground text-xs capitalize">
-                      {channel.providerIdentifier}
+                    <div className="text-muted-foreground text-xs">
+                      {providerLabel(channel.providerIdentifier)}
                     </div>
                     <div className="mt-2 text-2xl font-bold">{Number(count).toLocaleString()}</div>
                   </div>

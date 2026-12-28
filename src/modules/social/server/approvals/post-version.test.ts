@@ -35,4 +35,14 @@ describe('postVersion', () => {
       ])
     ).not.toBe(version);
   });
+
+  it('changes with a channel option, but not with other settings of the post', () => {
+    const version = postVersion([row('a', 'One')]);
+    const withSettings = (settings: object) => postVersion([row('a', 'One', { settings })]);
+    expect(withSettings({})).toBe(version);
+    expect(withSettings({ clientNotes: [{ text: 'x' }], options: {} })).toBe(version);
+    const titled = withSettings({ options: { youtube: { title: 'T' } } });
+    expect(titled).not.toBe(version);
+    expect(withSettings({ options: { youtube: { title: 'U' } } })).not.toBe(titled);
+  });
 });

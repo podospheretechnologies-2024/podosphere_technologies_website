@@ -1,9 +1,15 @@
+import type { OptionLine } from '../config/channel-options';
 import type { MediaFormat } from '../config/media';
 import type { ClientNote } from '../lib/client-notes';
 import type { MediaKind } from './media';
 
-/** What a post is for the client. A failed post is `approved`: the team is told, the client is not. */
-export type PortalPostState = 'needs_you' | 'changes_asked' | 'approved' | 'published';
+/**
+ * What a post is for the client. `approved` is their own yes; without it a scheduled post is
+ * `planned`. A failed post is `delayed`, or `checking` when it may be live all the same: the reason
+ * is only told to the team.
+ */
+export type PortalPostState =
+  'needs_you' | 'changes_asked' | 'approved' | 'planned' | 'delayed' | 'checking' | 'published';
 
 export interface PortalPostMedia {
   url: string;
@@ -26,6 +32,8 @@ export interface PortalPostChannel extends PortalPostContent {
   permalink?: string;
   /** Follow-up posts and the first comment, in the order they go out. */
   comments: PortalPostContent[];
+  /** What the team filled in for this channel only, e.g. the title of a video. */
+  details?: OptionLine[];
 }
 
 export interface PortalPostItem extends PortalPostContent {

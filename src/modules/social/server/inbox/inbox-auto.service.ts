@@ -21,6 +21,7 @@ import { decideAutoReply, type InboxAutoEvent } from './inbox-auto.match';
 import type { InboxAutoReplyJob, InboxEchoJob } from './inbox-auto.queue';
 import { inboxAutoRepository, toAutoRule, toAutoSettings } from './inbox-auto.repository';
 import { channelFor } from './inbox-channels';
+import { mayGetChat } from './inbox-members';
 import { slaDueFromNow, UNSENT_TEXT } from './store-inbound';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -138,24 +139,18 @@ type ThreadRow = InboundRow['thread'];
 
 /** A person takes over: auto replies go quiet and the chat waits for the team. */
 async function takeOver(thread: ThreadRow, settings: InboxAutoSettings): Promise<void> {
-  const assignee =
-    settings.assigneeId && !thread.assigneeId
-      ? await prisma.user.findFirst({
-          where: {
-            id: settings.assigneeId,
-            organizationId: thread.organizationId,
-            deletedAt: null,
-          },
-          select: { id: true },
-        })
-      : null;
+  const { assigneeId } = settings;
+  const assign =
+    assigneeId !== null &&
+    !thread.assigneeId &&
+    (await mayGetChat(thread.organizationId, assigneeId, thread.customerId));
   await prisma.socialInboxThread.update({
     where: { id: thread.id },
     data: {
       autoPausedAt: new Date(),
       status: 'open',
       unread: true,
-      ...(assignee ? { assigneeId: assignee.id } : {}),
+      ...(assign ? { assigneeId } : {}),
       ...(thread.slaDueAt ? {} : { slaDueAt: slaDueFromNow() }),
     },
   });

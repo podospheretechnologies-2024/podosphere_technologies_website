@@ -19,6 +19,7 @@ vi.mock('@/shared/lib/prisma', () => {
       socialCustomer: { findFirst: vi.fn().mockResolvedValue({ name: 'Example Client' }) },
       // An admin with an address, so an email would go out if one was asked for.
       user: { findMany: vi.fn().mockResolvedValue([{ email: 'admin@example.com' }]) },
+      socialPost: { findFirst: vi.fn().mockResolvedValue(null) },
       socialNotification: {
         create: vi.fn(created),
         findMany: vi.fn().mockResolvedValue([]),
@@ -124,7 +125,13 @@ describe('who sees a client request or chat notification', () => {
   });
 
   it('names the client in the link of an alert, so its members can see it', async () => {
-    await notificationService.postFailed('org-a', 'client-b', 'instagram', 'No image');
+    await notificationService.postFailed('org-a', {
+      customerId: 'client-b',
+      group: 'group-1',
+      platform: 'instagram',
+      message: 'No image',
+      underLivePost: false,
+    });
     await notificationService.slaBreached('org-a', 'Late', '/dashboard/social/inbox?thread=t1', 'client-b');
     await notificationService.clientApprovedMany('org-a', {
       customerId: 'client-b',

@@ -21,6 +21,7 @@ import type {
   SaveInboxAutoSettingsInput,
 } from '../types/inbox';
 import type { InboxBulkAction, InboxBulkInput, InboxBulkResult } from '../types/inbox-tools';
+import type { InboxAccess } from './inbox-access';
 
 export const INBOX_API_ROUTE = '/api/social/inbox';
 export const INBOX_AUTO_API_ROUTE = `${INBOX_API_ROUTE}/auto-replies`;
@@ -34,7 +35,7 @@ export const LONG_FOR_INSTAGRAM =
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INSTAGRAM_DM_MAX_BYTES = 1000;
 
-export interface InboxMember {
+export interface InboxMember extends InboxAccess {
   id: string;
   name: string;
   email: string;

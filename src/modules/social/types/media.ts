@@ -24,6 +24,8 @@ export interface MediaItem {
   variantKey: PlatformImageSizeKey | null;
   /** Client the file belongs to; null = agency-shared (PS-24). */
   customerId: string | null;
+  /** Made with AI voice or video; the file carries a visible label. */
+  aiGenerated: boolean;
   createdAt: string;
 }
 

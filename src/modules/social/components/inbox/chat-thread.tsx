@@ -17,6 +17,7 @@ import {
   type InboxMember,
   type UpdateInboxThreadInput,
 } from '../../lib/inbox.client';
+import { assignableMembers } from '../../lib/inbox-access';
 import { deleteVisitorChat } from '../../lib/website-chat.client';
 import type { InboxThreadItem } from '../../types/inbox';
 import { useWorkspaceRole } from '../shell/workspace-role-context';
@@ -188,7 +189,7 @@ export function ChatThread({
       <section aria-label="Conversation" className="flex min-h-0 min-w-0 flex-col">
         <ChatHeader
           chat={chat}
-          members={members}
+          members={assignableMembers(members, [chat.clientId])}
           headingRef={headingRef}
           busy={busy !== null}
           onBack={onBack}

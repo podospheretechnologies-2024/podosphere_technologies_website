@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.128.0",
+    "@mediabunny/aac-encoder": "^1.66.8",
     "@prisma/adapter-mariadb": "7.10.0",
     "@prisma/client": "7.10.0",
     "@react-pdf/renderer": "^4.9.0",
@@ -39,6 +40,7 @@
     "ioredis": "^6.0.0",
     "jose": "^6.2.12",
     "lucide-react": "^1.48.0",
+    "mediabunny": "^1.66.8",
     "motion": "^13.4.4",
     "next": "16.3.6",
     "openai": "^7.23.0",

@@ -20,7 +20,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
-import { CLIENT_SCOPE_API_ROUTE, useClientScopeKey } from '@/modules/social/hooks/use-client-scope';
+import {
+  CLIENT_SCOPE_API_ROUTE,
+  useClientScope,
+  useClientScopeKey,
+} from '@/modules/social/hooks/use-client-scope';
 import { ConfirmMoveModal } from '@/modules/social/components/clients/confirm-move-modal';
 import { PortalAccessModal } from '@/modules/social/components/clients/portal-access-modal';
 import { movesToConfirm } from '@/modules/social/lib/clients.client';
@@ -155,6 +159,10 @@ function ChipList({ items }: { items: { id: string; label: string }[] }) {
 
 export default function ClientsPage() {
   const scopeKey = useClientScopeKey();
+  const { clients: myClients } = useClientScope();
+  /** Making, revoking and using the client's way in needs the "approve" right on that client. */
+  const mayUsePortalLink = (id: string) =>
+    myClients.some((client) => client.id === id && client.rights.approve);
   const { mutate: globalMutate } = useSWRConfig();
   const {
     data: clients,
@@ -741,8 +749,8 @@ export default function ClientsPage() {
         </p>
       ) : null}
 
-      <div className="bg-surface overflow-hidden rounded-xl border">
-        <table className="w-full text-left text-sm">
+      <div className="bg-surface overflow-x-auto rounded-xl border">
+        <table className="w-full min-w-[56rem] text-left text-sm">
           <thead className="bg-surface-muted/50 border-b text-xs uppercase">
             <tr>
               <th className="text-muted-foreground px-6 py-4 font-medium">Client Name</th>
@@ -856,23 +864,27 @@ export default function ClientsPage() {
                           </>
                         )}
                       </button>
-                      <button
-                        onClick={() =>
-                          void runAction('Could not copy the link.', () => generateLink(client.id))
-                        }
-                        className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
-                      >
-                        {copiedId === client.id ? (
-                          <>
-                            <Check className="size-3.5 text-green-500" /> Copied!
-                          </>
-                        ) : (
-                          <>
-                            <LinkIcon className="size-3.5" /> Copy Magic Link
-                          </>
-                        )}
-                      </button>
-                      {client.approvers?.[0] ? (
+                      {mayUsePortalLink(client.id) ? (
+                        <button
+                          onClick={() =>
+                            void runAction('Could not copy the link.', () =>
+                              generateLink(client.id)
+                            )
+                          }
+                          className="bg-surface hover:bg-surface-muted inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium shadow-sm transition"
+                        >
+                          {copiedId === client.id ? (
+                            <>
+                              <Check className="size-3.5 text-green-500" /> Copied!
+                            </>
+                          ) : (
+                            <>
+                              <LinkIcon className="size-3.5" /> Copy Magic Link
+                            </>
+                          )}
+                        </button>
+                      ) : null}
+                      {client.approvers?.[0] && mayUsePortalLink(client.id) ? (
                         <>
                           <button
                             onClick={() =>
