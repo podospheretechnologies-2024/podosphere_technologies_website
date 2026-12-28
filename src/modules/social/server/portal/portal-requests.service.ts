@@ -3,6 +3,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import { HttpError } from '@/shared/server/http-error';
 import type { PortalSession } from '../approvals/approval.service';
+import { assertClientSession } from '../approvals/client-session';
 import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import type {
@@ -21,6 +22,8 @@ export type PortalRequestRow = {
   createdAt: string;
   updatedAt: string;
 };
+
+const ONLY_THEIR_REQUEST = 'Only they can send a request.';
 
 function mapRow(row: {
   id: string;
@@ -85,7 +88,11 @@ export const portalRequestsService = {
     return rows.map(mapRow);
   },
 
-  async createForPortal(session: PortalSession, body: CreatePortalRequestBody): Promise<PortalRequestRow> {
+  async createForPortal(
+    session: PortalSession,
+    body: CreatePortalRequestBody
+  ): Promise<PortalRequestRow> {
+    assertClientSession(session, ONLY_THEIR_REQUEST);
     const row = await prisma.socialPortalRequest.create({
       data: {
         organizationId: session.organizationId,
@@ -120,6 +127,7 @@ export const portalRequestsService = {
     session: PortalSession,
     body: CreatePortalPostRequestBody
   ): Promise<PortalRequestRow> {
+    assertClientSession(session, ONLY_THEIR_REQUEST);
     const parts: string[] = [];
     if (body.dueDate) parts.push(`Due: ${body.dueDate}`);
     if (body.brief?.trim()) parts.push(body.brief.trim());

@@ -90,6 +90,17 @@ describe('portal requests tenant isolation', () => {
     });
   });
 
+  it('takes no request from the agency in "login as client"', async () => {
+    const preview = { ...session, agencyPreview: true };
+    await expect(
+      portalRequestsService.createForPortal(preview, { type: 'post', title: 'Need a reel' })
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      portalRequestsService.createPostRequestForPortal(preview, { title: 'Need a reel' })
+    ).rejects.toMatchObject({ status: 403 });
+    expect(db.socialPortalRequest.create).not.toHaveBeenCalled();
+  });
+
   it('createPostRequestForPortal always uses session org/client and type post', async () => {
     const sessionB = {
       ...session,
@@ -127,8 +138,9 @@ describe('portal requests tenant isolation', () => {
     await portalRequestsService.createPostRequestForPortal(session, {
       title: 'Only for A',
     });
-    const data = (db.socialPortalRequest.create.mock.calls[0]?.[0] as { data: Record<string, unknown> })
-      .data;
+    const data = (
+      db.socialPortalRequest.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }
+    ).data;
     expect(data.customerId).toBe(CLIENT_A);
     expect(data.customerId).not.toBe(CLIENT_B);
   });
@@ -147,7 +159,9 @@ describe('portal requests tenant isolation', () => {
 
   it('agency list refuses unknown client in this org', async () => {
     db.socialCustomer.findFirst.mockResolvedValueOnce(null);
-    await expect(portalRequestsService.listForAgency(ORG, CLIENT_B)).rejects.toThrow(/Client not found/);
+    await expect(portalRequestsService.listForAgency(ORG, CLIENT_B)).rejects.toThrow(
+      /Client not found/
+    );
     expect(whereOf(db.socialCustomer.findFirst)).toEqual({
       id: CLIENT_B,
       organizationId: ORG,
