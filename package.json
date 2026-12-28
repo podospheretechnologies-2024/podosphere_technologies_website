@@ -37,6 +37,7 @@
     "bcryptjs": "^3.0.3",
     "bullmq": "^6.3.9",
     "dayjs": "^1.11.23",
+    "fontkit": "2.0.4",
     "ioredis": "^6.0.0",
     "jose": "^6.2.12",
     "lucide-react": "^1.48.0",
