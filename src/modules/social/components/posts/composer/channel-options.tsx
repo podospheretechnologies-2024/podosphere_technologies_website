@@ -8,6 +8,7 @@ import {
 } from '../../../config/channel-options';
 import type { ChannelItem } from '../../../types/integration';
 import type { PostMedia } from '../../../types/post';
+import { InstagramPanel } from './options/instagram-panel';
 import { LinkedInPanel } from './options/linkedin-panel';
 import type { ChannelOptionsPanelProps } from './options/panel-props';
 import { PinterestPanel } from './options/pinterest-panel';
@@ -20,6 +21,7 @@ const PANELS: { [K in OptionsPlatform]: ComponentType<ChannelOptionsPanelProps<K
   youtube: YouTubePanel,
   pinterest: PinterestPanel,
   linkedin: LinkedInPanel,
+  instagram: InstagramPanel,
 };
 
 interface ChannelOptionsAreaProps {
