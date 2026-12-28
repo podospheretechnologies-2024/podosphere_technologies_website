@@ -161,7 +161,8 @@ export async function saveSourceState(
   const name = shorten(source.name, SHORT_TEXT_LENGTH);
   await prisma.socialTrendSource.upsert({
     where: { sourceKey: source.sourceKey },
-    update: { ...state, name },
+    // A competitor can move to another client; its row goes along.
+    update: { ...state, name, customerId: source.owner.customerId },
     create: {
       organizationId: source.owner.organizationId,
       customerId: source.owner.customerId,

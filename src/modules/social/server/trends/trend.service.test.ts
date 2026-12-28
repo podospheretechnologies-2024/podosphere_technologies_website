@@ -683,6 +683,11 @@ describe('the daily read', () => {
         sourceName: '@rival',
       },
     ]);
+    // A competitor that came from another client takes its state along.
+    const state = db.socialTrendSource.upsert.mock.calls.find(
+      ([query]) => query.where.sourceKey === 'COMPETITOR:comp-1'
+    );
+    expect(state?.[0].update).toMatchObject({ customerId: 'client-a', status: 'OK' });
     expect(db.socialTrendItem.updateMany.mock.calls[0][0]).toMatchObject({
       where: { customerId: 'client-a', refId: 'comp-1' },
       data: { multiple: null },
