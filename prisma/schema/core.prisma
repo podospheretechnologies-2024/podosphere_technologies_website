@@ -50,6 +50,7 @@ model Organization {
   socialShortLinks    SocialShortLink[]
   socialHashtagGroups SocialHashtagGroup[]
   socialBioPages      SocialBioPage[]
+  socialBioItems      SocialBioItem[]
   socialSets          SocialSet[]
   socialAutoPosts     SocialAutoPost[]
   socialWebhooks      SocialWebhook[]

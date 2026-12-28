@@ -181,6 +181,7 @@ model SocialCustomer {
   shortLinks            SocialShortLink[]
   hashtagGroups         SocialHashtagGroup[]
   bioPages              SocialBioPage[]
+  bioItems              SocialBioItem[]
   portalRequests        SocialPortalRequest[]
   clientMessages        SocialClientMessage[]
   clientDocuments       SocialClientDocument[]
@@ -444,6 +445,12 @@ model SocialBioPage {
   theme          String    @default("light") @db.VarChar(20)
   published      Boolean   @default(false)
   views          Int       @default(0)
+  /// Own colours, font, logo and cover (BioLook in types/bio.ts). Null = the theme above.
+  look           Json?
+  /// Order of the blocks on the page (BioBlock[]). Null = the usual order.
+  layout         Json?
+  /// Asks search engines to leave the page out.
+  noindex        Boolean   @default(true)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   deletedAt      DateTime?
@@ -451,6 +458,7 @@ model SocialBioPage {
   organization Organization    @relation(fields: [organizationId], references: [id])
   customer     SocialCustomer? @relation(fields: [customerId], references: [id])
   links        SocialBioLink[]
+  items        SocialBioItem[]
 
   @@index([organizationId])
   @@index([organizationId, customerId])
@@ -472,6 +480,56 @@ model SocialBioLink {
 
   @@index([bioPageId])
   @@map("social_bio_links")
+}
+
+enum SocialBioItemKind {
+  PRODUCT
+  POST
+}
+
+/// A product card or a "Shop the post" tile on a link-in-bio page. Clicks are tracked via /bi/[id].
+/// Name, picture and price are what Shopify said at `priceCheckedAt`, never what a browser sent.
+model SocialBioItem {
+  id             String            @id @default(uuid())
+  bioPageId      String
+  organizationId String
+  customerId     String?
+  kind           SocialBioItemKind
+  position       Int               @default(0)
+  clicks         Int               @default(0)
+  /// Shopify ids. A post tile has them when it sells a product, else only a `targetUrl`.
+  productId      String?           @db.VarChar(64)
+  variantId      String?           @db.VarChar(64)
+  /// SocialPost.group of a published post, for a post tile.
+  postGroup      String?           @db.VarChar(191)
+  targetUrl      String            @db.VarChar(2048)
+  title          String            @db.VarChar(255)
+  /// Photo of the product. A post tile shows it only when it has neither of the next two.
+  imageUrl       String?           @db.VarChar(2048)
+  /// The post's own picture; null for a video, whose file has no cover.
+  postImageUrl   String?           @db.VarChar(2048)
+  /// Picture from the media library that somebody chose for a post tile.
+  coverUrl       String?           @db.VarChar(2048)
+  price          Decimal?          @db.Decimal(14, 2)
+  /// Other variants cost more, so the page says "From".
+  priceFrom      Boolean           @default(false)
+  compareAtPrice Decimal?          @db.Decimal(14, 2)
+  currency       String?           @db.VarChar(3)
+  /// In stock.
+  available      Boolean           @default(true)
+  /// Off when the shop no longer sells the product: the page leaves the item out.
+  active         Boolean           @default(true)
+  priceCheckedAt DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  bioPage      SocialBioPage   @relation(fields: [bioPageId], references: [id], onDelete: Cascade)
+  organization Organization    @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer? @relation(fields: [customerId], references: [id])
+
+  @@index([bioPageId, position])
+  @@index([organizationId, customerId])
+  @@map("social_bio_items")
 }
 
 // Canned inbox replies (agency-wide when customerId is null, or per client).
