@@ -10,6 +10,7 @@ import {
 } from '../../config/portal-tabs';
 import { formatMoneyParts, moneyParts } from '../../lib/money-parts';
 import type { PortalSession } from '../approvals/approval.service';
+import { countPublishedPosts } from './portal-published-posts';
 import { parsePortalGoals, type PortalGoalsConfig } from './portal-goals.schema';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -56,6 +57,8 @@ export type PortalOverviewDto = {
   /** First and last day (YYYY-MM-DD) of the 30-day tiles, today included. */
   range: { from: string; to: string };
   hasChannels: boolean;
+  /** False for a new client: no channel, ad account or store is connected yet. */
+  hasAnything: boolean;
   stats: PortalOverviewStat[];
   recentPosts: PortalOverviewRecentPost[];
   /** "What we did this month" feed. */
@@ -105,35 +108,32 @@ export const portalOverviewService = {
     const window = lastDays(30, timeZone, now);
     const month = monthToDate(timeZone, now);
 
-    const [integrations, customer, metaAccounts, googleCount, shopify] = await Promise.all([
-      prisma.socialIntegration.findMany({
-        where: { organizationId, customerId, deletedAt: null },
-        select: { id: true, name: true, picture: true },
-      }),
-      prisma.socialCustomer.findFirst({
-        where: { id: customerId, organizationId, deletedAt: null },
-        select: { portalTabs: true, portalGoals: true },
-      }),
-      prisma.adAccount.findMany({
-        where: { organizationId, customerId, isAgencyAccount: false },
-        select: { id: true, currency: true },
-      }),
-      prisma.socialGoogleAdsAccount.count({
-        where: { organizationId, customerId },
-      }),
-      prisma.socialShopifyStore.findFirst({
-        where: { organizationId, customerId },
-        select: { id: true, currency: true },
-      }),
-    ]);
+    const [integrations, customer, metaAccounts, googleCount, shopify, whatsappCount] =
+      await Promise.all([
+        prisma.socialIntegration.findMany({
+          where: { organizationId, customerId, deletedAt: null },
+          select: { id: true, name: true, picture: true },
+        }),
+        prisma.socialCustomer.findFirst({
+          where: { id: customerId, organizationId, deletedAt: null },
+          select: { portalTabs: true, portalGoals: true },
+        }),
+        prisma.adAccount.findMany({
+          where: { organizationId, customerId, isAgencyAccount: false },
+          select: { id: true, currency: true },
+        }),
+        prisma.socialGoogleAdsAccount.count({
+          where: { organizationId, customerId },
+        }),
+        prisma.socialShopifyStore.findFirst({
+          where: { organizationId, customerId },
+          select: { id: true, currency: true },
+        }),
+        prisma.socialWhatsAppConnection.count({ where: { organizationId, customerId } }),
+      ]);
 
     const goalsConfig = parsePortalGoals(customer?.portalGoals);
     const showSpend = isPortalAdSpendVisible({
-      hasChannels: integrations.length > 0,
-      hasAds: metaAccounts.length > 0 || googleCount > 0,
-      hasShopify: Boolean(shopify),
-      hasLeadSources: true,
-      hasWhatsApp: false,
       portalTabs: parsePortalTabsConfig(customer?.portalTabs),
     });
 
@@ -146,6 +146,7 @@ export const portalOverviewService = {
     const [
       postsDue,
       waitingApproval,
+      waitingDocuments,
       leadsTotal,
       inboxWaiting,
       followerRows,
@@ -158,7 +159,8 @@ export const portalOverviewService = {
       requestsMonth,
       salesMonth,
     ] = await Promise.all([
-      prisma.socialPost.count({
+      // One post on two channels is two rows with the same group, and one post for the client.
+      prisma.socialPost.findMany({
         where: {
           organizationId,
           customerId,
@@ -166,8 +168,9 @@ export const portalOverviewService = {
           state: 'QUEUE',
           publishDate: { gte: now, lte: weekAhead },
         },
+        distinct: ['group'],
+        select: { group: true },
       }),
-      // One decision covers every channel of a post, so posts are counted, not channels.
       prisma.socialPost.findMany({
         where: {
           organizationId,
@@ -178,6 +181,15 @@ export const portalOverviewService = {
         },
         distinct: ['group'],
         select: { group: true },
+      }),
+      prisma.socialClientDocument.count({
+        where: {
+          organizationId,
+          customerId,
+          deletedAt: null,
+          status: 'WITH_CLIENT',
+          sentVersionId: { not: null },
+        },
       }),
       prisma.socialLead.count({
         where: { organizationId, customerId, createdAt: { gte: window.fromAt, lt: window.until } },
@@ -234,14 +246,7 @@ export const portalOverviewService = {
             },
           })
         : Promise.resolve([]),
-      integrationIds.length
-        ? prisma.socialExternalPost.count({
-            where: {
-              integrationId: { in: integrationIds },
-              publishedAt: { gte: month.fromAt },
-            },
-          })
-        : Promise.resolve(0),
+      countPublishedPosts(session, integrationIds, month.fromAt, timeZone),
       prisma.socialLead.count({
         where: { organizationId, customerId, createdAt: { gte: month.fromAt } },
       }),
@@ -265,7 +270,7 @@ export const portalOverviewService = {
     ]);
 
     const followersTotal = followerRows.reduce((sum, row) => sum + Number(row.value), 0);
-    const followers = integrationIds.length ? followersTotal : null;
+    const followers = followerRows.length ? followersTotal : null;
     const spendParts = (rows: typeof spend30Rows) =>
       moneyParts(
         metaAccounts.map(({ id, currency }) => ({
@@ -279,14 +284,14 @@ export const portalOverviewService = {
     const stats: PortalOverviewStat[] = [
       {
         id: 'postsDue',
-        label: 'Posts due (7d)',
-        value: formatCount(postsDue),
+        label: 'Posts in the next 7 days',
+        value: formatCount(postsDue.length),
         href: `${PORTAL_BASE_PATH}/content`,
       },
       {
         id: 'waitingApproval',
-        label: 'Waiting approval',
-        value: formatCount(waitingApproval.length),
+        label: 'Waiting for your OK',
+        value: formatCount(waitingApproval.length + waitingDocuments),
         href: `${PORTAL_BASE_PATH}/content`,
       },
       {
@@ -297,7 +302,7 @@ export const portalOverviewService = {
       },
       {
         id: 'inboxWaiting',
-        label: 'Inbox waiting',
+        label: 'Messages waiting for a reply',
         value: formatCount(inboxWaiting),
         href: `${PORTAL_BASE_PATH}/inbox`,
       },
@@ -353,7 +358,7 @@ export const portalOverviewService = {
     if (leadsMonth > 0) {
       thisMonth.push({
         id: 'leads',
-        label: 'Leads captured',
+        label: 'New leads',
         value: nf.format(leadsMonth),
       });
     }
@@ -418,6 +423,9 @@ export const portalOverviewService = {
     return {
       range: { from: window.fromDay, to: window.toDay },
       hasChannels: integrations.length > 0,
+      hasAnything:
+        integrations.length + metaAccounts.length + googleCount + whatsappCount > 0 ||
+        Boolean(shopify),
       stats,
       recentPosts,
       thisMonth,

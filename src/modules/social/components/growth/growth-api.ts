@@ -146,6 +146,8 @@ export interface Overview {
     googleConversions: number | null;
     /** Shopify ROAS when store linked, else Meta ROAS — works for every client with ads. */
     roas: number | null;
+    /** Set when it starts later than the range: the first day with sales and ads. */
+    roasFrom?: string | null;
     shopifyRoas: number | null;
     metaRoas: number | null;
     aov: number | null;
@@ -189,6 +191,21 @@ export interface TasksPayload {
   tasks: Task[];
   people: { id: string; name: string }[];
   canReview: boolean;
+  /** Id of the signed-in person. */
+  me: string;
+}
+
+export type TaskOwner = 'all' | 'mine' | 'assigned';
+
+export const TASK_OWNER_LABEL: Record<TaskOwner, string> = {
+  all: 'All tasks',
+  mine: 'My tasks',
+  assigned: 'Assigned to anyone',
+};
+
+export function isTaskOf(owner: TaskOwner, task: Pick<Task, 'assigneeId'>, me: string | undefined): boolean {
+  if (owner === 'mine') return task.assigneeId !== null && task.assigneeId === me;
+  return owner === 'all' || task.assigneeId !== null;
 }
 
 export interface Insight {

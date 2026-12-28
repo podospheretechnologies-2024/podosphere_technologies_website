@@ -28,11 +28,15 @@ vi.mock('@/shared/lib/prisma', () => {
   const model = () => ({
     findMany: vi.fn().mockResolvedValue([]),
     findFirst: vi.fn().mockResolvedValue(null),
+    findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }),
+    count: vi.fn().mockResolvedValue(0),
   });
   return {
     prisma: {
       socialIntegration: model(),
       socialInboxThread: model(),
+      clientApprover: model(),
+      organization: model(),
     },
   };
 });
@@ -74,8 +78,44 @@ describe('portal inbox tenant isolation', () => {
     });
     expect(whereOf(db.socialInboxThread.findMany)).toEqual({
       organizationId: ORG,
+      hiddenAt: null,
       OR: [{ customerId: CLIENT_A }, { channelInternalId: { in: ['page-a'] }, customerId: null }],
     });
+  });
+
+  it("shows a client's website chats to that client only, by the client on the chat", async () => {
+    // A website is not a connected account, so its chats never match through the channel join.
+    const chats = [
+      { id: 'thread-a', customerId: CLIENT_A, channelInternalId: 'website-a' },
+      { id: 'thread-b', customerId: CLIENT_B, channelInternalId: 'website-b' },
+    ].map((row) => ({
+      ...row,
+      platform: 'website',
+      kind: 'dm',
+      contactName: 'Website visitor 1A2B',
+      lastPreview: 'Hello',
+      lastMessageAt: new Date(),
+      messages: [],
+    }));
+    type Where = {
+      OR: { customerId: string | null; channelInternalId?: { in: string[] } }[];
+    };
+    db.socialInboxThread.findMany.mockImplementation(async ({ where }: { where: Where }) =>
+      chats.filter((chat) =>
+        where.OR.some(
+          (or) =>
+            or.customerId === chat.customerId &&
+            (!or.channelInternalId || or.channelInternalId.in.includes(chat.channelInternalId))
+        )
+      )
+    );
+    const listed = async (customerId: string) =>
+      (await portalInboxService.listThreads({ organizationId: ORG, customerId })).threads.map(
+        (row) => row.id
+      );
+    expect(await listed(CLIENT_A)).toEqual(['thread-a']);
+    expect(await listed(CLIENT_B)).toEqual(['thread-b']);
+    db.socialInboxThread.findMany.mockReset().mockResolvedValue([]);
   });
 
   it('does not select assignee, AI draft, or external ids on list', async () => {
@@ -100,6 +140,7 @@ describe('portal inbox tenant isolation', () => {
     expect(whereOf(db.socialInboxThread.findFirst)).toMatchObject({
       id: 'thread-b',
       organizationId: ORG,
+      hiddenAt: null,
       OR: [{ customerId: CLIENT_A }],
     });
   });
@@ -122,7 +163,7 @@ describe('portal inbox tenant isolation', () => {
       { organizationId: ORG, customerIds: [CLIENT_A] },
       'thread-a',
       'Thanks',
-      { sentBy: 'client' }
+      { sentBy: 'client', senderName: null }
     );
     expect(logAudit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -135,6 +176,31 @@ describe('portal inbox tenant isolation', () => {
         }),
       })
     );
+  });
+
+  it("puts the client's own name on an answer, never an email or a name staff borrowed", async () => {
+    const senderName = async (session: Parameters<typeof portalInboxService.reply>[0]) => {
+      db.socialInboxThread.findFirst.mockResolvedValueOnce({
+        id: 'thread-a',
+        platform: 'website',
+        kind: 'dm',
+        lastMessageAt: new Date(),
+        messages: [],
+      });
+      await portalInboxService.reply(session, 'thread-a', 'Thanks');
+      return vi.mocked(inboxService.reply).mock.lastCall?.[3]?.senderName;
+    };
+    db.clientApprover.findFirst.mockResolvedValueOnce({ name: ' Asha Verma ' });
+    expect(await senderName(sessionA)).toBe('Asha Verma');
+    expect(db.clientApprover.findFirst.mock.calls[0][0]).toEqual({
+      where: { id: 'apr-a', organizationId: ORG, customerId: CLIENT_A },
+      select: { name: true },
+    });
+    db.clientApprover.findFirst.mockResolvedValueOnce({ name: null });
+    expect(await senderName(sessionA)).toBeNull();
+    db.clientApprover.findFirst.mockResolvedValueOnce({ name: 'Asha Verma' });
+    expect(await senderName({ ...sessionA, agencyPreview: true })).toBeNull();
+    db.clientApprover.findFirst.mockReset().mockResolvedValue(null);
   });
 
   it('never uses another client id when building scope for reply', async () => {
@@ -171,9 +237,67 @@ describe('portal inbox tenant isolation', () => {
     const { select } = db.socialInboxThread.findFirst.mock.calls[0][0] as {
       select: Record<string, unknown>;
     };
-    for (const field of ['notes', 'labels', 'autoLogs', 'assignee', 'status']) {
+    for (const field of ['notes', 'labels', 'autoLogs', 'assignee']) {
       expect(select).not.toHaveProperty(field);
       expect(detail).not.toHaveProperty(field);
+    }
+  });
+});
+
+describe('which chats wait for an answer', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const thread = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    platform: 'instagram',
+    kind: 'dm',
+    contactName: null,
+    lastPreview: null,
+    lastMessageAt: new Date(),
+    lastDirection: 'inbound',
+    status: 'open',
+    closedAt: null,
+    messages: [{ direction: 'inbound', sentBy: null }],
+    ...over,
+  });
+
+  it('a closed chat and a deleted comment are closed and wait for nobody', async () => {
+    db.socialInboxThread.findMany.mockResolvedValueOnce([
+      thread('open'),
+      thread('settled', { status: 'closed' }),
+      thread('deleted', { closedAt: new Date() }),
+      thread('answered', { lastDirection: 'outbound' }),
+    ]);
+    const { threads } = await portalInboxService.listThreads(sessionA);
+    expect(threads.map((row) => [row.id, row.awaitingReply, row.unreadCount, row.closed])).toEqual([
+      ['open', true, 1, false],
+      ['settled', false, 0, true],
+      ['deleted', false, 0, true],
+      ['answered', false, 0, false],
+    ]);
+  });
+
+  it('every view and every count stays with the client and leaves hidden ones out', async () => {
+    db.socialIntegration.findMany.mockResolvedValueOnce([]);
+    db.socialInboxThread.count.mockImplementation(async ({ where }) =>
+      where.lastDirection ? 2 : where.NOT ? 1 : 5
+    );
+    const { counts } = await portalInboxService.listThreads(sessionA, 'waiting');
+    expect(counts).toEqual({ all: 5, waiting: 2, closed: 1 });
+    expect(whereOf(db.socialInboxThread.findMany)).toMatchObject({
+      status: 'open',
+      closedAt: null,
+      lastDirection: 'inbound',
+    });
+    for (const [{ where }] of [
+      ...db.socialInboxThread.findMany.mock.calls,
+      ...db.socialInboxThread.count.mock.calls,
+    ]) {
+      expect(where).toMatchObject({
+        organizationId: ORG,
+        hiddenAt: null,
+        OR: [{ customerId: CLIENT_A }],
+      });
     }
   });
 });

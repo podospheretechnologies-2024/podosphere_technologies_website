@@ -1,6 +1,10 @@
 import type { NextRequest } from 'next/server';
-import { assignLeadsSchema } from '@/modules/social/server/inbox/inbox.schema';
+import {
+  assignLeadsSchema,
+  leadBoardQuerySchema,
+} from '@/modules/social/server/inbox/inbox.schema';
 import { inboxService } from '@/modules/social/server/inbox/inbox.service';
+import { leadBoardService } from '@/modules/social/server/leads/lead-board.service';
 import { planService } from '@/modules/social/server/billing/plan.service';
 import { getClientScope } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
@@ -9,16 +13,8 @@ export async function GET(request: NextRequest) {
   try {
     const scope = await getClientScope('leads');
     await planService.assertFeature(scope.organizationId, 'leads');
-    const stage = request.nextUrl.searchParams.get('stage') ?? undefined;
-    const assigneeParam = request.nextUrl.searchParams.get('assigneeId');
-    const options = {
-      withAnswers: true,
-      ...(stage ? { stage } : {}),
-      ...(assigneeParam === null
-        ? {}
-        : { assigneeId: assigneeParam === '' || assigneeParam === 'unassigned' ? null : assigneeParam }),
-    };
-    return Response.json(await inboxService.listLeads(scope, options));
+    const query = leadBoardQuerySchema.parse(Object.fromEntries(request.nextUrl.searchParams));
+    return Response.json(await leadBoardService.get(scope, query));
   } catch (error) {
     return errorResponse(error);
   }

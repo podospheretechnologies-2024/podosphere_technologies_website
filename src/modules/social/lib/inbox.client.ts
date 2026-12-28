@@ -2,11 +2,12 @@ import { apiFetch } from '@/shared/lib/fetcher';
 import {
   INBOX_LABEL_MAX,
   INBOX_LABELS_PER_THREAD,
+  type InboxFilterPlatform,
   type InboxKind,
-  type InboxPlatform,
   type InboxStatus,
   type InboxView,
 } from '../config/inbox';
+import { WEBSITE_PLATFORM } from '../config/website-chat';
 import type {
   InboxAutoOverview,
   InboxAutoRuleItem,
@@ -19,6 +20,8 @@ import type {
   SaveInboxAutoRuleInput,
   SaveInboxAutoSettingsInput,
 } from '../types/inbox';
+import type { InboxBulkAction, InboxBulkInput, InboxBulkResult } from '../types/inbox-tools';
+import type { InboxAccess } from './inbox-access';
 
 export const INBOX_API_ROUTE = '/api/social/inbox';
 export const INBOX_AUTO_API_ROUTE = `${INBOX_API_ROUTE}/auto-replies`;
@@ -32,16 +35,10 @@ export const LONG_FOR_INSTAGRAM =
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INSTAGRAM_DM_MAX_BYTES = 1000;
 
-export interface InboxMember {
+export interface InboxMember extends InboxAccess {
   id: string;
   name: string;
   email: string;
-}
-
-export interface SavedReply {
-  id: string;
-  title: string;
-  body: string;
 }
 
 export interface UpdateInboxThreadInput {
@@ -52,7 +49,7 @@ export interface UpdateInboxThreadInput {
   autoPaused?: boolean;
 }
 
-function sendJson<T>(
+export function sendJson<T>(
   url: string,
   method: 'POST' | 'PUT' | 'PATCH',
   body: unknown,
@@ -100,7 +97,7 @@ export function removeInboxComment(id: string): Promise<unknown> {
  * Names the client the screen shows. The server otherwise uses the client picked at that moment,
  * and that may have been switched in another browser tab.
  */
-const forClient = (clientId: string) => ({ 'x-podo-client': clientId });
+export const forClient = (clientId: string) => ({ 'x-podo-client': clientId });
 
 export function loadInboxAutoReplies(clientId: string): Promise<InboxAutoOverview> {
   return apiFetch(INBOX_AUTO_API_ROUTE, { headers: forClient(clientId) });
@@ -139,7 +136,7 @@ export function testInboxAutoReply(
 }
 
 export interface InboxFilters {
-  platform: InboxPlatform | '';
+  platform: InboxFilterPlatform | '';
   kind: InboxKind | '';
   label: string;
   aiLabel: string;
@@ -183,6 +180,7 @@ export function errorText(error: unknown, fallback: string): string {
 export function platformName(platform: string): string {
   if (platform === 'instagram') return 'Instagram';
   if (platform === 'facebook') return 'Facebook';
+  if (platform === WEBSITE_PLATFORM) return 'Website';
   return platform;
 }
 
@@ -250,6 +248,25 @@ export function timeLeft(endsAt: string | null, now: number): string | null {
   const minutes = Math.floor((left % 3_600_000) / 60_000);
   if (hours > 0) return `${hours}h ${minutes}m left`;
   return minutes > 0 ? `${minutes}m left` : 'less than a minute left';
+}
+
+/** What the list says after a bulk action. */
+export function bulkDoneText(
+  { action, label, assigneeId }: Omit<InboxBulkInput, 'ids'>,
+  { updated, skipped }: InboxBulkResult,
+  members: InboxMember[]
+): string {
+  const assignee = members.find((member) => member.id === assigneeId)?.name;
+  const done: Record<InboxBulkAction, string> = {
+    close: 'closed',
+    open: 'opened again',
+    read: 'marked read',
+    unread: 'marked unread',
+    assign: assignee ? `assigned to ${assignee}` : 'no longer assigned',
+    label: `labelled “${label ?? ''}”`,
+  };
+  const text = `${updated} ${updated === 1 ? 'chat' : 'chats'} ${done[action]}.`;
+  return skipped > 0 ? `${text} ${skipped} skipped.` : text;
 }
 
 export type TimelineItem =

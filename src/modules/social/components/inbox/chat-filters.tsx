@@ -1,5 +1,5 @@
-import type { InboxKind, InboxPlatform } from '../../config/inbox';
-import { NO_INBOX_FILTERS, type InboxFilters, type InboxMember } from '../../lib/inbox.client';
+import type { InboxFilterPlatform, InboxKind } from '../../config/inbox';
+import type { InboxFilters, InboxMember } from '../../lib/inbox.client';
 import { Select } from './inbox-fields';
 
 const AI_LABELS = ['question', 'complaint', 'lead', 'spam', 'praise', 'other'];
@@ -7,12 +7,14 @@ const AI_LABELS = ['question', 'complaint', 'lead', 'spam', 'praise', 'other'];
 export function ChatFilters({
   filters,
   onChange,
+  onClear,
   labels,
   members,
   hideAssignee,
 }: {
   filters: InboxFilters;
   onChange: (filters: InboxFilters) => void;
+  onClear: () => void;
   labels: string[];
   members: InboxMember[];
   hideAssignee: boolean;
@@ -27,11 +29,12 @@ export function ChatFilters({
         aria-label="Platform"
         className="h-9 px-2"
         value={filters.platform}
-        onChange={(event) => patch({ platform: event.target.value as InboxPlatform | '' })}
+        onChange={(event) => patch({ platform: event.target.value as InboxFilterPlatform | '' })}
       >
         <option value="">Any platform</option>
         <option value="instagram">Instagram</option>
         <option value="facebook">Facebook</option>
+        <option value="website">Website</option>
       </Select>
       <Select
         aria-label="Comment or direct message"
@@ -87,7 +90,7 @@ export function ChatFilters({
       )}
       <button
         type="button"
-        onClick={() => onChange(NO_INBOX_FILTERS)}
+        onClick={onClear}
         className="text-muted-foreground hover:text-foreground h-9 rounded-lg px-2 text-left text-xs font-medium underline"
       >
         Clear filters

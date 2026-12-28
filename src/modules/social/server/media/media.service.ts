@@ -1,7 +1,9 @@
 import 'server-only';
 import type { Prisma, SocialMedia, SocialMediaFormat } from '@/generated/prisma/client';
+import { instantDayLabel } from '@/shared/lib/day-label';
 import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import {
   DEFAULT_MEDIA_FORMAT,
   getMediaMaxSize,
@@ -16,6 +18,7 @@ import {
   type PlatformImageSizeKey,
 } from '../../config/platform-sizes';
 import type { MediaItem, MediaPage, MediaVariantResponse } from '../../types/media';
+import { UNSUPPORTED_FILE_HELP, unsupportedByContent } from '../../lib/unsupported-file';
 import { getStorage } from '../storage/storage.factory';
 import { detectFileType, FILE_SIGNATURE_LENGTH } from './detect-file-type';
 import { analyzeUploadedImage } from './media-vision.service';
@@ -34,6 +37,8 @@ interface UploadMediaInput {
   body: ReadableStream<Uint8Array> | null;
   declaredSize?: number;
   format?: MediaFormat;
+  /** Made with AI voice or video (see server/ai-media). */
+  aiGenerated?: boolean;
 }
 
 const formatToDb: Record<MediaFormat, SocialMediaFormat> = {
@@ -85,6 +90,7 @@ function toMediaItem(media: SocialMedia): MediaItem {
     variantUrl: media.variantPath,
     variantKey: readVariantKey(media.variantKey),
     customerId: media.customerId,
+    aiGenerated: media.aiGenerated,
     createdAt: media.createdAt.toISOString(),
   };
 }
@@ -122,7 +128,10 @@ async function enrichImageUpload(
     patch.variantPath = storedVariant.url;
     patch.variantKey = resized.key;
   } catch (error) {
-    console.warn('[media] variant resize soft-fail', error instanceof Error ? error.message : error);
+    console.warn(
+      '[media] variant resize soft-fail',
+      error instanceof Error ? error.message : error
+    );
   }
 
   const vision = await analyzeUploadedImage(scope, buffer);
@@ -160,6 +169,7 @@ export const mediaService = {
     body,
     declaredSize,
     format = DEFAULT_MEDIA_FORMAT,
+    aiGenerated = false,
   }: UploadMediaInput): Promise<MediaItem> {
     if (!body) {
       throw new HttpError(400, 'No file was uploaded');
@@ -171,9 +181,12 @@ export const mediaService = {
 
     if (!detected) {
       await reader.cancel();
+      const known = unsupportedByContent(head.bytes);
       throw new HttpError(
         415,
-        'Unsupported file type. Upload JPEG, PNG, GIF, WebP, AVIF, BMP, TIFF images or MP4 videos.'
+        known
+          ? UNSUPPORTED_FILE_HELP[known]
+          : 'Unsupported file type. Upload JPEG, PNG, GIF, WebP, AVIF, BMP, TIFF images or MP4 videos.'
       );
     }
 
@@ -207,6 +220,7 @@ export const mediaService = {
         format: formatToDb[format],
         mimeType: detected.mimeType,
         fileSize: buffer.byteLength,
+        aiGenerated,
         status: 'READY',
       });
 
@@ -257,6 +271,7 @@ export const mediaService = {
       format: formatToDb[format],
       mimeType: detected.mimeType,
       fileSize: size,
+      aiGenerated,
       status: 'READY',
     });
 
@@ -376,11 +391,30 @@ export const mediaService = {
     });
   },
 
-  // Soft delete only: scheduled posts may still reference the file.
+  async setAlt(scope: ClientScope, id: string, alt: string): Promise<MediaItem> {
+    const media = await mediaRepository.findUsable(scope, id);
+    if (!media) {
+      throw new HttpError(404, 'This picture is not in the media library of this client');
+    }
+    return toMediaItem(await mediaRepository.update(media.id, { alt: alt || null }));
+  },
+
+  // Soft delete only: published posts still show the file. A post that has to go out needs it, so
+  // that one keeps it.
   async remove(scope: ClientScope, id: string): Promise<void> {
     const media = await mediaRepository.findById(scope, id);
     if (!media) {
       throw new HttpError(404, 'Media not found');
+    }
+    const waiting = await mediaRepository.listWaitingPosts(scope.organizationId, media.id);
+    if (waiting[0]) {
+      const day = instantDayLabel(waiting[0].publishDate, await orgTimeZone(scope.organizationId));
+      throw new HttpError(
+        409,
+        waiting.length === 1
+          ? `A post still needs this file: the one of ${day}. Take the file out of that post or delete the post first.`
+          : `${waiting.length} posts still need this file, the first one is of ${day}. Take the file out of those posts or delete them first.`
+      );
     }
     await mediaRepository.softDelete(media.id);
   },

@@ -10,11 +10,12 @@ import { InstagramFrame } from './instagram-frames';
 interface MediaCardProps {
   media: MediaItem;
   accountName: string;
-  /** Under "All clients": which client the file belongs to (PS-24). */
+  /** Whose file it is: the client under "All clients" (PS-24), or that the agency shares it. */
   clientLabel?: string;
   deleting: boolean;
   onPreview: (media: MediaItem) => void;
-  onDelete: (media: MediaItem) => void;
+  /** Left out for a file that cannot be deleted here. */
+  onDelete?: (media: MediaItem) => void;
 }
 
 export function MediaCard({
@@ -49,19 +50,22 @@ export function MediaCard({
           </p>
           <p className="text-muted-foreground text-xs">
             {formatLabel} · {formatFileSize(media.fileSize)}
+            {media.aiGenerated && ' · AI-made'}
             {clientLabel ? ` · ${clientLabel}` : ''}
           </p>
         </div>
-        <Button
-          variant="danger-ghost"
-          size="sm"
-          className="shrink-0"
-          disabled={deleting}
-          onClick={() => onDelete(media)}
-          aria-label={`Delete ${media.name}`}
-        >
-          {deleting ? '…' : 'Delete'}
-        </Button>
+        {onDelete && (
+          <Button
+            variant="danger-ghost"
+            size="sm"
+            className="shrink-0"
+            disabled={deleting}
+            onClick={() => onDelete(media)}
+            aria-label={`Delete ${media.name}`}
+          >
+            {deleting ? '…' : 'Delete'}
+          </Button>
+        )}
       </div>
     </div>
   );

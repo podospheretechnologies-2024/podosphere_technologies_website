@@ -4,6 +4,7 @@ import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, socialCustomerIdWhere, type ClientScope } from '@/shared/server/client-scope';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
+import { INSIGHTS_KIND } from '../../config/daily-metrics';
 import { moneyParts } from '../../lib/money-parts';
 import type { AgencyOverview } from '../../types/overview';
 
@@ -24,17 +25,8 @@ export const overviewService = {
     const window = lastDays(30, await orgTimeZone(scope.organizationId), now);
 
     const [postsDue, drafts, leads, clients, integrations, adAccounts] = await Promise.all([
-      prisma.socialPost.count({
-        where: {
-          ...where,
-          deletedAt: null,
-          state: 'QUEUE',
-          publishDate: { gte: now, lte: weekAhead },
-        },
-      }),
-      prisma.socialPost.count({
-        where: { ...where, deletedAt: null, state: 'DRAFT' },
-      }),
+      countPosts({ ...where, state: 'QUEUE', publishDate: { gte: now, lte: weekAhead } }),
+      countPosts({ ...where, state: 'DRAFT' }),
       prisma.socialLead.count({
         where: { ...where, createdAt: { gte: window.fromAt, lt: window.until } },
       }),
@@ -109,6 +101,15 @@ export const overviewService = {
   },
 };
 
+/** Posts, not rows: one post has a row for every channel and comment, all with the same group. */
+async function countPosts(where: Prisma.SocialPostWhereInput): Promise<number> {
+  const groups = await prisma.socialPost.groupBy({
+    by: ['group'],
+    where: { ...where, deletedAt: null },
+  });
+  return groups.length;
+}
+
 async function countInboxWaiting(where: Prisma.SocialInboxThreadWhereInput): Promise<number> {
   return prisma.socialInboxThread.count({
     where: {
@@ -154,6 +155,8 @@ async function countSyncErrors(
   return prisma.socialSyncState.count({
     where: {
       organizationId,
+      // A number Meta refuses is explained on the Audience page; the channel itself still syncs.
+      kind: { not: INSIGHTS_KIND },
       OR: [{ lastError: { not: null } }, { failures: { gt: 0 } }],
       AND: [
         {

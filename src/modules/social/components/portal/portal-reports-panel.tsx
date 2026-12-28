@@ -19,7 +19,7 @@ export async function PortalReportsPanel({
 
       {reports.length === 0 ? (
         <div className="rounded-xl border border-border bg-surface p-12 text-center text-muted-foreground">
-          No reports yet. Your agency will share monthly PDFs here when they are ready.
+          No reports yet. Your team shares monthly PDFs here when they are ready.
         </div>
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">

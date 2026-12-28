@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal } from '@/shared/components/ui/modal';
+import { ApiError } from '@/shared/lib/fetcher';
 import { useInboxThread } from '../../hooks/use-inbox';
 import {
   addInboxNote,
@@ -16,7 +17,10 @@ import {
   type InboxMember,
   type UpdateInboxThreadInput,
 } from '../../lib/inbox.client';
+import { assignableMembers } from '../../lib/inbox-access';
+import { deleteVisitorChat } from '../../lib/website-chat.client';
 import type { InboxThreadItem } from '../../types/inbox';
+import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { ChatComposer } from './chat-composer';
 import { ChatDetails } from './chat-details';
 import { ChatHeader } from './chat-header';
@@ -27,6 +31,7 @@ export function ChatThread({
   id,
   members,
   labelSuggestions,
+  userName,
   drafts,
   setDraft,
   onBack,
@@ -35,6 +40,7 @@ export function ChatThread({
   id: string;
   members: InboxMember[];
   labelSuggestions: string[];
+  userName: string | null;
   drafts: Record<string, string>;
   setDraft: (key: string, text: string) => void;
   onBack: () => void;
@@ -45,6 +51,7 @@ export function ChatThread({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const { canManageCampaigns: isAdmin } = useWorkspaceRole();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const loaded = Boolean(chat);
 
@@ -109,6 +116,20 @@ export function ChatThread({
     }
   }
 
+  function removeVisitorChat() {
+    const question =
+      'This deletes the whole chat for good. Use it when the visitor asks for it. Delete it?';
+    if (!window.confirm(question)) return;
+    // The answer, also an error, shows in the chat itself.
+    setDetailsOpen(false);
+    void run('Deleting the chat…', async () => {
+      await deleteVisitorChat(id);
+      for (const draft of ['reply', 'note']) setDraft(`${id}:${draft}`, '');
+      onChanged();
+      onBack();
+    });
+  }
+
   async function send(mode: ComposerMode, text: string) {
     if (mode === 'note') {
       const note = await addInboxNote(id, text);
@@ -122,13 +143,17 @@ export function ChatThread({
     onChanged();
   }
 
-  if (!chat) {
+  // Deleted by the visitor while it was open here, or a link to a chat of another client.
+  const gone = loadError instanceof ApiError && loadError.status === 404;
+  if (!chat || gone) {
     return (
       <div className="bg-background flex flex-col items-center justify-center gap-3 p-6 text-sm xl:col-span-2">
         {loadError ? (
           <>
             <p role="alert" className="text-danger text-center">
-              {errorText(loadError, 'Could not open this chat')}
+              {gone
+                ? 'This chat is not here any more. It was deleted, or it belongs to a client that is not picked at the top.'
+                : errorText(loadError, 'Could not open this chat')}
             </p>
             <button type="button" className="font-medium underline" onClick={() => void mutate()}>
               Try again
@@ -152,6 +177,7 @@ export function ChatThread({
       labelSuggestions={labelSuggestions}
       busy={busy !== null}
       onLabels={(labels) => update({ labels })}
+      onDeleteVisitorChat={isAdmin ? removeVisitorChat : undefined}
     />
   );
   const commentState = chat.closedAt
@@ -163,7 +189,7 @@ export function ChatThread({
       <section aria-label="Conversation" className="flex min-h-0 min-w-0 flex-col">
         <ChatHeader
           chat={chat}
-          members={members}
+          members={assignableMembers(members, [chat.clientId])}
           headingRef={headingRef}
           busy={busy !== null}
           onBack={onBack}
@@ -206,7 +232,13 @@ export function ChatThread({
           </div>
         )}
         <ChatTimeline messages={chat.messages} notes={chat.notes} />
-        <ChatComposer chat={chat} drafts={drafts} setDraft={setDraft} onSend={send} />
+        <ChatComposer
+          chat={chat}
+          userName={userName}
+          drafts={drafts}
+          setDraft={setDraft}
+          onSend={send}
+        />
       </section>
       <aside
         aria-label="Chat details"

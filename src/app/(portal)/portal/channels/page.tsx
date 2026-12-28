@@ -13,7 +13,9 @@ export default async function PortalChannelsPage(props: {
   const searchParams = await props.searchParams;
   const ctx = await requirePortalPage('channels');
   const session = searchParams.pickPages ? await getPortalSessionOrNull() : null;
-  const pagesToPick = session ? await integrationService.listPortalPages(session) : [];
+  const pagesToPick = session
+    ? await integrationService.listPortalPages(session, searchParams.pickPages)
+    : [];
   // The accounts wait 15 minutes for the client's choice.
   const tooLate = session && pagesToPick.length === 0;
   return (
@@ -24,6 +26,7 @@ export default async function PortalChannelsPage(props: {
         connected={Boolean(searchParams.connected)}
         connectError={portalConnectErrorText(tooLate ? 'expired' : searchParams.error)}
         pagesToPick={pagesToPick}
+        pickProvider={searchParams.pickPages}
         canAct={ctx.canAct('channels')}
         canConnectNew={ctx.canConnectNew}
         connectWorksHere={isAppHost((await headers()).get('host'))}

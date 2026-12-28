@@ -1,10 +1,13 @@
 import 'server-only';
 import { dayLabel } from '@/shared/lib/day-label';
-import { todayIn } from '@/shared/lib/metric-window';
+import { resolveTimeZone, todayIn } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { fromMetaMinorUnits } from '../../config/ads';
 import { socialSections } from '../../config/navigation';
+import { WEBSITE_PLATFORM } from '../../config/website-chat';
+import { formatDayTime, providerLabel } from '../../lib/portal-calendar';
 import { notificationService } from '../notifications/notification.service';
+import { aboutClient } from '../notifications/post-reference';
 
 const SLA_SWEEP_BATCH = 100;
 /** Campaigns named in one budget alert; the rest are counted. */
@@ -123,14 +126,34 @@ export const alertService = {
       return { breached: 0 };
     }
 
+    const [clients, organizations] = await Promise.all([
+      prisma.socialCustomer.findMany({
+        where: { id: { in: overdue.flatMap(({ customerId }) => customerId ?? []) } },
+        select: { id: true, name: true },
+      }),
+      prisma.organization.findMany({
+        where: { id: { in: [...new Set(overdue.map((thread) => thread.organizationId))] } },
+        select: { id: true, timeZone: true },
+      }),
+    ]);
+    const clientNames = new Map(clients.map(({ id, name }) => [id, name]));
+    const timeZones = new Map(organizations.map(({ id, timeZone }) => [id, timeZone]));
+
     let breached = 0;
     for (const thread of overdue) {
-      const who = thread.contactName?.trim() || 'Unknown contact';
-      const due = thread.slaDueAt?.toISOString() ?? 'unknown';
+      const who = thread.contactName?.trim() || 'someone';
+      const timeZone = resolveTimeZone(timeZones.get(thread.organizationId));
+      const due = thread.slaDueAt ? ` It was due ${formatDayTime(timeZone, thread.slaDueAt)}.` : '';
       try {
         await notificationService.slaBreached(
           thread.organizationId,
-          `SLA breached: ${thread.platform} thread with ${who} (due ${due}).`,
+          // Also emailed, and it outlives the chat: a website visitor is never named in it.
+          thread.platform === WEBSITE_PLATFORM
+            ? 'A website visitor has waited too long for an answer.'
+            : aboutClient(
+                clientNames.get(thread.customerId ?? ''),
+                `the reply to ${who} on ${providerLabel(thread.platform)} is late.${due}`
+              ),
           `${socialSections.inbox.href}?thread=${thread.id}`,
           thread.customerId
         );

@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { cn } from '@/shared/lib/cn';
+import { baseProvider } from '../../config/channel-traits';
 
 type MarkSize = 'sm' | 'md';
 
@@ -94,7 +95,7 @@ const brands: Record<
 
 // Brand-coloured tile for a platform; unknown platforms fall back to their initial.
 export function ProviderMark({ identifier, name, size = 'md', className }: ProviderMarkProps) {
-  const brand = brands[identifier];
+  const brand = brands[baseProvider(identifier)];
   const Icon = brand?.Icon;
 
   return (

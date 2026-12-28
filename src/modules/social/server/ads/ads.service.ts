@@ -38,6 +38,7 @@ import {
   type GraphList,
 } from '../integrations/providers/meta/graph-client';
 import { mayUseServerCredentials } from '../operator-credentials';
+import { extraInsightFields, toExtraMetrics, type ExtraInsightRow } from './ads-extra-metrics';
 import { adsRange } from './ads-range';
 import type { AdsOverviewDateQuery } from './ads.schema';
 import {
@@ -57,14 +58,14 @@ type GraphPagedList<T> = GraphList<T> & {
   paging?: { cursors?: { after?: string }; next?: string };
 };
 
-// Reads are live from Graph. The only write is pause/resume (`status`) — never create, duplicate, or change spend.
+// Reads only, live from Graph. Everything that changes an ad account is in ads-write.service.ts.
 
 interface GraphAction {
   action_type: string;
   value: string;
 }
 
-interface GraphInsight {
+interface GraphInsight extends ExtraInsightRow {
   campaign_id?: string;
   campaign_name?: string;
   adset_id?: string;
@@ -87,6 +88,9 @@ interface GraphInsight {
   publisher_platform?: string;
   platform_position?: string;
   impression_device?: string;
+  region?: string;
+  device_platform?: string;
+  hourly_stats_aggregated_by_advertiser_time_zone?: string;
   actions?: GraphAction[];
 }
 
@@ -258,7 +262,7 @@ const LEADS_PER_AD = 100;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 20;
 
-function graphConfig(): GraphConfig {
+export function adsGraphConfig(): GraphConfig {
   const env = getServerEnv();
   return { version: env.META_GRAPH_VERSION, appSecret: env.META_APP_SECRET || undefined };
 }
@@ -352,6 +356,12 @@ function insightExtras(row: GraphInsight | undefined) {
   };
 }
 
+/** "14:00:00 - 14:59:59" -> "14:00 to 14:59". */
+function hourLabel(row: GraphInsight): string | null {
+  const hour = row.hourly_stats_aggregated_by_advertiser_time_zone;
+  return hour ? hour.replace(/(\d{2}:\d{2}):\d{2}/g, '$1').replace(' - ', ' to ') : null;
+}
+
 function breakdownLabel(row: GraphInsight): string {
   return (
     [
@@ -361,24 +371,67 @@ function breakdownLabel(row: GraphInsight): string {
       row.publisher_platform,
       row.platform_position,
       row.impression_device,
+      row.region,
+      hourLabel(row),
+      row.device_platform,
     ]
       .filter(Boolean)
       .join(' · ') || 'All'
   );
 }
 
+/** Meta refused a call. Keeps Graph's own code, so a caller can tell "no" from "no clear answer". */
+export class AdsGraphError extends HttpError {
+  constructor(
+    error: GraphApiError,
+    token: string,
+    readonly graphStatus = error.status,
+    readonly graphCode = error.code
+  ) {
+    super(502, `Meta: ${withoutToken(error.userMessage || error.message, token)}`);
+  }
+}
+
+/** Meta repeats a broken token in some of its messages. */
+function withoutToken(message: string, token: string): string {
+  return (token ? message.split(token).join('[hidden]') : message).replace(
+    /access_token=[^&\s"']+/gi,
+    'access_token=[hidden]'
+  );
+}
+
+/**
+ * One field that Meta does not know or does not allow fails the whole insights call. The extra
+ * columns are optional, so then the call is made again with the fields that always worked.
+ */
+async function withExtraFields(
+  fields: string,
+  extra: string,
+  load: (fields: string) => Promise<GraphInsight[]>
+): Promise<GraphInsight[]> {
+  try {
+    return await load(`${fields},${extra}`);
+  } catch (error) {
+    if (error instanceof HttpError && (error.status === 502 || error.status === 403)) {
+      return load(fields);
+    }
+    throw error;
+  }
+}
+
 function graphBreakdowns(breakdown: AdsReportBreakdown): string[] {
   return [...(ADS_REPORT_BREAKDOWNS.find((item) => item.value === breakdown)?.graph ?? [])];
 }
 
-async function get<T>(
+/** One Graph read with a stored ad account token; errors never hold the token. */
+export async function adsGraphGet<T>(
   token: string,
   path: string,
   params: Record<string, string | number | undefined> = {},
   accountExternalId?: string
 ): Promise<T> {
   try {
-    return await graphGet<T>(graphConfig(), path, token, params);
+    return await graphGet<T>(adsGraphConfig(), path, token, params);
   } catch (error) {
     if (error instanceof GraphApiError) {
       if (error.isAuthError) {
@@ -389,7 +442,10 @@ async function get<T>(
         );
       }
       if (error.code === 10 || error.code === 200 || error.code === 294) {
-        throw new HttpError(403, 'This token has no access to this ad account (needs ads_read).');
+        throw new HttpError(
+          403,
+          'The connected Facebook login may not read this ad account. Ask a workspace admin to connect one that may.'
+        );
       }
       if (error.code === 17 || error.code === 80004) {
         throw new HttpError(
@@ -397,20 +453,21 @@ async function get<T>(
           'Meta rate limit reached for this ad account. Try again in a few minutes.'
         );
       }
-      throw new HttpError(502, `Meta: ${error.message}`);
+      throw new AdsGraphError(error, token);
     }
     throw error;
   }
 }
 
-async function post<T>(
+/** One Graph write; only ads-write.service.ts uses it. */
+export async function adsGraphPost<T>(
   token: string,
   path: string,
   body: unknown,
   accountExternalId?: string
 ): Promise<T> {
   try {
-    return await graphPost<T>(graphConfig(), path, token, body);
+    return await graphPost<T>(adsGraphConfig(), path, token, body);
   } catch (error) {
     if (error instanceof GraphApiError) {
       if (error.isAuthError) {
@@ -421,7 +478,10 @@ async function post<T>(
         );
       }
       if (error.code === 10 || error.code === 200 || error.code === 294) {
-        throw new HttpError(403, 'This ad account is connected for reading only, so ads cannot be paused or resumed from here. Do it in Ads Manager.');
+        throw new HttpError(
+          403,
+          'This ad account is connected for reading only, so ads cannot be changed from here. Do it in Ads Manager.'
+        );
       }
       if (error.code === 17 || error.code === 80004) {
         throw new HttpError(
@@ -429,7 +489,7 @@ async function post<T>(
           'Meta rate limit reached for this ad account. Try again in a few minutes.'
         );
       }
-      throw new HttpError(502, `Meta: ${error.message}`);
+      throw new AdsGraphError(error, token);
     }
     throw error;
   }
@@ -446,7 +506,7 @@ async function getPaged<T>(
   const items: T[] = [];
   let after: string | undefined;
   for (let page = 0; page < maxPages; page += 1) {
-    const result = await get<GraphPagedList<T>>(
+    const result = await adsGraphGet<GraphPagedList<T>>(
       token,
       path,
       {
@@ -555,12 +615,13 @@ function insightDateParams({
   return { time_range: JSON.stringify({ since, until }) };
 }
 
-function budgetFromCampaign(
-  campaign: GraphCampaign,
+/** Campaigns and ad sets hold a budget in the same two fields. */
+function budgetOf(
+  entity: Pick<GraphCampaign, 'daily_budget' | 'lifetime_budget'>,
   currency: string
 ): Pick<AdsCampaignItem, 'budgetLabel' | 'budgetAmount' | 'budgetType'> {
-  const daily = fromMetaMinorUnits(num(campaign.daily_budget), currency);
-  const lifetime = fromMetaMinorUnits(num(campaign.lifetime_budget), currency);
+  const daily = fromMetaMinorUnits(num(entity.daily_budget), currency);
+  const lifetime = fromMetaMinorUnits(num(entity.lifetime_budget), currency);
   const format = (value: number) =>
     new Intl.NumberFormat('en-IN', {
       style: 'currency',
@@ -707,7 +768,7 @@ async function fetchLeadsForAds(
 
   const batches = await mapPool(candidates, LEAD_FETCH_CONCURRENCY, async (ad) => {
     try {
-      const result = await get<GraphList<GraphLead>>(
+      const result = await adsGraphGet<GraphList<GraphLead>>(
         token,
         `${ad.id}/leads`,
         {
@@ -883,13 +944,16 @@ export const adsService = {
     if (!row?.accessTokenEncrypted) {
       throw new HttpError(
         503,
-        'No Meta token stored for this ad account. An admin must set one (POST /api/social/ads/accounts/{id}/token) or re-run account sync with META_SYSTEM_USER_TOKEN.'
+        'This ad account is not connected. Ask a workspace admin to press Reconnect on the Meta Ads page.'
       );
     }
     try {
       return decrypt(row.accessTokenEncrypted);
     } catch {
-      throw new HttpError(503, 'Stored ad account token could not be decrypted. Set a new token.');
+      throw new HttpError(
+        503,
+        'This ad account has to be connected again. Ask a workspace admin to press Reconnect on the Meta Ads page.'
+      );
     }
   },
 
@@ -994,7 +1058,7 @@ export const adsService = {
       client_id: env.META_APP_ID,
       client_secret: env.META_APP_SECRET,
     };
-    const config = graphConfig();
+    const config = adsGraphConfig();
 
     const shortLived = await graphGet<{ access_token: string }>(config, 'oauth/access_token', '', {
       ...client,
@@ -1241,10 +1305,23 @@ export const adsService = {
     const token = await this.requireAccountToken(scope, accountId);
 
     const dateParams = insightDateParams(range);
+    const entityInsights = (level: AdsReportLevel) =>
+      withExtraFields(
+        `${level}_id,${level}_name,spend,impressions,reach,clicks,ctr,cpc,cpm,frequency,inline_link_clicks,actions`,
+        extraInsightFields({ ranking: level === 'ad' }),
+        (fields) =>
+          getPaged<GraphInsight>(
+            token,
+            `${accountId}/insights`,
+            { fields, level, ...dateParams, limit: PAGE_SIZE },
+            MAX_PAGES,
+            accountId
+          )
+      );
 
     const [totals, daily, campaignInsights, adsetInsights, adInsights, campaigns, adSets, adsRaw] =
       await Promise.all([
-        get<GraphList<GraphInsight>>(
+        adsGraphGet<GraphList<GraphInsight>>(
           token,
           `${accountId}/insights`,
           {
@@ -1271,47 +1348,11 @@ export const adsService = {
               accountId
             ).then((data) => ({ data }))
         ),
-        getPaged<GraphInsight>(
-          token,
-          `${accountId}/insights`,
-          {
-            fields:
-              'campaign_id,campaign_name,spend,impressions,reach,clicks,ctr,cpc,cpm,frequency,inline_link_clicks,actions',
-            level: 'campaign',
-            ...dateParams,
-            limit: PAGE_SIZE,
-          },
-          MAX_PAGES,
-          accountId
-        ).then((data) => ({ data })),
-        getPaged<GraphInsight>(
-          token,
-          `${accountId}/insights`,
-          {
-            fields:
-              'adset_id,adset_name,spend,impressions,reach,clicks,ctr,cpc,cpm,frequency,inline_link_clicks,actions',
-            level: 'adset',
-            ...dateParams,
-            limit: PAGE_SIZE,
-          },
-          MAX_PAGES,
-          accountId
-        )
+        entityInsights('campaign').then((data) => ({ data })),
+        entityInsights('adset')
           .then((data) => ({ data }))
           .catch(() => ({ data: [] as GraphInsight[] })),
-        getPaged<GraphInsight>(
-          token,
-          `${accountId}/insights`,
-          {
-            fields:
-              'ad_id,ad_name,spend,impressions,reach,clicks,ctr,cpc,cpm,frequency,inline_link_clicks,actions',
-            level: 'ad',
-            ...dateParams,
-            limit: PAGE_SIZE,
-          },
-          MAX_PAGES,
-          accountId
-        )
+        entityInsights('ad')
           .then((data) => ({ data }))
           .catch(() => ({ data: [] as GraphInsight[] })),
         getPaged<GraphCampaign>(
@@ -1376,7 +1417,7 @@ export const adsService = {
       const insight = insightByCampaign.get(campaign.id);
       const stats = toTotals(insight);
       const extras = insightExtras(insight);
-      const budget = budgetFromCampaign(campaign, account.currency);
+      const budget = budgetOf(campaign, account.currency);
       return {
         id: campaign.id,
         name: campaign.name,
@@ -1397,6 +1438,7 @@ export const adsService = {
         attributionLabel: attributionByCampaign.get(campaign.id) ?? null,
         bidStrategyLabel: formatBidStrategy(campaign.bid_strategy),
         recommendations: recCounts.get(campaign.id) ?? 0,
+        extra: insight ? toExtraMetrics(insight) : null,
       };
     });
     campaignItems.sort(
@@ -1413,6 +1455,7 @@ export const adsService = {
         status: adset.effective_status,
         campaignId: adset.campaign_id ?? adset.campaign?.id ?? null,
         campaignName: adset.campaign?.name ?? null,
+        ...budgetOf(adset, account.currency),
         targeting: parseTargeting(adset.targeting),
         spend: stats.spend,
         impressions: extras.reach != null || stats.impressions ? stats.impressions : null,
@@ -1430,6 +1473,7 @@ export const adsService = {
         attributionLabel: formatAttribution(adset.attribution_spec),
         bidStrategyLabel: formatBidStrategy(adset.bid_strategy),
         recommendations: recCounts.get(adset.id) ?? 0,
+        extra: insight ? toExtraMetrics(insight) : null,
       };
     });
     adSetItems.sort(
@@ -1467,6 +1511,7 @@ export const adsService = {
         attributionLabel: formatAttribution(parent?.attribution_spec),
         bidStrategyLabel: formatBidStrategy(parent?.bid_strategy),
         recommendations: recCounts.get(ad.id) ?? 0,
+        extra: insight ? toExtraMetrics(insight) : null,
       };
     });
     adItems.sort(
@@ -1559,7 +1604,7 @@ export const adsService = {
     await this.requireAccount(scope, accountId);
     const token = await this.requireAccountToken(scope, accountId);
 
-    const accountBusiness = await get<{ business?: GraphBusiness }>(
+    const accountBusiness = await adsGraphGet<{ business?: GraphBusiness }>(
       token,
       accountId,
       {
@@ -1631,7 +1676,7 @@ export const adsService = {
     const fields = 'spend,impressions,reach,clicks,ctr,cpc,actions';
 
     const [totalsRaw, historyRaw] = await Promise.all([
-      get<GraphList<GraphInsight>>(
+      adsGraphGet<GraphList<GraphInsight>>(
         token,
         `${entityId}/insights`,
         {
@@ -1667,7 +1712,7 @@ export const adsService = {
     };
   },
 
-  /** Breakdown report for one ad account (age / gender / placement / device). */
+  /** Breakdown report for one ad account (age, place, device, hour, …). */
   async report(
     scope: ClientScope,
     accountId: string,
@@ -1681,26 +1726,29 @@ export const adsService = {
     const range = await adsRange(scope.organizationId, date);
     const dateParams = insightDateParams(range);
     const dims = graphBreakdowns(breakdown);
-    const fields =
-      level === 'adset'
-        ? 'adset_id,adset_name,spend,impressions,reach,clicks,ctr,cpc,actions'
-        : level === 'ad'
-          ? 'ad_id,ad_name,spend,impressions,reach,clicks,ctr,cpc,actions'
-          : 'campaign_id,campaign_name,spend,impressions,reach,clicks,ctr,cpc,actions';
+    // Meta counts no reach and sends no video fields per hour.
+    const byHour = breakdown === 'hour';
+    const fields = `${level}_id,${level}_name,spend,impressions,${byHour ? '' : 'reach,'}clicks,ctr,cpc,actions`;
+    const extra = extraInsightFields({
+      video: !byHour,
+      ranking: level === 'ad' && breakdown === 'none',
+    });
 
     const fetchRows = (params: Record<string, string | number>) =>
-      getPaged<GraphInsight>(
-        token,
-        `${accountId}/insights`,
-        {
-          fields,
-          level,
-          ...params,
-          ...(dims.length ? { breakdowns: dims.join(',') } : {}),
-          limit: PAGE_SIZE,
-        },
-        MAX_PAGES,
-        accountId
+      withExtraFields(fields, extra, (asked) =>
+        getPaged<GraphInsight>(
+          token,
+          `${accountId}/insights`,
+          {
+            fields: asked,
+            level,
+            ...params,
+            ...(dims.length ? { breakdowns: dims.join(',') } : {}),
+            limit: PAGE_SIZE,
+          },
+          MAX_PAGES,
+          accountId
+        )
       );
 
     const current = await fetchRows(dateParams);
@@ -1732,14 +1780,17 @@ export const adsService = {
         country: row.country ?? null,
         publisherPlatform: row.publisher_platform ?? null,
         platformPosition: row.platform_position ?? null,
-        device: row.impression_device ?? null,
+        device: row.impression_device ?? row.device_platform ?? null,
+        region: row.region ?? null,
+        hour: hourLabel(row),
         spend: stats.spend,
         impressions: stats.impressions,
-        reach: stats.reach,
+        reach: byHour ? null : stats.reach,
         clicks: stats.clicks,
         leads: stats.leads,
         ctr: stats.ctr,
         cpc: stats.cpc,
+        extra: toExtraMetrics(row),
         previous: prevStats
           ? {
               spend: prevStats.spend,
@@ -1763,33 +1814,6 @@ export const adsService = {
       rows,
     };
   },
-
-  /** Pause or resume campaigns / ad sets / ads. Does not create, duplicate, or change budgets. */
-  async setEntityStatus(
-    scope: ClientScope,
-    accountId: string,
-    _kind: 'ad' | 'campaign' | 'adset',
-    ids: string[],
-    status: 'ACTIVE' | 'PAUSED'
-  ): Promise<{ updated: string[]; failed: { id: string; error: string }[] }> {
-    await this.requireAccount(scope, accountId);
-    const token = await this.requireAccountToken(scope, accountId);
-    const updated: string[] = [];
-    const failed: { id: string; error: string }[] = [];
-    for (const id of ids) {
-      try {
-        await post<{ success?: boolean }>(token, id, { status }, accountId);
-        updated.push(id);
-      } catch (error) {
-        failed.push({
-          id,
-          error: error instanceof HttpError ? error.message : 'Could not update status',
-        });
-      }
-    }
-    if (updated.length) await redis.incr(`ads:overview:ver:${accountId}`).catch(() => undefined);
-    return { updated, failed };
-  },
 };
 
 function reportRowKey(row: GraphInsight, level: AdsReportLevel): string {
@@ -1802,5 +1826,8 @@ function reportRowKey(row: GraphInsight, level: AdsReportLevel): string {
     row.publisher_platform ?? '',
     row.platform_position ?? '',
     row.impression_device ?? '',
+    row.region ?? '',
+    row.device_platform ?? '',
+    row.hourly_stats_aggregated_by_advertiser_time_zone ?? '',
   ].join('|');
 }

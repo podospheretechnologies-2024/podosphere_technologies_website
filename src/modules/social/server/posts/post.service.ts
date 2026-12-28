@@ -11,10 +11,17 @@ import { logAudit } from '@/shared/server/audit.service';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { organizationScope } from '@/shared/server/client-scope';
 import { CALENDAR_MAX_RANGE_DAYS } from '../../config/calendar';
+import {
+  channelOptionMediaIds,
+  optionsForProvider,
+  readChannelOptions,
+  type ChannelOptions,
+} from '../../config/channel-options';
 import { POST_CONTENT_MAX_LENGTH, POSTS_PAGE_SIZE } from '../../config/posts';
-import { hasHold, HOLD_MESSAGE, isOnHold } from '../../config/hold';
+import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import { threadPublishProblem } from '../../config/publish-rules';
 import { readClientNotes, type ClientNote } from '../../lib/client-notes';
+import { withPostFormat } from '../../lib/post-media';
 import type {
   PostChannel,
   PostGroup,
@@ -36,6 +43,7 @@ import {
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { integrationRepository } from '../integrations/integration.repository';
 import { mediaRepository } from '../media/media.repository';
+import { thumbnailProblem } from '../media/thumbnail';
 import { publishQueue } from '../publishing/publish.queue';
 import { tagRepository } from '../tags/tag.repository';
 import { toTagItem } from '../tags/tag.service';
@@ -110,6 +118,31 @@ function keepClientNotes(rows: PostRow[]): Map<string, Prisma.InputJsonValue[]> 
 }
 
 /**
+ * What else is stored on the first post of each channel, so that an edit does not lose it. Notes and
+ * options are saved on their own. The planned date of a series only counts while the post stays on
+ * its date: somebody who picks a new one also moves the series.
+ */
+function keepOtherSettings(
+  rows: PostRow[],
+  publishDate: Date
+): Map<string, Record<string, Prisma.InputJsonValue>> {
+  const minute = (date: Date) => Math.floor(date.getTime() / 60_000);
+  const kept = new Map<string, Record<string, Prisma.InputJsonValue>>();
+  for (const { integrationId, parentPostId, settings, publishDate: before } of rows) {
+    if (parentPostId || !settings || typeof settings !== 'object' || Array.isArray(settings)) {
+      continue;
+    }
+    const dropped = new Set(['clientNotes', 'options']);
+    if (minute(before) !== minute(publishDate)) dropped.add('seriesDate');
+    const others = Object.entries(settings).filter(([key]) => !dropped.has(key));
+    if (others.length > 0) {
+      kept.set(integrationId, Object.fromEntries(others) as Record<string, Prisma.InputJsonValue>);
+    }
+  }
+  return kept;
+}
+
+/**
  * Nobody has to be asked again as long as the post stays the same: it was scheduled with the
  * client's yes, or before they started to approve posts. A failed post was scheduled once too.
  */
@@ -122,7 +155,7 @@ function isAgreed(rows: PostRow[]): boolean {
 }
 
 function toThreadItem(row: PostRow): PostThreadItem {
-  return { content: row.content, media: readMedia(row.media), delay: row.delay };
+  return { content: row.content, media: withPostFormat(readMedia(row.media)), delay: row.delay };
 }
 
 // Rebuilds each channel's thread by walking the parent -> child chain.
@@ -150,10 +183,12 @@ function toPostGroup(
       for (let row: PostRow | undefined = root; row; row = childByParent.get(row.id)) {
         values.push(toThreadItem(row));
       }
+      const options = readChannelOptions(root.settings);
       return {
         channel: toChannel(root.integration),
         firstComment: root.firstComment,
         values,
+        ...(options ? { options } : {}),
       };
     }),
   };
@@ -174,7 +209,14 @@ async function buildGroupData(
   creationMethod: SocialCreationMethod,
   // Off for RSS posts: nobody is there to read the message, and one channel that needs a
   // picture must not stop the others. That channel fails with the same reason later.
-  { checkRules = true }: { checkRules?: boolean } = {}
+  {
+    checkRules = true,
+    before = [],
+  }: {
+    checkRules?: boolean;
+    /** The post as it was, when it is edited. */
+    before?: DraftThread[];
+  } = {}
 ): Promise<BuiltGroup> {
   const organizationId = scope.organizationId;
   const isDraft = body.type === 'draft';
@@ -189,8 +231,23 @@ async function buildGroupData(
   assertChannelsInScope(scope, integrations);
   const integrationById = new Map(integrations.map((integration) => [integration.id, integration]));
 
+  const optionsBefore = new Map(before.map((thread) => [thread.integrationId, thread.options]));
+  const optionsById = new Map(
+    integrations.flatMap(({ id, providerIdentifier }) => {
+      const sent = body.posts.find((post) => post.integrationId === id)?.options;
+      const options = optionsForProvider(
+        sent === undefined ? optionsBefore.get(id) : sent,
+        providerIdentifier
+      );
+      return options ? [[id, options] as [string, ChannelOptions]] : [];
+    })
+  );
+
   const mediaIds = [
-    ...new Set(body.posts.flatMap((post) => post.values.flatMap((value) => value.mediaIds))),
+    ...new Set([
+      ...body.posts.flatMap((post) => post.values.flatMap((value) => value.mediaIds)),
+      ...[...optionsById.values()].flatMap(channelOptionMediaIds),
+    ]),
   ];
   const media = mediaIds.length
     ? await mediaRepository.findManyByIds(organizationId, mediaIds)
@@ -201,7 +258,6 @@ async function buildGroupData(
     if (item.customerId == null) return true;
     return scope.customerIds.includes(item.customerId);
   });
-  const mimeTypeById = new Map(mediaInScope.map((item) => [item.id, item.mimeType]));
   const mediaById = new Map<string, PostMedia>(
     mediaInScope.map((item) => [
       item.id,
@@ -211,6 +267,10 @@ async function buildGroupData(
         type: item.type === 'VIDEO' ? 'video' : 'image',
         format: item.format === 'REEL' ? 'reel' : item.format === 'STORY' ? 'story' : 'post',
         alt: item.alt,
+        mimeType: item.mimeType,
+        width: item.width,
+        height: item.height,
+        fileSize: item.fileSize,
       },
     ])
   );
@@ -265,22 +325,36 @@ async function buildGroupData(
       }
       return {
         content,
-        media: value.mediaIds.map((id) => mediaById.get(id)!),
+        media: withPostFormat(
+          value.mediaIds.map((id) => {
+            const item = mediaById.get(id)!;
+            return { ...item, format: value.mediaFormats?.[id] ?? item.format };
+          })
+        ),
         delay: index === 0 ? 0 : value.delay,
       };
     });
+
+    const options = optionsById.get(integration.id);
+    const thumbnailId = options?.youtube?.thumbnailMediaId;
+    if (thumbnailId) {
+      const attached = new Set(post.values.flatMap((value) => value.mediaIds));
+      const wrong = thumbnailProblem(
+        mediaInScope.find((item) => item.id === thumbnailId),
+        integration.customerId,
+        mediaInScope.filter((item) => attached.has(item.id))
+      );
+      if (wrong) throw new HttpError(400, `${integration.name}: ${wrong}`);
+    }
 
     const problem = isDraft
       ? null
       : threadPublishProblem(
           integration.providerIdentifier,
-          values.map((value) => ({
-            content: value.content,
-            media: value.media.map((item) => ({
-              type: item.type,
-              format: item.format,
-              mimeType: mimeTypeById.get(item.id),
-            })),
+          values.map((value, index) => ({
+            ...value,
+            options: index === 0 ? options : undefined,
+            ...(index === 0 && thumbnailId ? { thumbnail: mediaById.get(thumbnailId) } : {}),
           }))
         );
     if (problem) {
@@ -288,11 +362,14 @@ async function buildGroupData(
       if (checkRules) throw new HttpError(400, refused);
     }
 
-    return { integrationId: integration.id, firstComment, values };
+    return { integrationId: integration.id, firstComment, values, ...(options ? { options } : {}) };
   });
 
   const onHold =
-    !isDraft && threads.some((thread) => hasHold(thread.values) || isOnHold(thread.firstComment));
+    !isDraft &&
+    threads.some(({ values, firstComment, options }) =>
+      hasHold([...values, { content: '', firstComment, settings: { options } }])
+    );
   if (onHold && checkRules)
     throw new HttpError(400, `${HOLD_MESSAGE}. You can save it as a draft.`);
 
@@ -410,7 +487,7 @@ async function toListItems(organizationId: string, posts: PostRow[]): Promise<Po
     publishDate: post.publishDate.toISOString(),
     content: post.content,
     mediaBrief: post.state === 'DRAFT' ? post.description : null,
-    media: readMedia(post.media),
+    media: withPostFormat(readMedia(post.media)),
     commentsCount: comments.get(`${post.group}:${post.integrationId}`) ?? 0,
     releaseUrl: post.releaseUrl,
     error: post.error,
@@ -424,12 +501,10 @@ async function toListItems(organizationId: string, posts: PostRow[]): Promise<Po
 
 export const postService = {
   async list(scope: ClientScope, query: ListPostsQuery): Promise<PostListPage> {
-    const { total, results } = await postRepository.list(
-      scope,
-      query.page,
-      query.state,
-      query.channel
-    );
+    const { total, results } = await postRepository.list(scope, query.page, query.state, {
+      integrationId: query.channel,
+      tagId: query.tag,
+    });
 
     return {
       page: query.page,
@@ -608,11 +683,14 @@ export const postService = {
         integrationId: post.channel.id,
         firstComment: post.firstComment,
         values: post.values,
+        options: post.options,
       })),
       agreed: isAgreed(rows),
       createdAt: rows.map((row) => row.createdAt).sort((a, b) => a.getTime() - b.getTime()),
     };
-    const built = await buildGroupData(scope, group, body, rows[0].creationMethod);
+    const built = await buildGroupData(scope, group, body, rows[0].creationMethod, {
+      before: before.threads,
+    });
     const { data, alert } = await withClientApproval(built, before);
     const approvalStep: SocialApprovalStep | null =
       built.data.state === 'DRAFT'
@@ -625,6 +703,7 @@ export const postService = {
       approvalStep,
       description,
       clientNotes: keepClientNotes(rows),
+      keptSettings: keepOtherSettings(rows, data.publishDate),
     });
     await recurrenceService.saveForGroup(scope.organizationId, group, body.recurrence);
     await queueForPublishing(scope.organizationId, group);

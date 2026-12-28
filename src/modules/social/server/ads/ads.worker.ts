@@ -58,9 +58,11 @@ function accountDateOnly(ianaTimezone: string | null | undefined, now = new Date
   }
 }
 
-/** Rethrow rate limits so BullMQ exponential backoff retries the job. */
+/** Rethrow rate limits so BullMQ exponential backoff retries the job. One busy account doesn't stop the others. */
 function rethrowIfRetryable(error: unknown): void {
-  if (error instanceof GraphApiError && error.isRateLimitError) throw error;
+  if (error instanceof GraphApiError && error.isRateLimitError && !error.isAccountLimitError) {
+    throw error;
+  }
 }
 
 function getGraphConfig(): GraphConfig {

@@ -1,18 +1,15 @@
 import 'server-only';
 import { dmText, type DmMessage } from './dm-text';
 import type { Prisma } from '@/generated/prisma/client';
-import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { askClaude, isClaudeConfigured } from '../ai/claude.client';
 import { integrationService } from '../integrations/integration.service';
-import { notificationService } from '../notifications/notification.service';
-import { mayUseServerCredentials } from '../operator-credentials';
 import { graphDelete, graphGet, graphPost } from '../integrations/providers/meta/graph-client';
-import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
-import { toWaId } from '../whatsapp/wa-id';
-import { portalEvents } from '../ops-portal/portal-events.service';
+import { leadFormService } from '../leads/lead-form.service';
+import { leadWhere, type LeadFilter } from '../leads/lead-filter';
+import { ingestLead } from '../leads/lead-ingest';
 import { podoCrmLeadSyncService } from '../podocrm/podocrm-lead-sync.service';
 import {
   META_DM_WINDOW_MS,
@@ -21,6 +18,8 @@ import {
   type InboxStatus,
   type InboxView,
 } from '../../config/inbox';
+import { LEADS_PAGE_SIZE } from '../../config/leads';
+import { WEBSITE_PLATFORM } from '../../config/website-chat';
 import type {
   InboxNoteItem,
   InboxSummary,
@@ -28,11 +27,14 @@ import type {
   InboxThreadItem,
 } from '../../types/inbox';
 import { isAutoReplyOn, mayAnswerComment, queueAutoReply, queueEcho } from './inbox-auto.trigger';
+import { foundTextIn, showsSearch } from './found-text';
 import { channelFor } from './inbox-channels';
 import { callGraph, graphConfig, resolveChannel } from './meta-channel';
+import { assertInboxAssignee, listInboxMembers } from './inbox-members';
 import { commentNeedsReply } from './inbox-sla';
-import { leadAnswers } from './lead-answers';
+import { leadAnswers, leadConsents, leadFormName, leadOrigin } from './lead-answers';
 import { forgetUnsent, metaTime, storeInbound } from './store-inbound';
+import { toVisitorInfo, VISITOR_CHANNEL, websiteReplyOptions } from './website-channel';
 import {
   LEAD_STAGES,
   triageResultSchema,
@@ -60,6 +62,8 @@ async function ownerForPage(
 ): Promise<{ organizationId: string; customerId: string | null; username: string | null } | null> {
   const integration = await prisma.socialIntegration.findFirst({
     where: { internalId: pageId, deletedAt: null },
+    // The same workspace every time, and the same one as for events and the lead catch-up.
+    orderBy: { id: 'asc' },
     select: { organizationId: true, customerId: true, username: true },
   });
   if (integration) {
@@ -70,85 +74,6 @@ async function ownerForPage(
   // tenant (the old fallback used the oldest organization); drop it and log for follow-up.
   console.warn(`[inbox] webhook for unconnected page/account ${pageId} dropped`);
   return null;
-}
-
-interface LeadFormDetails {
-  name: string | null;
-  email: string | null;
-  phone: string | null;
-  /** Answers plus ad / campaign names, merged into the lead's payload. */
-  extra: Record<string, unknown>;
-}
-
-/**
- * Meta's leadgen webhook only carries ids. The person's answers (name, phone, email) have to be
- * read from the lead itself (needs the leads_retrieval permission). The Page token is tried
- * first; Pages connected before that permission was requested fall back to the server's
- * system-user token, in the operator's own workspace only (see operator-credentials.ts).
- * Returns null when neither works; the lead is then saved without contact details.
- */
-async function fetchLeadFormDetails(
-  organizationId: string,
-  pageId: string,
-  leadgenId: string
-): Promise<LeadFormDetails | null> {
-  try {
-    const integration = await prisma.socialIntegration.findFirst({
-      where: { organizationId, internalId: pageId, providerIdentifier: 'facebook', deletedAt: null },
-    });
-    const tokens: string[] = [];
-    if (integration) {
-      tokens.push(await integrationService.getAccessToken(integration).catch(() => ''));
-    }
-    const serverToken = getServerEnv().META_SYSTEM_USER_TOKEN;
-    if (serverToken && (await mayUseServerCredentials(organizationId))) tokens.push(serverToken);
-
-    type GraphLeadDetails = {
-      field_data?: { name: string; values?: string[] }[];
-      ad_name?: string;
-      campaign_name?: string;
-      form_id?: string;
-    };
-    let lead: GraphLeadDetails | null = null;
-    let lastError: unknown = new Error('no token can read leads for this Page');
-    for (const token of tokens.filter(Boolean)) {
-      try {
-        lead = await graphGet<GraphLeadDetails>(graphConfig(), leadgenId, token, {
-          fields:
-            'field_data,ad_id,ad_name,adset_name,campaign_id,campaign_name,form_id,created_time',
-        });
-        break;
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    if (!lead) throw lastError;
-
-    const answers: Record<string, string> = {};
-    for (const field of lead.field_data ?? []) {
-      const value = field.values?.[0]?.trim();
-      if (value) answers[field.name.toLowerCase()] = value;
-    }
-    const pick = (test: (key: string) => boolean) =>
-      Object.entries(answers).find(([key]) => test(key))?.[1] ?? null;
-    const fullName =
-      pick((key) => key === 'full_name' || key === 'name') ??
-      ([answers.first_name, answers.last_name].filter(Boolean).join(' ') || null);
-
-    const extra: Record<string, unknown> = { ...lead, answers };
-    delete extra.field_data;
-    return {
-      name: fullName ?? pick((key) => key.includes('name')),
-      email: pick((key) => key.includes('email')),
-      phone: pick((key) => key.includes('phone') || key.includes('mobile') || key.includes('whatsapp')),
-      extra,
-    };
-  } catch (error) {
-    console.error(
-      `[inbox] could not read lead ${leadgenId}: ${error instanceof Error ? error.message : 'unknown'}`
-    );
-    return null;
-  }
 }
 
 /** Ad or campaign a lead came from, when Meta told us. */
@@ -217,6 +142,7 @@ function mapThread(row: {
     aiDraft: row.aiDraft ?? null,
     aiTriagedAt: row.aiTriagedAt?.toISOString() ?? null,
     overdue,
+    foundText: null,
   };
 }
 
@@ -240,6 +166,8 @@ function mapLead(row: {
   waRepliedAt?: Date | null;
   waError?: string | null;
   payload?: unknown;
+  formId?: string | null;
+  catchUpAt?: Date | null;
   createdAt: Date;
 }) {
   return {
@@ -262,6 +190,7 @@ function mapLead(row: {
     waNextAt: row.waNextAt?.toISOString() ?? null,
     waRepliedAt: row.waRepliedAt?.toISOString() ?? null,
     waError: row.waError ?? null,
+    ...leadOrigin(row),
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -375,6 +304,26 @@ function replyOptions(
   };
 }
 
+/** Shorter words would match nearly every message. */
+const SEARCH_MESSAGES_FROM = 3;
+const FOUND_MESSAGES_MAX = 1000;
+
+/** For chats found by an older message: the matching part of the newest such message. */
+async function foundTexts(threadIds: string[], search: string): Promise<Map<string, string>> {
+  if (threadIds.length === 0) return new Map();
+  const messages = await prisma.socialInboxMessage.findMany({
+    where: { threadId: { in: threadIds }, body: { contains: search } },
+    orderBy: { createdAt: 'desc' },
+    select: { threadId: true, body: true },
+    take: FOUND_MESSAGES_MAX,
+  });
+  const found = new Map<string, string>();
+  for (const { threadId, body } of messages) {
+    if (!found.has(threadId)) found.set(threadId, foundTextIn(body, search));
+  }
+  return found;
+}
+
 function viewWhere(view: InboxView, userId?: string): Prisma.SocialInboxThreadWhereInput {
   switch (view) {
     case 'open':
@@ -425,7 +374,7 @@ function mapNote(row: {
  * PS-13: the webhook only carries the sender's PSID/IGSID. Look up a readable name with the channel
  * token (Messenger: name, Instagram: username). Best effort; null means keep the id for now.
  */
-async function resolveContactName(
+export async function resolveContactName(
   pageId: string,
   platform: 'facebook' | 'instagram',
   senderId: string
@@ -484,13 +433,7 @@ export async function backfillInboxContactNames(limit = 500): Promise<{ checked:
 }
 
 export const inboxService = {
-  async listMembers(scope: ClientScope) {
-    return prisma.user.findMany({
-      where: { organizationId: scope.organizationId, deletedAt: null },
-      select: { id: true, name: true, email: true },
-      orderBy: { name: 'asc' },
-    });
-  },
+  listMembers: listInboxMembers,
 
   async listThreads(
     scope: ClientScope,
@@ -501,7 +444,7 @@ export const inboxService = {
       platform?: string;
       kind?: InboxKind;
       label?: string;
-      /** Part of the person's name or of their last message. */
+      /** Part of the person's name or last message; from 3 letters on, of any message. */
       search?: string;
       assigneeId?: string | null;
       aiLabel?: string;
@@ -511,7 +454,8 @@ export const inboxService = {
       limit?: number;
     }
   ): Promise<InboxThreadItem[]> {
-    const search = options?.search?.trim();
+    const search = options?.search?.trim() ?? '';
+    const searchMessages = search.length >= SEARCH_MESSAGES_FROM;
     const rows = await prisma.socialInboxThread.findMany({
       where: {
         ...scopeWhere(scope),
@@ -523,7 +467,13 @@ export const inboxService = {
         ...(options?.kind ? { kind: options.kind } : {}),
         ...(options?.label ? { labels: { some: { label: options.label } } } : {}),
         ...(search
-          ? { OR: [{ contactName: { contains: search } }, { lastPreview: { contains: search } }] }
+          ? {
+              OR: [
+                { contactName: { contains: search } },
+                { lastPreview: { contains: search } },
+                ...(searchMessages ? [{ messages: { some: { body: { contains: search } } } }] : []),
+              ],
+            }
           : {}),
         ...(options?.view ? viewWhere(options.view, options.userId) : {}),
       },
@@ -531,7 +481,12 @@ export const inboxService = {
       take: Math.min(Math.max(options?.limit ?? 50, 1), 100),
       include: THREAD_INCLUDE,
     });
-    return rows.map(mapThread);
+    const older = searchMessages ? rows.filter((row) => !showsSearch(row, search)) : [];
+    const found = await foundTexts(
+      older.map((row) => row.id),
+      search
+    );
+    return rows.map((row) => ({ ...mapThread(row), foundText: found.get(row.id) ?? null }));
   },
 
   async getThread(scope: ClientScope, id: string): Promise<InboxThreadDetail | null> {
@@ -541,9 +496,11 @@ export const inboxService = {
         ...THREAD_INCLUDE,
         messages: { orderBy: { createdAt: 'asc' } },
         notes: { orderBy: { createdAt: 'asc' } },
+        websiteVisitor: { include: VISITOR_CHANNEL },
       },
     });
     if (!thread) return null;
+    const visitor = thread.websiteVisitor;
     return {
       ...mapThread(thread),
       messages: thread.messages.map((message) => ({
@@ -557,7 +514,10 @@ export const inboxService = {
         createdAt: message.createdAt.toISOString(),
       })),
       notes: thread.notes.map(mapNote),
-      ...replyOptions(thread),
+      ...(thread.platform === WEBSITE_PLATFORM
+        ? websiteReplyOptions(visitor)
+        : replyOptions(thread)),
+      website: visitor ? toVisitorInfo(visitor, visitor.channel.siteUrl) : null,
     };
   },
 
@@ -576,16 +536,12 @@ export const inboxService = {
   ) {
     const existing = await prisma.socialInboxThread.findFirst({
       where: { id, ...scopeWhere(scope) },
-      select: { id: true },
+      select: { id: true, customerId: true },
     });
     if (!existing) throw new HttpError(404, 'Thread not found');
 
     if (input.assigneeId) {
-      const member = await prisma.user.findFirst({
-        where: { id: input.assigneeId, organizationId: scope.organizationId, deletedAt: null },
-        select: { id: true },
-      });
-      if (!member) throw new HttpError(400, 'Assignee is not a member of this organization');
+      await assertInboxAssignee(scope.organizationId, input.assigneeId, [existing.customerId]);
     }
 
     const labels = input.labels ? uniqueLabels(input.labels) : null;
@@ -688,7 +644,10 @@ export const inboxService = {
     });
 
     // A person answered, so auto replies stay out of this chat until it is closed or resumed.
-    const autoReplyOn = await isAutoReplyOn(thread.organizationId, thread.customerId);
+    // A website chat never gets any, so there is nothing to pause.
+    const autoReplyOn =
+      thread.platform !== WEBSITE_PLATFORM &&
+      (await isAutoReplyOn(thread.organizationId, thread.customerId));
     const updated = await prisma.socialInboxThread.update({
       where: { id: thread.id },
       data: {
@@ -699,7 +658,7 @@ export const inboxService = {
         firstResponseAt: thread.firstResponseAt ?? new Date(),
         ...(autoReplyOn ? { autoPausedAt: new Date() } : {}),
         ...(thread.kind ? {} : { kind }),
-        ...(thread.channelInternalId ? {} : { channelInternalId: sent.integration.internalId }),
+        ...(thread.channelInternalId ? {} : { channelInternalId: sent.integration?.internalId }),
       },
       include: THREAD_INCLUDE,
     });
@@ -820,6 +779,10 @@ export const inboxService = {
 
     const includeDraft = options?.includeDraft !== false;
     const thread = await loadThreadInScope(scope, threadId);
+    if (thread.platform === WEBSITE_PLATFORM) {
+      // The visitor is not told about an AI service, so their words do not go to one.
+      throw new HttpError(400, 'AI help is not available for website chats.');
+    }
     const recent = thread.messages.slice(-12);
     if (recent.length === 0) {
       throw new HttpError(400, 'This thread has no messages to triage');
@@ -869,21 +832,44 @@ export const inboxService = {
 
   async listLeads(
     scope: ClientScope,
-    options?: { stage?: string; assigneeId?: string | null; withAnswers?: boolean }
+    options: LeadFilter & {
+      /** Only leads that come after this one in the list. */
+      before?: { createdAt: Date; id: string };
+      withAnswers?: boolean;
+    } = {}
   ) {
+    const { before, withAnswers, ...filter } = options;
+    const where = leadWhere(scope, filter);
     const rows = await prisma.socialLead.findMany({
-      where: {
-        ...scopeWhere(scope),
-        ...(options?.stage ? { stage: options.stage } : {}),
-        ...(options?.assigneeId !== undefined ? { assigneeId: options.assigneeId } : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
+      where: before
+        ? {
+            AND: [
+              where,
+              {
+                OR: [
+                  { createdAt: { lt: before.createdAt } },
+                  { createdAt: before.createdAt, id: { lt: before.id } },
+                ],
+              },
+            ],
+          }
+        : where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: LEADS_PAGE_SIZE,
       include: { assignee: { select: { id: true, name: true } } },
     });
-    return rows.map((row) => ({
+    const leads = rows.map((row) => ({
       ...mapLead(row),
-      ...(options?.withAnswers ? { answers: leadAnswers(row.payload) } : {}),
+      formName: leadFormName(row.payload),
+      ...(withAnswers
+        ? { answers: [...leadAnswers(row.payload), ...leadConsents(row.payload)] }
+        : {}),
+    }));
+    const unnamed = leads.flatMap((lead) => (lead.formId && !lead.formName ? [lead.formId] : []));
+    const names = await leadFormService.namesByFormId(scope.organizationId, unnamed);
+    return leads.map((lead) => ({
+      ...lead,
+      formName: lead.formName ?? names.get(lead.formId ?? '') ?? null,
     }));
   },
 
@@ -948,7 +934,7 @@ export const inboxService = {
 
     // Soft-push stage change when CRM is linked (do not fail the stage update).
     try {
-      if (await podoCrmLeadSyncService.isLinked(scope.organizationId)) {
+      if (await podoCrmLeadSyncService.mayAutoPush(scope.organizationId, updated)) {
         const pushed = await podoCrmLeadSyncService.pushLead({
           organizationId: scope.organizationId,
           lead: {
@@ -1145,119 +1131,16 @@ export const inboxService = {
 
       for (const change of entry.changes ?? []) {
         if (change.field === 'leadgen') {
-          const value = change.value;
-          const leadgenId = String(value.leadgen_id ?? '');
+          const leadgenId = String(change.value.leadgen_id ?? '');
           if (!leadgenId) continue;
-          const details = await fetchLeadFormDetails(organizationId, entry.id, leadgenId);
-          const payload = JSON.parse(JSON.stringify({ ...value, ...details?.extra })) as object;
-          const name =
-            details?.name ??
-            (typeof value.full_name === 'string'
-              ? value.full_name
-              : typeof value.name === 'string'
-                ? value.name
-                : null);
-          const email = details?.email ?? (typeof value.email === 'string' ? value.email : null);
-          const phone =
-            details?.phone ??
-            (typeof value.phone_number === 'string'
-              ? value.phone_number
-              : typeof value.phone === 'string'
-                ? value.phone
-                : null);
-          const waId = toWaId(phone);
-          const scored = computeLeadScore({
-            stage: 'new',
-            name,
-            email,
-            phone,
-            payload,
+          await ingestLead({
+            organizationId,
+            customerId,
+            pageId: entry.id,
+            leadgenId,
+            webhookValue: change.value,
+            mode: 'webhook',
           });
-          const existingLead = await prisma.socialLead.findFirst({
-            where: {
-              organizationId,
-              source: platform,
-              externalId: leadgenId,
-            },
-            select: { id: true },
-          });
-          const lead = await prisma.socialLead.upsert({
-            where: {
-              organizationId_source_externalId: {
-                organizationId,
-                source: platform,
-                externalId: leadgenId,
-              },
-            },
-            create: {
-              organizationId,
-              customerId,
-              source: platform,
-              externalId: leadgenId,
-              name,
-              email,
-              phone,
-              waId,
-              stage: 'new',
-              score: scored.score,
-              scoreReasons: scoreReasonsToJson(scored.reasons),
-              scoredAt: new Date(),
-              payload,
-            },
-            update: {
-              payload,
-              ...(name ? { name } : {}),
-              ...(email ? { email } : {}),
-              ...(phone ? { phone } : {}),
-              ...(waId ? { waId } : {}),
-              score: scored.score,
-              scoreReasons: scoreReasonsToJson(scored.reasons),
-              scoredAt: new Date(),
-            },
-          });
-          if (!existingLead) {
-            void notificationService
-              .newLead(organizationId, lead.customerId, platform, lead.id)
-              .catch((err) => console.error('[inbox] new_lead notify failed', err));
-            // Welcome template + team alert on WhatsApp (never blocks webhook ingest).
-            void leadWhatsAppService.onNewLead(lead.id);
-            void portalEvents.leadCreated(organizationId, lead.id, entry.id);
-          }
-          // Soft push when CRM linked (never block webhook ingest).
-          void podoCrmLeadSyncService
-            .isLinked(organizationId)
-            .then(async (linked) => {
-              if (!linked) return;
-              const pushed = await podoCrmLeadSyncService.pushLead({
-                organizationId,
-                lead: {
-                  id: lead.id,
-                  source: lead.source,
-                  externalId: lead.externalId,
-                  name: lead.name,
-                  email: lead.email,
-                  phone: lead.phone,
-                  stage: lead.stage,
-                  score: lead.score,
-                  scoreReasons: scored.reasons,
-                  customerId: lead.customerId,
-                  payload: lead.payload,
-                  createdAt: lead.createdAt,
-                },
-              });
-              await prisma.socialLead.update({
-                where: { id: lead.id },
-                data: {
-                  crmSyncedAt: new Date(),
-                  ...(pushed.crmExternalId ? { crmExternalId: pushed.crmExternalId } : {}),
-                },
-              });
-            })
-            .catch((error) => {
-              console.error(
-                `[inbox] CRM push on leadgen failed: ${error instanceof Error ? error.message : 'unknown'}`
-              );
-            });
           stored += 1;
         }
         if (change.field === 'feed' || change.field === 'comments') {

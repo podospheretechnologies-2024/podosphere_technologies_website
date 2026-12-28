@@ -1,6 +1,6 @@
 import dayjs, { type Dayjs } from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
-import type { CalendarView } from '../config/calendar';
+import { CALENDAR_VIEWS, type CalendarView } from '../config/calendar';
 import type { PostListItem } from '../types/post';
 
 dayjs.extend(isoWeek);
@@ -11,6 +11,22 @@ export const POST_DRAG_TYPE = 'application/x-social-post';
 export interface DraggedPost {
   group: string;
   publishDate: string;
+}
+
+/** `?view=`, `?day=` and `?tag=` of the calendar. A day alone, from a link, opens that day. */
+export function readCalendarAddress(
+  params: { get(name: string): string | null },
+  phone: boolean
+): { view: CalendarView; day: string | undefined; tagId: string | null } {
+  const wanted = params.get('day') ?? '';
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(wanted) && Date.parse(wanted) > 0 ? wanted : undefined;
+  const view = CALENDAR_VIEWS.find((value) => value === params.get('view'));
+  return {
+    // Seven days side by side are too narrow to read on a phone.
+    view: view ?? (day ? 'day' : phone ? 'list' : 'week'),
+    day,
+    tagId: params.get('tag') || null,
+  };
 }
 
 /** End is exclusive. */

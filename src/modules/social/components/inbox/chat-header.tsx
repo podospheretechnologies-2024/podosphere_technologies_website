@@ -1,6 +1,7 @@
 import { ArrowLeft, MoreHorizontal } from 'lucide-react';
 import type { RefObject } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { WEBSITE_PLATFORM } from '../../config/website-chat';
 import { platformName, type InboxMember } from '../../lib/inbox.client';
 import type { InboxThreadDetail } from '../../types/inbox';
 import { ChatAvatar } from './chat-avatar';
@@ -9,6 +10,7 @@ import { MenuButton, MenuItem } from './menu-button';
 
 export interface ChatHeaderProps {
   chat: InboxThreadDetail;
+  /** The people who may open this chat. */
   members: InboxMember[];
   headingRef: RefObject<HTMLHeadingElement | null>;
   busy: boolean;
@@ -88,9 +90,12 @@ export function ChatHeader({ chat, members, headingRef, busy, ...actions }: Chat
           <MenuItem disabled={busy} onClick={actions.onMarkUnread}>
             Mark unread
           </MenuItem>
-          <MenuItem disabled={busy} onClick={actions.onTriage}>
-            {chat.aiTriagedAt ? 'Run AI triage again' : 'AI triage'}
-          </MenuItem>
+          {/* Website visitors are not told about an AI service, so it never reads their chats. */}
+          {chat.platform !== WEBSITE_PLATFORM && (
+            <MenuItem disabled={busy} onClick={actions.onTriage}>
+              {chat.aiTriagedAt ? 'Run AI triage again' : 'AI triage'}
+            </MenuItem>
+          )}
           {isComment && !chat.hiddenAt && (
             <MenuItem disabled={busy} onClick={actions.onHide}>
               Hide comment

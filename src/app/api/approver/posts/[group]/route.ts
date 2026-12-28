@@ -12,6 +12,8 @@ const bodySchema = z.object({
   note: z.string().trim().max(2000).optional(),
   /** With "approve": the version the client had on screen. */
   version: z.string().max(64).optional(),
+  /** With "reject": the slide the change is about, counted from 1. */
+  slide: z.number().int().min(1).max(50).optional(),
 });
 
 export async function POST(request: NextRequest, ctx: Context) {
@@ -33,13 +35,10 @@ export async function POST(request: NextRequest, ctx: Context) {
       return Response.json({ error: 'Tell us what to change' }, { status: 400 });
     }
 
-    const result = await approvalService.portalDecide(
-      session,
-      group,
-      body.action,
-      body.reason,
-      { version: body.version }
-    );
+    const result = await approvalService.portalDecide(session, group, body.action, body.reason, {
+      version: body.version,
+      ...(body.action === 'reject' ? { slide: body.slide } : {}),
+    });
     return Response.json(result);
   } catch (error) {
     return errorResponse(error);

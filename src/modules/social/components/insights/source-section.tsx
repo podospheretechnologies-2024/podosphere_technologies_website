@@ -59,6 +59,24 @@ export function StatGrid({ items }: { items: StatItem[] }) {
   );
 }
 
+/** The less used numbers, closed until someone wants them. */
+export function MoreNumbers({ items }: { items: StatItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <details className="group">
+      <summary className="text-muted-foreground hover:text-foreground w-fit cursor-pointer text-xs font-medium">
+        More numbers ({items.length})
+      </summary>
+      <div className="mt-2 space-y-2">
+        <StatGrid items={items} />
+        <p className="text-muted-foreground text-xs">
+          Daily numbers added up, from the first day each one was saved.
+        </p>
+      </div>
+    </details>
+  );
+}
+
 /** Reason line plus the one button that fixes it. */
 export function EmptySource({
   source,

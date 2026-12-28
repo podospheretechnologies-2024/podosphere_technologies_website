@@ -8,9 +8,11 @@ import { requireClient } from '@/shared/server/access';
 import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
+import { channelOptionMediaIds, readChannelOptions } from '../../config/channel-options';
 import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import {
   lastChangeRequest,
+  noteWithSlide,
   readClientNotes,
   readSeriesDate,
   type ClientNote,
@@ -20,12 +22,16 @@ import { notificationService } from '../notifications/notification.service';
 import { permissionForApproval } from '../posts/post-access';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { publishQueue } from '../publishing/publish.queue';
+import { videoSeconds } from '../media/video-length';
+import { getStorage } from '../storage/storage.factory';
 import {
   resolveAgencyApprovalTransition,
   resolvePortalApprovalTransition,
   type AgencyApprovalAction,
+  type AgencyApprovalResult,
 } from './approval-transitions';
 import { alertClient, assertActiveLogin } from './client-approval';
+import { assertClientSession } from './client-session';
 import { isLateApproval, lateApprovalSlot } from './late-approval';
 import { postVersion } from './post-version';
 import { groupPublishProblem, storedMedia } from './publishable';
@@ -138,31 +144,63 @@ async function loadDraftGroup(scope: ClientScope, group: string) {
   return { rows, customerId };
 }
 
-async function setGroupStep(
+type StepRow = { id: string; approvalStep: SocialApprovalStep | null };
+
+/**
+ * Moves the rows that were read, and only while they are still where they were read: an edit makes
+ * new rows, which nobody checked, and of two people who press at the same moment only the first
+ * moves the post. False when nothing moved.
+ */
+async function moveGroup(
+  db: Pick<Prisma.TransactionClient, 'socialPost'>,
   organizationId: string,
   group: string,
-  data: { approvalStep: SocialApprovalStep; error?: string | null },
-  /** Only these rows: an edit makes new ones, which nobody checked. */
-  ids?: string[]
-) {
-  const { count } = await prisma.socialPost.updateMany({
-    // Only drafts: the client may have approved it since it was read.
+  rows: readonly StepRow[],
+  data: { approvalStep: SocialApprovalStep; error?: string | null }
+): Promise<boolean> {
+  const { count } = await db.socialPost.updateMany({
     where: {
+      id: { in: rows.map((row) => row.id) },
       organizationId,
       group,
       deletedAt: null,
       state: 'DRAFT',
-      ...(ids ? { id: { in: ids } } : {}),
+      OR: [...new Set(rows.map((row) => row.approvalStep))].map((approvalStep) => ({
+        approvalStep,
+      })),
     },
-    data: {
-      approvalStep: data.approvalStep,
-      ...(data.error !== undefined ? { error: data.error } : {}),
-    },
+    data: { approvalStep: data.approvalStep, error: data.error ?? null },
   });
-  if (count === 0) throw new HttpError(409, 'This post was already decided');
+  return count > 0;
+}
+
+async function setGroupStep(
+  organizationId: string,
+  group: string,
+  rows: readonly StepRow[],
+  data: { approvalStep: SocialApprovalStep; error?: string | null }
+) {
+  if (!(await moveGroup(prisma, organizationId, group, rows, data))) {
+    throw new HttpError(409, 'This post was already decided');
+  }
 }
 
 type DraftGroup = Awaited<ReturnType<typeof loadDraftGroup>>;
+
+/** The composer knows the length of a video from the browser; here it is read from the file. */
+async function storedVideoSeconds(key: string, fileSize: number): Promise<number | undefined> {
+  try {
+    const storage = getStorage();
+    const seconds = await videoSeconds(
+      (start, length) => storage.readRange(key, start, length),
+      fileSize
+    );
+    return seconds ?? undefined;
+  } catch (error) {
+    console.error(`[approvals] could not read the length of video ${key}`, error);
+    return undefined;
+  }
+}
 
 /**
  * Nobody approves something the channel will refuse to publish. `refusal` is the first sentence
@@ -175,12 +213,25 @@ async function assertPublishable(
 ) {
   if (hasHold(rows)) throw new HttpError(400, `${refusal} ${HOLD_MESSAGE}.`);
   const mediaIds = [
-    ...new Set(rows.flatMap((row) => storedMedia(row.media).map((item) => item.id))),
+    ...new Set(
+      rows.flatMap((row) => [
+        ...storedMedia(row.media).map((item) => item.id),
+        ...channelOptionMediaIds(readChannelOptions(row.settings)),
+      ])
+    ),
   ];
   const media = mediaIds.length
     ? await prisma.socialMedia.findMany({
         where: { organizationId, id: { in: mediaIds }, deletedAt: null },
-        select: { id: true, mimeType: true },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          mimeType: true,
+          width: true,
+          height: true,
+          fileSize: true,
+        },
       })
     : [];
   if (media.length !== mediaIds.length) {
@@ -196,7 +247,13 @@ async function assertPublishable(
       );
     }
   }
-  const problem = groupPublishProblem(rows, new Map(media.map((row) => [row.id, row.mimeType])));
+  const files = await Promise.all(
+    media.map(async ({ name, type, ...file }) => ({
+      ...file,
+      durationSeconds: type === 'VIDEO' ? await storedVideoSeconds(name, file.fileSize) : undefined,
+    }))
+  );
+  const problem = groupPublishProblem(rows, new Map(files.map((file) => [file.id, file])));
   if (problem) {
     throw new HttpError(400, `${refusal} ${problem}`);
   }
@@ -278,7 +335,7 @@ async function settleChangeRequests(rows: { id: string; settings: unknown }[]) {
 /**
  * "Login as client" is for looking. While the client approves posts, their yes has to be their own.
  */
-async function assertOwnYes(session: PortalSession): Promise<void> {
+export async function assertOwnYes(session: PortalSession): Promise<void> {
   if (!session.agencyPreview) return;
   const customer = await prisma.socialCustomer.findFirst({
     where: { id: session.customerId, organizationId: session.organizationId },
@@ -287,6 +344,26 @@ async function assertOwnYes(session: PortalSession): Promise<void> {
   if (customer?.clientApprovalSince) {
     throw new HttpError(403, 'You are viewing the portal as the client. Only they can approve.');
   }
+}
+
+/** Why the client cannot answer this post any more: the agency took it back, or it has its yes. */
+async function noLongerWaiting(session: PortalSession, group: string): Promise<HttpError> {
+  const post = await prisma.socialPost.findFirst({
+    where: {
+      organizationId: session.organizationId,
+      customerId: session.customerId,
+      group,
+      deletedAt: null,
+    },
+    select: { approvalStep: true },
+  });
+  if (!post) return new HttpError(409, 'The team took this post back. You have nothing to do.');
+  return new HttpError(
+    409,
+    post.approvalStep === 'APPROVED'
+      ? 'This post is already approved.'
+      : 'The team is changing this post. You will see it here again when they send it to you.'
+  );
 }
 
 /** The agency's own yes when the client does not approve posts: schedules the draft. */
@@ -466,13 +543,13 @@ export const approvalService = {
         audience: SESSION_AUDIENCE,
       }));
     } catch {
-      throw new HttpError(401, 'Invalid or expired session');
+      throw new HttpError(401, 'Please sign in again.');
     }
 
     const approverId = payload.sub as string;
     const approver = await loadApprover(approverId);
     if (payload.ver !== approver.tokenVersion) {
-      throw new HttpError(401, 'This session was revoked. Ask for a new magic link.');
+      throw new HttpError(401, 'Please sign in again.');
     }
     return {
       ...toPortalSession(approver),
@@ -489,19 +566,43 @@ export const approvalService = {
     });
   },
 
+  /** Throws the reason why a draft group cannot go to the client. Changes nothing. */
+  async checkSubmitToClient(organizationId: string, customerId: string, group: string) {
+    const { rows } = await loadDraftGroup(organizationScope(organizationId, customerId), group);
+    const next = resolveAgencyApprovalTransition(rows[0].approvalStep, 'submit_client');
+    await assertPublishable(organizationId, rows, 'This post cannot go to the client yet.');
+    return { rows, next };
+  },
+
   /**
    * Move a draft group to the client's approval queue. No session needed, so background jobs can
    * call it; callers check access and alert the client themselves (once per batch).
    */
   async submitToClient(organizationId: string, customerId: string, group: string): Promise<void> {
-    const { rows } = await loadDraftGroup(organizationScope(organizationId, customerId), group);
-    const next = resolveAgencyApprovalTransition(rows[0].approvalStep, 'submit_client');
-    await assertPublishable(organizationId, rows, 'This post cannot go to the client yet.');
-    await setGroupStep(
-      organizationId,
-      group,
-      { approvalStep: next.approvalStep, error: next.error ?? null },
-      rows.map((row) => row.id)
+    const { rows, next } = await this.checkSubmitToClient(organizationId, customerId, group);
+    await setGroupStep(organizationId, group, rows, next);
+  },
+
+  /**
+   * Several posts that passed `checkSubmitToClient`, as one step: when two people press at the same
+   * moment, the second waits for the first and then finds nothing left to send, so the client is not
+   * told twice. Gives back the posts that moved.
+   */
+  async submitManyToClient(
+    organizationId: string,
+    checked: readonly { group: string; rows: readonly StepRow[]; next: AgencyApprovalResult }[]
+  ): Promise<Set<string>> {
+    // Always in the same order, so that two batches wait for each other and do not block each other.
+    const inOrder = [...checked].sort((a, b) => (a.group < b.group ? -1 : 1));
+    return prisma.$transaction(
+      async (tx) => {
+        const moved = new Set<string>();
+        for (const { group, rows, next } of inOrder) {
+          if (await moveGroup(tx, organizationId, group, rows, next)) moved.add(group);
+        }
+        return moved;
+      },
+      { timeout: 20_000 }
     );
   },
 
@@ -547,10 +648,7 @@ export const approvalService = {
       await assertActiveLogin(scope.organizationId, customer);
       await this.submitToClient(scope.organizationId, customerId, group);
     } else {
-      await setGroupStep(scope.organizationId, group, {
-        approvalStep: next.approvalStep,
-        error: next.error ?? null,
-      });
+      await setGroupStep(scope.organizationId, group, rows, next);
     }
 
     const auditAction =
@@ -576,7 +674,7 @@ export const approvalService = {
 
     if (next.approvalStep === 'INTERNAL' || next.approvalStep === 'CLIENT') {
       void notificationService
-        .approvalNeeded(scope.organizationId, customerId, group, next.approvalStep)
+        .approvalNeeded(scope.organizationId, customerId, group, next.approvalStep, access.user.id)
         .catch((err) => console.error('[approvals] approval_needed notify failed', err));
     }
 
@@ -602,14 +700,18 @@ export const approvalService = {
     reason?: string,
     {
       version,
+      slide,
       notifyTeam = true,
     }: {
       version?: string;
+      /** With "reject": the slide of a carousel the change is about, counted from 1. */
+      slide?: number;
       /** Off when the caller tells the team once for a whole batch. */
       notifyTeam?: boolean;
     } = {}
   ): Promise<{ approvalStep: SocialApprovalStep; publishDate?: string; movedTo?: string }> {
     if (action === 'approve') await assertOwnYes(session);
+    else assertClientSession(session, 'Only they can ask for a change.');
     const rows = await prisma.socialPost.findMany({
       where: {
         organizationId: session.organizationId,
@@ -631,13 +733,20 @@ export const approvalService = {
       },
     });
     if (rows.length === 0) {
-      throw new HttpError(404, 'Post not found or not waiting for client approval');
+      throw await noLongerWaiting(session, group);
     }
     if (action === 'approve' && version !== postVersion(rows)) {
       throw new HttpError(412, 'This post was changed, please look again');
     }
     if (action === 'approve' && hasHold(rows)) {
-      throw new HttpError(409, `${HOLD_MESSAGE}. The agency still has to complete this post.`);
+      throw new HttpError(
+        409,
+        'The team still has to finish this post. You can approve it after that.'
+      );
+    }
+
+    if (slide && !rows.some((row) => slide <= storedMedia(row.media).length)) {
+      throw new HttpError(400, `This post has no slide ${slide}. Please look at it again.`);
     }
 
     const next = resolvePortalApprovalTransition(action, reason);
@@ -664,9 +773,7 @@ export const approvalService = {
         ...(moved ? { publishDate: moved.publishDate } : {}),
       },
     });
-    if (decided.count === 0) {
-      throw new HttpError(409, 'This post was already decided');
-    }
+    if (decided.count === 0) throw await noLongerWaiting(session, group);
 
     if (moved?.repeats) await keepSeriesDate(rows);
     if (next.approvalStep === 'APPROVED') await settleChangeRequests(rows);
@@ -675,9 +782,16 @@ export const approvalService = {
         rows,
         session.approverId,
         reason.trim(),
-        next.approvalStep === 'REJECTED' ? 'change' : undefined
+        next.approvalStep === 'REJECTED'
+          ? {
+              kind: 'change',
+              ...(slide ? { slide } : {}),
+              plannedFor: rows[0].publishDate.toISOString(),
+            }
+          : {}
       );
     }
+    const answer = next.error ? noteWithSlide(next.error, slide) : next.error;
 
     if (next.approvalStep === 'APPROVED') {
       await queueApprovedGroup(session.organizationId, group);
@@ -703,7 +817,7 @@ export const approvalService = {
         next.approvalStep === 'APPROVED' ? 'approved' : 'rejected',
         moved
           ? `Approved after its planned time, so it now goes out on ${moved.label}.`
-          : (next.error ?? reason?.trim() ?? null)
+          : (slide && answer) || reason?.trim() || null
       ).catch((err) => console.error('[approvals] client_decided notify failed', err));
     }
     void portalEvents.postDecision({
@@ -712,7 +826,7 @@ export const approvalService = {
       approverId: session.approverId,
       group,
       approved: next.approvalStep === 'APPROVED',
-      comment: next.error,
+      comment: answer,
     });
     return {
       approvalStep: next.approvalStep,
@@ -774,6 +888,7 @@ export const approvalService = {
     group: string,
     note: string
   ): Promise<{ notes: { at: string; text: string }[] }> {
+    assertClientSession(session, 'Only they can leave a note.');
     const text = note.trim();
     if (text.length < 2) throw new HttpError(400, 'Write a short note');
     if (text.length > 2000) throw new HttpError(400, 'Keep notes under 2000 characters');
@@ -790,7 +905,7 @@ export const approvalService = {
       select: { id: true, parentPostId: true, settings: true },
     });
     if (rows.length === 0) {
-      throw new HttpError(404, 'Post not found or not waiting for client approval');
+      throw await noLongerWaiting(session, group);
     }
 
     const notes = await appendClientNoteOnRoot(rows, session.approverId, text);
@@ -847,12 +962,12 @@ async function appendClientNoteOnRoot(
   rows: PortalQueueRow[],
   approverId: string,
   text: string,
-  kind?: 'change'
+  extra: Pick<ClientNote, 'kind' | 'slide' | 'plannedFor'> = {}
 ): Promise<ClientNote[]> {
   const root = rows.find((row) => row.parentPostId == null) ?? rows[0]!;
   const base = settingsObject(root.settings);
   const existing = Array.isArray(base.clientNotes) ? [...base.clientNotes] : [];
-  const entry = { at: new Date().toISOString(), text, approverId, ...(kind ? { kind } : {}) };
+  const entry = { at: new Date().toISOString(), text, approverId, ...extra };
   existing.push(entry);
   base.clientNotes = existing;
 

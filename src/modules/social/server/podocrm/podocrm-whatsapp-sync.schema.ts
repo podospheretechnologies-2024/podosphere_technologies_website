@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+/** Whose leads go to PodoCRM: a client's id, or `all`. */
+export const podoCrmLeadScopeSchema = z.object({
+  leadScope: z.string().trim().min(1).max(191),
+});
+
 export const podoCrmWhatsAppLinkSchema = z.object({
   code: z
     .string()

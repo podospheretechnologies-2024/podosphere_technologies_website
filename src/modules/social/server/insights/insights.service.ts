@@ -18,18 +18,22 @@ import type {
   SocialInsight,
   WebsiteInsight,
 } from '../../types/insights';
+import { DAILY_METRICS } from '../../config/daily-metrics';
+import { DAILY_NUMBER_PROVIDERS, isMetaChannel } from '../../config/channel-traits';
 import { contactEvents } from '../../lib/ga4-contacts';
 import { ADS_HIDDEN } from '../../lib/insights';
+import { dayIn } from '../../lib/portal-calendar';
+import { mayBeLive } from '../../lib/publish-error';
 import type { Ga4EventRow, Ga4PageRow } from '../growth/ga4.client';
 import { dayToDate, roas, shiftDay } from '../growth/growth-metrics';
 import { sourceState } from './source-state';
 
 const NO_ROWS = 'No numbers saved for these dates yet.';
-/** Channels the daily insights sync covers (see analytics.worker.ts). */
-const SOCIAL_PROVIDERS = ['facebook', 'instagram'];
 /** How far back to look for the newest saved rows, so old history is not read each time. */
 const RECENT_DAYS = 90;
-const SUMMED_METRICS = ['reach', 'impressions', 'profile_views', 'website_clicks'];
+/** Older failed posts are past saving, so Home stops asking about them. */
+const FAILED_POST_DAYS = 30;
+const SUMMED_METRICS = DAILY_METRICS.map(({ key }) => key);
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
@@ -121,6 +125,7 @@ export async function insightsSummary(
     blogsInRange,
     latestBlogs,
     snapshots,
+    failedRows,
   ] = await Promise.all([
     opts.includeAds
       ? prisma.adAccount.findMany({
@@ -145,7 +150,7 @@ export async function insightsSummary(
     prisma.socialIntegration.findMany({
       where: {
         ...owned,
-        providerIdentifier: { in: SOCIAL_PROVIDERS },
+        providerIdentifier: { in: [...DAILY_NUMBER_PROVIDERS] },
         deletedAt: null,
         disabled: false,
         inBetweenSteps: false,
@@ -231,6 +236,25 @@ export async function insightsSummary(
           },
         })
       : Promise.resolve([]),
+    // One row for every channel a post failed on, the newest post first.
+    prisma.socialPost.findMany({
+      where: {
+        ...owned,
+        state: 'ERROR',
+        parentPostId: null,
+        deletedAt: null,
+        integration: { deletedAt: null },
+        publishDate: { gte: new Date(Date.now() - FAILED_POST_DAYS * 24 * 60 * 60 * 1000) },
+      },
+      orderBy: [{ publishDate: 'desc' }, { group: 'asc' }],
+      select: {
+        customerId: true,
+        group: true,
+        publishDate: true,
+        error: true,
+        integration: { select: { name: true, providerIdentifier: true } },
+      },
+    }),
   ]);
 
   const adAccountIds = adAccounts.map((a) => a.id);
@@ -393,12 +417,21 @@ export async function insightsSummary(
         impressions: metric('impressions'),
         profileViews: metric('profile_views'),
         websiteClicks: metric('website_clicks'),
+        daily: Object.fromEntries(
+          sums.flatMap((r) => {
+            const value = toNum(r._sum.value);
+            return value === null ? [] : [[r.metric, value] as const];
+          })
+        ),
       };
     });
     const expired = list.filter((c) => c.needsReconnect).map((c) => c.name);
+    // The login of another platform is said at its own channel; it does not break what works.
+    const isBroken =
+      rows.some((c) => c.refreshNeeded && isMetaChannel(c)) || expired.length === rows.length;
     const state = sourceState({
       connected: list.length > 0,
-      error: expired.length > 0,
+      error: isBroken,
       hasRows: rows.some((c) => sumsByChannel.has(c.id) || followersByChannel.has(c.id)),
     });
     const reason = {
@@ -540,6 +573,23 @@ export async function insightsSummary(
     };
   }
 
+  function failedPosts(customerId: string): ClientInsights['failedPosts'] {
+    const rows = failedRows.filter((row) => row.customerId === customerId);
+    const newest = rows[0];
+    if (!newest) return null;
+    return {
+      count: new Set(rows.map((row) => row.group)).size,
+      lastDay: dayIn(opts.timeZone, newest.publishDate),
+      lastChannels: rows
+        .filter((row) => row.group === newest.group)
+        .map(({ integration, error }) => ({
+          provider: integration.providerIdentifier,
+          name: integration.name,
+          mayBeLive: mayBeLive(error),
+        })),
+    };
+  }
+
   const clients: ClientInsights[] = customers.map((c) => ({
     id: c.id,
     name: c.name,
@@ -550,6 +600,7 @@ export async function insightsSummary(
     shopify: shopify(c.id, c.clientType),
     website: website(c.id),
     blogs: blogs(c.id),
+    failedPosts: failedPosts(c.id),
   }));
 
   return {

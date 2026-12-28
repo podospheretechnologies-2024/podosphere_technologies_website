@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { WORKING_ON_CHANGE } from '../../../config/portal-post-states';
+import { noteWithSlide } from '../../../lib/client-notes';
 import { channelNames, formatDayTime, providerLabel } from '../../../lib/portal-calendar';
 import type { PortalPostItem } from '../../../types/portal-content';
+import { PostChangesPanel } from '../../posts/post-changes-panel';
 import { PostActions, type Decision } from './post-actions';
 import { PostPreviewTabs } from './post-preview-tabs';
 import { PostStateMark } from './post-state-mark';
@@ -27,7 +29,12 @@ function whenText(item: PortalPostItem, now: string, timeZone: string): string {
     case 'published':
       return `Went out on ${when}.`;
     case 'approved':
+    case 'planned':
       return past ? `Planned for ${when}. It is not out yet.` : `Will go out on ${when}.`;
+    case 'delayed':
+      return `Was planned for ${when}. It is delayed, and your team is on it.`;
+    case 'checking':
+      return `Was planned for ${when}. Your team is checking it.`;
     case 'changes_asked':
       return item.working
         ? `${WORKING_ON_CHANGE}. You will see the new version here when they send it.`
@@ -52,7 +59,9 @@ export function PostSheet({
   const [notes, setNotes] = useState(item.notes);
   const [decision, setDecision] = useState<Decision | null>(null);
   const decisionRef = useRef<HTMLParagraphElement>(null);
-  const otherNotes = notes.filter((note) => note.at !== item.decidedAt);
+  const otherNotes = notes.filter(
+    (note) => note.at !== item.decidedAt && note.at !== item.changes?.asked?.at
+  );
 
   // The buttons are gone after a decision, so the keyboard goes on from the answer.
   useEffect(() => {
@@ -74,7 +83,9 @@ export function PostSheet({
 
       <div className="min-w-0 max-md:contents md:space-y-4">
         <div className="space-y-2">
-          <PostStateMark state={decision?.state ?? item.state} className="text-sm" />
+          {(!decision || decision.state) && (
+            <PostStateMark state={decision?.state ?? item.state} className="text-sm" />
+          )}
           {decision ? (
             <p
               ref={decisionRef}
@@ -87,6 +98,12 @@ export function PostSheet({
           ) : (
             <p className="text-sm">{whenText(item, now, timeZone)}</p>
           )}
+          {decision?.unsent && (
+            <div className="border-border rounded-lg border px-4 py-3 text-sm">
+              <p className="font-medium">Not sent. Copy it if you still need it:</p>
+              <p className="mt-1 break-words whitespace-pre-wrap">{decision.unsent}</p>
+            </div>
+          )}
           <p className="text-sm">
             <span className="text-muted-foreground">
               {item.state === 'needs_you' ? 'Applies to: ' : 'Channels: '}
@@ -94,6 +111,14 @@ export function PostSheet({
             {channelNames(item.channels)}
           </p>
         </div>
+
+        {item.changes && !decision && (
+          <PostChangesPanel
+            changes={item.changes}
+            viewer="client"
+            formatDate={(date) => formatDayTime(timeZone, date)}
+          />
+        )}
 
         {item.reason && (
           <div className="bg-surface-muted rounded-lg px-4 py-3 text-sm">
@@ -116,7 +141,9 @@ export function PostSheet({
                   key={`${note.at}-${note.text.slice(0, 12)}`}
                   className="bg-surface-muted rounded-lg px-3 py-2 text-sm"
                 >
-                  <p className="break-words whitespace-pre-wrap">{note.text}</p>
+                  <p className="break-words whitespace-pre-wrap">
+                    {noteWithSlide(note.text, note.slide)}
+                  </p>
                   <p className="text-muted-foreground mt-1 text-xs">
                     {formatDayTime(timeZone, note.at)}
                   </p>

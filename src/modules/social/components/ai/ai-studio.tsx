@@ -15,9 +15,11 @@ import {
   Wand2,
 } from 'lucide-react';
 import Image from 'next/image';
+import { useRouter } from 'next/navigation';
 import { useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
+import { AI_MEDIA_PAGE } from '../../config/ai-media';
 import { useAiStatus } from '../../hooks/use-ai-status';
 import { usePostRights } from '../../hooks/use-client-rights';
 import { generateImage, generatePosts } from '../../lib/ai.client';
@@ -118,6 +120,7 @@ function MessageActions({ onCopy, onRetry }: { onCopy: () => void; onRetry?: () 
 }
 
 export function AiStudio() {
+  const router = useRouter();
   const { canDraft } = usePostRights();
   const { data: status, error: statusError } = useAiStatus();
   const configured = status?.configured ?? false;
@@ -461,7 +464,11 @@ export function AiStudio() {
               onClick={() => void generateAiImage()}
               disabled={busy || !configured}
             />
-            <ToolChip label="AI Video" icon={<Video className="size-3.5" />} disabled />
+            <ToolChip
+              label="AI Video"
+              icon={<Video className="size-3.5" />}
+              onClick={() => router.push(AI_MEDIA_PAGE)}
+            />
           </div>
 
           {attached.length > 0 && (
@@ -537,7 +544,7 @@ export function AiStudio() {
 
         <MediaPicker
           open={pickerOpen}
-          alreadySelected={attached.length}
+          alreadySelected={attached}
           onClose={() => setPickerOpen(false)}
           onInsert={(media) =>
             setAttached((current) => [

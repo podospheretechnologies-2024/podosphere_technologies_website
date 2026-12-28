@@ -18,6 +18,7 @@ export default async function PortalContentPage(props: {
         }}
         month={searchParams.month}
         canAct={ctx.canAct('content')}
+        requestsHref={ctx.tabs.find((tab) => tab.id === 'requests')?.href}
       />
     </PortalShell>
   );

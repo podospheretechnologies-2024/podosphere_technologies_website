@@ -10,11 +10,20 @@ export class ApiError extends Error {
   }
 }
 
+/** Sent on `window`, with the server's words, when the login of a portal client has ended. */
+export const SIGNED_OUT_EVENT = 'podo:signed-out';
+
 export async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
 
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    const body = (await response.json().catch(() => null)) as {
+      error?: string;
+      signedOut?: boolean;
+    } | null;
+    if (body?.signedOut && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(SIGNED_OUT_EVENT, { detail: body.error }));
+    }
     throw new ApiError(response.status, body?.error ?? `Request failed (${response.status})`, body);
   }
 

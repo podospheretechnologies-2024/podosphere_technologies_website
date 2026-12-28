@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import {
+  INBOX_FILTER_PLATFORMS,
   INBOX_KINDS,
   INBOX_LABEL_MAX,
   INBOX_LABELS_PER_THREAD,
   INBOX_NOTE_MAX,
-  INBOX_PLATFORMS,
   INBOX_STATUSES,
   INBOX_VIEWS,
 } from '../../config/inbox';
@@ -33,7 +33,7 @@ export const DEFAULT_INBOX_SLA_HOURS = 4;
 /** Query of the chat list. `client` is read by the scope, not here. */
 export const listThreadsQuerySchema = z.object({
   view: z.enum(INBOX_VIEWS).optional(),
-  platform: z.enum(INBOX_PLATFORMS).optional(),
+  platform: z.enum(INBOX_FILTER_PLATFORMS).optional(),
   kind: z.enum(INBOX_KINDS).optional(),
   label: z.string().trim().min(1).max(INBOX_LABEL_MAX).optional(),
   q: z.string().trim().max(120).optional(),
@@ -73,6 +73,23 @@ export const triageResultSchema = z.object({
   sentiment: z.enum(INBOX_TRIAGE_SENTIMENTS),
   draftReply: z.string(),
 });
+
+/** Query of the leads board. `before` and `beforeId` name the last lead that is already shown. */
+export const leadBoardQuerySchema = z.object({
+  stage: z.enum(LEAD_STAGES).optional(),
+  source: z.string().trim().max(64).optional(),
+  search: z.string().trim().max(120).optional(),
+  formId: z.string().trim().max(64).optional(),
+  /** Empty or "unassigned": leads of nobody. */
+  assigneeId: z
+    .string()
+    .trim()
+    .transform((id) => (id === '' || id === 'unassigned' ? null : id))
+    .optional(),
+  before: z.iso.datetime().optional(),
+  beforeId: z.string().max(64).optional(),
+});
+export type LeadBoardQuery = z.infer<typeof leadBoardQuerySchema>;
 
 export const updateLeadStageSchema = z.object({
   stage: z.enum(LEAD_STAGES),

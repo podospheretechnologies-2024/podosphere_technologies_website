@@ -10,6 +10,7 @@ import {
 import { downloadAdsCsv } from '../../lib/ads-csv';
 import { useAdsReport } from '../../hooks/use-ads';
 import type { AdsOverviewDateInput } from '../../hooks/use-ads';
+import { ADS_EXTRA_COLUMNS, extraColumnText, type AdsExtraColumnId } from './ads-extra-columns';
 
 const money = (value: number, currency: string) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(
@@ -37,6 +38,8 @@ export function AdsReportingPanel({
   const [level, setLevel] = useState<AdsReportLevel>('campaign');
   const [breakdown, setBreakdown] = useState<AdsReportBreakdown>('none');
   const [compare, setCompare] = useState(false);
+  const [extraIds, setExtraIds] = useState<AdsExtraColumnId[]>([]);
+  const extras = ADS_EXTRA_COLUMNS.filter((column) => extraIds.includes(column.id));
   const report = useAdsReport(accountId, date, level, breakdown, compare);
   const rows = useMemo(() => report.data?.rows ?? [], [report.data?.rows]);
 
@@ -67,6 +70,7 @@ export function AdsReportingPanel({
         'Leads',
         'CTR',
         'CPC',
+        ...extras.map((column) => column.label),
         ...(compare ? ['Prev spend', 'Prev clicks', 'Prev leads'] : []),
       ],
       rows.map((row) => [
@@ -79,6 +83,7 @@ export function AdsReportingPanel({
         row.leads,
         row.ctr,
         row.cpc,
+        ...extras.map((column) => row.extra[column.id]),
         ...(compare
           ? [row.previous?.spend ?? '', row.previous?.clicks ?? '', row.previous?.leads ?? '']
           : []),
@@ -147,6 +152,30 @@ export function AdsReportingPanel({
           />
           Compare previous period
         </label>
+        <details className="relative text-[13px]">
+          <summary className="flex h-8 cursor-pointer items-center rounded-lg border border-[#DADDE1] bg-white px-3">
+            Columns{extras.length ? ` (${extras.length} more)` : ''}
+          </summary>
+          <div className="absolute left-0 z-50 mt-1 flex max-h-80 w-72 flex-col gap-1 overflow-y-auto rounded-lg border border-[#DADDE1] bg-white p-3 shadow-xl">
+            {ADS_EXTRA_COLUMNS.map((column) => (
+              <label key={column.id} className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={extraIds.includes(column.id)}
+                  onChange={(event) =>
+                    setExtraIds((ids) =>
+                      event.target.checked
+                        ? [...ids, column.id]
+                        : ids.filter((id) => id !== column.id)
+                    )
+                  }
+                />
+                {column.label}
+              </label>
+            ))}
+          </div>
+        </details>
         {report.data?.compareSince && report.data.compareUntil && (
           <span className="text-[13px] text-[#65676B]">
             {dayRangeLabel(report.data.compareSince, report.data.compareUntil)}
@@ -197,6 +226,11 @@ export function AdsReportingPanel({
                 <th className="px-3 py-2.5 text-right">Reach</th>
                 <th className="px-3 py-2.5 text-right">Clicks</th>
                 <th className="px-3 py-2.5 text-right">Leads</th>
+                {extras.map((column) => (
+                  <th key={column.id} className="px-3 py-2.5 text-right">
+                    {column.label}
+                  </th>
+                ))}
                 {compare && <th className="px-3 py-2.5 text-right">vs prev spend</th>}
               </tr>
             </thead>
@@ -216,9 +250,16 @@ export function AdsReportingPanel({
                   <td className="px-3 py-2 text-right tabular-nums">
                     {count.format(row.impressions)}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums">{count.format(row.reach)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {row.reach === null ? '—' : count.format(row.reach)}
+                  </td>
                   <td className="px-3 py-2 text-right tabular-nums">{count.format(row.clicks)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{count.format(row.leads)}</td>
+                  {extras.map((column) => (
+                    <td key={column.id} className="px-3 py-2 text-right tabular-nums">
+                      {extraColumnText(column, row.extra, currency)}
+                    </td>
+                  ))}
                   {compare && (
                     <td className="px-3 py-2 text-right text-[#65676B] tabular-nums">
                       {delta(row.spend, row.previous?.spend, currency) ?? '—'}

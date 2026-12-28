@@ -14,6 +14,8 @@ import type {
   ConnectUrlResponse,
   PendingPagesResponse,
 } from '../../types/integration';
+import { INSIGHTS_KIND } from '../../config/daily-metrics';
+import { hasAccountPicker } from '../../config/channel-traits';
 import { CHANNEL_MAPPING_SELECT, moveChannelRows } from '../customers/channel-mapping';
 import { integrationRegistry } from './core/integration.registry';
 import { ProviderError, RefreshTokenError, TransientProviderError } from './core/provider.errors';
@@ -36,6 +38,8 @@ import { getAnalyticsQueue, ANALYTICS_JOB } from '../analytics/analytics.queue';
 const REFRESH_BUFFER_MS = 10 * 60 * 1000;
 // The refresh job renews every token that expires within this window.
 const TOKEN_REFRESH_WINDOW_MS = 24 * 60 * 60 * 1000;
+// Removing a channel does not wait longer than this for the platform.
+const DISCONNECT_TIMEOUT_MS = 10 * 1000;
 
 type ChannelRow = Awaited<ReturnType<typeof integrationRepository.list>>[number];
 
@@ -103,12 +107,42 @@ function isMetaPagesProvider(identifier: string): boolean {
   return identifier === 'facebook' || identifier === 'instagram';
 }
 
+function settingsObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/**
+ * Settings after a (re)connect: what the login brings goes over what was stored, except for values
+ * that are still among its `validSettings`. The scopes are always those of this login.
+ */
+function mergeSettings(
+  stored: unknown,
+  {
+    metadata,
+    validSettings = {},
+    grantedScopes,
+  }: Pick<AuthTokenDetails, 'metadata' | 'validSettings' | 'grantedScopes'>
+): Prisma.InputJsonValue {
+  const before = settingsObject(stored);
+  const merged: Record<string, unknown> = { ...before, ...metadata };
+  for (const [key, valid] of Object.entries(validSettings)) {
+    if (valid.includes(before[key])) merged[key] = before[key];
+  }
+  delete merged.grantedScopes;
+  if (grantedScopes) merged.grantedScopes = [...grantedScopes];
+  return (Object.keys(merged).length > 0 ? merged : []) as Prisma.InputJsonValue;
+}
+
 type ConnectedAccountInput = {
   internalId: string;
   name: string;
   username: string | null;
   picture: string | null;
   metadata?: Record<string, unknown>;
+  validSettings?: AuthTokenDetails['validSettings'];
+  grantedScopes?: readonly string[];
   /** Plain Page token, only used to subscribe webhooks; never stored unencrypted. */
   accessTokenPlain: string;
   tokens: { accessToken: string; refreshToken: string | null; tokenExpiration: Date | null };
@@ -150,7 +184,11 @@ async function persistConnectedAccounts(
       picture: details.picture,
       inBetweenSteps: provider.isBetweenSteps,
       customerId: targetCustomerId,
-      additionalSettings: (details.metadata ?? []) as Prisma.InputJsonValue,
+      // A removed channel that comes back starts over, like its client does.
+      additionalSettings: mergeSettings(
+        before?.deletedAt ? null : before?.additionalSettings,
+        details
+      ),
       ...details.tokens,
     });
     integrations.push(saved);
@@ -167,7 +205,18 @@ async function persistConnectedAccounts(
     if (isMetaPagesProvider(identifier)) {
       const meta = details.metadata as { facebookPageId?: string } | undefined;
       const pageId = identifier === 'facebook' ? details.internalId : meta?.facebookPageId;
-      void trySubscribePageAfterConnect(pageId, details.accessTokenPlain);
+      void trySubscribePageAfterConnect(pageId, details.accessTokenPlain, {
+        organizationId,
+        id: saved.id,
+      });
+
+      // The saved reason for missing numbers is about the old connection.
+      await prisma.socialSyncState
+        .updateMany({
+          where: { integrationId: saved.id, kind: INSIGHTS_KIND },
+          data: { lastError: null, failures: 0 },
+        })
+        .catch((error) => console.error('[social] could not reset the insights state', error));
 
       // ~90-day media/insights backfill (analytics worker skips if already done).
       void getAnalyticsQueue()
@@ -256,6 +305,7 @@ function toPendingAccount(details: AuthTokenDetails): MetaPagesPendingAccount {
     refreshTokenEncrypted: tokens.refreshToken,
     tokenExpiration: tokens.tokenExpiration?.toISOString() ?? null,
     metadata: details.metadata,
+    grantedScopes: details.grantedScopes && [...details.grantedScopes],
   };
 }
 
@@ -266,6 +316,7 @@ function fromPendingAccount(account: MetaPagesPendingAccount): ConnectedAccountI
     username: account.username,
     picture: account.picture,
     metadata: account.metadata,
+    grantedScopes: account.grantedScopes,
     accessTokenPlain: decrypt(account.accessTokenEncrypted),
     tokens: {
       accessToken: account.accessTokenEncrypted,
@@ -431,10 +482,10 @@ export const integrationService = {
       }
     }
 
-    // PS-01: Meta returns every Page the person manages. With more than one, hold them for 15 minutes
-    // and let the admin tick the ones that belong here instead of importing all of them.
+    // PS-01: Meta and LinkedIn return every Page the person manages. With more than one, hold them for
+    // 15 minutes and let the admin tick the ones that belong here instead of importing all of them.
     if (
-      isMetaPagesProvider(identifier) &&
+      hasAccountPicker(identifier) &&
       !state.refreshIntegrationId &&
       !state.fromPortal &&
       accounts.length > 1
@@ -458,6 +509,8 @@ export const integrationService = {
         username: details.username ?? null,
         picture: details.picture ?? null,
         metadata: details.metadata,
+        validSettings: details.validSettings,
+        grantedScopes: details.grantedScopes,
         accessTokenPlain: details.accessToken,
         tokens: toTokenFields(details),
       })),
@@ -467,9 +520,12 @@ export const integrationService = {
     return { integrations, customerId: state.customerId, fromPortal: state.fromPortal === true };
   },
 
-  /** Page picker (PS-01): the Pages held after Meta OAuth, without tokens. */
-  async listPendingPages(organizationId: string): Promise<PendingPagesResponse | null> {
-    const pending = await metaPagesPendingStore.get(organizationId);
+  /** Page picker (PS-01): the Pages held after the login at `identifier`, without tokens. */
+  async listPendingPages(
+    organizationId: string,
+    identifier?: string
+  ): Promise<PendingPagesResponse | null> {
+    const pending = await metaPagesPendingStore.get(organizationId, identifier);
     if (!pending) return null;
     const existing = await prisma.socialIntegration.findMany({
       where: {
@@ -507,9 +563,9 @@ export const integrationService = {
   /** Page picker (PS-01): save only the ticked Pages. Pages not ticked are never stored. */
   async savePendingPages(
     organizationId: string,
-    body: { internalIds: string[]; customerId?: string | null }
+    body: { provider?: string; internalIds: string[]; customerId?: string | null }
   ): Promise<{ integrations: SocialIntegration[] }> {
-    const pending = await metaPagesPendingStore.consume(organizationId);
+    const pending = await metaPagesPendingStore.consume(organizationId, body.provider);
     if (!pending || pending.organizationId !== organizationId) {
       throw new HttpError(400, 'The Page list expired. Connect again to pick Pages.');
     }
@@ -561,11 +617,12 @@ export const integrationService = {
     return { integrations };
   },
 
-  /** Client portal: the Pages held for this login after Facebook sent several, without tokens. */
+  /** Client portal: the Pages held for this login after the platform sent several, without tokens. */
   async listPortalPages(
-    session: PortalSession
+    session: PortalSession,
+    identifier?: string
   ): Promise<{ internalId: string; name: string; username: string | null }[]> {
-    const pending = await metaPagesPendingStore.get(startedByClient(session));
+    const pending = await metaPagesPendingStore.get(startedByClient(session), identifier);
     return (pending?.accounts ?? []).map(({ internalId, name, username }) => ({
       internalId,
       name,
@@ -574,10 +631,14 @@ export const integrationService = {
   },
 
   /** Client portal: saves the ticked Pages under the client's own record. The rest is dropped. */
-  async savePortalPages(session: PortalSession, internalIds: string[]): Promise<void> {
+  async savePortalPages(
+    session: PortalSession,
+    internalIds: string[],
+    provider?: string
+  ): Promise<void> {
     const { organizationId, customerId } = session;
     const owner = startedByClient(session);
-    const pending = await metaPagesPendingStore.get(owner);
+    const pending = await metaPagesPendingStore.get(owner, provider);
     if (
       !pending ||
       pending.organizationId !== organizationId ||
@@ -603,7 +664,7 @@ export const integrationService = {
       throw new PortalConnectError(403, 'no_room');
     }
     // Held until here so the client can tick fewer Pages; taken once, so two clicks save once.
-    if (!(await metaPagesPendingStore.consume(owner))) {
+    if (!(await metaPagesPendingStore.consume(owner, identifier))) {
       throw new PortalConnectError(400, 'expired');
     }
     await persistConnectedAccounts(
@@ -658,6 +719,8 @@ export const integrationService = {
       }
     }
 
+    await notifyProviderOfDisconnect(integration);
+
     await integrationRepository.softDelete(integration.id);
     await getIntegrationQueue().add(INTEGRATION_JOB.deleteData, { integrationId: integration.id });
     
@@ -706,6 +769,33 @@ export const integrationService = {
     return { refreshed, failed };
   },
 };
+
+/** Best effort: a channel is always removed, whatever the platform answers. */
+async function notifyProviderOfDisconnect(integration: SocialIntegration): Promise<void> {
+  const provider = integrationRegistry.get(integration.providerIdentifier);
+  if (!provider?.onDisconnect) return;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      provider.onDisconnect({
+        internalId: integration.internalId,
+        accessToken: decrypt(integration.accessToken),
+        refreshToken: integration.refreshToken ? decrypt(integration.refreshToken) : null,
+        settings: settingsObject(integration.additionalSettings),
+      }),
+      new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('timed out')), DISCONNECT_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (error) {
+    console.warn(
+      `[social] ${provider.name} could not be told that ${integration.id} was removed:`,
+      error instanceof Error ? error.message : error
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function refreshAccessToken(integration: SocialIntegration): Promise<string> {
   const provider = getProviderOrThrow(integration.providerIdentifier);

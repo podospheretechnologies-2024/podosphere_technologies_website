@@ -93,6 +93,22 @@ describe('portal auth tenant isolation', () => {
     });
   });
 
+  it('does not let the agency set a password while viewing as the client', async () => {
+    await expect(
+      portalAuthService.changePassword(
+        {
+          approverId: 'approver-a',
+          organizationId: ORG,
+          customerId: CLIENT_A,
+          mustChangePassword: true,
+          agencyPreview: true,
+        },
+        { password: 'newpassword1', passwordConfirmation: 'newpassword1' }
+      )
+    ).rejects.toMatchObject({ status: 403 });
+    expect(db.clientApprover.update).not.toHaveBeenCalled();
+  });
+
   it('createApprover verifies the client belongs to the organization', async () => {
     db.socialCustomer.findFirst.mockResolvedValueOnce(null);
     await expect(

@@ -69,6 +69,17 @@ export async function moveChannelRows(
         data: { customerId: to },
       })
     : { count: 0 };
+  if (platform) {
+    await tx.socialMetaEvent.updateMany({
+      where: {
+        organizationId,
+        object: platform === 'instagram' ? 'instagram' : 'page',
+        accountId: channel.internalId,
+        customerId: customerIdEquals(from),
+      },
+      data: { customerId: to },
+    });
+  }
 
   // Lead-form leads carry the Facebook Page id in their webhook payload.
   const pageId = channel.providerIdentifier === 'facebook' ? facebookPageIdOf(channel) : null;

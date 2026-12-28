@@ -1,19 +1,27 @@
 import { PortalCalendar } from '@/modules/social/components/portal/calendar/portal-calendar';
+import { PortalDocuments } from '@/modules/social/components/portal/documents/portal-documents';
 import { PortalRequestPostForm } from '@/modules/social/components/portal/portal-request-post-form';
 import type { PortalSession } from '@/modules/social/server/approvals/approval.service';
+import { portalDocumentService } from '@/modules/social/server/documents/portal-document.service';
 import { portalContentService } from '@/modules/social/server/portal/portal-content.service';
 
 export async function PortalContentPanel({
   session,
   month,
   canAct = true,
+  requestsHref,
 }: {
   session: PortalSession;
   month?: string;
   /** False when the agency set this tab to "View only": no approve / note buttons. */
   canAct?: boolean;
+  /** The Requests tab, when the agency has opened it for this client. */
+  requestsHref?: string;
 }) {
-  const initial = await portalContentService.get(session, month);
+  const [initial, documents] = await Promise.all([
+    portalContentService.get(session, month),
+    portalDocumentService.list(session),
+  ]);
 
   return (
     <div className="space-y-8">
@@ -26,9 +34,15 @@ export async function PortalContentPanel({
         </p>
       </div>
 
-      <PortalCalendar initial={initial} canAct={canAct} />
+      <PortalDocuments documents={documents} timeZone={initial.timeZone} />
 
-      {canAct ? <PortalRequestPostForm /> : null}
+      <PortalCalendar
+        initial={initial}
+        waitingDocuments={documents.filter(({ state }) => state === 'needs_you').length}
+        canAct={canAct}
+      />
+
+      {canAct ? <PortalRequestPostForm today={initial.today} requestsHref={requestsHref} /> : null}
     </div>
   );
 }

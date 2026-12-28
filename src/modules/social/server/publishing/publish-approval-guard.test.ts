@@ -35,11 +35,15 @@ vi.mock('../posts/recurrence.service', () => ({
 vi.mock('../posts/post.service', () => ({ readMedia: () => [] }));
 vi.mock('../storage/storage.factory', () => ({ getStorage: vi.fn() }));
 vi.mock('../webhooks/webhook.service', () => ({ webhookService: { queuePublished: vi.fn() } }));
-vi.mock('./publish.queue', () => ({ publishQueue: { schedule: vi.fn() } }));
+vi.mock('./publish.queue', () => ({
+  publishQueue: { schedule: vi.fn(), findFailed: vi.fn() },
+}));
 
 import { prisma } from '@/shared/lib/prisma';
+import { mayBeLive } from '../../lib/publish-error';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { notificationService } from '../notifications/notification.service';
+import { publishQueue } from './publish.queue';
 import { publishService } from './publish.service';
 
 const db = prisma.socialPost as unknown as Record<string, ReturnType<typeof vi.fn>>;
@@ -171,6 +175,25 @@ describe('the last guard before publishing', () => {
       db.findMany!.mockResolvedValue([text('Hello', 'PUBLISHED'), text('[HOLD: link]')]);
       expect(await publishService.publish(job, true)).toBe('failed');
       expect(post).not.toHaveBeenCalled();
+      expect(notificationService.postFailed).toHaveBeenCalledWith(
+        'org-a',
+        expect.objectContaining({ underLivePost: true })
+      );
     });
+  });
+});
+
+describe('a job that gave up', () => {
+  it.each([
+    ['post', null, false],
+    ['comment', 'root', true],
+  ])('says that the %s may be live', async (_name, parentPostId, underLivePost) => {
+    queued({ approvalStep: 'APPROVED', parentPostId });
+    db.findMany!.mockResolvedValueOnce([{ id: 'post-1', publishDate }]);
+    vi.mocked(publishQueue.findFailed).mockResolvedValue(new Set(['post-1']));
+    expect(await publishService.sweep()).toEqual({ queued: 0 });
+    const told = vi.mocked(notificationService.postFailed).mock.lastCall![1];
+    expect(told.underLivePost).toBe(underLivePost);
+    expect(mayBeLive(told.message)).toBe(true);
   });
 });

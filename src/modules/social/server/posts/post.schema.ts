@@ -1,5 +1,7 @@
 import 'server-only';
 import { z } from 'zod';
+import { channelOptionsSchema } from '../../config/channel-options';
+import { MEDIA_FORMATS } from '../../config/media';
 import {
   POST_CONTENT_MAX_LENGTH,
   POST_LIST_FILTER_VALUES,
@@ -30,6 +32,8 @@ const recurrenceSchema = z
 const threadItemSchema = z.object({
   content: z.string().max(POST_CONTENT_MAX_LENGTH, 'Post is too long'),
   mediaIds: z.array(z.string().min(1)).max(POST_MAX_MEDIA, 'Too many media files').default([]),
+  /** Post, reel or story, by media id. Left out, the format in the library is used. */
+  mediaFormats: z.record(z.string(), z.enum(MEDIA_FORMATS)).optional(),
   delay: z.number().int().min(0).max(10_080).default(0),
 });
 
@@ -37,6 +41,8 @@ const channelPostSchema = z.object({
   integrationId: z.string().min(1),
   /** Posted as the first comment after the main post (FB / IG / LinkedIn). */
   firstComment: z.string().max(POST_CONTENT_MAX_LENGTH, 'First comment is too long').optional(),
+  /** Channel options; null clears them. Left out on an edit, the post keeps the ones it has. */
+  options: channelOptionsSchema.nullable().optional(),
   values: z
     .array(threadItemSchema)
     .min(1, 'A post needs content')
@@ -64,6 +70,7 @@ export const listPostsQuerySchema = z.object({
   state: z.enum(POST_LIST_FILTER_VALUES).default('all'),
   /** Only this channel; it still has to be in the caller's scope. */
   channel: z.string().max(64).optional(),
+  tag: z.string().max(64).optional(),
 });
 
 export type ListPostsQuery = z.infer<typeof listPostsQuerySchema>;
