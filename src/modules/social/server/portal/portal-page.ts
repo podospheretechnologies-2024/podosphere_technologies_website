@@ -13,6 +13,7 @@ import {
   type PortalTabId,
 } from '../../config/portal-tabs';
 import type { PortalNavItem } from '../../components/shell/portal-shell';
+import { PORTAL_PATH_HEADER, portalLoginHref } from '../../lib/portal-path';
 import { portalTabsService } from './portal-tabs.service';
 
 export type PortalPageContext = {
@@ -37,7 +38,7 @@ export async function requirePortalPage(tabId?: PortalTabId): Promise<PortalPage
   const customDomain = headerStore.get('x-podo-custom-domain');
 
   if (!session) {
-    redirect('/login');
+    redirect(portalLoginHref(headerStore.get(PORTAL_PATH_HEADER)));
   }
   if (session.mustChangePassword && !session.agencyPreview) {
     redirect('/approver/change-password');
