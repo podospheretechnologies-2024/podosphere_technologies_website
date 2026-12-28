@@ -166,6 +166,8 @@ async function sourceOf(
   const isOurs =
     pasted?.organizationId === post.organizationId && pasted.customerId === post.customerId;
   if (!pasted || !isOurs || !isStoreUrl(pasted.targetUrl, store)) return null;
+  // Put there on purpose: swapped, its orders would no longer count for the creator.
+  if (pasted.kind === 'creator') return null;
   const isBound = pasted.postGroup === post.group && pasted.integrationId === post.integrationId;
   return isBound ? null : pasted;
 }
