@@ -85,7 +85,7 @@ export const portalApprovalAlertService = {
 
   /**
    * One email per enabled portal login about a document that was just sent. No WhatsApp: its approval
-   * message counts posts.
+   * message counts posts. The words fit a client who approves it and one whose Calendar is View only.
    */
   async emailDocument(
     organizationId: string,
@@ -102,7 +102,7 @@ export const portalApprovalAlertService = {
     if (!customer) return;
     const title = document.newVersion
       ? 'New version of a document to check'
-      : 'A document is waiting for your approval';
+      : 'A document is ready for you to check';
     for (const approver of approvers) {
       if (!approver.email) continue;
       try {
@@ -112,7 +112,7 @@ export const portalApprovalAlertService = {
           title,
           body: [
             'Hi,',
-            `"${document.title}" is waiting for your approval for ${customer.name}. Open the portal to read it.`,
+            `"${document.title}" for ${customer.name} is ready for you to check. Open the portal to read it.`,
             ...(approver.passwordHash
               ? []
               : ['The button signs you in. It works once and expires after 3 days.']),
