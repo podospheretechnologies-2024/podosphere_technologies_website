@@ -30,12 +30,21 @@ export function ChatTimeline({
     if (element && (atBottomRef.current || lastIsOurs)) element.scrollTop = element.scrollHeight;
   }, [items.length, messages.length, lastItem?.id, lastIsOurs]);
 
+  /** A picture gets its height only once it has loaded. */
+  function stayAtBottom() {
+    const element = scrollRef.current;
+    if (element && atBottomRef.current) element.scrollTop = element.scrollHeight;
+  }
+
   return (
     <div
       ref={scrollRef}
       role="log"
       aria-label="Messages"
       tabIndex={0}
+      onLoadCapture={stayAtBottom}
+      onLoadedMetadataCapture={stayAtBottom}
+      onErrorCapture={() => requestAnimationFrame(stayAtBottom)}
       onScroll={(event) => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
         atBottomRef.current = scrollHeight - scrollTop - clientHeight < NEAR_BOTTOM_PX;
