@@ -180,7 +180,10 @@ function ClientTrends({ clientId, canDraft, canManageFeeds }: ClientTrendsProps)
           {sections.map(({ origin, label, items }) => (
             <TrendList key={origin} title={label} items={items} {...listProps} />
           ))}
-          {sections.length === 0 && (
+          {sections.length === 0 && data.items.length > 0 && (
+            <Empty>Nothing of this kind right now. Choose “All” to see the rest.</Empty>
+          )}
+          {data.items.length === 0 && (
             <EmptyState
               title="Nothing to show yet"
               description="Add a trend by hand, or follow a few competitor accounts on the Instagram & Facebook page. Their posts are read once a day."

@@ -46,7 +46,8 @@ import {
 import { cleanLink, dedupeKey, saveTrends } from './trend.store';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MAX_ITEMS = 300;
+/** Per kind of source, so that busy feeds never push out a competitor's post or one added by hand. */
+const MAX_ITEMS = 150;
 /** Searches are read every day and are soon over, so only the newest are of use. */
 const MAX_SEARCHES = 100;
 const OCCASION_DAYS = 45;
@@ -250,33 +251,28 @@ async function loadItems(
   const include = {
     marks: { where: { customerId: client.customerId }, select: { fits: true, fitReason: true } },
   };
-  const orderBy = { itemDate: 'desc' as const };
-  const [rows, googleRows] = await Promise.all([
+  const newest = (where: Prisma.SocialTrendItemWhereInput, take: number) =>
     prisma.socialTrendItem.findMany({
-      where: { ...base, origin: { not: 'GOOGLE' } },
+      where: { ...base, ...where },
       include,
-      orderBy,
-      take: MAX_ITEMS,
-    }),
-    googleNote
-      ? []
-      : prisma.socialTrendItem.findMany({
-          where: { ...base, origin: 'GOOGLE' },
-          include,
-          orderBy,
-          take: MAX_SEARCHES,
-        }),
+      orderBy: { itemDate: 'desc' },
+      take,
+    });
+  const refId = { in: [...liveRefs] };
+  const [groups, googleRows] = await Promise.all([
+    Promise.all([
+      newest({ origin: 'MANUAL' }, MAX_ITEMS),
+      newest({ origin: 'COMPETITOR', refId, multiple: { not: null } }, MAX_ITEMS),
+      newest({ origin: 'OWN_POST', refId, multiple: { not: null } }, MAX_ITEMS),
+      newest({ origin: 'FEED', refId }, MAX_ITEMS),
+    ]),
+    googleNote ? [] : newest({ origin: 'GOOGLE' }, MAX_SEARCHES),
   ]);
-  const shown = rows.filter((row) => {
-    if (row.origin === 'MANUAL') return true;
-    const isAbove = row.origin === 'FEED' || row.multiple !== null;
-    return isAbove && row.refId !== null && liveRefs.has(row.refId);
-  });
   const searches = googleRows.map((row) => toItem(row, now)).sort(byAge);
   return {
     searches,
     items: [
-      ...shown.map((row) => toItem(row, now)),
+      ...groups.flat().map((row) => toItem(row, now)),
       ...searches.filter((item) => item.fitReason !== null && !item.isSensitive),
     ].sort(byAge),
   };

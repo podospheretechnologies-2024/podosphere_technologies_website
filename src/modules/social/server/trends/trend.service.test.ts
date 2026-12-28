@@ -160,11 +160,26 @@ const DRAFT = {
   date: '2026-12-29T05:30:00Z',
 };
 
-/** The rows of the two item queries of the page: Google, and all others. */
-function showItems(others: object[], google: object[] = []) {
+/** Answers the item queries of the page as the database would. */
+function showItems(...rows: ReturnType<typeof item>[][]) {
   db.socialTrendItem.findMany.mockImplementation(
-    async ({ where }: { where: { origin?: unknown } }) =>
-      where.origin === 'GOOGLE' ? google : others
+    async ({
+      where: { origin, refId, multiple },
+      take,
+    }: {
+      where: { origin?: string; refId?: { in: string[] }; multiple?: object };
+      take?: number;
+    }) =>
+      rows
+        .flat()
+        .filter(
+          (row) =>
+            (!origin || row.origin === origin) &&
+            (!refId || refId.in.includes(String(row.refId))) &&
+            (!multiple || row.multiple !== null)
+        )
+        .sort((a, b) => b.itemDate.getTime() - a.itemDate.getTime())
+        .slice(0, take)
   );
 }
 
@@ -269,7 +284,13 @@ describe('the page', () => {
   it('asks only for items of this client and those of the whole workspace', async () => {
     await page();
     const queries = db.socialTrendItem.findMany.mock.calls.map(([query]) => query.where);
-    expect(queries).toHaveLength(2);
+    expect(queries.map((where) => where.origin)).toEqual([
+      'MANUAL',
+      'COMPETITOR',
+      'OWN_POST',
+      'FEED',
+      'GOOGLE',
+    ]);
     for (const where of queries) {
       expect(where).toMatchObject({
         organizationId: 'org-a',
@@ -307,6 +328,24 @@ describe('the page', () => {
       ['feed', false],
       ['fading', true],
     ]);
+  });
+
+  it('busy feeds never push out a trend added by hand or a post of a competitor', async () => {
+    db.socialCompetitor.findMany.mockResolvedValue([{ id: 'comp-1', externalId: 'rival' }]);
+    const feed = { origin: 'FEED', refId: 'feed-1', customerId: null, itemDate: daysAgo(0.1) };
+    showItems([
+      ...Array.from({ length: 400 }, (_, index) => item(`feed-${index}`, feed)),
+      item('by-hand', { itemDate: daysAgo(5) }),
+      item('rival', {
+        origin: 'COMPETITOR',
+        refId: 'comp-1',
+        multiple: 3,
+        itemDate: daysAgo(6),
+      }),
+    ]);
+    const { items } = await page();
+    expect(items.slice(-2).map(({ id }) => id)).toEqual(['by-hand', 'rival']);
+    expect(items.length).toBeLessThan(400);
   });
 
   it('keeps Google searches apart until the AI picked them', async () => {
