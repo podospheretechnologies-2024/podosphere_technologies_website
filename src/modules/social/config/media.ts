@@ -34,6 +34,13 @@ export const MEDIA_FORMAT_OPTIONS = [
   { value: 'story', label: 'Story' },
 ] as const satisfies readonly { value: MediaFormat; label: string }[];
 
+/** What a post is, said to people who read it and not pick it. */
+export const MEDIA_FORMAT_NAMES: Record<MediaFormat, string> = {
+  post: 'Post in the feed',
+  reel: 'Reel',
+  story: 'Story',
+};
+
 export const MEDIA_FILTER_OPTIONS = [
   { value: 'all', label: 'All' },
   { value: 'post', label: 'Posts' },

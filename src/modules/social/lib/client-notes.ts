@@ -6,6 +6,15 @@ export interface ClientNote {
    * approved it after that. Without it, just a note.
    */
   kind?: 'change' | 'answered';
+  /** The slide of a carousel the change is about, counted from 1. */
+  slide?: number;
+  /** With a change: the time the post was planned for when the client asked. */
+  plannedFor?: string;
+}
+
+/** "Slide 3: other photo", for messages that hold only text. */
+export function noteWithSlide(text: string, slide?: number): string {
+  return slide ? `Slide ${slide}: ${text}` : text;
 }
 
 /** Notes a client left on a post in the portal, oldest first. Stored in `SocialPost.settings`. */
@@ -25,6 +34,8 @@ export function readClientNotes(settings: unknown): ClientNote[] {
       at: item.at,
       text: item.text,
       ...(item.kind === 'change' || item.kind === 'answered' ? { kind: item.kind } : {}),
+      ...(Number.isInteger(item.slide) && item.slide! > 0 ? { slide: item.slide } : {}),
+      ...(typeof item.plannedFor === 'string' ? { plannedFor: item.plannedFor } : {}),
     }));
 }
 

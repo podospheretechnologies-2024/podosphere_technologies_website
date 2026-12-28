@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { PortalContentDto, PortalPostItem } from '../../../types/portal-content';
+import { ApproveAll } from './approve-all';
 import { PortalCalendar } from './portal-calendar';
 import { PostSheet } from './post-sheet';
 
@@ -90,6 +91,29 @@ describe('PostSheet', () => {
     expect(out).toMatch(/>Approve<.*>Ask for a change<.*>Leave a note</);
   });
 
+  it('says that a failed post is delayed and the team is on it', () => {
+    const out = sheet(item('Late', { state: 'delayed', date: '2026-12-24T05:00:00.000Z' }));
+    expect(out).toContain('>Delayed<');
+    expect(out).toContain(
+      'Was planned for Thu 24 Dec, 10:30 am. It is delayed, and your team is on it.'
+    );
+    expect(out).not.toMatch(/>Approve</);
+  });
+
+  it('says only that the team checks a post that may be live', () => {
+    const out = sheet(item('Unsure', { state: 'checking', date: '2026-12-24T05:00:00.000Z' }));
+    expect(out).toContain('>Being checked<');
+    expect(out).toContain('Was planned for Thu 24 Dec, 10:30 am. Your team is checking it.');
+    expect(out).not.toMatch(/delayed|>Approve</i);
+  });
+
+  it('does not call a post approved that the client was never asked about', () => {
+    const out = sheet(item('Offer', { state: 'planned' }));
+    expect(out).toContain('>Planned<');
+    expect(out).toContain('Will go out on Fri 1 Jan, 12:10 am.');
+    expect(out).not.toContain('Approved');
+  });
+
   it('shows what the team filled in for the channel', () => {
     const post = item('Film');
     post.channels[0]!.details = [{ label: 'Title', value: 'Diwali film' }];
@@ -98,7 +122,7 @@ describe('PostSheet', () => {
   });
 
   it('does not promise a past time for an approved post that is not out', () => {
-    const out = sheet(item('Failed', { state: 'approved', date: '2026-12-24T05:00:00.000Z' }));
+    const out = sheet(item('Not out', { state: 'approved', date: '2026-12-24T05:00:00.000Z' }));
     expect(out).toContain('Planned for Thu 24 Dec, 10:30 am. It is not out yet.');
     expect(out).not.toContain('>Approve<');
   });
@@ -132,5 +156,52 @@ describe('PostSheet', () => {
       })
     );
     expect(out.match(/Five brands/g)).toHaveLength(1);
+  });
+});
+
+describe('a new version of a post', () => {
+  const asked = { text: 'Other photo', at: '2026-12-25T05:00:00.000Z', slide: 2 };
+  it('shows what the client asked for next to before and now', () => {
+    const out = sheet(
+      item('New text', {
+        notes: [{ ...asked, kind: 'change' }],
+        changes: {
+          asked,
+          channels: [{ channels: 'Instagram', text: { before: 'Old text', now: 'New text' } }],
+          added: [],
+          removed: [],
+        },
+      })
+    );
+    expect(out).toContain('New version');
+    expect(out).toMatch(/You asked: <\/span>Slide 2: Other photo/);
+    expect(out).toMatch(/>Before<.*Old text.*>Now<.*New text/);
+    // Not a second time under "Your notes".
+    expect(out.match(/Other photo/g)).toHaveLength(1);
+  });
+});
+
+describe('ApproveAll', () => {
+  it('says what is inside each post before the yes', () => {
+    const slides = ['a', 'b', 'c'].map((name) => ({
+      url: `/${name}.jpg`,
+      type: 'image' as const,
+      format: 'post' as const,
+      alt: null,
+    }));
+    const carousel = item('Carousel');
+    carousel.channels = carousel.channels.map((channel) => ({ ...channel, media: slides }));
+    const out = renderToStaticMarkup(
+      createElement(ApproveAll, {
+        items: [carousel, item('Words')],
+        now: NOW,
+        timeZone,
+        onChanged: () => {},
+        onClose: () => {},
+      })
+    );
+    expect(out).toContain('>3 slides<');
+    expect(out).toContain('>Text only<');
+    expect(out.match(/Look at all of it/g)).toHaveLength(2);
   });
 });

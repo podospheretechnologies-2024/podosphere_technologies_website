@@ -32,6 +32,7 @@ vi.mock('@/shared/lib/prisma', () => {
       ga4DailyMetric: model(),
       ga4TrafficSnapshot: model(),
       socialBlog: model(),
+      socialPost: model(),
     },
   };
 });
@@ -99,6 +100,7 @@ describe('insightsSummary', () => {
       db.ga4DailyMetric.groupBy,
       db.socialBlog.groupBy,
       db.socialBlog.findMany,
+      db.socialPost.findMany,
     ];
     for (const fn of owned) {
       expect(fn).toHaveBeenCalled();
@@ -122,6 +124,44 @@ describe('insightsSummary', () => {
     const none = await run('unassigned');
     expect(none.clients).toEqual([]);
     expect(db.socialShopifyStore.findMany).not.toHaveBeenCalled();
+  });
+
+  it('counts failed posts per client, once for all channels, and names those of the newest', async () => {
+    withClients('a', 'b');
+    const failed = (group: string, day: string, provider: string, error = 'Too wide') => ({
+      customerId: 'a',
+      group,
+      publishDate: new Date(day),
+      error,
+      integration: { name: 'Shop', providerIdentifier: provider },
+    });
+    db.socialPost.findMany.mockResolvedValueOnce([
+      // Ten past midnight on 27 December in India.
+      failed('g2', '2026-12-26T18:40:00Z', 'instagram'),
+      failed('g2', '2026-12-26T18:40:00Z', 'facebook', 'It may already be live, so check.'),
+      failed('g1', '2026-12-20T05:00:00Z', 'linkedin'),
+    ]);
+    const { clients } = await run(['a', 'b']);
+    expect(clients.map((client) => client.failedPosts)).toEqual([
+      {
+        count: 2,
+        lastDay: '2026-12-27',
+        lastChannels: [
+          { provider: 'instagram', name: 'Shop', mayBeLive: false },
+          { provider: 'facebook', name: 'Shop', mayBeLive: true },
+        ],
+      },
+      null,
+    ]);
+    expect(db.socialPost.findMany.mock.calls[0][0]).toMatchObject({
+      where: {
+        state: 'ERROR',
+        parentPostId: null,
+        deletedAt: null,
+        customerId: { in: ['a', 'b'] },
+      },
+      orderBy: [{ publishDate: 'desc' }, { group: 'asc' }],
+    });
   });
 
   it('hides ads and does not even query them for members', async () => {

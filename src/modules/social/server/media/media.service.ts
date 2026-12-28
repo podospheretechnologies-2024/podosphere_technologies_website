@@ -16,6 +16,7 @@ import {
   type PlatformImageSizeKey,
 } from '../../config/platform-sizes';
 import type { MediaItem, MediaPage, MediaVariantResponse } from '../../types/media';
+import { UNSUPPORTED_FILE_HELP, unsupportedByContent } from '../../lib/unsupported-file';
 import { getStorage } from '../storage/storage.factory';
 import { detectFileType, FILE_SIGNATURE_LENGTH } from './detect-file-type';
 import { analyzeUploadedImage } from './media-vision.service';
@@ -175,9 +176,12 @@ export const mediaService = {
 
     if (!detected) {
       await reader.cancel();
+      const known = unsupportedByContent(head.bytes);
       throw new HttpError(
         415,
-        'Unsupported file type. Upload JPEG, PNG, GIF, WebP, AVIF, BMP, TIFF images or MP4 videos.'
+        known
+          ? UNSUPPORTED_FILE_HELP[known]
+          : 'Unsupported file type. Upload JPEG, PNG, GIF, WebP, AVIF, BMP, TIFF images or MP4 videos.'
       );
     }
 
@@ -383,6 +387,14 @@ export const mediaService = {
   },
 
   // Soft delete only: scheduled posts may still reference the file.
+  async setAlt(scope: ClientScope, id: string, alt: string): Promise<MediaItem> {
+    const media = await mediaRepository.findById(scope, id);
+    if (!media) {
+      throw new HttpError(404, 'This picture is not in the media library of this client');
+    }
+    return toMediaItem(await mediaRepository.update(media.id, { alt: alt || null }));
+  },
+
   async remove(scope: ClientScope, id: string): Promise<void> {
     const media = await mediaRepository.findById(scope, id);
     if (!media) {

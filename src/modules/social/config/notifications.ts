@@ -26,9 +26,10 @@ export type SocialNotificationType = (typeof SOCIAL_NOTIFICATION_TYPES)[number];
 
 export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = {
   approval_needed: 'Approval needed',
-  post_failed: 'Post failed',
+  // Also sent when the post itself is live or may be.
+  post_failed: 'Publishing problem',
   token_expired: 'Token expired',
-  sla_breached: 'SLA breached',
+  sla_breached: 'Reply is late',
   budget_80: 'Budget at 80%',
   new_lead: 'New lead',
   meta_event: 'Notice from Meta',
@@ -46,6 +47,14 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
 export function clientLink(link: string, customerId: string): string {
   return `${link}${link.includes('?') ? '&' : '?'}client=${customerId}`;
 }
+
+/** Opens one post in the calendar. */
+export function postLink(group: string): string {
+  return `/dashboard/social/calendar?post=${group}`;
+}
+
+/** Opens a client's documents in the calendar, together with `clientLink`. */
+export const DOCUMENTS_LINK = '/dashboard/social/calendar?documents=open';
 
 /** Opens the client's chat. Also says which client a `client_message` notification is about. */
 export function clientChatLink(customerId: string): string {

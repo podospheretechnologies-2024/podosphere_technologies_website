@@ -1,41 +1,14 @@
 'use client';
 
-import { CalendarClock, Copy, Eye, Trash2 } from 'lucide-react';
+import { CalendarClock, Copy, Eye, Image as ImageIcon, MessageSquare, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cn } from '@/shared/lib/cn';
+import { POST_STATUS, postStatus } from '../../config/post-status';
 import { POST_DRAG_TYPE, type DraggedPost } from '../../lib/calendar';
 import type { MediaFormat } from '../../types/media';
-import type { PostListItem, PostState } from '../../types/post';
+import type { PostListItem } from '../../types/post';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { ProviderMark } from '../channels/provider-mark';
-
-const topBarByState: Record<PostState, string> = {
-  draft: 'bg-muted-foreground',
-  queue: 'bg-primary',
-  published: 'bg-success',
-  error: 'bg-danger',
-};
-
-const sideBarByState: Record<PostState, string> = {
-  draft: 'border-l-muted-foreground',
-  queue: 'border-l-primary',
-  published: 'border-l-success',
-  error: 'border-l-danger',
-};
-
-const stateTone: Record<PostState, string> = {
-  draft: 'bg-surface-muted text-muted-foreground',
-  queue: 'bg-primary/15 text-primary',
-  published: 'bg-success/15 text-success',
-  error: 'bg-danger/15 text-danger',
-};
-
-const stateLabel: Record<PostState, string> = {
-  draft: 'Draft',
-  queue: 'Scheduled',
-  published: 'Published',
-  error: 'Failed',
-};
 
 const formatLabel: Partial<Record<MediaFormat, string>> = {
   reel: 'Reel',
@@ -45,16 +18,19 @@ const formatLabel: Partial<Record<MediaFormat, string>> = {
 interface CalendarPostChipProps {
   post: PostListItem;
   onOpen: (post: PostListItem) => void;
+  /** Opens a new post filled with this one. Makes a draft, so it does not follow `canManage`. */
+  onDuplicate?: (post: PostListItem) => void;
   onDelete?: (post: PostListItem) => void;
   /** Day view uses a roomier card; week/month keep the compact chip. */
   variant?: 'compact' | 'day';
-  /** When false, no drag / edit / duplicate / delete — view only. */
+  /** When false, no drag / edit / delete — view only. */
   canManage?: boolean;
 }
 
 export function CalendarPostChip({
   post,
   onOpen,
+  onDuplicate,
   onDelete,
   variant = 'compact',
   canManage = true,
@@ -64,6 +40,8 @@ export function CalendarPostChip({
   const mediaFormat = post.media.find((item) => item.format && item.format !== 'post')?.format;
   const label = formatLabel[mediaFormat ?? 'post'];
   const previewText = post.content.trim() || (label ? label : 'Media only');
+  const status = POST_STATUS[postStatus(post)];
+  const statusText = `${status.label}${label ? ` · ${label}` : ''}`;
   const isDay = variant === 'day';
 
   return (
@@ -73,42 +51,13 @@ export function CalendarPostChip({
       onMouseLeave={() => setHover(false)}
     >
       {hover && (
-        <div className="border-border bg-surface absolute -top-9 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border px-1 py-1 shadow-xl">
-          <ChipAction
-            label={canManage && post.state !== 'published' ? 'Edit' : 'View'}
-            onClick={() => onOpen(post)}
-            icon={<CalendarClock className="size-3.5" />}
-          />
-          <ChipAction
-            label="Preview"
-            onClick={() => {
-              if (post.releaseUrl) {
-                window.open(post.releaseUrl, '_blank', 'noopener,noreferrer');
-              } else {
-                onOpen(post);
-              }
-            }}
-            icon={<Eye className="size-3.5" />}
-          />
-          {canManage ? (
-            <ChipAction
-              label="Duplicate"
-              onClick={() => onOpen(post)}
-              icon={<Copy className="size-3.5" />}
-            />
-          ) : null}
-          {canManage && onDelete ? (
-            <>
-              <span aria-hidden className="bg-border mx-0.5 h-4 w-px" />
-              <ChipAction
-                label="Delete"
-                onClick={() => onDelete(post)}
-                icon={<Trash2 className="size-3.5" />}
-                danger
-              />
-            </>
-          ) : null}
-        </div>
+        <ChipToolbar
+          post={post}
+          canManage={canManage}
+          onOpen={onOpen}
+          onDuplicate={onDuplicate}
+          onDelete={onDelete}
+        />
       )}
 
       <button
@@ -123,17 +72,15 @@ export function CalendarPostChip({
           event.dataTransfer.effectAllowed = 'move';
         }}
         onClick={() => onOpen(post)}
-        title={`${stateLabel[post.state]}${label ? ` · ${label}` : ''} · ${post.channel.name}\n${previewText}`}
+        title={`${statusText} · ${post.channel.name}\n${previewText}`}
         className={cn(
           'bg-surface border-border flex w-full overflow-hidden border text-left shadow-sm transition',
-          isDay
-            ? cn('rounded-xl border-l-4', sideBarByState[post.state])
-            : 'flex-col rounded-lg',
+          isDay ? cn('rounded-xl border-l-4', status.side) : 'flex-col rounded-lg',
           hover && 'border-primary ring-primary/30 shadow-md ring-1',
           movable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         )}
       >
-        {!isDay && <span className={cn('h-1.5 w-full shrink-0', topBarByState[post.state])} />}
+        {!isDay && <span className={cn('h-1.5 w-full shrink-0', status.fill)} />}
         <span
           className={cn(
             'flex min-w-0 items-start gap-2',
@@ -166,12 +113,12 @@ export function CalendarPostChip({
                   <span
                     className={cn(
                       'rounded-md px-1.5 py-0.5 text-[10px] font-semibold',
-                      stateTone[post.state]
+                      status.badge
                     )}
                   >
-                    {stateLabel[post.state]}
-                    {label ? ` · ${label}` : ''}
+                    {statusText}
                   </span>
+                  <ChipMarks post={post} />
                 </span>
                 <span className="text-muted-foreground line-clamp-2 text-xs leading-snug">
                   {previewText}
@@ -182,9 +129,9 @@ export function CalendarPostChip({
                 <span className="text-foreground block truncate text-[11px] leading-tight font-medium">
                   {previewText}
                 </span>
-                <span className="text-muted-foreground block truncate text-[10px] leading-tight">
-                  {stateLabel[post.state]}
-                  {label ? ` · ${label}` : ''}
+                <span className="text-muted-foreground flex items-center gap-1.5 text-[10px] leading-tight">
+                  <span className="truncate">{statusText}</span>
+                  <ChipMarks post={post} />
                 </span>
               </>
             )}
@@ -195,7 +142,7 @@ export function CalendarPostChip({
       {hover && (
         <div className="border-border bg-surface text-muted-foreground pointer-events-none absolute top-full right-0 z-20 mt-1 max-w-[220px] rounded-md border px-2 py-1 text-[10px] shadow-lg">
           <p className="text-foreground font-medium">
-            {stateLabel[post.state]} · {post.channel.name}
+            {statusText} · {post.channel.name}
           </p>
           <p className="mt-0.5 line-clamp-2">
             {post.state === 'error' && post.error ? (
@@ -206,6 +153,83 @@ export function CalendarPostChip({
           </p>
         </div>
       )}
+    </div>
+  );
+}
+
+/** How many notes the client left, and how many images or videos the post has. */
+function ChipMarks({ post }: { post: PostListItem }) {
+  const notes = post.clientNotes.length;
+  const media = post.media.length;
+  return (
+    <>
+      {notes > 0 && (
+        <span
+          className="text-warning flex shrink-0 items-center gap-0.5 text-[10px] font-semibold"
+          title={`${notes} client note${notes === 1 ? '' : 's'}`}
+        >
+          <MessageSquare aria-hidden className="size-3" />
+          {notes}
+          <span className="sr-only"> client {notes === 1 ? 'note' : 'notes'}</span>
+        </span>
+      )}
+      {media > 0 && (
+        <span
+          className="text-muted-foreground flex shrink-0 items-center gap-0.5 text-[10px]"
+          title={`${media} image${media === 1 ? '' : 's'} or video${media === 1 ? '' : 's'}`}
+        >
+          <ImageIcon aria-hidden className="size-3" />
+          {media}
+          <span className="sr-only"> media</span>
+        </span>
+      )}
+    </>
+  );
+}
+
+export function ChipToolbar({
+  post,
+  canManage,
+  onOpen,
+  onDuplicate,
+  onDelete,
+}: Pick<CalendarPostChipProps, 'post' | 'canManage' | 'onOpen' | 'onDuplicate' | 'onDelete'>) {
+  return (
+    <div className="border-border bg-surface absolute -top-9 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border px-1 py-1 shadow-xl">
+      <ChipAction
+        label={canManage && post.state !== 'published' ? 'Edit' : 'View'}
+        onClick={() => onOpen(post)}
+        icon={<CalendarClock className="size-3.5" />}
+      />
+      <ChipAction
+        label="Preview"
+        onClick={() => {
+          if (post.releaseUrl) {
+            window.open(post.releaseUrl, '_blank', 'noopener,noreferrer');
+          } else {
+            onOpen(post);
+          }
+        }}
+        icon={<Eye className="size-3.5" />}
+      />
+      {onDuplicate ? (
+        <ChipAction
+          label="Duplicate"
+          onClick={() => onDuplicate(post)}
+          icon={<Copy className="size-3.5" />}
+        />
+      ) : null}
+      {canManage && onDelete ? (
+        <>
+          <span aria-hidden className="bg-border mx-0.5 h-4 w-px" />
+          <ChipAction
+            label="Delete"
+            onClick={() => onDelete(post)}
+            icon={<Trash2 className="size-3.5" />}
+            danger
+          />
+        </>
+      ) : null}
     </div>
   );
 }

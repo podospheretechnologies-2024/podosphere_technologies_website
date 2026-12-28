@@ -152,8 +152,13 @@ model SocialCustomer {
   brandKits             SocialBrandKit[]
   writingRules          SocialWritingRule[]
   campaignThemes        SocialCampaignTheme[]
+  postSuggestions       SocialPostSuggestion[]
   aiMediaJobs           SocialAiMediaJob[]
   aiConsents            SocialAiConsent[]
+  trendItems            SocialTrendItem[]
+  trendSources          SocialTrendSource[]
+  trendMarks            SocialTrendMark[]
+  trendIdeaSets         SocialTrendIdeaSet[]
   aiSettings            SocialAiSettings[]
   inboxThreads          SocialInboxThread[]
   leads                 SocialLead[]
@@ -178,6 +183,7 @@ model SocialCustomer {
   bioPages              SocialBioPage[]
   portalRequests        SocialPortalRequest[]
   clientMessages        SocialClientMessage[]
+  clientDocuments       SocialClientDocument[]
   teamChats             SocialTeamChat[]
   clientMessageReads    SocialClientMessageRead[]
   approvalReminders     SocialApprovalReminder[]
@@ -559,16 +565,31 @@ model SocialNotification {
   type           String    @default("alert") @db.VarChar(40)
   content        String    @db.Text
   link           String?   @db.VarChar(2048)
+  /// Read by the whole workspace, from before reads were kept per person. Not written any more.
   readAt         DateTime?
   createdAt      DateTime  @default(now())
   deletedAt      DateTime?
 
   organization Organization @relation(fields: [organizationId], references: [id])
+  reads        SocialNotificationRead[]
 
   @@index([organizationId, readAt])
   @@index([organizationId, createdAt])
   @@index([organizationId, type])
   @@map("social_notifications")
+}
+
+// One person has read one alert.
+model SocialNotificationRead {
+  notificationId String
+  userId         String
+  readAt         DateTime @default(now())
+
+  notification SocialNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, userId])
+  @@index([userId])
+  @@map("social_notification_reads")
 }
 
 // Raw provider error captured when publishing fails.
@@ -605,6 +626,34 @@ model SocialBrandKit {
 
   @@unique([organizationId, customerId])
   @@map("social_brand_kits")
+}
+
+// AI suggestions for one post (caption, keywords, hashtags...), at most one row per post. They are
+// only shown in the composer: a person puts them into the post. See server/ai/post-helper.service.ts.
+model SocialPostSuggestion {
+  id             String    @id @default(uuid())
+  organizationId String
+  customerId     String
+  /// Post group. No relation, because an edit replaces the rows of a post.
+  group          String
+  /// PostSuggestion (types/post-helper.ts); null while the post only waits for the next round.
+  suggestion     Json?
+  /// Hash of the text the suggestions were made for.
+  textKey        String?   @db.VarChar(16)
+  /// "ai" = the client's AI key, "file" = written outside the app and put back as a file.
+  source         String?   @db.VarChar(8)
+  madeAt         DateTime?
+  /// Somebody asked for (new) suggestions without an AI key: this post comes first in the next file.
+  askedAt        DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@unique([customerId, group])
+  @@index([organizationId])
+  @@map("social_post_suggestions")
 }
 
 enum SocialWritingRuleStatus {
@@ -708,6 +757,141 @@ model SocialCampaignTheme {
   @@index([customerId, month, status])
   @@index([organizationId])
   @@map("social_campaign_themes")
+}
+
+enum SocialTrendOrigin {
+  /// A post of an account the client tracks that did much better than that account's usual.
+  COMPETITOR
+  /// The same for the client's own posts.
+  OWN_POST
+  /// Google Trends' public RSS export. Searches on Google, never an Instagram trend.
+  GOOGLE
+  /// An RSS or Atom feed the agency added.
+  FEED
+  /// Typed in by a team member.
+  MANUAL
+}
+
+enum SocialTrendKind {
+  TOPIC
+  FORMAT
+  AUDIO
+}
+
+enum SocialTrendRegion {
+  INDIA
+  GLOBAL
+  UNKNOWN
+}
+
+enum SocialTrendReadStatus {
+  OK
+  FAILED
+}
+
+// Topics for the Trends page (server/trends). Agency only: never shown in the client portal.
+model SocialTrendItem {
+  id             String            @id @default(uuid())
+  organizationId String
+  /// Null = for every client of the workspace (Google searches and feeds).
+  customerId     String?
+  origin         SocialTrendOrigin
+  /// Competitor, channel or trend source it came from. No relation: without it the item is hidden.
+  refId          String?
+  /// sha256 of owner, origin, refId and link: a source has a link only once.
+  dedupeKey      String            @unique @db.VarChar(64)
+  title          String            @db.VarChar(300)
+  link           String            @db.VarChar(2048)
+  sourceName     String            @db.VarChar(191)
+  /// Short part of the text, never the whole article.
+  excerpt        String?           @db.VarChar(400)
+  kind           SocialTrendKind   @default(TOPIC)
+  region         SocialTrendRegion @default(UNKNOWN)
+  itemDate       DateTime
+  /// False when the source gave no date; `itemDate` is then the day it was first read.
+  dateKnown      Boolean           @default(true)
+  /// "2.4" = 2.4 times the account's usual likes and comments. Null = no longer above the line.
+  multiple       Float?
+  /// In words for the screen, e.g. what the number is compared with.
+  detail         String?           @db.VarChar(191)
+  /// No relation, so removing a user keeps the item.
+  createdById    String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  organization Organization      @relation(fields: [organizationId], references: [id])
+  /// Cascade: with SET NULL a client's items would become everyone's.
+  customer     SocialCustomer?   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  marks        SocialTrendMark[]
+
+  @@index([organizationId, customerId, itemDate])
+  @@index([origin, refId])
+  @@map("social_trend_items")
+}
+
+// Where trend items come from and how the last read went. Feeds (origin FEED) are added by an admin;
+// the other rows are written by the daily job.
+model SocialTrendSource {
+  id             String                @id @default(uuid())
+  organizationId String
+  customerId     String?
+  origin         SocialTrendOrigin
+  sourceKey      String                @unique @db.VarChar(191)
+  name           String                @db.VarChar(191)
+  /// Only for a feed. Shown to admins only.
+  url            String?               @db.VarChar(2048)
+  region         SocialTrendRegion     @default(UNKNOWN)
+  status         SocialTrendReadStatus @default(OK)
+  /// Last try, and the date of the newest data that was read.
+  lastReadAt     DateTime?
+  lastOkAt       DateTime?
+  note           String?               @db.VarChar(300)
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, origin])
+  @@map("social_trend_sources")
+}
+
+// What one client's team or the AI said about an item.
+model SocialTrendMark {
+  id          String    @id @default(uuid())
+  itemId      String
+  customerId  String
+  dismissedAt DateTime?
+  /// Set by "Ideas for this client" for Google searches.
+  fits        Boolean?
+  fitReason   String?   @db.VarChar(200)
+
+  item     SocialTrendItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  customer SocialCustomer  @relation(fields: [customerId], references: [id])
+
+  @@unique([itemId, customerId])
+  @@index([customerId])
+  @@map("social_trend_marks")
+}
+
+// The last post ideas of a client, kept because asking for them costs AI credit.
+model SocialTrendIdeaSet {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String   @unique
+  /// StoredIdea[] (server/trends/trend-ideas.ts).
+  ideas          Json
+  /// How many answers of the AI were left out by the rules.
+  leftOut        Int      @default(0)
+  generatedAt    DateTime
+  /// Changes with every write, so that two people cannot use one idea at the same time.
+  version        String   @db.VarChar(36)
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([organizationId])
+  @@map("social_trend_idea_sets")
 }
 
 // Per-client (or workspace default when customerId is null) AI provider + encrypted key.

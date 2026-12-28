@@ -1,6 +1,8 @@
 import { PortalCalendar } from '@/modules/social/components/portal/calendar/portal-calendar';
+import { PortalDocuments } from '@/modules/social/components/portal/documents/portal-documents';
 import { PortalRequestPostForm } from '@/modules/social/components/portal/portal-request-post-form';
 import type { PortalSession } from '@/modules/social/server/approvals/approval.service';
+import { portalDocumentService } from '@/modules/social/server/documents/portal-document.service';
 import { portalContentService } from '@/modules/social/server/portal/portal-content.service';
 
 export async function PortalContentPanel({
@@ -16,7 +18,10 @@ export async function PortalContentPanel({
   /** False when the agency set this tab to "View only": no approve / note buttons. */
   canAct?: boolean;
 }) {
-  const initial = await portalContentService.get(session, month, showWaiting);
+  const [initial, documents] = await Promise.all([
+    portalContentService.get(session, month, showWaiting),
+    portalDocumentService.list(session),
+  ]);
 
   return (
     <div className="space-y-8">
@@ -28,6 +33,8 @@ export async function PortalContentPanel({
             : 'See what is planned and what is already live. Tap a post to open it.'}
         </p>
       </div>
+
+      <PortalDocuments documents={documents} timeZone={initial.timeZone} />
 
       <PortalCalendar initial={initial} canAct={canAct} showWaiting={showWaiting} />
 

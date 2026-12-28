@@ -6,6 +6,7 @@ vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({ META_GRAPH_VERSION: 
 
 const threadFindFirst = vi.fn();
 const threadUpdate = vi.fn();
+const userFindFirst = vi.fn();
 const messageCreate = vi.fn();
 const settingsFindFirst = vi.fn();
 
@@ -37,6 +38,7 @@ vi.mock('@/shared/lib/prisma', () => ({
       findFirst: (...a: unknown[]) => threadFindFirst(...a),
       update: (...a: unknown[]) => threadUpdate(...a),
     },
+    user: { findFirst: (...a: unknown[]) => userFindFirst(...a) },
     socialInboxMessage: { create: (...a: unknown[]) => messageCreate(...a) },
     socialInboxAutoSettings: { findFirst: (...a: unknown[]) => settingsFindFirst(...a) },
   },
@@ -222,6 +224,28 @@ describe('inboxService.getThread', () => {
 });
 
 describe('inboxService.updateThread', () => {
+  it('gives a chat only to someone who may open that client, or to nobody', async () => {
+    threadFindFirst.mockResolvedValue({ id: 'thread-1', customerId: 'client-1' });
+    const member = (customerId: string) => ({
+      name: 'Riya',
+      role: 'MEMBER',
+      clientMemberships: [{ customerId, permissions: ['inbox'] }],
+    });
+    userFindFirst.mockResolvedValue(member('client-2'));
+    await expect(
+      inboxService.updateThread(scope, 'thread-1', { assigneeId: 'user-1' })
+    ).rejects.toThrow('Riya may not open this client’s inbox');
+    expect(threadUpdate).not.toHaveBeenCalled();
+
+    userFindFirst.mockResolvedValue(member('client-1'));
+    await inboxService.updateThread(scope, 'thread-1', { assigneeId: 'user-1' });
+    await inboxService.updateThread(scope, 'thread-1', { assigneeId: null });
+    expect(threadUpdate.mock.calls.map(([args]) => args.data)).toEqual([
+      { assigneeId: 'user-1' },
+      { assigneeId: null },
+    ]);
+  });
+
   it('closes a chat, lets auto replies start again and stores each label once', async () => {
     threadFindFirst.mockResolvedValue({ id: 'thread-1' });
     await inboxService.updateThread(scope, 'thread-1', {

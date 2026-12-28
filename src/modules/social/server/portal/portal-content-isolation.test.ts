@@ -35,15 +35,24 @@ const { store, prisma } = vi.hoisted(() => {
     findUnique: async ({ where }: { where: Row }) =>
       (store[name] ?? []).find((row) => matches(row, where)) ?? null,
   });
-  const names = ['organization', 'socialIntegration', 'socialPost', 'socialExternalPost'];
+  const names = [
+    'organization',
+    'socialIntegration',
+    'socialPost',
+    'socialExternalPost',
+    'auditLog',
+  ];
   return { store, prisma: Object.fromEntries(names.map((name) => [name, model(name)])) };
 });
 vi.mock('@/shared/lib/prisma', () => ({ prisma }));
 
 import { postVersion, type VersionRow } from '../approvals/post-version';
+import { UnconfirmedPublishError } from '../integrations/core/provider.errors';
 import { portalContentService } from './portal-content.service';
 import { portalGrowthContentService } from './portal-growth-content.service';
 
+const INTERRUPTED =
+  'Publishing was interrupted. The post may already be live, so check Instagram before trying again.';
 const session = { organizationId: 'org-a', customerId: 'client-a' };
 const channel = (
   id: string,
@@ -94,6 +103,7 @@ function post(content: string, extra: Row = {}): Row {
     error: null,
     releaseId: null,
     releaseUrl: null,
+    createdAt: new Date('2026-12-20T05:00:00Z'),
     deletedAt: null,
     ...extra,
   };
@@ -141,7 +151,7 @@ describe('what a client sees in the calendar', () => {
     expect(page.needsYou).toEqual([]);
     const growth = await portalGrowthContentService.summary(session);
     expect(growth.items).toEqual([]);
-    expect(growth.counts).toEqual({ needs_you: 0, changes_asked: 0, approved: 0, published: 0 });
+    expect(Object.values(growth.counts)).toEqual(Array(7).fill(0));
   });
 
   it('shows what was sent, asked to change, agreed and published', async () => {
@@ -149,6 +159,9 @@ describe('what a client sees in the calendar', () => {
       post('Sent', { approvalStep: 'CLIENT' }),
       post('Change', { approvalStep: 'REJECTED', error: 'New photo', settings: note('New photo') }),
       post('Agreed', { state: 'QUEUE', approvalStep: 'APPROVED' }),
+      post('Never asked', { state: 'QUEUE' }),
+      post('Failed', { state: 'ERROR', approvalStep: 'APPROVED' }),
+      post('Unsure', { state: 'ERROR', error: INTERRUPTED }),
       post('Out', { state: 'PUBLISHED', releaseUrl: 'https://instagram.com/p/1' }),
     ];
     const { items, needsYou } = await january();
@@ -156,13 +169,16 @@ describe('what a client sees in the calendar', () => {
       ['Sent', 'needs_you'],
       ['Change', 'changes_asked'],
       ['Agreed', 'approved'],
+      ['Never asked', 'planned'],
+      ['Failed', 'delayed'],
+      ['Unsure', 'checking'],
       ['Out', 'published'],
     ]);
     expect(items[1]).toMatchObject({ reason: 'New photo', decidedAt: '2026-12-20T10:00:00.000Z' });
-    expect(items[3]!.channels[0]!.permalink).toBe('https://instagram.com/p/1');
+    expect(items.at(-1)!.channels[0]!.permalink).toBe('https://instagram.com/p/1');
     expect(needsYou.map((item) => item.text)).toEqual(['Sent']);
     const growth = await portalGrowthContentService.summary(session);
-    expect(growth.counts).toEqual({ needs_you: 1, changes_asked: 1, approved: 1, published: 1 });
+    expect(Object.values(growth.counts)).toEqual(Array(7).fill(1));
   });
 
   it('opens from a reminder on the month of the next waiting post', async () => {
@@ -262,11 +278,71 @@ describe('what a client sees in the calendar', () => {
     expect(page.items.map((item) => item.version)).toEqual([version, undefined]);
   });
 
-  it('shows a failed post as approved and says nothing about the error', async () => {
+  it('shows a failed post as delayed and says nothing about the error', async () => {
     store.socialPost = [post('Failed', { state: 'ERROR', error: 'Token of page 42 expired' })];
     const page = await january();
-    expect(page.items).toMatchObject([{ text: 'Failed', state: 'approved' }]);
+    expect(page.items).toMatchObject([{ text: 'Failed', state: 'delayed' }]);
     expect(JSON.stringify(page)).not.toMatch(/Token|error|ERROR|failed"/);
+  });
+
+  it('does not call a post delayed that may be live, nor one of which only a comment failed', async () => {
+    const root = post('Live', { group: 'g', state: 'PUBLISHED' });
+    store.socialPost = [
+      root,
+      post('Comment', { group: 'g', state: 'ERROR', parentPostId: root.id, error: INTERRUPTED }),
+      post('Unsure', { state: 'ERROR', error: INTERRUPTED }),
+      post('Unconfirmed', {
+        state: 'ERROR',
+        error: new UnconfirmedPublishError('instagram', 'Instagram').message,
+      }),
+    ];
+    const page = await january();
+    expect(page.items.map(({ text, state }) => [text, state])).toEqual([
+      ['Live', 'published'],
+      ['Unsure', 'checking'],
+      ['Unconfirmed', 'checking'],
+    ]);
+    expect(JSON.stringify(page)).not.toMatch(/interrupted|confirm this/);
+    expect((await portalGrowthContentService.summary(session)).counts).toMatchObject({
+      published: 1,
+      checking: 2,
+      delayed: 0,
+    });
+  });
+
+  it('calls a post approved only when the yes was the client’s own', async () => {
+    const agreed = { state: 'QUEUE', approvalStep: 'APPROVED' };
+    store.socialPost = ['client', 'agency', 'both', 'other', 'old'].map((group) =>
+      post(group, { ...agreed, group })
+    );
+    const yes = (targetId: string, action: string, metadata: Row = {}): Row => ({
+      organizationId: 'org-a',
+      targetId,
+      action: `approval.${action}`,
+      metadata: { customerId: 'client-a', ...metadata },
+      createdAt: new Date('2026-12-21T05:00:00Z'),
+    });
+    const scheduled = { scheduledFor: '2027-01-10T05:00:00.000Z' };
+    store.auditLog = [
+      yes('client', 'internal_approve'),
+      yes('client', 'client_approve'),
+      yes('agency', 'internal_approve', scheduled),
+      yes('both', 'client_approve'),
+      yes('both', 'internal_approve', scheduled),
+      yes('other', 'internal_approve', { ...scheduled, customerId: 'client-b' }),
+    ];
+    const states = (await january()).items.map(({ text, state }) => [text, state]);
+    expect(states).toEqual([
+      ['client', 'approved'],
+      ['agency', 'planned'],
+      ['both', 'planned'],
+      ['other', 'approved'],
+      ['old', 'approved'],
+    ]);
+    expect((await portalGrowthContentService.summary(session)).counts).toMatchObject({
+      approved: 3,
+      planned: 2,
+    });
   });
 
   it('never returns posts of another client or another organization', async () => {
@@ -334,7 +410,7 @@ describe('one entry per post', () => {
     const { items } = await january();
     expect(items.map(({ state, channels: on }) => [state, on.map((c) => c.provider)])).toEqual([
       ['published', ['instagram']],
-      ['approved', ['facebook']],
+      ['delayed', ['facebook']],
     ]);
   });
 
