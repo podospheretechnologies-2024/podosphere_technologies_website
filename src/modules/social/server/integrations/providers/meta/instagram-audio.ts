@@ -38,7 +38,7 @@ export async function listInstagramAudio(
       AbortSignal.timeout(READ_TIMEOUT_MS)
     );
   } catch (error) {
-    throw readError(error, integration);
+    throw instagramReadError(error, integration, 'sounds');
   }
   const rows = answer.audio ?? [];
   if (!Array.isArray(rows)) {
@@ -53,7 +53,12 @@ export async function listInstagramAudio(
   return { sounds: [...sounds.values()] };
 }
 
-function readError(error: unknown, integration: SocialIntegration): HttpError {
+/** Why something could not be read from Instagram, in words for the team. `what` is e.g. "sounds". */
+export function instagramReadError(
+  error: unknown,
+  integration: SocialIntegration,
+  what: string
+): HttpError {
   if (!(error instanceof GraphApiError)) {
     return new HttpError(502, 'Instagram could not be reached. Try again in a moment.');
   }
@@ -61,7 +66,7 @@ function readError(error: unknown, integration: SocialIntegration): HttpError {
   if (error.isPermissionError) {
     return new HttpError(
       409,
-      `Instagram does not let ${integration.name} read sounds yet. Reconnect it on the Channels page and allow all permissions.`
+      `Instagram does not let ${integration.name} read ${what} yet. Reconnect it on the Channels page and allow all permissions.`
     );
   }
   if (error.isRateLimitError) {
