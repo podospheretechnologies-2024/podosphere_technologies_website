@@ -59,6 +59,29 @@ pnpm db:backup
 
 Writes `./backups/podo_social_YYYYMMDD-HHMMSS.sql` via `mysqldump` inside `podosphere-mysql`. See `scripts/restore-mysql.md` for restore and a drill checklist.
 
+### Uploaded files
+
+The database dump does not hold the files themselves: pictures, videos and the clients' PDFs (`uploads/.private`).
+
+```bash
+scripts/backup-uploads.sh --size   # how big it would be, changes nothing
+scripts/backup-uploads.sh          # make today's copy
+```
+
+Each day gets a folder in `~/podo-backups/uploads/`, and the last 14 are kept (`KEEP_DAYS`). Unchanged files are hard links, so only the first copy is as big as `uploads`; after that a day costs what was added. The copy is not made when less than 4000 MB would stay free, because a deploy needs 3000 MB. A file deleted in the app is gone from the copies 14 days later.
+
+Every night, in `crontab -e` of the user that runs PM2:
+
+```
+30 2 * * * /var/www/podo-social/scripts/backup-uploads.sh >> ~/podo-backups/uploads.log 2>&1
+```
+
+Run it once by hand first: it makes the folder that the log goes to. If `.env` sets `UPLOAD_DIRECTORY`, put the same value in front of the command, because the script does not read `.env`.
+
+To get files back, copy them without overwriting: `cp -an ~/podo-backups/uploads/YYYY-MM-DD/. /var/www/podo-social/uploads/`.
+
+The copies are on the same disk. They help after a wrong delete, not when the server is lost: take Lightsail snapshots for that.
+
 ## Restore drill (summary)
 
 1. `pnpm db:backup`
