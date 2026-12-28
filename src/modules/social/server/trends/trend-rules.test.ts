@@ -103,6 +103,24 @@ describe('feeds of the agency', () => {
     expect(atom.items[0].date).toEqual(new Date('2026-12-24T08:00:00Z'));
   });
 
+  it('are read in one go, also when their tags never close', () => {
+    const base = new URL('https://example.com/feed');
+    const start = Date.now();
+    const link = '<link>/a</link>';
+    parseFeed(`<rss>${'<item '.repeat(400_000)}`, base);
+    for (const tag of ['<title>', '<title ', '<link ', '<![CDATA[']) {
+      const title = tag === '<![CDATA[' ? `<title>${tag.repeat(200_000)}</title>` : '';
+      parseFeed(`<rss><item>${title || tag.repeat(300_000)}${link}</item></rss>`, base);
+    }
+    expect(Date.now() - start).toBeLessThan(5000);
+    const { items } = parseFeed(
+      `<rss><item><title><![CDATA[A &amp; B]]> <![CDATA[C]]></title>${link}</item>
+       <ITEM><title>D</title><link>/d</link></ITEM><item><title>cut off`,
+      base
+    );
+    expect(items.map((item) => item.title)).toEqual(['A & B C', 'D']);
+  });
+
   it('are never read from a private address, also not after a redirect', async () => {
     const fetched = vi.fn();
     vi.stubGlobal('fetch', fetched);
