@@ -254,6 +254,13 @@ describe('sensitive news', () => {
     'सड़क हादसा में मौत',
     'बाढ़ का कहर',
     'Lok Sabha speaker',
+    'Ahmedabad air crash',
+    'Gunmen open fire at a wedding',
+    'Fire breaks out in Delhi mall',
+    'Bus overturns, 15 injured',
+    'Modi speech today',
+    'Heart attack at 30',
+    'Hindu Muslim clash',
   ])('stops "%s"', (text) => expect(isSensitive(text)).toBe(true));
 
   it.each([
@@ -266,6 +273,8 @@ describe('sensitive news', () => {
     'Soap that kills germs',
     'शवासन के फायदे',
     'Award night looks',
+    'A crash course in ads',
+    'Republic Day sale',
   ])('lets "%s" pass', (text) => expect(isSensitive(text)).toBe(false));
 
   it('looks at every text it gets', () => {
