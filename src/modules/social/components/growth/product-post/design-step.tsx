@@ -206,7 +206,7 @@ export function DesignStep({
                 onClick={() => onShow(product.id)}
                 className={cn(
                   'relative shrink-0 overflow-hidden rounded-lg border-2',
-                  product.id === shown.id ? 'border-primary' : 'border-transparent opacity-70'
+                  product.id === shown.id ? 'border-primary' : 'border-border opacity-80'
                 )}
               >
                 <ProductThumb product={product} className="size-14" />

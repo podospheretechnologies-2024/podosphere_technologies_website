@@ -12,17 +12,13 @@ import type { ShopProduct } from '../../../types/product-post';
 import { Empty, ErrorLine } from '../growth-ui';
 import type { ShopProducts } from './use-shop-products';
 
-const THUMB_WIDTH = 240;
+const SHOPIFY_PHOTOS = 'https://cdn.shopify.com/';
+const THUMB_WIDTH = 480;
 
-/** A small copy from Shopify's own image server. */
-export function thumbUrl(photo: string): string {
-  try {
-    const url = new URL(photo);
-    url.searchParams.set('width', String(THUMB_WIDTH));
-    return url.href;
-  } catch {
-    return photo;
-  }
+/** A small copy, which Shopify's own image server makes. */
+function thumbUrl(photo: string): string {
+  if (!photo.startsWith(SHOPIFY_PHOTOS)) return photo;
+  return `${photo}${photo.includes('?') ? '&' : '?'}width=${THUMB_WIDTH}`;
 }
 
 export function ProductThumb({ product, className }: { product: ShopProduct; className?: string }) {
@@ -188,7 +184,7 @@ export function ProductPicker({
       {shop.products.length > 0 && (
         <ul
           aria-label="Products"
-          className="grid max-h-[34rem] grid-cols-2 gap-3 overflow-y-auto p-0.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6"
+          className="grid max-h-[34rem] auto-rows-max grid-cols-2 gap-3 overflow-y-auto p-0.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6"
         >
           {shop.products.map((product) => (
             <Tile

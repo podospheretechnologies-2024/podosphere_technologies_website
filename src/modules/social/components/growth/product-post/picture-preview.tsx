@@ -31,6 +31,7 @@ export function PicturePreview({
             alt={`${label} picture of ${name}`}
             fill
             unoptimized
+            loading="eager"
             sizes="400px"
             className={cn('transition-opacity', isLoading && 'opacity-50')}
           />
