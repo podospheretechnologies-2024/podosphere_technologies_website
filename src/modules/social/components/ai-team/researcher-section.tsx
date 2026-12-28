@@ -99,7 +99,7 @@ export function ResearcherSection({
           clientId={clientId}
           clientName={client.name}
           result={result}
-          readAt={isBusy(job) ? null : job.updatedAt}
+          readAt={research?.readAt ?? null}
           canDraft={canDraft}
           onChanged={onChanged}
         />

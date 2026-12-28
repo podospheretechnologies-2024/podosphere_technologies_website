@@ -109,13 +109,15 @@ describe('describeTeam', () => {
 
   it('asks to pick from the ideas until one is picked', () => {
     const job = jobOf('READY');
-    const open = describeWith({ research: { job, result: researchOf([ideaOf(false)]) } });
+    const open = describeWith({
+      research: { job, result: researchOf([ideaOf(false)]), readAt: null },
+    });
     expect(open.role('RESEARCHER')).toEqual(['waits', '1 idea to look at']);
     expect(open.waiting).toEqual([
       { role: 'RESEARCHER', text: 'Pick from 1 idea of the research.' },
     ]);
     const picked = describeWith({
-      research: { job, result: researchOf([ideaOf(false), ideaOf(true)]) },
+      research: { job, result: researchOf([ideaOf(false), ideaOf(true)]), readAt: null },
     });
     expect(picked.role('RESEARCHER')).toEqual(['done', '1 idea given to the planner and maker']);
     expect(picked.waiting).toEqual([]);
@@ -127,7 +129,7 @@ describe('describeTeam', () => {
     ['FAILED', 'waits', 'Could not finish'],
   ])('shows research that is %s, not the ideas from before', (state, roleState, line) => {
     const { role, waiting } = describeWith({
-      research: { job: jobOf(state), result: researchOf([ideaOf(false)]) },
+      research: { job: jobOf(state), result: researchOf([ideaOf(false)]), readAt: null },
     });
     expect(role('RESEARCHER')).toEqual([roleState, line]);
     expect(waiting).toEqual([]);

@@ -82,6 +82,8 @@ export interface TeamJobInfo {
   state: TeamJobState;
   /** Why it failed, or what to know about this version, in words for the team. */
   note: string | null;
+  /** It will not end by itself; stopping it brings the version from before back. */
+  canStop?: boolean;
   /** What the person asked to change. */
   wish: string | null;
   /** The post changed after this was made. */
@@ -210,7 +212,8 @@ export interface AiTeamOverview {
   roles: AiTeamRoleState[];
   waiting: AiTeamWaiting[];
   competitors: CompetitorSiteItem[];
-  research: { job: TeamJobInfo; result: TeamResearch | null } | null;
+  /** `result` is the last one that was finished, on `readAt` (ISO time), also while a new one runs. */
+  research: { job: TeamJobInfo; result: TeamResearch | null; readAt: string | null } | null;
   posts: TeamPostItem[];
   message: { job: TeamJobInfo; result: TeamMessage | null } | null;
   /** The client's Chat tab is open, so a message can be sent there. */

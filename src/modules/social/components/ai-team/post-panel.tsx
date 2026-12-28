@@ -77,7 +77,8 @@ export function PostPanel({
   const { data, error: loadError, mutate } = useTeamPost(clientId, group);
   /** Own changes that are not saved. New answers from the server never touch them. */
   const [edits, setEdits] = useState<MadeDraft | null>(null);
-  const [confirming, setConfirming] = useState(false);
+  /** The version that was on screen when the question came up. */
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const { busy, error, run } = useAction<PanelAction>();
@@ -108,6 +109,9 @@ export function PostPanel({
       const saved = await saveMadePost(clientId, group, edits?.version ?? version, {
         ...changes,
         ...extra,
+      }).catch((saveError) => {
+        void refresh(); // Shows the newer version beside the changes that are not saved.
+        throw saveError;
       });
       setEdits(null);
       await mutate(saved, { revalidate: false });
@@ -115,9 +119,9 @@ export function PostPanel({
     });
   }
 
-  async function putIn() {
+  async function putIn(seen: string) {
     const replaceMedia = Boolean(data?.hasMedia && made?.format !== 'reel');
-    const saved = await putInPost(clientId, group, version, replaceMedia).catch((putError) => {
+    const saved = await putInPost(clientId, group, seen, replaceMedia).catch((putError) => {
       void refresh(); // Most often somebody changed the post, and this shows what it is now.
       throw putError;
     });
@@ -178,9 +182,9 @@ export function PostPanel({
               data.made?.outdated ||
               (data.hasMedia && made?.format !== 'reel')
             ) {
-              setConfirming(true);
+              setConfirming(version);
             } else {
-              void run('use', putIn);
+              void run('use', () => putIn(version));
             }
           }}
           messages={
@@ -202,8 +206,8 @@ export function PostPanel({
           title="Use it in the post?"
           confirmLabel={data.review?.must ? 'Use it anyway' : 'Use in the post'}
           busyLabel="Putting it in…"
-          onConfirm={putIn}
-          onClose={() => setConfirming(false)}
+          onConfirm={() => putIn(confirming)}
+          onClose={() => setConfirming(null)}
         >
           {data.review?.must ? (
             <p>
@@ -336,9 +340,11 @@ function PanelBody({
         {data.made?.state === 'NEEDS_ANSWER' &&
           'This post is in the work file. Download the file on the page and put the answers back.'}
       </div>
-      {data.made?.state === 'NEEDS_ANSWER' && canDraft && (
+      {data.made?.canStop && canDraft && !data.locked && (
         <Button size="sm" variant="secondary" disabled={busy !== null} onClick={onStop}>
-          {busy === 'stop' ? 'Taking it out…' : 'Take it out of the work file'}
+          {data.made.state === 'NEEDS_ANSWER'
+            ? 'Take it out of the work file'
+            : 'Go back to the version from before'}
         </Button>
       )}
       {(data.made?.state === 'READY' || data.made?.state === 'ACCEPTED') && data.made.note && (

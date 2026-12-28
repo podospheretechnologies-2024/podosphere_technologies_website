@@ -544,6 +544,7 @@ export const teamService = {
           job: toJobInfo(researchJob, { outdated: false, aiReady }),
           // Until a new one is done, the last one stays on screen.
           result: (lastResearch?.output ?? null) as unknown as TeamResearch | null,
+          readAt: lastResearch?.createdAt.toISOString() ?? null,
         }
       : null;
     const messageJob = messageJobs.get(MESSAGE_SUBJECT);
@@ -654,11 +655,16 @@ export const teamService = {
     await startJobs([id]);
   },
 
-  /** Takes a post out of the work file; the version from before comes back. */
+  /** Ends work that does not end by itself; the version from before comes back. */
   async stop(scope: ClientScope, group: string): Promise<TeamPostDetail> {
     const client = await loadTeamClient(scope);
     const job = (await loadActiveJobs(client, 'MAKE', [group])).get(group);
-    if (job?.status === 'NEEDS_ANSWER') await failJob(job.id, 'Taken out of the work file.');
+    if (job && (job.status === 'NEEDS_ANSWER' || isStale(job))) {
+      await failJob(
+        job.id,
+        job.status === 'NEEDS_ANSWER' ? 'Taken out of the work file.' : 'It stopped halfway.'
+      );
+    }
     return detail(client, group);
   },
 
@@ -820,10 +826,6 @@ export const teamService = {
     if (!(await saveJob(job, { decidedAt: claimedAt, decidedById: userId }))) {
       throw new HttpError(409, CHANGED_MEANWHILE);
     }
-    const saved = await postService.getGroup(client.scope, group);
-    // The composer writes one text for all channels; where someone gave each its own, they stay.
-    const sameText = new Set(saved.posts.map((item) => item.values[0]?.content.trim())).size <= 1;
-    const content = captionWithTags(made);
     // The claim ends when it did not work, so that the next press can try again.
     const release = () =>
       prisma.socialAiTeamJob
@@ -833,7 +835,12 @@ export const teamService = {
         })
         .catch((error) => console.error('[ai-team] a claim was not released', error));
     let mediaIds: string[] | null = null;
+    let sameText = true;
     try {
+      const saved = await postService.getGroup(client.scope, group);
+      // The composer writes one text for all channels; where someone gave each its own, they stay.
+      sameText = new Set(saved.posts.map((item) => item.values[0]?.content.trim())).size <= 1;
+      const content = captionWithTags(made);
       const slideIds = isReel ? null : await uploadSlides(client, made);
       mediaIds = slideIds;
       const update: Parameters<typeof postService.update>[2] = {
@@ -977,11 +984,30 @@ export const teamService = {
     if (!id) throw new HttpError(409, 'The client helper is still writing.');
   },
 
-  /** The message went out, or is not needed: it waits for nobody any more. */
-  async closeMessage(scope: ClientScope, userId: string): Promise<void> {
+  /**
+   * The message goes out now, or is not needed. Called before the sending with the version on
+   * screen, so that two people cannot send the same one; `done` false takes that back.
+   */
+  async closeMessage(
+    scope: ClientScope,
+    { version, done }: { version: string; done: boolean },
+    userId: string
+  ): Promise<{ version: string }> {
     const client = await loadTeamClient(scope);
     const job = (await loadActiveJobs(client, 'MESSAGE', [MESSAGE_SUBJECT])).get(MESSAGE_SUBJECT);
-    if (job?.status !== 'READY') return;
-    await saveJob(job, { status: 'ACCEPTED', decidedAt: new Date(), decidedById: userId });
+    if (
+      !job?.output ||
+      !['READY', 'ACCEPTED'].includes(job.status) ||
+      job.updatedAt.getTime() !== new Date(version).getTime()
+    ) {
+      throw new HttpError(409, CHANGED_MEANWHILE);
+    }
+    // Later than the version on screen in any case, or a second person would still have the newest.
+    const updatedAt = new Date(Math.max(Date.now(), job.updatedAt.getTime() + 1));
+    const data = done
+      ? { status: 'ACCEPTED' as const, decidedAt: updatedAt, decidedById: userId, updatedAt }
+      : { status: 'READY' as const, decidedAt: null, decidedById: null, updatedAt };
+    if (!(await saveJob(job, data))) throw new HttpError(409, CHANGED_MEANWHILE);
+    return { version: updatedAt.toISOString() };
   },
 };

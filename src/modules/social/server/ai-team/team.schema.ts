@@ -41,6 +41,8 @@ export const reviewSchema = z.object({ groups });
 /** `updatedAt` of the version on screen, so that nobody writes over what they did not see. */
 const version = z.iso.datetime('Load the page again');
 export const usePostSchema = z.object({ version, replaceMedia: z.boolean().default(false) });
+/** The message on screen; `done` false when sending it did not work after all. */
+export const closeMessageSchema = z.object({ version, done: z.boolean() });
 export const messageSchema = z.object({
   kind: z.enum(['approval', 'reply']),
   language: z.enum(CLIENT_MESSAGE_LANGUAGES),

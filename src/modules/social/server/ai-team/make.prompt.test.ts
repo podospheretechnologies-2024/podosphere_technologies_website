@@ -13,7 +13,7 @@ import {
 
 const POST =
   'Five saree care tips for the wedding season. Dry cleaning starts at ₹299.\n\n#SareeCare';
-const checks: TextChecks = { known: `${POST}\nWebsite: sivayii.com`, avoid: 'cheap, hurry up' };
+const checks: TextChecks = { known: `${POST}\nWebsite: silkhouse.com`, avoid: 'cheap, hurry up' };
 
 const slideOf = (part: Partial<TeamSlide>): TeamSlide => ({
   layout: 'point',
@@ -89,7 +89,7 @@ describe('textProblem', () => {
   it.each([
     'Dry cleaning from ₹299',
     'Dry cleaning at Rs. 299',
-    'Order on sivayii.com',
+    'Order on silkhouse.com',
     'Fold your saree softly',
     '',
   ])('has nothing against "%s"', (text) => expect(textProblem(text, checks)).toBeNull());
@@ -99,7 +99,7 @@ describe('textProblem', () => {
     ['सिर्फ ₹१९९ में', 'is not in the post or the brand kit'],
     ['Get 40% off', '"40%" is not in the post or the brand kit'],
     ['Trusted by 5,000 happy customers', 'is not in the post or the brand kit'],
-    ['Order on sivayii-sale.com', 'it has a link or number that is not in the brand kit'],
+    ['Order on silkhouse-sale.com', 'it has a link or number that is not in the brand kit'],
     ['Call 98290 12345', 'it has a link or number that is not in the brand kit'],
     ['Hurry up, few left', 'it uses a word the brand kit asks to avoid'],
     ['Guaranteed shine', 'it makes a claim nobody has proven'],

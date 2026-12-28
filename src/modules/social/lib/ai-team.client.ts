@@ -141,9 +141,16 @@ export function writeClientMessage(
   });
 }
 
-/** It was sent, or is not needed: it waits for nobody any more. */
-export function closeClientMessage(clientId: string): Promise<void> {
-  return apiFetch(aiTeamUrl(clientId, '/message'), { method: 'DELETE' });
+/**
+ * It is sent now, or is not needed. Refused when somebody else wrote or sent one meanwhile, so call it
+ * before sending; `done` false takes it back when the sending did not work.
+ */
+export function closeClientMessage(
+  clientId: string,
+  version: string,
+  done = true
+): Promise<{ version: string }> {
+  return send(aiTeamUrl(clientId, '/message'), 'PATCH', { version, done });
 }
 
 export async function uploadWorkAnswers(clientId: string, file: File): Promise<AiTeamWorkImport> {

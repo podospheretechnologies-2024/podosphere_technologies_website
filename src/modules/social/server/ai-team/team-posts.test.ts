@@ -31,7 +31,7 @@ const rowOf = (part: Record<string, unknown> = {}) => ({
   publishDate: new Date('2027-01-05T06:00:00Z'),
   state: 'DRAFT',
   approvalStep: 'NONE',
-  integration: { name: 'Sivayii', providerIdentifier: 'instagram' },
+  integration: { name: 'Silkhouse', providerIdentifier: 'instagram' },
   ...part,
 });
 
@@ -92,7 +92,7 @@ describe('loadTeamPosts', () => {
   });
 
   it('is one post for all channels, with the limit of the strictest', async () => {
-    const x = { name: 'Sivayii', providerIdentifier: 'x' };
+    const x = { name: 'Silkhouse', providerIdentifier: 'x' };
     const posts = await load([
       rowOf(),
       rowOf({ integration: x, description: 'Carousel: 6 slides' }),

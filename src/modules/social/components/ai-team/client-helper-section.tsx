@@ -203,7 +203,7 @@ export function ClientHelperSection({
                 disabled={busy !== null}
                 onClick={() =>
                   void run('write', async () => {
-                    await closeClientMessage(clientId);
+                    await closeClientMessage(clientId, version);
                     await onChanged();
                   })
                 }
@@ -275,10 +275,16 @@ export function ClientHelperSection({
           confirmLabel={`Send to ${client.name}`}
           busyLabel="Sending…"
           onConfirm={async () => {
-            await sendChat(`${AGENCY_CHAT_ROUTE}/${clientId}`, { text: text.trim(), files: [] });
+            const closed = await closeClientMessage(clientId, edited?.version ?? version);
+            try {
+              await sendChat(`${AGENCY_CHAT_ROUTE}/${clientId}`, { text: text.trim(), files: [] });
+            } catch (sendError) {
+              await closeClientMessage(clientId, closed.version, false).catch(() => undefined);
+              void onChanged();
+              throw sendError;
+            }
             setSentText(text);
-            // Sent is sent: when only the tidying fails, nobody should send it twice.
-            await closeClientMessage(clientId).catch(() => undefined);
+            setEdited((own) => own && { ...own, version: closed.version });
             void onChanged();
           }}
           onClose={() => setAsking(false)}

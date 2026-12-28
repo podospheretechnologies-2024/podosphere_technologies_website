@@ -21,7 +21,7 @@ export function loadLastResearch({ organizationId, customerId }: TeamTenant) {
       createdAt: { gte: new Date(Date.now() - IDEAS_DAYS * 24 * 60 * 60 * 1000) },
     },
     orderBy: { createdAt: 'desc' },
-    select: { id: true, updatedAt: true, output: true },
+    select: { id: true, createdAt: true, updatedAt: true, output: true },
   });
 }
 

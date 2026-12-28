@@ -94,11 +94,11 @@ const siteOf = (name: string, url: string, text: string, tools: string[] = []): 
 });
 
 const RIVAL_TEXT = 'We wash every saree by hand with rain water from the old city wells.';
-const own = siteOf('Sivayii', 'https://sivayii.com/', 'Silk sarees', ['Shopify']);
+const own = siteOf('Silkhouse', 'https://silkhouse.com/', 'Silk sarees', ['Shopify']);
 const rival = siteOf('Rival Sarees', 'https://rival.in/', RIVAL_TEXT, ['Shopify', 'Klaviyo']);
 const material = (part: Partial<Parameters<typeof researchMaterial>[0]> = {}) =>
   researchMaterial({
-    clientName: 'Sivayii',
+    clientName: 'Silkhouse',
     own,
     competitors: [rival],
     posts: [],
@@ -115,13 +115,13 @@ describe('researchMaterial', () => {
       trends: [{ title: 'Wedding looks', url: 'https://news/1', source: 'News' }],
     });
     expect(sources.map(({ key, who, isOurs }) => [key, who, isOurs])).toEqual([
-      ['P1', 'Sivayii', true],
+      ['P1', 'Silkhouse', true],
       ['P2', 'Rival Sarees', false],
       ['I1', 'rival.sarees', false],
       ['T1', 'News', false],
     ]);
     expect(sites.map(({ name, isOurs, pages }) => [name, isOurs, pages])).toEqual([
-      ['Sivayii', true, 1],
+      ['Silkhouse', true, 1],
       ['Rival Sarees', false, 1],
     ]);
     expect(otherNames).toEqual(['Rival Sarees', 'rival.sarees']);
@@ -292,6 +292,21 @@ describe('faults the review found', () => {
     const start = Date.now();
     readPage({ url: 'https://a.in/', title: null, text: '', html });
     expect(Date.now() - start).toBeLessThan(3000);
+  });
+
+  it('looks for tools in a hostile page of 2 MB in a moment', () => {
+    const start = Date.now();
+    for (const word of [
+      'gokwik',
+      'judgeme',
+      'klaviyo',
+      'fbevents',
+      'GTM-',
+      'connect.facebook.net/',
+    ]) {
+      findTools(word.repeat(2_000_000 / word.length));
+    }
+    expect(Date.now() - start).toBeLessThan(5000);
   });
 
   it('reads plain buttons', () => {

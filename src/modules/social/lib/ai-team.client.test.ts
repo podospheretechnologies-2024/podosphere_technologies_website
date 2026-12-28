@@ -191,7 +191,9 @@ describe('isTeamBusy', () => {
   it('looks again while something runs', () => {
     expect(isTeamBusy(overview({ posts: [post({ made: job({ state: 'QUEUED' }) })] }))).toBe(true);
     expect(
-      isTeamBusy(overview({ research: { job: job({ state: 'RUNNING' }), result: null } }))
+      isTeamBusy(
+        overview({ research: { job: job({ state: 'RUNNING' }), result: null, readAt: null } })
+      )
     ).toBe(true);
     expect(isTeamBusy(overview({ roles: [{ role: 'PLANNER', state: 'working', line: '' }] }))).toBe(
       true

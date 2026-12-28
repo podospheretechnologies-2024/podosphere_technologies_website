@@ -63,6 +63,7 @@ export function toJobInfo(
     id: job.id,
     state,
     note,
+    canStop: job.status === 'NEEDS_ANSWER' || isStale(job),
     wish: (job.request as { wish?: string | null } | null)?.wish ?? null,
     outdated,
     updatedAt: job.updatedAt.toISOString(),
