@@ -379,6 +379,13 @@ model SocialShortLink {
   utmTerm        String?   @db.VarChar(120)
   utmContent     String?   @db.VarChar(120)
   clicks         Int       @default(0)
+  /// Set on a link that belongs to one post (sales per post): `SocialPost.group` and the channel.
+  postGroup      String?
+  integrationId  String?
+  /// "post" (in the published text) | "bio" | "dm". Null on a link made by hand.
+  kind           String?   @db.VarChar(8)
+  /// Goes to the store as utm_content=pp-<trackKey>, so an order can be matched to the post.
+  trackKey       String?   @unique @db.VarChar(12)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   deletedAt      DateTime?
@@ -388,6 +395,7 @@ model SocialShortLink {
 
   @@index([organizationId])
   @@index([organizationId, customerId])
+  @@index([postGroup, integrationId])
   @@map("social_short_links")
 }
 

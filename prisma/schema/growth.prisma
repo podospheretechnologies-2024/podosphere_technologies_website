@@ -49,12 +49,20 @@ model SocialShopifyStore {
   consecutiveSendFailures Int     @default(0)
   orderFlowsPaused      Boolean   @default(false)
   orderFlowsPausedReason String?  @db.VarChar(255)
+  /// Swap links to this store for tracked ones when a post is published (changes published text).
+  postLinkTracking      Boolean   @default(false)
+  /// Orders changed up to this moment are matched to posts. Null = read the last 60 days next time.
+  postSalesSyncedAt     DateTime?
+  /// "ok" | "codes_only" | "refused" | "capped"; null = never read.
+  postSalesState        String?   @db.VarChar(16)
+  postSalesError        String?   @db.VarChar(512)
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
   orderFlows            SocialWhatsAppOrderFlow[]
   shopifyEvents         SocialShopifyWebhookEvent[]
   orderMessages         SocialWhatsAppOrderMessage[]
+  postSales             SocialPostSale[]
 
   @@index([organizationId])
   @@map("social_shopify_stores")
@@ -160,6 +168,62 @@ model SocialWhatsAppOrderMessage {
   @@index([checkoutToken])
   @@index([orderId])
   @@map("social_whatsapp_order_messages")
+}
+
+// A coupon code that was only used in one post, so orders with it count for that post.
+model SocialSalesCode {
+  id             String    @id @default(uuid())
+  organizationId String
+  customerId     String
+  /// Uppercase.
+  code           String    @db.VarChar(64)
+  postGroup      String
+  /// For the creator desk (not built yet): who else the code belongs to.
+  ownerRef       String?   @db.VarChar(191)
+  createdAt      DateTime  @default(now())
+  deletedAt      DateTime?
+
+  @@unique([customerId, code, postGroup])
+  @@index([organizationId, customerId])
+  @@map("social_sales_codes")
+}
+
+// One row per Shopify order and the one post it counts for. Holds nothing about the customer: no
+// name, contact, address, order name, landing page or referrer. Goes away with the store.
+model SocialPostSale {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  storeId        String
+  /// sha256 of store id and Shopify's order id, only to know the order again.
+  orderKey       String   @db.Char(64)
+  orderedAt      DateTime
+  /// Day of the order in the store's time zone.
+  day            DateTime @db.Date
+  /// Current total, after edits and refunds.
+  total          Decimal  @db.Decimal(14, 2)
+  currency       String   @db.VarChar(3)
+  cancelled      Boolean  @default(false)
+  /// "code" | "last_click" | "first_click" | "channel" | "other" | "unknown"
+  match          String   @db.VarChar(16)
+  postGroup      String?
+  integrationId  String?
+  shortLinkId    String?
+  salesCodeId    String?
+  /// Base provider the visit came from, e.g. "instagram".
+  channel        String?  @db.VarChar(24)
+  /// Shopify told us where the customer came from.
+  journeyKnown   Boolean  @default(false)
+  /// The customer's first order in the store; null when not known.
+  firstOrder     Boolean?
+  updatedAt      DateTime @updatedAt
+
+  store SocialShopifyStore @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, orderKey])
+  @@index([organizationId, customerId, day])
+  @@index([customerId, postGroup])
+  @@map("social_post_sales")
 }
 
 // One row per store per store-local day.
