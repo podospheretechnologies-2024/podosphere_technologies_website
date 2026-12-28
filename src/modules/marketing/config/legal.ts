@@ -11,5 +11,5 @@ export const legal = {
   whatsappLink: 'https://wa.me/919119105802',
   supportHours: 'Monday to Saturday, 10 am to 7 pm IST',
   jurisdiction: 'India',
-  lastUpdated: '24 December 2026',
+  lastUpdated: '27 December 2026',
 };

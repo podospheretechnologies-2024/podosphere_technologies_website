@@ -4,6 +4,7 @@ import { Link2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
+import { baseProvider } from '../../../config/channel-traits';
 import { SHORT_LINK_DEFAULT_MEDIUM } from '../../../config/short-links';
 import { createShortLink } from '../../../lib/short-links.client';
 import type { ChannelItem } from '../../../types/integration';
@@ -56,7 +57,7 @@ export function UtmShortLink({ channels, disabled, onInsert }: UtmShortLinkProps
         campaign.trim() || campaignSlug(selected.customer?.name) || undefined;
       const link = await createShortLink({
         targetUrl: url.trim(),
-        utmSource: selected.providerIdentifier,
+        utmSource: baseProvider(selected.providerIdentifier),
         utmMedium: SHORT_LINK_DEFAULT_MEDIUM,
         utmCampaign,
       });

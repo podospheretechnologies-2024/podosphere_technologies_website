@@ -1,25 +1,18 @@
-import type { MediaFormat } from './media';
+import { baseProvider } from './channel-traits';
+import { linkedinProblem } from './publish-rules/linkedin';
+import { pinterestProblem } from './publish-rules/pinterest';
+import { countVideos, type PublishRuleItem, type PublishRuleMedia } from './publish-rules/types';
+import { youtubeProblem } from './publish-rules/youtube';
 
-/**
+/*
  * What each platform refuses at publish time, so it can be shown while someone is
  * still looking instead of failing the post hours later. Only mirrors limits the
  * providers in server/integrations/providers really enforce.
  */
-export interface PublishRuleMedia {
-  type: 'image' | 'video';
-  format?: MediaFormat;
-  /** Left out when unknown; the file type is then not checked. */
-  mimeType?: string | null;
-}
-
-export interface PublishRuleItem {
-  content: string;
-  media: readonly PublishRuleMedia[];
-}
+export type { PublishRuleItem, PublishRuleMedia };
 
 const INSTAGRAM_MAX_MEDIA = 10;
 const FACEBOOK_MAX_IMAGES = 10;
-const LINKEDIN_MAX_IMAGES = 20;
 const THREADS_MAX_IMAGES = 20;
 
 /** Channels that cannot publish the follow-up items of a thread. */
@@ -35,14 +28,12 @@ function hasUnsupportedImage(media: readonly PublishRuleMedia[]): boolean {
 }
 
 /** Why this item cannot be published on the platform, or null when nothing is known to be wrong. */
-export function publishProblem(
-  providerIdentifier: string,
-  { content, media }: PublishRuleItem
-): string | null {
-  const videos = media.filter((item) => item.type === 'video').length;
+export function publishProblem(providerIdentifier: string, item: PublishRuleItem): string | null {
+  const { content, media } = item;
+  const videos = countVideos(media);
   const hasStory = media.some((item) => item.format === 'story');
 
-  switch (providerIdentifier) {
+  switch (baseProvider(providerIdentifier)) {
     case 'instagram':
       if (media.length === 0) return 'Instagram posts need at least one image or video';
       if (media.length > INSTAGRAM_MAX_MEDIA) {
@@ -75,18 +66,13 @@ export function publishProblem(
       return null;
 
     case 'linkedin':
-      if (videos > 0 && media.length > 1) return 'LinkedIn posts can have one video or only images';
-      if (media.length > LINKEDIN_MAX_IMAGES) {
-        return `LinkedIn posts can have up to ${LINKEDIN_MAX_IMAGES} images`;
-      }
-      return null;
+      return linkedinProblem(item);
 
     case 'pinterest':
-      if (videos > 0) return 'Pinterest video pins are not supported yet';
-      return media.length === 0 ? 'Pinterest pins need an image' : null;
+      return pinterestProblem(item);
 
     case 'youtube':
-      return videos === 0 ? 'YouTube posts need a video' : null;
+      return youtubeProblem(item);
 
     default:
       return null;
