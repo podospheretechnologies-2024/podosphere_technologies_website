@@ -4,6 +4,7 @@ import { todayIn } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { fromMetaMinorUnits } from '../../config/ads';
 import { socialSections } from '../../config/navigation';
+import { WEBSITE_PLATFORM } from '../../config/website-chat';
 import { notificationService } from '../notifications/notification.service';
 
 const SLA_SWEEP_BATCH = 100;
@@ -130,9 +131,12 @@ export const alertService = {
       try {
         await notificationService.slaBreached(
           thread.organizationId,
-          `SLA breached: ${thread.platform} thread with ${who} (due ${due}).`,
+          // Also emailed, and it outlives the chat: a website visitor is never named in it.
+          thread.platform === WEBSITE_PLATFORM
+            ? 'A website visitor has waited too long for an answer.'
+            : `SLA breached: ${thread.platform} thread with ${who} (due ${due}).`,
           `${socialSections.inbox.href}?thread=${thread.id}`,
-          thread.customerId
+            thread.customerId
         );
         await prisma.socialInboxThread.update({
           where: { id: thread.id },

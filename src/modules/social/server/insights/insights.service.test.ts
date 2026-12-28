@@ -270,6 +270,36 @@ describe('insightsSummary', () => {
     });
   });
 
+  it('needs fixing for a Meta login, not for one other channel', async () => {
+    const social = async (...channels: [provider: string, refreshNeeded: boolean][]) => {
+      withClients('a');
+      db.socialIntegration.findMany.mockResolvedValueOnce(
+        channels.map(([providerIdentifier, refreshNeeded]) => ({
+          id: providerIdentifier,
+          customerId: 'a',
+          name: `My ${providerIdentifier}`,
+          providerIdentifier,
+          refreshNeeded,
+        }))
+      );
+      db.socialInsightDaily.findMany.mockResolvedValueOnce([
+        { integrationId: channels[0][0], value: '6', fetchedAt: new Date('2026-12-07T00:00:00Z') },
+      ]);
+      return (await run()).clients[0].social;
+    };
+    const other = await social(['instagram', false], ['youtube', true], ['linkedin-page', true]);
+    expect(other).toMatchObject({ state: 'ok', reason: null });
+    expect(other.channels.map((row) => row.needsReconnect)).toEqual([false, true, true]);
+
+    const meta = await social(['instagram', false], ['facebook', true], ['youtube', false]);
+    expect(meta).toMatchObject({
+      state: 'error',
+      reason: 'The login expired for My facebook. Reconnect it.',
+    });
+    // Nothing that works is left.
+    expect((await social(['youtube', true])).state).toBe('error');
+  });
+
   it('says from which day numbers are saved when the range starts earlier', async () => {
     const store = {
       customerId: 'a',

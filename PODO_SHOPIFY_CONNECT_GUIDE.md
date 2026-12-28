@@ -28,10 +28,13 @@ The public website address (for example `francoleone.in`) does not work. Only th
 
 ## Part 2: create the app
 
+Checked against Shopify's documentation on 26 Dec 2026.
+
 1. Open https://dev.shopify.com and choose the Podosphere organisation.
-2. Go to **Apps → Create app**. Name it `Podo Social <client name>`, for example
-   `Podo Social Siyara`.
-3. Open the app's **Versions** and start a new version.
+2. Go to **Apps → Create app → Start from Dev Dashboard**. Name it `Podo Social <client name>`,
+   for example `Podo Social Siyara`. Use a new app for every store, and never the app of the
+   AI SEO Bot: Shopify keeps one login per app and store, so a shared app logs the other one out.
+3. Open the app's **Versions** and create a version.
 4. Set **App URL** to:
    ```
    https://social.podospheretechnologies.com
@@ -39,22 +42,34 @@ The public website address (for example `francoleone.in`) does not work. Only th
 5. Switch off **Embed app in Shopify admin**.
 6. Under **Access → Scopes**, paste this list exactly:
    ```
-   read_orders,read_fulfillments,read_customers,read_products,read_reports,read_content,write_content,read_inventory,read_locations,read_discounts,read_returns,read_marketing_events,read_files,read_publications
+   read_orders,read_fulfillments,read_customers,read_products,read_reports,read_content,write_content
    ```
 7. Under **Allowed redirection URL(s)**, paste this address exactly:
    ```
    https://social.podospheretechnologies.com/api/social/growth/shopify/oauth/callback
    ```
 8. Press **Release** to publish the version.
+9. Open the app's **Settings → Access requests → Protected customer data access → Manage**.
+   Select customer data with name, email, phone and address, then **Request access**. For a custom
+   app Shopify allows it at once. Without it orders and visitors cannot be read (apps made since
+   10 Dec 2026).
+10. In the app's **Settings → IP allowlist → Create policy**, choose **Allow some external
+    requests**, add the public address of the server the dashboard runs on, set **Enforced** and
+    save. Wait until it says all changes are applied (up to 30 minutes). Without it Shopify does not
+    install the app on a client's store (apps made since 20 Nov 2026). A wrong address stops the
+    sync, so take it from the server itself.
 
-Both the list and the address can also be copied from the dashboard: **Growth → Setup →
+Both the list and the redirection address can also be copied from the dashboard: **Growth → Setup →
 Connect with Shopify**, buttons **Copy list** and **Copy address**.
 
-Do not add `read_all_orders` to the list. Shopify rejects it until they approve it separately.
+From 1 Jan 2027 every custom app of the organisation that is installed on a client's store needs an
+IP allowlist, old ones too. While one is missing, no app of the organisation can be installed on
+another client's store.
 
 ## Part 3: install the app on the store
 
-1. In the app, open **Distribution** and choose **Custom distribution**.
+1. On the app's **Home**, find the **Distribution** card, press **Select distribution method** and
+   choose **Custom distribution**. This cannot be changed later.
 2. Enter the store's `.myshopify.com` address from Part 1.
 3. Generate the install link.
 4. Open the link in the browser where you are logged in to the client's Shopify admin.
@@ -79,14 +94,17 @@ The choice of store is permanent for this app. If the wrong store was entered, c
 
 ## Part 5: switch it on and check
 
-1. On the Setup tab, look at the access list. Every row should have a green tick, except
-   "orders older than 60 days", which stays red until Shopify approves it.
-2. Press **Sync now**. It pulls the last 60 days of orders.
+1. On the Setup tab, look at the access list. Every row should have a green tick.
+2. Press **Sync now**. It pulls the last 60 days of orders and the store insights (best sellers,
+   low stock, coupon codes, new and returning customers, states).
+
+Only for WhatsApp order messages:
+
 3. Press **Turn on live events**.
 4. Place one test order on the store.
 5. Check the order appears in the dashboard, with the customer's name and phone number.
 
-The store is connected when the test order shows up with a phone number.
+The store is connected when **Shopify sales** shows the same orders as the Shopify admin.
 
 ## If something goes wrong
 
@@ -96,8 +114,10 @@ The store is connected when the test order shows up with a phone number.
 | Shopify says the redirect address is not allowed | The address in Part 2 step 7 is missing, has a typo, or the version was not released | Paste it again exactly, then release a new version |
 | Shopify says the app cannot be installed on this store | The install link was made for a different store | Create a new app for this store |
 | A red cross next to an access row | That permission is missing from the app version | Add it in a new version, release it, then connect again |
-| Orders arrive but the phone number is blank | Protected customer data is not switched on | In the app, open **API access requests** and request protected customer data (name, phone, email, address) |
-| Only the last 60 days of orders appear | `read_all_orders` is not approved | Normal. Request it from Shopify in **API access requests** if older orders are needed |
+| Orders arrive but the phone number is blank, or visitors are missing | Protected customer data is not switched on | Part 2, step 9 |
+| "Shopify refused the address of our server" | The server's address is not on the app's IP allowlist | Part 2, step 10 |
+| "Shopify access for this store has ended" | The app was removed, its secret was changed, or the dashboard could not reach Shopify for 90 days | Install the app again if needed, then press **Connect with Shopify** |
+| Only the last 60 days of orders appear | `read_all_orders` is not approved | Normal. The dashboard does not read older orders |
 | The store stops updating later | The app was removed from the store, or its secret was changed | Reinstall the app or copy the new secret, then connect again |
 
 ## Rules for the Client secret
@@ -114,8 +134,9 @@ The store is connected when the test order shows up with a phone number.
 - [ ] Permissions pasted
 - [ ] Redirection address pasted
 - [ ] Version released
+- [ ] Protected customer data requested
+- [ ] IP allowlist enforced
 - [ ] App installed on the right store
 - [ ] Connected in the dashboard under the right client
 - [ ] Sync now pressed
-- [ ] Live events turned on
-- [ ] Test order arrived with a phone number
+- [ ] Only for WhatsApp: live events turned on, test order arrived with a phone number

@@ -78,6 +78,7 @@ model Organization {
   inboxThreads          SocialInboxThread[]
   inboxAutoSettings     SocialInboxAutoSettings[]
   inboxAutoRules        SocialInboxAutoRule[]
+  websiteChannels       SocialWebsiteChannel[]
   leads                 SocialLead[]
   clientReports         SocialClientReport[]
   subscription          SocialSubscription?

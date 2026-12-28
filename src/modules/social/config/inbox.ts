@@ -3,6 +3,10 @@
 export const INBOX_PLATFORMS = ['instagram', 'facebook'] as const;
 export type InboxPlatform = (typeof INBOX_PLATFORMS)[number];
 
+/** What the chat list can be filtered by. Auto reply rules keep INBOX_PLATFORMS. */
+export const INBOX_FILTER_PLATFORMS = [...INBOX_PLATFORMS, 'website'] as const;
+export type InboxFilterPlatform = (typeof INBOX_FILTER_PLATFORMS)[number];
+
 export const INBOX_KINDS = ['comment', 'dm'] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 

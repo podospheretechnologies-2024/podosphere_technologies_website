@@ -1,53 +1,42 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { AutoRepliesPanel } from '@/modules/social/components/inbox/auto-replies-panel';
 import { InboxPanel } from '@/modules/social/components/inbox/inbox-panel';
+import { InboxTabs, toInboxTab } from '@/modules/social/components/inbox/inbox-tabs';
+import { ReportPanel } from '@/modules/social/components/inbox/report-panel';
+import { SavedRepliesPanel } from '@/modules/social/components/inbox/saved-replies-panel';
+import { WebsiteChatPanel } from '@/modules/social/components/inbox/website-chat-panel';
 import { PageHeader } from '@/shared/components/ui/page-header';
-import { cn } from '@/shared/lib/cn';
+import { getAccess } from '@/shared/server/access';
 
 export const metadata: Metadata = { title: 'Inbox' };
 
-const TABS = [
-  { id: 'chats', label: 'Chats', href: '/dashboard/social/inbox' },
-  { id: 'auto-replies', label: 'Auto replies', href: '/dashboard/social/inbox?tab=auto-replies' },
-];
-
 interface InboxPageProps {
-  searchParams: Promise<{ tab?: string; thread?: string | string[] }>;
+  searchParams: Promise<{ tab?: string | string[]; thread?: string | string[] }>;
 }
 
 export default async function InboxPage({ searchParams }: InboxPageProps) {
   const { tab, thread } = await searchParams;
-  const active = tab === 'auto-replies' ? 'auto-replies' : 'chats';
+  const active = toInboxTab(tab);
+  // Saved replies can hold the name of the person who sends them.
+  const access = await getAccess().catch(() => null);
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Inbox"
-        description="Instagram and Facebook messages and comments of all your clients in one place."
+        description="Instagram, Facebook and website chats of all your clients in one place."
       />
-      <nav aria-label="Inbox" className="border-border flex gap-6 border-b">
-        {TABS.map((item) => (
-          <Link
-            key={item.id}
-            href={item.href}
-            aria-current={active === item.id ? 'page' : undefined}
-            className={cn(
-              'border-b-2 pb-3 text-sm font-medium transition',
-              active === item.id
-                ? 'border-primary text-foreground'
-                : 'text-muted-foreground hover:text-foreground border-transparent'
-            )}
-          >
-            {item.label}
-          </Link>
-        ))}
-      </nav>
-      {active === 'auto-replies' ? (
-        <AutoRepliesPanel />
-      ) : (
-        <InboxPanel threadId={typeof thread === 'string' ? thread : null} />
+      <InboxTabs active={active} />
+      {active === 'chats' && (
+        <InboxPanel
+          threadId={typeof thread === 'string' ? thread : null}
+          userName={access?.user.name ?? null}
+        />
       )}
+      {active === 'auto-replies' && <AutoRepliesPanel />}
+      {active === 'website-chat' && <WebsiteChatPanel />}
+      {active === 'saved-replies' && <SavedRepliesPanel />}
+      {active === 'report' && <ReportPanel />}
     </div>
   );
 }

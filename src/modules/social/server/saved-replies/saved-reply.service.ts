@@ -1,6 +1,10 @@
 import 'server-only';
 import type { SocialSavedReply } from '@/generated/prisma/client';
-import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
+import {
+  isConcreteCustomerIds,
+  singleAssignedCustomerId,
+  type ClientScope,
+} from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { savedReplyRepository } from './saved-reply.repository';
 import type { SaveSavedReplyBody } from './saved-reply.schema';
@@ -27,7 +31,12 @@ function toItem(row: SocialSavedReply): SavedReplyItem {
 
 /** Single selected client → that id; 'all' → null (agency-shared). */
 function customerIdForWrite(scope: ClientScope): string | null {
-  return singleAssignedCustomerId(scope);
+  const customerId = singleAssignedCustomerId(scope);
+  // A member without a client must not write replies that everyone sees.
+  if (!customerId && isConcreteCustomerIds(scope.customerIds)) {
+    throw new HttpError(400, 'Pick a client first');
+  }
+  return customerId;
 }
 
 async function findOrThrow(scope: ClientScope, id: string) {
