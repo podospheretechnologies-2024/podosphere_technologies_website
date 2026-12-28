@@ -14,6 +14,8 @@ import { usePostsList } from '../../hooks/use-posts';
 import { approvalButtons, canChangePost } from '../../lib/post-rights';
 import {
   deletePostGroup,
+  deletePostQuestion,
+  fetchPostGroup,
   formatPostDate,
   postApprovalAction,
   retryFailedPosts,
@@ -93,15 +95,13 @@ export function PostsList({
     if (!canChangePost(rights, post.state)) {
       return;
     }
-    if (
-      !window.confirm('Delete this post? It is removed from every channel it was scheduled for.')
-    ) {
-      return;
-    }
-
     setActionError(null);
     setBusyGroup(post.group);
     try {
+      const { posts: all } = await fetchPostGroup(post.group);
+      if (!window.confirm(deletePostQuestion(all.map((entry) => entry.channel)))) {
+        return;
+      }
       await deletePostGroup(post.group);
       await revalidatePosts();
     } catch (deleteError) {
