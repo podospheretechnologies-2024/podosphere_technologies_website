@@ -25,11 +25,7 @@ export const PINTEREST_ALT_TEXT_MAX_LENGTH = 500;
 export const PINTEREST_MAX_IMAGES = 5;
 const PINTEREST_BOARD_NAME_MAX_LENGTH = 180;
 export const LINKEDIN_DOCUMENT_TITLE_MAX_LENGTH = 100;
-/** For the title and for the artist of an Instagram sound. */
-export const INSTAGRAM_SOUND_LABEL_MAX_LENGTH = 150;
-/** What Instagram uses when no volume is sent; 1 is the lowest it takes. */
-export const INSTAGRAM_FULL_VOLUME = 100;
-export const ID_MAX_LENGTH = 64;
+const ID_MAX_LENGTH = 64;
 
 /** YouTube counts a comma between tags, and quotes around a tag with a space. */
 export function youtubeTagsLength(tags: readonly string[]): number {
@@ -102,24 +98,10 @@ export const linkedinOptionsSchema = z.object({
     .optional(),
 });
 
-const volume = z.number().int().min(1).max(INSTAGRAM_FULL_VOLUME).optional();
-
-/** A sound of Instagram's own catalogue under a reel. */
-export const instagramOptionsSchema = z.object({
-  audioId: z.string().max(ID_MAX_LENGTH).optional(),
-  /** Title and artist of `audioId`, only to show people which sound it is. Never sent to Meta. */
-  audioTitle: z.string().max(INSTAGRAM_SOUND_LABEL_MAX_LENGTH).optional(),
-  audioArtist: z.string().max(INSTAGRAM_SOUND_LABEL_MAX_LENGTH).optional(),
-  audioVolume: volume,
-  /** How loud the video's own sound stays under it. */
-  videoVolume: volume,
-});
-
 const OPTION_SCHEMAS = {
   youtube: youtubeOptionsSchema,
   pinterest: pinterestOptionsSchema,
   linkedin: linkedinOptionsSchema,
-  instagram: instagramOptionsSchema,
 } as const;
 
 /** Base providers that have options. */
@@ -129,14 +111,12 @@ export const OPTIONS_PLATFORMS = Object.keys(OPTION_SCHEMAS) as OptionsPlatform[
 export type YouTubeOptions = z.infer<typeof youtubeOptionsSchema>;
 export type PinterestOptions = z.infer<typeof pinterestOptionsSchema>;
 export type LinkedInOptions = z.infer<typeof linkedinOptionsSchema>;
-export type InstagramOptions = z.infer<typeof instagramOptionsSchema>;
 
 /** One key per platform; a thread only keeps the one of its own channel. */
 export interface ChannelOptions {
   youtube?: YouTubeOptions;
   pinterest?: PinterestOptions;
   linkedin?: LinkedInOptions;
-  instagram?: InstagramOptions;
 }
 
 /** Without these fields the post is the same as with this value, so the value counts as empty. */
@@ -145,8 +125,6 @@ const DEFAULTS = new Map<string, unknown>([
   ['synthetic', false],
   ['carousel', false],
   ['asDocument', false],
-  ['audioVolume', INSTAGRAM_FULL_VOLUME],
-  ['videoVolume', INSTAGRAM_FULL_VOLUME],
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -179,8 +157,6 @@ function stripFields(input: unknown): Record<string, Record<string, unknown>> {
   }
   // A name without its board says nothing.
   if (out.pinterest && !out.pinterest.boardId) delete out.pinterest.boardName;
-  // Neither does a title or a volume without its sound.
-  if (out.instagram && !out.instagram.audioId) out.instagram = {};
   return out;
 }
 
@@ -191,7 +167,6 @@ export const channelOptionsSchema = z.preprocess(
     youtube: youtubeOptionsSchema.optional(),
     pinterest: pinterestOptionsSchema.optional(),
     linkedin: linkedinOptionsSchema.optional(),
-    instagram: instagramOptionsSchema.optional(),
   })
 );
 
@@ -236,15 +211,11 @@ export function readChannelOptions(settings: unknown): ChannelOptions | undefine
 
 /**
  * Stands for what the options change about the post; undefined without options, so posts that have
- * none keep the version they were approved in. A board or a sound counts by its id, not by its name.
+ * none keep the version they were approved in. The board counts by its id, not by its name.
  */
 export function channelOptionsKey(options: ChannelOptions | null | undefined): string | undefined {
   const cleaned = cleanChannelOptions(options);
   if (cleaned?.pinterest) delete cleaned.pinterest.boardName;
-  if (cleaned?.instagram) {
-    delete cleaned.instagram.audioTitle;
-    delete cleaned.instagram.audioArtist;
-  }
   return cleaned && JSON.stringify(cleaned);
 }
 
@@ -269,19 +240,9 @@ export interface OptionLine {
   value: string;
 }
 
-/** "Title · Artist", as far as they are known. */
-export function instagramSoundName({ audioTitle, audioArtist }: InstagramOptions): string {
-  return audioTitle ? [audioTitle, audioArtist].filter(Boolean).join(' · ') : 'Chosen on Instagram';
-}
-
-function volumeText(value: number | undefined): string | undefined {
-  return value === undefined || value === INSTAGRAM_FULL_VOLUME ? undefined : `${value}%`;
-}
-
 /** The options as short lines for people, e.g. for a client who approves the post. No ids. */
 export function describeChannelOptions(options: ChannelOptions | null | undefined): OptionLine[] {
-  const { youtube, pinterest, linkedin, instagram } = options ?? {};
-  const sound = instagram?.audioId ? instagram : undefined;
+  const { youtube, pinterest, linkedin } = options ?? {};
   const madeForKids = youtube?.madeForKids;
   const lines: [string, string | undefined][] = [
     ['Title', youtube?.title],
@@ -300,9 +261,6 @@ export function describeChannelOptions(options: ChannelOptions | null | undefine
     ],
     ['Shown as', linkedin?.asDocument ? 'Document' : undefined],
     ['Document title', linkedin?.asDocument ? linkedin.documentTitle : undefined],
-    ['Sound', sound && instagramSoundName(sound)],
-    ['Sound volume', volumeText(sound?.audioVolume)],
-    ["Video's own volume", volumeText(sound?.videoVolume)],
   ];
   return lines.flatMap(([label, value]) => (value ? [{ label, value }] : []));
 }

@@ -15,7 +15,6 @@ import {
 import { POST_MAX_MEDIA } from '../../../config/posts';
 import { useMediaLibrary } from '../../../hooks/use-media-library';
 import { useMediaUpload } from '../../../hooks/use-media-upload';
-import { toPostMedia } from '../../../lib/post-media';
 import type { MediaItem } from '../../../types/media';
 import type { PostMedia } from '../../../types/post';
 import { MediaThumb } from './media-thumb';
@@ -39,6 +38,20 @@ interface MediaPickerProps {
   onePictureFor?: string;
   onClose: () => void;
   onInsert: (media: PostMedia[]) => void;
+}
+
+function toPostMedia(media: MediaItem, format: MediaFormat): PostMedia {
+  return {
+    id: media.id,
+    url: media.url,
+    type: media.type,
+    format,
+    alt: media.alt,
+    mimeType: media.mimeType,
+    width: media.width,
+    height: media.height,
+    fileSize: media.fileSize,
+  };
 }
 
 export function MediaPicker({

@@ -25,11 +25,7 @@ export async function POST(request: NextRequest) {
   try {
     // PS-24: under "All clients" the uploader can tag the file to one client (access-checked).
     const forClient = request.headers.get('x-client-id')?.trim() || undefined;
-    let scope = await getClientScope(DRAFT_WORK, forClient);
-    // An edited video belongs where the video it was made from belongs.
-    const sourceId = request.headers.get('x-source-media-id')?.trim();
-    const source = sourceId ? await mediaService.source(scope, sourceId) : null;
-    if (source?.customerId) scope = await getClientScope(DRAFT_WORK, source.customerId);
+    const scope = await getClientScope(DRAFT_WORK, forClient);
     const fileName = uploadFileNameSchema.parse(
       decodeURIComponent(request.headers.get('x-file-name') ?? '')
     );
@@ -42,8 +38,6 @@ export async function POST(request: NextRequest) {
       body: request.body,
       declaredSize,
       format,
-      aiGenerated: source?.aiGenerated,
-      alt: source?.alt,
     });
 
     return Response.json(media, { status: 201 });

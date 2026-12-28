@@ -22,7 +22,6 @@ describe('cleanChannelOptions', () => {
       { linkedin: { asDocument: false } },
       { pinterest: { carousel: false } },
       { pinterest: { boardName: 'Lamps' } },
-      { instagram: { audioTitle: 'Song', audioArtist: 'Band', audioVolume: 50, videoVolume: 1 } },
     ]) {
       expect(cleanChannelOptions(options)).toBeUndefined();
     }
@@ -35,13 +34,6 @@ describe('cleanChannelOptions', () => {
         linkedin: {},
       })
     ).toEqual({ youtube: { title: 'T', tags: ['a', 'b'], madeForKids: false } });
-  });
-
-  it('keeps a sound, and a volume only when it is not the full one', () => {
-    const instagram = { audioId: '1', audioTitle: 'Song', audioVolume: 100, videoVolume: 20 };
-    expect(cleanChannelOptions({ instagram })).toEqual({
-      instagram: { audioId: '1', audioTitle: 'Song', videoVolume: 20 },
-    });
   });
 
   it('keeps only the options of the channel', () => {
@@ -73,11 +65,6 @@ describe('channelOptionsSchema', () => {
     [{ pinterest: { link: `https://a.in/${'x'.repeat(2048)}` } }, /too long/],
     [{ pinterest: { altText: 'x'.repeat(501) } }, /at most 500/],
     [{ pinterest: { boardId: { $ne: 1 } } }, /./],
-    [{ instagram: { audioId: 'x'.repeat(65) } }, /./],
-    [{ instagram: { audioId: '1', audioTitle: 'x'.repeat(151) } }, /./],
-    [{ instagram: { audioId: '1', audioVolume: 0 } }, /./],
-    [{ instagram: { audioId: '1', videoVolume: 101 } }, /./],
-    [{ instagram: { audioId: '1', videoVolume: 1.5 } }, /./],
     ['text', /./],
   ])('refuses %#', (input, message) => {
     expect(problem(input)).toMatch(message);
@@ -97,17 +84,6 @@ describe('channelOptionsKey', () => {
     expect(channelOptionsKey({ pinterest: { ...title, carousel: false } })).toBe(key);
     expect(channelOptionsKey({ youtube: { privacy: 'public' } })).toBeUndefined();
   });
-
-  it('changes with the sound and its volumes, not with what the sound is called', () => {
-    const sound = { audioId: '1', audioTitle: 'Song', audioArtist: 'Band' };
-    const key = channelOptionsKey({ instagram: sound });
-    expect(key).toBe('{"instagram":{"audioId":"1"}}');
-    expect(channelOptionsKey({ instagram: { ...sound, audioTitle: 'Song (live)' } })).toBe(key);
-    expect(channelOptionsKey({ instagram: { ...sound, audioVolume: 100 } })).toBe(key);
-    for (const change of [{ audioId: '2' }, { audioVolume: 50 }, { videoVolume: 50 }]) {
-      expect(channelOptionsKey({ instagram: { ...sound, ...change } })).not.toBe(key);
-    }
-  });
 });
 
 describe('readChannelOptions', () => {
@@ -121,9 +97,6 @@ describe('readChannelOptions', () => {
         options: { youtube: { title: 'T', privacy: 'friends', tags: 'no' }, pinterest: 'x' },
       })
     ).toEqual({ youtube: { title: 'T' } });
-    expect(
-      readChannelOptions({ options: { instagram: { audioId: 1, audioTitle: 'Song' } } })
-    ).toBeUndefined();
   });
 });
 
@@ -152,18 +125,6 @@ describe('describeChannelOptions', () => {
     }
     expect(describeChannelOptions({ pinterest: { carousel: true } })).toEqual([
       { label: 'Shown as', value: 'Carousel of the first 5 images' },
-    ]);
-    expect(
-      describeChannelOptions({
-        instagram: { audioId: '1', audioTitle: 'Song', audioArtist: 'Band', videoVolume: 20 },
-      })
-    ).toEqual([
-      { label: 'Sound', value: 'Song · Band' },
-      { label: "Video's own volume", value: '20%' },
-    ]);
-    expect(describeChannelOptions({ instagram: { audioId: '1', audioVolume: 50 } })).toEqual([
-      { label: 'Sound', value: 'Chosen on Instagram' },
-      { label: 'Sound volume', value: '50%' },
     ]);
   });
 });
