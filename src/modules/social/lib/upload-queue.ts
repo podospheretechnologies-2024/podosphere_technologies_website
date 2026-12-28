@@ -133,12 +133,15 @@ export function uploadQueue<R>(queue: UploadQueue<R>, action: UploadAction<R>): 
   }
 }
 
-/** The files to start now, in the order they are shown and never more than two at a time. */
-export function nextUploads<R>(entries: readonly UploadEntry<R>[]): UploadEntry<R>[] {
+/** The files to start now, in the order they are shown and never more than `atOnce` at a time. */
+export function nextUploads<R>(
+  entries: readonly UploadEntry<R>[],
+  atOnce = UPLOADS_AT_ONCE
+): UploadEntry<R>[] {
   const running = entries.filter((entry) => entry.status === 'uploading').length;
   return entries
     .filter((entry) => entry.status === 'waiting')
-    .slice(0, Math.max(0, UPLOADS_AT_ONCE - running));
+    .slice(0, Math.max(0, atOnce - running));
 }
 
 /** How far everything together is, from 0 to 1. A large file counts for more than a small one. */

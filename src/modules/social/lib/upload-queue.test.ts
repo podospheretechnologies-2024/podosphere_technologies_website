@@ -171,6 +171,15 @@ describe('order and sending', () => {
   });
 });
 
+it('sends one after the other where a place asks for that', () => {
+  const queue = filled('a', 'b', 'c');
+  expect(nextUploads(queue.entries, 1).map(({ id }) => id)).toEqual(['a']);
+  const running = run(queue, { type: 'started', id: 'a' });
+  expect(nextUploads(running.entries, 1)).toEqual([]);
+  const next = run(running, { type: 'done', id: 'a', result: 't' });
+  expect(nextUploads(next.entries, 1).map(({ id }) => id)).toEqual(['b']);
+});
+
 describe('when only a part went out', () => {
   it('drops what was sent and keeps the rest uploaded, in order, with the refused ones', () => {
     const uploaded = run(

@@ -19,6 +19,8 @@ export interface UploadTrayRules<R> {
   problem: (file: File) => string | null;
   /** How many files fit. */
   max: number;
+  /** Uploads that run together. Fewer where the server has to hold each file in memory. */
+  atOnce?: number;
   /** While this is off no new upload begins. */
   running: boolean;
 }
@@ -29,12 +31,13 @@ function withoutName(problem: string, name: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** The queue behind the upload tray: two uploads at a time, each with its own state. */
+/** The queue behind the upload tray: a few uploads at a time, each with its own state. */
 export function useUploadTray<R>({
   initialFiles,
   upload,
   problem,
   max,
+  atOnce,
   running,
 }: UploadTrayRules<R>) {
   const toPicked = (files: readonly File[]): PickedFile[] =>
@@ -61,7 +64,7 @@ export function useUploadTray<R>({
 
   useEffect(() => {
     if (!running) return;
-    for (const { id, file } of nextUploads(queue.entries)) {
+    for (const { id, file } of nextUploads(queue.entries, atOnce)) {
       if (uploads.current.has(id)) continue;
       const controller = new AbortController();
       uploads.current.set(id, controller);
@@ -89,7 +92,7 @@ export function useUploadTray<R>({
           }
         );
     }
-  }, [running, queue.entries]);
+  }, [running, queue.entries, atOnce]);
 
   useEffect(() => {
     const open = uploads.current;

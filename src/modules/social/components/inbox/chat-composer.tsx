@@ -281,7 +281,7 @@ export function ChatComposer({
             value: text,
             onChange: type,
             maxLength: REPLY_MAX,
-            placeholder: 'Add a text, it goes out after the files',
+            placeholder: 'Add a text',
           }}
           warning={
             chat.platform === 'instagram' && isLongForInstagram(text) ? LONG_FOR_INSTAGRAM : null

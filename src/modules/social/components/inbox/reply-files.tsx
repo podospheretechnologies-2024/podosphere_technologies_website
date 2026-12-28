@@ -80,6 +80,8 @@ export function ReplyFilesTray({
       initialFiles={files}
       accept={INBOX_FILE_TYPES.join(',')}
       max={INBOX_FILES_MAX}
+      // Up to 25 MB each, and the server opens large photos to make them smaller.
+      atOnce={1}
       problem={replyFileProblem}
       upload={(file, options) => uploadInboxFile(chat.id, file, options)}
       remark={(file, uploaded) =>
