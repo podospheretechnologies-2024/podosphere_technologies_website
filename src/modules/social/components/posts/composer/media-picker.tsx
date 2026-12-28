@@ -272,6 +272,7 @@ function MediaPickerBody({
           {data?.results.map((media) => {
             const order = selected.findIndex((item) => item.id === media.id) + 1;
             const attached = attachedIds.has(media.id);
+            const name = media.customerId ? media.name : `${media.name}, shared by the agency`;
             return (
               <button
                 key={media.id}
@@ -279,14 +280,19 @@ function MediaPickerBody({
                 onClick={() => toggle(media)}
                 disabled={attached || (order === 0 && selected.length >= remaining)}
                 aria-pressed={order > 0}
-                aria-label={attached ? `${media.name}, already in the post` : media.name}
-                title={attached ? 'Already in the post' : media.name}
+                aria-label={attached ? `${name}, already in the post` : name}
+                title={attached ? 'Already in the post' : name}
                 className={cn(
                   'bg-surface-muted relative aspect-square overflow-hidden rounded-lg border-2 transition disabled:cursor-not-allowed disabled:opacity-40',
                   order > 0 ? 'border-primary' : 'hover:border-border border-transparent'
                 )}
               >
                 <MediaThumb media={media} sizes="160px" />
+                {!media.customerId && (
+                  <span className="absolute top-1 left-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                    Shared
+                  </span>
+                )}
                 {order > 0 && (
                   <span className="bg-primary text-primary-foreground absolute right-1.5 bottom-1.5 flex size-6 items-center justify-center rounded-full text-xs font-semibold">
                     {alreadySelected.length + order}

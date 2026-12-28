@@ -18,6 +18,7 @@ import {
   markTeamRead,
   newestMessages,
   olderThan,
+  openTeamFile,
   removeTeamMessage,
 } from './team-messages';
 
@@ -48,6 +49,11 @@ const tenantOf = ({ organizationId, customerId }: ChatTenant): ChatTenant => ({
 const fileScope = ({ organizationId, customerId }: ChatTenant): ChatTenant => ({
   organizationId,
   customerId: `team-notes:${customerId}`,
+});
+
+const openNotes = (id: string, { customerId }: ChatTenant) => ({
+  id,
+  route: `/api/social/client-chat/${customerId}/notes`,
 });
 
 const notesOf = ({ organizationId, customerId }: ChatTenant) => ({
@@ -161,7 +167,7 @@ export const teamNotesService = {
       span.push({ createdAt: { gte: new Date(messages[0].createdAt) } });
     }
     const notes = chat
-      ? await newestMessages(user, chat.id, { AND: span }, TEAM_NOTES_PER_PAGE)
+      ? await newestMessages(user, openNotes(chat.id, tenant), { AND: span }, TEAM_NOTES_PER_PAGE)
       : { messages: [], more: false };
 
     const oldestNote = notes.more ? notes.messages[0]! : null;
@@ -184,13 +190,28 @@ export const teamNotesService = {
     await requireNoteClient(tenant);
     const [chatId, readers] = await Promise.all([openNotesChat(user, tenant), noteReaders(tenant)]);
     const mentionable = readers.map((person) => person.id);
-    return createTeamMessage(user, chatId, fileScope(tenant).customerId, mentionable, body);
+    return createTeamMessage(
+      user,
+      openNotes(chatId, tenant),
+      fileScope(tenant).customerId,
+      mentionable,
+      body
+    );
   },
 
   async upload(user: TeamUser, tenant: ChatTenant, input: ChatUpload): Promise<UploadedChatFile> {
     assertOwnSession(user);
     await requireNoteClient(tenant);
     return chatFileService.upload(fileScope(tenant), input);
+  },
+
+  async file(
+    user: TeamUser,
+    tenant: ChatTenant,
+    messageId: string,
+    index: string
+  ): Promise<Response> {
+    return openTeamFile(user, await requireNotesChat(tenant), messageId, index);
   },
 
   async markRead(user: TeamUser, tenant: ChatTenant, messageId: string): Promise<void> {

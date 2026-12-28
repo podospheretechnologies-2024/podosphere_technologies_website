@@ -1,7 +1,11 @@
 import 'server-only';
 import type { Prisma, SocialMedia, SocialMediaFormat } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
-import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import {
+  scopeWhere,
+  singleAssignedCustomerId,
+  type ClientScope,
+} from '@/shared/server/client-scope';
 import { MEDIA_PAGE_SIZE } from '../../config/media';
 
 interface ListMediaParams {
@@ -11,10 +15,17 @@ interface ListMediaParams {
   format?: SocialMediaFormat;
 }
 
+/** The files of the client on screen and those the agency shares with every client. */
+function usableWhere(scope: ClientScope): Prisma.SocialMediaWhereInput {
+  const customerId = singleAssignedCustomerId(scope);
+  if (!customerId) return scopeWhere(scope);
+  return { organizationId: scope.organizationId, OR: [{ customerId }, { customerId: null }] };
+}
+
 export const mediaRepository = {
   async list({ scope, page, search, format }: ListMediaParams) {
     const where: Prisma.SocialMediaWhereInput = {
-      ...scopeWhere(scope),
+      ...usableWhere(scope),
       deletedAt: null,
       status: 'READY',
       ...(search ? { originalName: { contains: search } } : {}),
@@ -42,9 +53,32 @@ export const mediaRepository = {
     return prisma.socialMedia.update({ where: { id }, data });
   },
 
+  /** To delete a file. A shared file is only the client's to use: see findUsable. */
   findById(scope: ClientScope, id: string): Promise<SocialMedia | null> {
     return prisma.socialMedia.findFirst({
       where: { id, ...scopeWhere(scope), deletedAt: null },
+    });
+  },
+
+  findUsable(scope: ClientScope, id: string): Promise<SocialMedia | null> {
+    return prisma.socialMedia.findFirst({ where: { id, ...usableWhere(scope), deletedAt: null } });
+  },
+
+  /** Posts that still have to go out with this file, the earliest first. One entry per post. */
+  listWaitingPosts(organizationId: string, id: string): Promise<{ publishDate: Date }[]> {
+    return prisma.socialPost.findMany({
+      where: {
+        organizationId,
+        deletedAt: null,
+        state: { not: 'PUBLISHED' },
+        OR: [
+          { media: { array_contains: [{ id }] } },
+          { settings: { path: '$.options.youtube.thumbnailMediaId', equals: id } },
+        ],
+      },
+      orderBy: { publishDate: 'asc' },
+      distinct: ['group'],
+      select: { publishDate: true },
     });
   },
 

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { formatDay, monthOf, WEEK_HEADER } from '../../../lib/portal-calendar';
 import type { PortalPostItem } from '../../../types/portal-content';
@@ -144,9 +146,15 @@ export function WeekGrid({
   );
 }
 
-/** Phones: only the days that have a post. */
+/**
+ * Phones: only the days that have a post. While today is among them the list starts there, with the
+ * earlier days behind a button. A month that is over is shown whole.
+ */
 export function DayList({ shown, days, today, timeZone, onOpen }: ViewProps & { shown: string[] }) {
+  const [showsEarlier, setShowsEarlier] = useState(false);
   const filled = shown.filter((day) => days.has(day));
+  const coming = shown.includes(today) ? filled.filter((day) => day >= today) : filled;
+  const visible = showsEarlier ? filled : coming;
   if (filled.length === 0) {
     return (
       <p className="border-border text-muted-foreground rounded-xl border border-dashed px-4 py-10 text-center text-sm">
@@ -155,20 +163,32 @@ export function DayList({ shown, days, today, timeZone, onOpen }: ViewProps & { 
     );
   }
   return (
-    <ol className="space-y-5">
-      {filled.map((day) => (
-        <li key={day} id={`day-${day}`} className="scroll-mt-20">
-          <h4 className="mb-2 text-sm font-semibold">
-            <time dateTime={day}>{formatDay(day)}</time>
-            {day === today && <span className="text-muted-foreground font-medium"> · Today</span>}
-          </h4>
-          <div className="space-y-2">
-            {days.get(day)!.map((item) => (
-              <PostChip key={item.id} item={item} timeZone={timeZone} roomy onOpen={onOpen} />
-            ))}
-          </div>
-        </li>
-      ))}
-    </ol>
+    <>
+      {visible.length < filled.length && (
+        <Button variant="secondary" className="mb-4 w-full" onClick={() => setShowsEarlier(true)}>
+          Show earlier days
+        </Button>
+      )}
+      {visible.length === 0 && (
+        <p className="text-muted-foreground px-4 py-6 text-center text-sm">
+          Nothing more is planned here yet.
+        </p>
+      )}
+      <ol className="space-y-5">
+        {visible.map((day) => (
+          <li key={day} id={`day-${day}`} className="scroll-mt-20">
+            <h4 className="mb-2 text-sm font-semibold">
+              <time dateTime={day}>{formatDay(day)}</time>
+              {day === today && <span className="text-muted-foreground font-medium"> · Today</span>}
+            </h4>
+            <div className="space-y-2">
+              {days.get(day)!.map((item) => (
+                <PostChip key={item.id} item={item} timeZone={timeZone} roomy onOpen={onOpen} />
+              ))}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }

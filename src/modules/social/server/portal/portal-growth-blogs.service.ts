@@ -1,6 +1,8 @@
 import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
+import { assertClientSession } from '../approvals/client-session';
+import { blogText } from '../../lib/blog-text';
 import { blogsService } from '../growth/records.service';
 import type { PortalSession } from '../approvals/approval.service';
 
@@ -9,8 +11,8 @@ export type PortalGrowthBlogItem = {
   title: string;
   angle: string | null;
   metaDescription: string | null;
-  /** Plain excerpt for preview — never raw staff notes. */
-  excerpt: string | null;
+  /** The whole blog as plain text, so the client reads what they approve. Null once it is online. */
+  text: string | null;
   status: string;
   feedback: string | null;
   publishedUrl: string | null;
@@ -19,25 +21,15 @@ export type PortalGrowthBlogItem = {
   updatedAt: string;
 };
 
-function plainExcerpt(html: string | null | undefined): string | null {
-  if (!html) return null;
-  const text = html
-    .replace(/<\/(p|h2|h3|li)>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return text ? text.slice(0, 280) : null;
-}
-
-function toPortal(row: Awaited<ReturnType<typeof blogsService.list>>[number]): PortalGrowthBlogItem {
+function toPortal(
+  row: Awaited<ReturnType<typeof blogsService.list>>[number]
+): PortalGrowthBlogItem {
   return {
     id: row.id,
     title: row.title,
     angle: row.angle,
     metaDescription: row.metaDescription,
-    excerpt: plainExcerpt(row.bodyHtml),
+    text: row.bodyHtml && row.status !== 'published' ? blogText(row.bodyHtml) || null : null,
     status: row.status,
     feedback: row.feedback,
     publishedUrl: row.publishedUrl,
@@ -66,6 +58,7 @@ export const portalGrowthBlogsService = {
     action: 'approve' | 'changes',
     feedback?: string | null
   ): Promise<PortalGrowthBlogItem> {
+    assertClientSession(session, 'Only they can decide about a blog.');
     const existing = await prisma.socialBlog.findFirst({
       where: {
         id,
@@ -81,7 +74,7 @@ export const portalGrowthBlogsService = {
     if (action === 'approve' && !existing.bodyHtml) {
       throw new HttpError(400, 'This draft has no text yet.');
     }
-    if (action === 'changes' && !(feedback?.trim())) {
+    if (action === 'changes' && !feedback?.trim()) {
       throw new HttpError(400, 'Tell the agency what to change.');
     }
 

@@ -31,6 +31,7 @@ import {
   type AgencyApprovalResult,
 } from './approval-transitions';
 import { alertClient, assertActiveLogin } from './client-approval';
+import { assertClientSession } from './client-session';
 import { isLateApproval, lateApprovalSlot } from './late-approval';
 import { postVersion } from './post-version';
 import { groupPublishProblem, storedMedia } from './publishable';
@@ -345,6 +346,26 @@ export async function assertOwnYes(session: PortalSession): Promise<void> {
   }
 }
 
+/** Why the client cannot answer this post any more: the agency took it back, or it has its yes. */
+async function noLongerWaiting(session: PortalSession, group: string): Promise<HttpError> {
+  const post = await prisma.socialPost.findFirst({
+    where: {
+      organizationId: session.organizationId,
+      customerId: session.customerId,
+      group,
+      deletedAt: null,
+    },
+    select: { approvalStep: true },
+  });
+  if (!post) return new HttpError(409, 'The team took this post back. You have nothing to do.');
+  return new HttpError(
+    409,
+    post.approvalStep === 'APPROVED'
+      ? 'This post is already approved.'
+      : 'The team is changing this post. You will see it here again when they send it to you.'
+  );
+}
+
 /** The agency's own yes when the client does not approve posts: schedules the draft. */
 async function scheduleReviewed(
   organizationId: string,
@@ -522,13 +543,13 @@ export const approvalService = {
         audience: SESSION_AUDIENCE,
       }));
     } catch {
-      throw new HttpError(401, 'Invalid or expired session');
+      throw new HttpError(401, 'Please sign in again.');
     }
 
     const approverId = payload.sub as string;
     const approver = await loadApprover(approverId);
     if (payload.ver !== approver.tokenVersion) {
-      throw new HttpError(401, 'This session was revoked. Ask for a new magic link.');
+      throw new HttpError(401, 'Please sign in again.');
     }
     return {
       ...toPortalSession(approver),
@@ -690,6 +711,7 @@ export const approvalService = {
     } = {}
   ): Promise<{ approvalStep: SocialApprovalStep; publishDate?: string; movedTo?: string }> {
     if (action === 'approve') await assertOwnYes(session);
+    else assertClientSession(session, 'Only they can ask for a change.');
     const rows = await prisma.socialPost.findMany({
       where: {
         organizationId: session.organizationId,
@@ -711,13 +733,16 @@ export const approvalService = {
       },
     });
     if (rows.length === 0) {
-      throw new HttpError(404, 'Post not found or not waiting for client approval');
+      throw await noLongerWaiting(session, group);
     }
     if (action === 'approve' && version !== postVersion(rows)) {
       throw new HttpError(412, 'This post was changed, please look again');
     }
     if (action === 'approve' && hasHold(rows)) {
-      throw new HttpError(409, `${HOLD_MESSAGE}. The agency still has to complete this post.`);
+      throw new HttpError(
+        409,
+        'The team still has to finish this post. You can approve it after that.'
+      );
     }
 
     if (slide && !rows.some((row) => slide <= storedMedia(row.media).length)) {
@@ -748,9 +773,7 @@ export const approvalService = {
         ...(moved ? { publishDate: moved.publishDate } : {}),
       },
     });
-    if (decided.count === 0) {
-      throw new HttpError(409, 'This post was already decided');
-    }
+    if (decided.count === 0) throw await noLongerWaiting(session, group);
 
     if (moved?.repeats) await keepSeriesDate(rows);
     if (next.approvalStep === 'APPROVED') await settleChangeRequests(rows);
@@ -865,6 +888,7 @@ export const approvalService = {
     group: string,
     note: string
   ): Promise<{ notes: { at: string; text: string }[] }> {
+    assertClientSession(session, 'Only they can leave a note.');
     const text = note.trim();
     if (text.length < 2) throw new HttpError(400, 'Write a short note');
     if (text.length > 2000) throw new HttpError(400, 'Keep notes under 2000 characters');
@@ -881,7 +905,7 @@ export const approvalService = {
       select: { id: true, parentPostId: true, settings: true },
     });
     if (rows.length === 0) {
-      throw new HttpError(404, 'Post not found or not waiting for client approval');
+      throw await noLongerWaiting(session, group);
     }
 
     const notes = await appendClientNoteOnRoot(rows, session.approverId, text);

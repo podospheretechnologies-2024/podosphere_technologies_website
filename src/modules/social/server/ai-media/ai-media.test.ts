@@ -4,7 +4,7 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/shared/server/audit.service', () => ({ logAudit: vi.fn() }));
 vi.mock('../ai/ai-settings.service', () => ({ aiSettingsService: { resolveGeminiKey: vi.fn() } }));
 vi.mock('../ai/brand-kit.service', () => ({ brandKitService: { get: vi.fn() } }));
-vi.mock('../media/media.repository', () => ({ mediaRepository: { findById: vi.fn() } }));
+vi.mock('../media/media.repository', () => ({ mediaRepository: { findUsable: vi.fn() } }));
 vi.mock('../media/media.service', () => ({ mediaService: { upload: vi.fn() } }));
 vi.mock('../media/platform-resize', () => ({ bufferToReadableStream: vi.fn() }));
 vi.mock('../storage/local-file-response', () => ({ createLocalFileResponse: vi.fn() }));
@@ -146,7 +146,7 @@ describe('real people', () => {
 
   it('need an approved consent of this client', async () => {
     month(10, 0);
-    vi.mocked(mediaRepository.findById).mockResolvedValue({ type: 'IMAGE' } as never);
+    vi.mocked(mediaRepository.findUsable).mockResolvedValue({ type: 'IMAGE' } as never);
     db.socialAiConsent.findFirst.mockResolvedValue(null);
     const body = { ...clipBody, referenceMediaId: 'm1', realPerson: true, consentId: 'k1' };
     await expect(aiMediaService.makeClip(client, 'u', body)).rejects.toThrow(/not approved/);

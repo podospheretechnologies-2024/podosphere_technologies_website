@@ -66,6 +66,7 @@ vi.mock('@/shared/lib/prisma', () => {
   const model = () => ({
     findMany: vi.fn().mockResolvedValue([]),
     groupBy: vi.fn().mockResolvedValue([]),
+    findFirst: vi.fn().mockResolvedValue(null),
   });
   return {
     prisma: {
@@ -231,6 +232,41 @@ describe('portal sales / growth tenant isolation', () => {
       adAccountId: { in: ['acc-a'] },
       level: 'campaign',
     });
+  });
+
+  it('starts the ROAS on the first day with both sales and ad spend', async () => {
+    const day = (date: string) => new Date(`${date}T00:00:00Z`);
+    db.adAccount.findMany.mockResolvedValue([{ id: 'acc-a', currency: 'INR' }]);
+    db.shopifyDailyMetric.findMany.mockResolvedValue(
+      ['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04'].map((date) => ({
+        date: day(date),
+        orders: 1,
+        sales: 1000,
+      }))
+    );
+    db.shopifyDailyMetric.findFirst.mockResolvedValue({ date: day('2026-09-01') });
+    db.adInsightDaily.findFirst.mockResolvedValue({ date: day('2026-09-03') });
+    db.adInsightDaily.groupBy.mockResolvedValue([
+      { date: day('2026-09-03'), _sum: { spend: 100 } },
+      { date: day('2026-09-04'), _sum: { spend: 300 } },
+    ]);
+    const session = { organizationId: ORG, customerId: CLIENT_A };
+    const all = await portalSalesService.summary(session, { from: '2026-09-01', to: '2026-09-04' });
+    expect(all.shopify.totals).toMatchObject({
+      sales: 4000,
+      spend: 400,
+      roas: 5,
+      roasSince: '2026-09-03',
+    });
+
+    // Ads that paused inside the range are still counted from its first day.
+    db.adInsightDaily.findFirst.mockResolvedValue({ date: day('2026-08-01') });
+    const later = await portalSalesService.summary(session, {
+      from: '2026-09-01',
+      to: '2026-09-04',
+    });
+    expect(later.shopify.totals).toMatchObject({ roas: 10, roasSince: null });
+    db.adAccount.findMany.mockResolvedValue([]);
   });
 
   it('skips ad insights when this client has no ad accounts', async () => {

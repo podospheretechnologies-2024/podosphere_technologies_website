@@ -83,7 +83,9 @@ export function PostSheet({
 
       <div className="min-w-0 max-md:contents md:space-y-4">
         <div className="space-y-2">
-          <PostStateMark state={decision?.state ?? item.state} className="text-sm" />
+          {(!decision || decision.state) && (
+            <PostStateMark state={decision?.state ?? item.state} className="text-sm" />
+          )}
           {decision ? (
             <p
               ref={decisionRef}
@@ -95,6 +97,12 @@ export function PostSheet({
             </p>
           ) : (
             <p className="text-sm">{whenText(item, now, timeZone)}</p>
+          )}
+          {decision?.unsent && (
+            <div className="border-border rounded-lg border px-4 py-3 text-sm">
+              <p className="font-medium">Not sent. Copy it if you still need it:</p>
+              <p className="mt-1 break-words whitespace-pre-wrap">{decision.unsent}</p>
+            </div>
           )}
           <p className="text-sm">
             <span className="text-muted-foreground">

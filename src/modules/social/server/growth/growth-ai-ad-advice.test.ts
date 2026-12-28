@@ -13,6 +13,8 @@ vi.mock('./growth.service', () => ({
   getSettings: vi.fn().mockResolvedValue({ reportEveryDays: 15, blogsPerMonth: 5, targetRoas: 10 }),
   overview: vi.fn().mockResolvedValue({ store: {}, totals: {}, campaigns: [], range: {} }),
 }));
+const { flags } = vi.hoisted(() => ({ flags: { portalTabs: {} as { adSpendVisible?: boolean } } }));
+vi.mock('../portal/portal-tabs.service', () => ({ portalTabsService: { getClientFlags: async () => flags } }));
 vi.mock('../ads/ad-advice.service', () => ({ adAdviceContext: vi.fn() }));
 vi.mock('@/shared/lib/prisma', () => {
   const model = {
@@ -27,7 +29,7 @@ vi.mock('@/shared/lib/prisma', () => {
 });
 
 import { prisma } from '@/shared/lib/prisma';
-import { getSettings } from './growth.service';
+import { getSettings, overview } from './growth.service';
 import { insightsService } from './records.service';
 import { adAdviceContext } from '../ads/ad-advice.service';
 import { askAI } from '../ai/claude.client';
@@ -73,5 +75,37 @@ describe('ad advice in the AI context', () => {
     await generateGrowthReport(GC);
     expect(JSON.parse(sent().split('CONTEXT:\n')[1]!).open_tasks).toEqual([]);
     expect(insightsService.list).not.toHaveBeenCalled();
+  });
+});
+
+describe('a client who may not see ad spend', () => {
+  const numbers = {
+    store: { connected: true },
+    range: { from: '2026-12-01', to: '2026-12-15' },
+    totals: { sales: 90000, orders: 9, spend: 55740, metaSpend: 55740, metaLeads: 60, roas: 6.86, metaRoas: 4.21 },
+    campaigns: [{ name: 'Wedding', spend: 31111, roas: 3.33, purchases: 5, revenue: 2000, ctr: null }],
+  };
+
+  beforeEach(() => {
+    flags.portalTabs = {};
+    vi.mocked(overview).mockResolvedValue(numbers as never);
+    vi.mocked(getSettings).mockResolvedValue({ reportEveryDays: 15, targetRoas: 10, dailyBudget: 777, budgetCap: 888 } as never);
+    ask.mockReset().mockResolvedValue({ insights: [], poa: [], targets: [], summary: 'Good weeks' });
+  });
+
+  it('gets a report written without it, and the team keeps the numbers', async () => {
+    flags.portalTabs = { adSpendVisible: false };
+    await generateGrowthReport(GC);
+    expect(sent()).toContain('90000');
+    expect(sent()).not.toMatch(/55740|31111|6\.86|4\.21|3\.33|777|888|929/);
+    expect(ask.mock.calls[0]![0].task).toContain('must not learn what the ads cost');
+    const create = prisma.socialGrowthReport.create as unknown as Mock;
+    expect(create.mock.lastCall![0].data.kpis).toMatchObject({ spend: 55740, roas: 6.86 });
+  });
+
+  it('is only that client: others still read about the target', async () => {
+    await generateGrowthReport(GC);
+    expect(sent()).toContain('55740');
+    expect(ask.mock.calls[0]![0].task).toContain('ROAS target');
   });
 });

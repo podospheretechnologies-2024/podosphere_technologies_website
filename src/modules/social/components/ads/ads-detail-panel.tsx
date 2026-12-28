@@ -166,7 +166,7 @@ function LeadCard({ lead }: { lead: AdsLeadItem }) {
 
   return (
     <li className="border-border bg-surface overflow-hidden rounded-2xl border shadow-sm">
-      <div className="border-border flex flex-wrap items-start justify-between gap-2 border-b bg-[#F7F8FA] px-4 py-3">
+      <div className="border-border flex flex-wrap items-start justify-between gap-2 bg-surface-muted border-b px-4 py-3">
         <div className="min-w-0">
           <p className="text-foreground flex items-center gap-1.5 text-sm font-semibold">
             <User className="text-primary size-3.5 shrink-0" />

@@ -438,7 +438,10 @@ export async function adsGraphGet<T>(
         );
       }
       if (error.code === 10 || error.code === 200 || error.code === 294) {
-        throw new HttpError(403, 'This token has no access to this ad account (needs ads_read).');
+        throw new HttpError(
+          403,
+          'The connected Facebook login may not read this ad account. Ask a workspace admin to connect one that may.'
+        );
       }
       if (error.code === 17 || error.code === 80004) {
         throw new HttpError(
@@ -471,7 +474,10 @@ export async function adsGraphPost<T>(
         );
       }
       if (error.code === 10 || error.code === 200 || error.code === 294) {
-        throw new HttpError(403, 'This token cannot change ads (needs ads_management).');
+        throw new HttpError(
+          403,
+          'The connected Facebook login may not change these ads. Ask a workspace admin to connect one that may.'
+        );
       }
       if (error.code === 17 || error.code === 80004) {
         throw new HttpError(
@@ -934,13 +940,16 @@ export const adsService = {
     if (!row?.accessTokenEncrypted) {
       throw new HttpError(
         503,
-        'No Meta token stored for this ad account. An admin must set one (POST /api/social/ads/accounts/{id}/token) or re-run account sync with META_SYSTEM_USER_TOKEN.'
+        'This ad account is not connected. Ask a workspace admin to press Reconnect on the Meta Ads page.'
       );
     }
     try {
       return decrypt(row.accessTokenEncrypted);
     } catch {
-      throw new HttpError(503, 'Stored ad account token could not be decrypted. Set a new token.');
+      throw new HttpError(
+        503,
+        'This ad account has to be connected again. Ask a workspace admin to press Reconnect on the Meta Ads page.'
+      );
     }
   },
 
