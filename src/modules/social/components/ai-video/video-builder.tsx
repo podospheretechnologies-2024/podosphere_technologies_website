@@ -7,12 +7,23 @@ import { Card } from '@/shared/components/ui/card';
 import { inputClass } from '@/shared/components/ui/input';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { cn } from '@/shared/lib/cn';
-import { AI_PRESENTERS, findPresenter } from '../../config/ai-presenters';
+import {
+  AI_PHOTO_PRESENTERS,
+  AI_PRESENTERS,
+  findPhotoPresenter,
+  findPresenter,
+} from '../../config/ai-presenters';
 import { aiMediaUrl, saveAiVideo } from '../../lib/ai-media.client';
 import { spokenRange } from '../../lib/ai-video/analyze-voice';
 import { buildCaptions } from '../../lib/ai-video/captions';
 import { DEVANAGARI_FONTS, type VideoShape } from '../../lib/ai-video/draw-frame';
-import { renderVideo, type BackdropFile, type VideoPlan } from '../../lib/ai-video/render-video';
+import {
+  planSeconds,
+  renderVideo,
+  type BackdropFile,
+  type VideoPlan,
+} from '../../lib/ai-video/render-video';
+import { makeTalkingPhoto } from '../../lib/ai-video/talking-photo';
 import { revalidateMediaLibrary } from '../../lib/media.client';
 import { revalidatePosts } from '../../lib/posts.client';
 import type { AiMediaJobItem, AiMediaOverview } from '../../types/ai-media';
@@ -27,8 +38,12 @@ const DARK = '#080810';
 const LIGHT = '#F7F6F3';
 const NO_PRESENTER = 'none';
 const HEADLINE_MAX_LENGTH = 90;
+const CLOSING_MAX_LENGTH = 40;
+/** Share of the bar for the speaking presenter; putting the video together takes seconds. */
+const PRESENTER_SHARE = 0.94;
 const PRESENTER_OPTIONS = [
-  ...AI_PRESENTERS.map(({ id, name }) => ({ value: id as string, label: name })),
+  ...AI_PHOTO_PRESENTERS.map(({ id, name }) => ({ value: id as string, label: name })),
+  ...AI_PRESENTERS.map(({ id, name }) => ({ value: id as string, label: `${name} (drawn)` })),
   { value: NO_PRESENTER, label: 'No presenter' },
 ];
 
@@ -43,6 +58,14 @@ async function loadVoice(url: string): Promise<AudioBuffer> {
   return new OfflineAudioContext(1, 1, 48_000).decodeAudioData(bytes);
 }
 
+async function loadPicture(url: string): Promise<{ blob: Blob; bitmap: ImageBitmap }> {
+  const blob = await loadBlob(url);
+  return { blob, bitmap: await createImageBitmap(blob) };
+}
+
+/** The presenter speaking is minutes of work, so a new headline or colour uses it again. */
+type Speaking = { photo: Blob; voice: AudioBuffer; seconds: number; clip: Blob };
+type Progress = { share: number; text: string };
 type Finished = { blob: Blob; url: string; plan: VideoPlan; jobIds: string[] };
 
 export function VideoBuilder({
@@ -61,18 +84,20 @@ export function VideoBuilder({
   onClearClip: () => void;
 }) {
   const [shape, setShape] = useState<VideoShape>('portrait');
-  const [presenterId, setPresenterId] = useState<string>(AI_PRESENTERS[0].id);
+  const [presenterId, setPresenterId] = useState<string>(AI_PHOTO_PRESENTERS[0].id);
   const [headline, setHeadline] = useState('');
+  const [closing, setClosing] = useState('');
   const [showCaptions, setShowCaptions] = useState(true);
   const [picture, setPicture] = useState<PostMedia | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [progress, setProgress] = useState<number | null>(null);
+  const [progress, setProgress] = useState<Progress | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [finished, setFinished] = useState<Finished | null>(null);
   const [saved, setSaved] = useState<MediaItem | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const work = useRef<AbortController | null>(null);
+  const speaking = useRef<Speaking | null>(null);
 
   const voiceUrl = voiceJob ? aiMediaUrl(clientId, `/${voiceJob.id}/file`) : null;
   const clipUrl = clipJob ? aiMediaUrl(clientId, `/${clipJob.id}/file`) : null;
@@ -80,10 +105,15 @@ export function VideoBuilder({
     loadVoice(url)
   );
   const clip = useSWRImmutable(clipUrl ? ['ai-clip', clipUrl] : null, ([, url]) => loadBlob(url));
-  const image = useSWRImmutable(picture ? ['ai-picture', picture.url] : null, async ([, url]) => {
-    const blob = await loadBlob(url);
-    return { blob, bitmap: await createImageBitmap(blob) };
-  });
+  const image = useSWRImmutable(picture ? ['ai-picture', picture.url] : null, ([, url]) =>
+    loadPicture(url)
+  );
+  // The AI clip fills the frame itself, so only a drawn presenter fits in front of it.
+  const photoPresenter = clipJob ? undefined : findPhotoPresenter(presenterId);
+  const photo = useSWRImmutable(
+    photoPresenter ? ['ai-presenter', photoPresenter.photo] : null,
+    ([, url]) => loadPicture(url)
+  );
 
   // Leaving the page stops a video that is still being put together.
   useEffect(() => () => work.current?.abort(), []);
@@ -117,6 +147,7 @@ export function VideoBuilder({
         light: LIGHT,
         brandName,
         headline: headline.trim(),
+        closing: closing.trim(),
         // Without a voice a presenter would stand there with a shut mouth.
         presenter: sound || !hasClip ? (findPresenter(presenterId) ?? null) : null,
         font: `${typeof document === 'undefined' ? '' : `${getComputedStyle(document.body).fontFamily}, `}${DEVANAGARI_FONTS}`,
@@ -127,17 +158,20 @@ export function VideoBuilder({
           ? buildCaptions(script, spokenRange(sound.getChannelData(0), sound.sampleRate))
           : [],
       backdrop,
+      person: photo.data ? { photo: photo.data.blob, clip: null } : null,
       clipSeconds,
     };
   }, [
     voice.data,
     clip.data,
     image.data,
+    photo.data,
     shape,
     primary,
     onPrimary,
     brandName,
     headline,
+    closing,
     presenterId,
     showCaptions,
     script,
@@ -148,8 +182,9 @@ export function VideoBuilder({
   const loading =
     (voiceJob !== null && !voice.data) ||
     (clipJob !== null && !clip.data) ||
-    (picture !== null && !clipJob && !image.data);
-  const loadError = voice.error ?? clip.error ?? image.error;
+    (picture !== null && !clipJob && !image.data) ||
+    (photoPresenter !== undefined && !photo.data);
+  const loadError = voice.error ?? clip.error ?? image.error ?? photo.error;
   const jobIds = [voiceJob?.id, clipJob?.id].filter((id): id is string => Boolean(id));
   // Any change after the video was made: the file on screen is no longer what the preview shows.
   const outdated = finished !== null && finished.plan !== plan;
@@ -157,16 +192,36 @@ export function VideoBuilder({
   async function make() {
     const controller = new AbortController();
     work.current = controller;
-    setProgress(0);
+    const show = (next: Progress) => {
+      if (!controller.signal.aborted) setProgress(next);
+    };
+    show({ share: 0, text: 'Starting' });
     setError(null);
     setFinished(null);
     setSaved(null);
     try {
+      const { person, voice: sound } = plan;
+      const seconds = planSeconds(plan);
+      const before = person && sound ? PRESENTER_SHARE : 0;
+      let ready = plan;
+      if (person && sound) {
+        const last = speaking.current;
+        const same =
+          last?.photo === person.photo && last.voice === sound && last.seconds === seconds;
+        const clip = same
+          ? last.clip
+          : await makeTalkingPhoto(
+              { photo: person.photo, voice: sound, seconds },
+              ({ share, text }) => show({ share: share * before, text }),
+              controller.signal
+            );
+        speaking.current = { photo: person.photo, voice: sound, seconds, clip };
+        ready = { ...plan, person: { ...person, clip } };
+      }
       const blob = await renderVideo(
-        plan,
-        (share) => {
-          if (!controller.signal.aborted) setProgress(share);
-        },
+        ready,
+        (share) =>
+          show({ share: before + share * (1 - before), text: 'Putting the video together' }),
         controller.signal
       );
       setFinished({ blob, url: URL.createObjectURL(blob), plan, jobIds });
@@ -215,7 +270,19 @@ export function VideoBuilder({
         </p>
       </div>
 
-      <VideoPreview plan={plan} picture={image.data?.bitmap ?? null} clipUrl={clipUrl} />
+      <VideoPreview
+        plan={plan}
+        picture={image.data?.bitmap ?? null}
+        clipUrl={clipUrl}
+        photo={photo.data?.bitmap ?? null}
+      />
+      {photoPresenter && (
+        <p className="text-muted-foreground text-xs">
+          {photoPresenter.name} is not a real person. The lips move in the finished video, not in
+          this preview. Making it takes about 10 to 15 seconds of work for each second of voice, on
+          a computer with a graphics card.
+        </p>
+      )}
 
       <div className="flex flex-wrap gap-2 text-xs">
         <span className="bg-surface-muted rounded-md px-2 py-1">
@@ -243,6 +310,16 @@ export function VideoBuilder({
           onChange={(event) => setHeadline(event.target.value)}
           maxLength={HEADLINE_MAX_LENGTH}
           placeholder="2026: ads. 2027: *poora system*"
+          className={cn(inputClass, 'mt-1')}
+        />
+      </label>
+      <label className="block text-xs font-medium">
+        Last line (stays 2 seconds at the end, leave empty for none)
+        <input
+          value={closing}
+          onChange={(event) => setClosing(event.target.value)}
+          maxLength={CLOSING_MAX_LENGTH}
+          placeholder="DM kijiye: SYSTEM"
           className={cn(inputClass, 'mt-1')}
         />
       </label>
@@ -277,11 +354,17 @@ export function VideoBuilder({
       {!clipJob && (
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={() => setPickerOpen(true)}>
-            {picture ? 'Change background picture' : 'Background picture'}
+            {photoPresenter
+              ? picture
+                ? 'Change the picture in the middle'
+                : 'Picture to show in the middle'
+              : picture
+                ? 'Change background picture'
+                : 'Background picture'}
           </Button>
           {picture && (
             <Button variant="ghost" size="sm" onClick={() => setPicture(null)}>
-              Use brand colours
+              {photoPresenter ? 'No picture' : 'Use brand colours'}
             </Button>
           )}
         </div>
@@ -314,14 +397,14 @@ export function VideoBuilder({
             aria-label="Making the video"
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={Math.round(progress * 100)}
+            aria-valuenow={Math.round(progress.share * 100)}
             className="bg-surface-muted h-2 overflow-hidden rounded-full"
           >
-            <div className="bg-primary h-full" style={{ width: `${progress * 100}%` }} />
+            <div className="bg-primary h-full" style={{ width: `${progress.share * 100}%` }} />
           </div>
           <div className="flex items-center justify-between">
             <p className="text-muted-foreground text-xs">
-              {Math.round(progress * 100)}% done. Keep this tab open and in front.
+              {progress.text}. Keep this tab open and in front.
             </p>
             <Button variant="ghost" size="sm" onClick={stop}>
               Stop

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeVoice, spokenRange } from './analyze-voice';
-import { buildCaptions, spokenText } from './captions';
+import { buildCaptions, sentencesBefore, spokenText, wordAt } from './captions';
 import { parseHeadline } from './draw-frame';
+import { timeLeft } from './talking-photo';
+import { wavFile } from './wav-file';
 
 const RATE = 24_000;
 
@@ -59,6 +61,39 @@ describe('captions', () => {
   it('leaves out delivery hints', () => {
     expect(spokenText('Ruko <short pause> suno')).toBe('Ruko suno');
     expect(buildCaptions('  ', { start: 0, end: 1 })).toEqual([]);
+  });
+});
+
+describe('words and sentences', () => {
+  const cues = buildCaptions('Ek hi team. Sab kuch.', { start: 1, end: 3 });
+
+  it('follows the voice word by word', () => {
+    expect(wordAt(cues[0], 1)).toBe(0);
+    expect(wordAt(cues[0], cues[0].end - 0.01)).toBe(2);
+    expect(wordAt(cues[0], 9)).toBe(2);
+  });
+
+  it('counts the sentences that are over', () => {
+    expect(sentencesBefore(cues, 1)).toBe(0);
+    expect(sentencesBefore(cues, cues[0].end)).toBe(1);
+    expect(sentencesBefore(cues, 9)).toBe(2);
+  });
+});
+
+describe('voice file for the presenter', () => {
+  it('is a WAV that lasts as long as the video', async () => {
+    const view = new DataView(await wavFile(Float32Array.of(0, 1, -2), 10, 1).arrayBuffer());
+    expect(view.byteLength).toBe(44 + 10 * 2);
+    expect(view.getUint32(24, true)).toBe(10);
+    expect([view.getInt16(46, true), view.getInt16(48, true), view.getInt16(50, true)]).toEqual([
+      32767, -32767, 0,
+    ]);
+  });
+
+  it('tells the time that is left in plain words', () => {
+    expect(timeLeft(20)).toBe('less than a minute left');
+    expect(timeLeft(65)).toBe('about 1 minute left');
+    expect(timeLeft(170)).toBe('about 3 minutes left');
   });
 });
 

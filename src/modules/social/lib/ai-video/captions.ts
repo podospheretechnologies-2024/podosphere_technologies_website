@@ -63,3 +63,21 @@ export function buildCaptions(
     return { text, start, end: at };
   });
 }
+
+/** Which word of the caption is being said, by the same estimate as above. */
+export function wordAt(cue: CaptionCue, time: number): number {
+  const words = cue.text.split(' ');
+  const total = words.reduce((sum, word) => sum + weight(word), 0);
+  const share = (time - cue.start) / Math.max(0.001, cue.end - cue.start);
+  let at = 0;
+  for (let index = 0; index < words.length; index++) {
+    at += weight(words[index]) / total;
+    if (share < at) return index;
+  }
+  return words.length - 1;
+}
+
+/** How many sentences are over; the picture moves closer and back between them, like a cut. */
+export function sentencesBefore(cues: CaptionCue[], time: number): number {
+  return cues.filter((cue) => cue.end <= time && ENDS_SENTENCE.test(cue.text)).length;
+}
