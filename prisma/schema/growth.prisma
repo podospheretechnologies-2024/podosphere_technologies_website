@@ -181,7 +181,7 @@ model SocialSalesCode {
   /// Uppercase.
   code           String    @db.VarChar(64)
   postGroup      String
-  /// For the creator desk (not built yet): who else the code belongs to.
+  /// Not used. The codes of creators are in SocialCreatorCode.
   ownerRef       String?   @db.VarChar(191)
   createdAt      DateTime  @default(now())
   deletedAt      DateTime?
@@ -219,6 +219,13 @@ model SocialPostSale {
   journeyKnown   Boolean  @default(false)
   /// The customer's first order in the store; null when not known.
   firstOrder     Boolean?
+  /// A second label beside the post: the creator collaboration the order counts for. Never changes
+  /// what the post gets.
+  creatorCollabId String?
+  /// "code" | "last_click" | "first_click"; null with creatorCollabId.
+  creatorMatch   String?  @db.VarChar(16)
+  /// The coupon code behind "code", so the order is let go when that code is removed.
+  creatorCodeId  String?
   updatedAt      DateTime @updatedAt
 
   store SocialShopifyStore @relation(fields: [storeId], references: [id], onDelete: Cascade)
@@ -226,7 +233,123 @@ model SocialPostSale {
   @@unique([storeId, orderKey])
   @@index([organizationId, customerId, day])
   @@index([customerId, postGroup])
+  @@index([customerId, creatorCollabId])
   @@map("social_post_sales")
+}
+
+// Creator desk (Growth desk > Creators): people who make content for the agency's clients. One row
+// per person for the whole agency; what is agreed with a client is in SocialCreatorCollab. Nothing is
+// read from their profiles, sent to them or paid from here.
+model SocialCreator {
+  id             String   @id @default(uuid())
+  organizationId String
+  name           String   @db.VarChar(120)
+  /// Without "@".
+  instagram      String?  @db.VarChar(64)
+  youtube        String?  @db.VarChar(120)
+  /// Any other profile, as typed.
+  otherHandle    String?  @db.VarChar(120)
+  /// phone, email and notes are only shown to people who may draft.
+  phone          String?  @db.VarChar(32)
+  email          String?  @db.VarChar(191)
+  city           String?  @db.VarChar(80)
+  notes          String?  @db.Text
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  collabs SocialCreatorCollab[]
+
+  @@index([organizationId, name])
+  @@map("social_creators")
+}
+
+// One piece of work with a creator for one client.
+model SocialCreatorCollab {
+  id                String   @id @default(uuid())
+  organizationId    String
+  customerId        String
+  creatorId         String
+  title             String   @db.VarChar(160)
+  /// to_contact | contacted | agreed | product_sent | content_received | posted | closed
+  stage             String   @default("to_contact") @db.VarChar(20)
+  stageChangedAt    DateTime @default(now())
+  /// paid | gifted | affiliate
+  dealType          String   @db.VarChar(16)
+  /// Typed by the team, in the store's currency. Only for the estimate: nothing is paid from here.
+  feeAmount         Decimal? @db.Decimal(12, 2)
+  commissionPercent Decimal? @db.Decimal(5, 2)
+  productValue      Decimal? @db.Decimal(12, 2)
+  agreedNote        String?  @db.Text
+  /// The tracked store link (SocialShortLink, kind "creator").
+  shortLinkId       String?
+  createdById       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  creator      SocialCreator              @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  deliverables SocialCreatorDeliverable[]
+  codes        SocialCreatorCode[]
+
+  @@index([organizationId, customerId, stage])
+  @@index([creatorId])
+  @@map("social_creator_collabs")
+}
+
+// One reel, post or story the creator owes or made.
+model SocialCreatorDeliverable {
+  id              String    @id @default(uuid())
+  collabId        String
+  organizationId  String
+  customerId      String
+  /// reel | post | story | video | other
+  kind            String    @db.VarChar(16)
+  dueDate         DateTime? @db.Date
+  /// due | received | posted
+  status          String    @default("due") @db.VarChar(16)
+  statusChangedAt DateTime  @default(now())
+  /// Where the creator posted it. https only, and never opened by the server.
+  postUrl         String?   @db.VarChar(2048)
+  postedAt        DateTime? @db.Date
+  /// Is the ad label on the post? seen | missing | not_checked, ticked by a person who looked.
+  disclosure      String    @default("not_checked") @db.VarChar(16)
+  /// The file the creator sent (SocialMedia of the same client).
+  mediaId         String?
+  /// The creator allowed the client to post the file itself: what for, how they said so, until when.
+  reuseAllowed    Boolean   @default(false)
+  reuseScope      String?   @db.VarChar(255)
+  reuseProof      String?   @db.VarChar(255)
+  reuseUntil      DateTime? @db.Date
+  /// Who wrote the permission down and when. Set by the server.
+  reuseById       String?
+  reuseAt         DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  collab SocialCreatorCollab @relation(fields: [collabId], references: [id], onDelete: Cascade)
+
+  @@index([collabId])
+  @@index([organizationId, customerId])
+  @@map("social_creator_deliverables")
+}
+
+// A coupon code only this creator gives out. A code belongs to one collaboration of a client.
+model SocialCreatorCode {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  collabId       String
+  /// Uppercase.
+  code           String   @db.VarChar(64)
+  /// Orders before this do not count for the creator.
+  startsAt       DateTime
+  createdAt      DateTime @default(now())
+
+  collab SocialCreatorCollab @relation(fields: [collabId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, code])
+  @@index([collabId])
+  @@map("social_creator_codes")
 }
 
 // One row per store per store-local day.

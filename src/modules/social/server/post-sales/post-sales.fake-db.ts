@@ -13,6 +13,7 @@ function fits(value: unknown, filter: unknown): boolean {
     if (op === 'in') return (wanted as unknown[]).map(plain).includes(a);
     if (op === 'not') return a !== b;
     if (a === null || b === null) return false;
+    if (op === 'contains') return String(a).toLowerCase().includes(String(b).toLowerCase());
     if (op === 'gte') return a >= b;
     if (op === 'gt') return a > b;
     if (op === 'lte') return a <= b;
@@ -44,9 +45,13 @@ export function fakeTable(defaults: Row = {}) {
     return row;
   };
   const update = (row: Row, data: Row) => Object.assign(row, data);
+  /** Only the columns that were asked for, so a test sees what a query really hands over. */
+  const pick = (row: Row, select?: Row) =>
+    select ? Object.fromEntries(Object.keys(select).map((key) => [key, row[key]])) : row;
   return {
     rows,
-    findMany: async ({ where }: { where?: Where } = {}) => find(where),
+    findMany: async ({ where, select }: { where?: Where; select?: Row } = {}) =>
+      find(where).map((row) => pick(row, select)),
     findFirst: async ({ where }: { where?: Where }) => find(where)[0] ?? null,
     findUnique: async ({ where }: { where: Where }) => find(where)[0] ?? null,
     count: async ({ where }: { where?: Where }) => find(where).length,

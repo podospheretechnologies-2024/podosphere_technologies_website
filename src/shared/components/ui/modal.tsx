@@ -17,6 +17,8 @@ interface ModalProps {
   title: string;
   description?: string;
   size?: ModalSize;
+  /** "right" is a drawer over the full height; on a phone it fills the screen. */
+  placement?: 'center' | 'right';
   onClose: () => void;
   /**
    * Asked before the dialog closes by itself: ✕, Escape or a click next to it. False keeps it
@@ -66,6 +68,7 @@ export function Modal({
   title,
   description,
   size = 'md',
+  placement = 'center',
   onClose,
   mayClose,
   children,
@@ -92,11 +95,14 @@ export function Modal({
       onClick={handlers.onClick}
       onKeyDown={handlers.onKeyDown}
       className={cn(
-        'border-border bg-surface text-foreground m-auto max-h-[90vh] w-full rounded-xl border p-0 backdrop:bg-black/50',
+        'border-border bg-surface text-foreground w-full border p-0 backdrop:bg-black/50',
+        placement === 'right'
+          ? 'my-0 mr-0 ml-auto h-dvh max-h-dvh'
+          : 'm-auto max-h-[90vh] rounded-xl',
         sizeClasses[size]
       )}
     >
-      <div className="p-6">
+      <div className={placement === 'right' ? 'p-4 sm:p-6' : 'p-6'}>
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold">{title}</h2>

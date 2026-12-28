@@ -1,0 +1,149 @@
+/**
+ * Texts to copy for a creator. Nothing is sent from here. What is not known yet stays as [brackets]
+ * for the person who sends it. Hindi and Hinglish are worded so that they fit any reader.
+ */
+
+export const MESSAGE_LANGUAGES = [
+  { value: 'en', label: 'English' },
+  { value: 'hi', label: 'Hindi' },
+  { value: 'hinglish', label: 'Hinglish' },
+] as const;
+export type MessageLanguage = (typeof MESSAGE_LANGUAGES)[number]['value'];
+
+export const MESSAGE_KINDS = [
+  { id: 'first', label: 'First contact' },
+  { id: 'terms', label: 'Terms' },
+  { id: 'sent', label: 'Product sent' },
+  { id: 'content', label: 'Content reminder' },
+  { id: 'label', label: 'Label reminder' },
+] as const;
+export type MessageKind = (typeof MESSAGE_KINDS)[number]['id'];
+
+export interface MessageValues {
+  creator: string;
+  brand: string;
+  /** e.g. "1 reel, 2 stories" */
+  deliverables: string | null;
+  /** What the creator gets, e.g. "₹8,000" */
+  offer: string | null;
+  dueDate: string | null;
+  code: string | null;
+  link: string | null;
+}
+
+/** What stands there while a value is missing. */
+const MISSING: Record<MessageLanguage, Omit<MessageValues, 'creator' | 'brand'>> = {
+  en: {
+    deliverables: '[what they make]',
+    offer: '[what they get]',
+    dueDate: '[date]',
+    code: '[coupon code]',
+    link: '[link]',
+  },
+  hi: {
+    deliverables: '[क्या बनाना है]',
+    offer: '[बदले में क्या मिलेगा]',
+    dueDate: '[तारीख]',
+    code: '[कूपन कोड]',
+    link: '[लिंक]',
+  },
+  hinglish: {
+    deliverables: '[kya banana hai]',
+    offer: '[badle mein kya milega]',
+    dueDate: '[date]',
+    code: '[coupon code]',
+    link: '[link]',
+  },
+};
+
+const TEXTS: Record<MessageLanguage, Record<MessageKind, string>> = {
+  en: {
+    first: `Hi {creator}, this is the team at {brand}. We enjoy your content and think our products would suit your audience.
+
+Would you be open to working with us? If yes, please share your rates and the best way to reach you. If it is not for you, that is completely fine.`,
+    terms: `Hi {creator}, thank you for saying yes! Here is what we have understood:
+
+What you make: {deliverables}
+What you get: {offer}
+Date: {dueDate}
+
+Please add a clear label to the post, such as #ad or Instagram's Paid partnership. If all of this is right, just reply "Agreed". If you would like to change something, tell us.`,
+    sent: `Hi {creator}, your parcel from {brand} is on its way. Tracking: [tracking link]
+
+Your code for followers: {code}
+Your link: {link}
+
+Please tell us when it arrives, and if anything is damaged or missing.`,
+    content: `Hi {creator}, a friendly reminder about {deliverables} for {brand}. We had planned it for {dueDate}.
+
+How is it going? If you need more time or any details from us, just let us know.`,
+    label: `Hi {creator}, thank you for the lovely post! One small request: we could not find an ad label on it.
+
+Posts that are paid or gifted need a clear one in India. Could you please add #ad at the start of the caption, or turn on Instagram's Paid partnership label? Thank you!`,
+  },
+  hi: {
+    first: `नमस्ते {creator}, हम {brand} की टीम से हैं। आपका कंटेंट हमें बहुत पसंद है और हमें लगता है कि हमारे प्रोडक्ट आपके फ़ॉलोअर्स को अच्छे लगेंगे।
+
+क्या हमारे साथ काम करना आपको अच्छा लगेगा? अगर हाँ, तो कृपया अपने रेट और संपर्क का सबसे अच्छा तरीका बताइए। अगर अभी मन न हो, तो भी कोई बात नहीं।`,
+    terms: `नमस्ते {creator}, हाँ कहने के लिए धन्यवाद! हमारी बात इस तरह तय हुई है:
+
+आपको बनाना है: {deliverables}
+आपको मिलेगा: {offer}
+तारीख: {dueDate}
+
+कृपया पोस्ट पर साफ़ लेबल लगाइए, जैसे #ad या Instagram का Paid partnership। अगर सब ठीक है, तो बस "मंज़ूर है" लिख दीजिए। कुछ बदलना हो, तो हमें बताइए।`,
+    sent: `नमस्ते {creator}, {brand} से आपका पार्सल निकल चुका है। ट्रैकिंग: [ट्रैकिंग लिंक]
+
+फ़ॉलोअर्स के लिए आपका कोड: {code}
+आपका लिंक: {link}
+
+पार्सल मिलने पर कृपया हमें बताइए। कुछ टूटा हो या कम हो, तो वह भी बताइए।`,
+    content: `नमस्ते {creator}, {brand} के लिए {deliverables} की एक छोटी सी याद दिलानी थी। हमने इसके लिए {dueDate} सोचा था।
+
+काम कैसा चल रहा है? अगर थोड़ा और समय या कोई जानकारी चाहिए, तो बस हमें बताइए।`,
+    label: `नमस्ते {creator}, इतनी सुंदर पोस्ट के लिए धन्यवाद! एक छोटा सा अनुरोध है: हमें उस पर विज्ञापन का लेबल नहीं दिखा।
+
+भारत में पेड या गिफ़्टेड पोस्ट पर साफ़ लेबल ज़रूरी है। क्या कैप्शन की शुरुआत में #ad जोड़ना, या Instagram का Paid partnership लेबल चालू करना हो पाएगा? धन्यवाद!`,
+  },
+  hinglish: {
+    first: `Hi {creator}, hum {brand} ki team se hain. Aapka content humein bahut pasand hai aur lagta hai ki hamare products aapke followers ko achhe lagenge.
+
+Kya hamare saath kaam karna aapko achha lagega? Agar haan, to please apne rates aur contact ka sabse achha tareeka bata dijiye. Agar abhi mann na ho, to bhi koi baat nahi.`,
+    terms: `Hi {creator}, haan kehne ke liye thank you! Hamari baat aise tay hui hai:
+
+Aapko banana hai: {deliverables}
+Aapko milega: {offer}
+Date: {dueDate}
+
+Please post par saaf label lagaiye, jaise #ad ya Instagram ka Paid partnership. Agar sab theek hai, to bas "Agreed" reply kar dijiye. Kuch badalna ho, to humein bataiye.`,
+    sent: `Hi {creator}, {brand} se aapka parcel nikal chuka hai. Tracking: [tracking link]
+
+Followers ke liye aapka code: {code}
+Aapka link: {link}
+
+Parcel milne par please humein bataiye. Kuch toota ho ya kam ho, to woh bhi bataiye.`,
+    content: `Hi {creator}, {brand} ke liye {deliverables} ka ek chhota sa reminder. Humne iske liye {dueDate} socha tha.
+
+Kaam kaisa chal raha hai? Agar thoda aur time ya koi detail chahiye, to bas bata dijiye.`,
+    label: `Hi {creator}, itni sundar post ke liye thank you! Ek chhoti si request hai: humein us par ad ka label nahi dikha.
+
+India mein paid ya gifted post par saaf label zaroori hai. Kya caption ki shuruaat mein #ad jodna, ya Instagram ka Paid partnership label on karna ho paayega? Thank you!`,
+  },
+};
+
+export function creatorMessage(
+  kind: MessageKind,
+  language: MessageLanguage,
+  values: MessageValues
+): string {
+  return TEXTS[language][kind].replace(
+    /\{(\w+)\}/g,
+    (whole, key: string) =>
+      values[key as keyof MessageValues] ||
+      MISSING[language][key as keyof (typeof MISSING)['en']] ||
+      whole
+  );
+}
+
+/** There is still something for the sender to fill in. */
+export const hasGaps = (text: string) => /\[[^\]]+\]/.test(text);

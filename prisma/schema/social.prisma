@@ -387,7 +387,8 @@ model SocialShortLink {
   /// Set on a link that belongs to one post (sales per post): `SocialPost.group` and the channel.
   postGroup      String?
   integrationId  String?
-  /// "post" (in the published text) | "bio" | "dm". Null on a link made by hand.
+  /// "post" (in the published text) | "bio" | "dm" | "creator" (Creator desk, without a post).
+  /// Null on a link made by hand.
   kind           String?   @db.VarChar(8)
   /// Goes to the store as utm_content=pp-<trackKey>, so an order can be matched to the post.
   trackKey       String?   @unique @db.VarChar(12)

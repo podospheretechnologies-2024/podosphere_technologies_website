@@ -23,6 +23,7 @@ import { TodayTab, ReviewTab } from './growth-tasks';
 import { PerformanceTab } from './growth-performance';
 import { CampaignPlanTab } from './growth-campaign-plan';
 import { ContentTab } from './growth-content';
+import { CreatorsTab } from './growth-creators';
 import { BlogsTab } from './growth-blogs';
 import { ImagesTab } from './growth-images';
 import { WebsiteTab } from './growth-website';
@@ -613,6 +614,7 @@ function ClientDesk({
       {tab === 'performance' && <PerformanceTab data={data} />}
       {tab === 'campaigns' && <CampaignPlanTab onChange={() => void mutate()} />}
       {tab === 'content' && <ContentTab canReview={data.canReview} />}
+      {tab === 'creators' && <CreatorsTab />}
       {tab === 'blogs' && (
         <BlogsTab onChange={() => void mutate()} storeConnected={data.store.connected} />
       )}
