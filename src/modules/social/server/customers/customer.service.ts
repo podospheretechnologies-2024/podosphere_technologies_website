@@ -443,6 +443,9 @@ export const customerService = {
       });
       // Other people's contact details and terms: with the client gone, nobody can see or delete them.
       await creatorRemovalService.forgetClient(tx, organizationId, customerId);
+      // Words and first names of the client's own customers: nobody needs them after this. The
+      // pictures made from them stay, like all other files and posts of the client.
+      await tx.socialReviewCard.deleteMany({ where: { organizationId, customerId } });
       await tx.socialCustomer.update({
         where: { id: customerId },
         // Free the portal id so the Operations portal can link another client to it.

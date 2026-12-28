@@ -9,7 +9,7 @@ export interface GrowthRequest {
   gc: GrowthClient;
   userId: string;
   userName: string;
-  /** May write drafts and do other day-to-day work on the desk. */
+  /** May make drafts: owner, admin, or the "Draft" right. */
   canDraft: boolean;
   /** May approve / send back tasks, decide ads and blogs, connect the store, change goals. */
   canReview: boolean;
@@ -21,6 +21,8 @@ export interface GrowthRequest {
   canViewAds: boolean;
   /** May see the names of the client's customers: owner, admin, or the "Leads" right. */
   canSeeCustomers: boolean;
+  /** May read the client's comments and messages: owner, admin, or the "Inbox" right. */
+  canReadInbox: boolean;
 }
 
 /**
@@ -47,5 +49,6 @@ export async function growthRequest(
     canSeeClient: (customerId) => access.can('view', customerId),
     canViewAds,
     canSeeCustomers: access.can('leads', gc.customerId),
+    canReadInbox: access.can('inbox', gc.customerId),
   };
 }
