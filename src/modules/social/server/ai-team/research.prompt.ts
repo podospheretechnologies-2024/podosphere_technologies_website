@@ -172,17 +172,30 @@ export function researchMaterial({
   };
 }
 
+/** The task asks for far fewer; an uploaded file can hold anything. */
+const MAX_RAW_IDEAS = 30;
 const COPIED_WORDS = 8;
 const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 
-/** True when `COPIED_WORDS` words in a row are the same as in the other text. */
-export function isCopied(text: string, foreign: string): boolean {
-  const words = wordsOf(text);
+/** Finds texts with `COPIED_WORDS` words in a row that are the same as in the other text. */
+export function copyFinder(foreign: string): (text: string) => boolean {
   const source = ` ${wordsOf(foreign).join(' ')} `;
-  for (let index = 0; index + COPIED_WORDS <= words.length; index += 1) {
-    if (source.includes(` ${words.slice(index, index + COPIED_WORDS).join(' ')} `)) return true;
-  }
-  return false;
+  return (text) => {
+    const words = wordsOf(text);
+    for (let index = 0; index + COPIED_WORDS <= words.length; index += 1) {
+      if (source.includes(` ${words.slice(index, index + COPIED_WORDS).join(' ')} `)) return true;
+    }
+    return false;
+  };
+}
+
+const MIN_HOST_NAME = 8;
+/** "rivalsarees.in" → "rivalsarees": found in "Rival Sarees" too. Short names are common words. */
+function hostName(url: string): string | null {
+  if (!URL.canParse(url)) return null;
+  const name = new URL(url).hostname.replace(/^www\./, '').split('.')[0];
+  const plainName = name.replace(/[^a-z0-9]/g, '');
+  return plainName.length >= MIN_HOST_NAME ? plainName : null;
 }
 
 export function cleanResearch(
@@ -196,6 +209,14 @@ export function cleanResearch(
     [...new Set(keys.map((key) => key.trim()))].flatMap((key) => byKey.get(key) ?? []);
   const readOwn = material.sites.some((site) => site.isOurs && site.pages > 0);
   let leftOut = 0;
+  const isCopied = copyFinder(material.foreignText);
+  const hostNames = material.sites.flatMap((site) =>
+    site.isOurs ? [] : (hostName(site.url) ?? [])
+  );
+  const namesRival = (text: string) => {
+    const joined = text.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return namesOther(text, material.otherNames) || hostNames.some((name) => joined.includes(name));
+  };
 
   // Seen in the code of the page, so these need no AI.
   const ownTools = new Set(
@@ -218,7 +239,7 @@ export function cleanResearch(
   const findings = answer.findings.slice(0, MAX_FINDINGS).flatMap((raw): ResearchFinding[] => {
     const sources = known(raw.sources).filter((source) => !source.isOurs);
     const what = shorten(raw.what, 220);
-    if (sources.length === 0 || !/\p{L}/u.test(what) || isCopied(what, material.foreignText)) {
+    if (sources.length === 0 || !/\p{L}/u.test(what) || isCopied(what)) {
       leftOut += 1;
       return [];
     }
@@ -234,7 +255,7 @@ export function cleanResearch(
   });
 
   const ideas: ResearchIdea[] = [];
-  for (const raw of answer.ideas) {
+  for (const raw of answer.ideas.slice(0, MAX_RAW_IDEAS)) {
     const sources = known(raw.sources);
     const title = shorten(raw.title, 90);
     const seen = shorten(raw.seen, 300);
@@ -244,8 +265,8 @@ export function cleanResearch(
       sources.length > 0 &&
       /\p{L}/u.test(title) &&
       /\p{L}/u.test(ourVersion) &&
-      !isCopied(`${ours}\n${seen}`, material.foreignText) &&
-      !namesOther(`${ours}\n${seen}`, material.otherNames) &&
+      !isCopied(`${ours}\n${seen}`) &&
+      !namesRival(`${ours}\n${seen}`) &&
       unknownFacts(ours, checks.known).length === 0 &&
       !unknownClaims(ours, checks.known) &&
       !hasNewContact(ours, checks.known) &&

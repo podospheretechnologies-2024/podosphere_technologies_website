@@ -1,6 +1,7 @@
 import 'server-only';
 import type { SocialAiTeamJob } from '@/generated/prisma/client';
 import { getServerEnv } from '@/shared/lib/env';
+import { resolveTimeZone } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
@@ -174,7 +175,10 @@ async function reviewContext(job: SocialAiTeamJob) {
   const post = await onePost(job, job.subject);
   const makeJob = (await loadActiveJobs(job, 'MAKE', [job.subject])).get(job.subject);
   const subject = reviewSubject(post, currentMade(post, makeJob));
-  return { post, subject };
+  const wish = subject.made
+    ? ((makeJob?.request as unknown as TeamRequests['MAKE'] | undefined)?.wish ?? null)
+    : null;
+  return { post, subject, wish };
 }
 
 async function prepareReview(job: SocialAiTeamJob): Promise<Prepared> {
@@ -270,11 +274,12 @@ async function prepareResearch(job: SocialAiTeamJob): Promise<Prepared> {
 async function chatFacts(job: SocialAiTeamJob) {
   const { organizationId, customerId } = job;
   const now = new Date();
-  const [customer, rows, posts] = await Promise.all([
+  const [customer, organization, rows, posts] = await Promise.all([
     prisma.socialCustomer.findFirst({
       where: { id: customerId, organizationId },
       select: { name: true },
     }),
+    prisma.organization.findUnique({ where: { id: organizationId }, select: { timeZone: true } }),
     prisma.socialClientMessage.findMany({
       where: { organizationId, customerId },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -288,8 +293,9 @@ async function chatFacts(job: SocialAiTeamJob) {
       },
     }),
   ]);
+  const timeZone = resolveTimeZone(organization?.timeZone);
   const day = (date: Date) =>
-    date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+    date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone });
   const state = (post: TeamPost) =>
     post.state === 'PUBLISHED'
       ? 'published'
@@ -398,13 +404,13 @@ async function resultOf(
 
 /** Without `answer` only the fixed rules look. */
 async function reviewResult(job: SocialAiTeamJob, answer: unknown | null) {
-  const { post, subject } = await reviewContext(job);
+  const { post, subject, wish } = await reviewContext(job);
   const [known, otherPosts] = await Promise.all([
-    // The person's own text and notes are facts; what the maker added is not.
-    loadChecks(job, [post.content, post.brief]),
+    // The person's own text, notes and wish are facts; what the maker added is not.
+    loadChecks(job, [post.content, post.brief, wish]),
     otherTexts(job, post),
   ]);
-  const checks = { ...known, exampleAsked: asksForExample(post.brief) };
+  const checks = { ...known, exampleAsked: asksForExample(`${post.brief ?? ''} ${wish ?? ''}`) };
   const review: PostReview = {
     findings: [
       ...ruleFindings(subject, {
@@ -535,7 +541,8 @@ export const teamRunService = {
   /** Worker entry. */
   async run(id: string, isLastTry: boolean): Promise<void> {
     const { count } = await prisma.socialAiTeamJob.updateMany({
-      where: { id, status: 'QUEUED', activeKey: { not: null } },
+      // RUNNING too: the queue gives a job out again only when the worker that had it is gone.
+      where: { id, status: { in: ['QUEUED', 'RUNNING'] }, activeKey: { not: null } },
       data: { status: 'RUNNING', startedAt: new Date() },
     });
     if (count === 0) return; // Replaced, or done by an earlier try.

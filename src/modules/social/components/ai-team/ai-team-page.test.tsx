@@ -42,6 +42,8 @@ const post = (index: number, over: Partial<TeamPostItem> = {}): TeamPostItem => 
 const overview = (over: Partial<AiTeamOverview> = {}): AiTeamOverview => ({
   client: { id: 'c1', name: 'Aroma' },
   aiReady: true,
+  clientKey: true,
+  canChat: true,
   month: '2027-01',
   months: ['2027-01', '2027-02', '2027-03'],
   timeZone: 'Asia/Kolkata',
@@ -158,7 +160,7 @@ describe('post panel', () => {
         clientId="c1"
         group="g1"
         timeZone="Asia/Kolkata"
-        aiReady
+        aiKey={{ aiReady: true, clientKey: true }}
         postUsd={0.0017}
         canDraft
         onChanged={async () => undefined}

@@ -31,6 +31,7 @@ import {
   reviewPosts,
   saveMadePost,
   slideImageUrl,
+  stopMaking,
   stepOf,
   wishFromFindings,
   type MadeChanges,
@@ -53,21 +54,21 @@ interface PostPanelProps {
   clientId: string;
   group: string;
   timeZone: string;
-  aiReady: boolean;
+  aiKey: { aiReady: boolean; clientKey: boolean };
   postUsd: number;
   canDraft: boolean;
   onChanged: () => Promise<unknown>;
   onClose: () => void;
 }
 
-type PanelAction = 'make' | 'fix' | 'review' | 'save' | 'look' | 'use';
+type PanelAction = 'stop' | 'make' | 'fix' | 'review' | 'save' | 'look' | 'use';
 
 /** One post: what was made, what the reviewer says, and every way to change it. */
 export function PostPanel({
   clientId,
   group,
   timeZone,
-  aiReady,
+  aiKey,
   postUsd,
   canDraft,
   onChanged,
@@ -104,7 +105,10 @@ export function PostPanel({
   function save(action: 'save' | 'look', extra: MadeChanges = {}) {
     setNotice(null);
     return run(action, async () => {
-      const saved = await saveMadePost(clientId, group, { ...changes, ...extra });
+      const saved = await saveMadePost(clientId, group, edits?.version ?? version, {
+        ...changes,
+        ...extra,
+      });
       setEdits(null);
       await mutate(saved, { revalidate: false });
       void onChanged();
@@ -113,7 +117,10 @@ export function PostPanel({
 
   async function putIn() {
     const replaceMedia = Boolean(data?.hasMedia && made?.format !== 'reel');
-    const saved = await putInPost(clientId, group, replaceMedia);
+    const saved = await putInPost(clientId, group, version, replaceMedia).catch((putError) => {
+      void refresh(); // Most often somebody changed the post, and this shows what it is now.
+      throw putError;
+    });
     await mutate(saved, { revalidate: false });
     setNotice('It is in the draft post now. Nothing was sent to the client.');
     void onChanged();
@@ -151,16 +158,26 @@ export function PostPanel({
           clientId={clientId}
           canDraft={canDraft}
           busy={busy}
-          cost={costLine(1, postUsd, aiReady)}
+          cost={costLine(1, postUsd, aiKey)}
           onEdit={setEdits}
           onSave={() => void save('save')}
           onLook={(look) => void save('look', { look })}
+          onStop={() =>
+            void run('stop', async () => {
+              await mutate(await stopMaking(clientId, group), { revalidate: false });
+              void onChanged();
+            })
+          }
           onMake={(input) => start('make', () => makePosts(clientId, [group], input))}
           onFix={(wish) => void start('fix', () => makePosts(clientId, [group], { wish }))}
           onReview={() => void start('review', () => reviewPosts(clientId, [group]))}
           onUse={() => {
             setNotice(null);
-            if (data.review?.must || (data.hasMedia && made?.format !== 'reel')) {
+            if (
+              data.review?.must ||
+              data.made?.outdated ||
+              (data.hasMedia && made?.format !== 'reel')
+            ) {
               setConfirming(true);
             } else {
               void run('use', putIn);
@@ -198,6 +215,12 @@ export function PostPanel({
           {data.hasMedia && made?.format !== 'reel' && (
             <p>The pictures or video that are in the post now are replaced by the new ones.</p>
           )}
+          {data.made?.outdated && (
+            <p>
+              The text on the calendar was changed after this was made. It is replaced by the text
+              here.
+            </p>
+          )}
           <p className="text-muted-foreground">
             The post stays a draft. Nothing goes to the client from here.
           </p>
@@ -221,6 +244,7 @@ interface PanelBodyProps {
   onEdit: (draft: MadeDraft | null) => void;
   onSave: () => void;
   onLook: (look: SlideLook) => void;
+  onStop: () => void;
   onMake: (input: { format: MadePost['format']; wish: string }) => Promise<boolean>;
   onFix: (wish: string) => void;
   onReview: () => void;
@@ -240,6 +264,7 @@ function PanelBody({
   onEdit,
   onSave,
   onLook,
+  onStop,
   onMake,
   onFix,
   onReview,
@@ -311,6 +336,14 @@ function PanelBody({
         {data.made?.state === 'NEEDS_ANSWER' &&
           'This post is in the work file. Download the file on the page and put the answers back.'}
       </div>
+      {data.made?.state === 'NEEDS_ANSWER' && canDraft && (
+        <Button size="sm" variant="secondary" disabled={busy !== null} onClick={onStop}>
+          {busy === 'stop' ? 'Taking it out…' : 'Take it out of the work file'}
+        </Button>
+      )}
+      {(data.made?.state === 'READY' || data.made?.state === 'ACCEPTED') && data.made.note && (
+        <p className="text-warning text-sm">{data.made.note}</p>
+      )}
       {data.made?.state === 'FAILED' && (
         <Problem>The maker could not make it. {data.made.note ?? 'Try again.'}</Problem>
       )}

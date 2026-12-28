@@ -48,7 +48,7 @@ import { publishQueue } from '../publishing/publish.queue';
 import { tagRepository } from '../tags/tag.repository';
 import { toTagItem } from '../tags/tag.service';
 import { contentKey, stepAfterDraftEdit, type DraftThread } from './draft-approval';
-import { postRepository, type CreateGroupData } from './post.repository';
+import { postRepository, type CreateGroupData, type PostVersion } from './post.repository';
 import type {
   CalendarQuery,
   ListPostsQuery,
@@ -673,7 +673,9 @@ export const postService = {
   async update(
     scope: ClientScope,
     group: string,
-    body: SavePostBody
+    body: SavePostBody,
+    /** The rows this change was made for; when one of them changed since, nothing is written. */
+    seen?: readonly PostVersion[]
   ): Promise<{ group: string; approvalStep: SocialApprovalStep | null }> {
     const rows = await findGroupOrThrow(scope, group);
     if (rows.some((row) => row.state === 'PUBLISHED')) {
@@ -700,13 +702,16 @@ export const postService = {
         : (data.approvalStep ?? null);
     // The composer does not send the media brief, so it is carried over to the new rows.
     const description = rows.find((row) => row.description)?.description ?? null;
-    await postRepository.replaceGroup({
-      ...data,
-      approvalStep,
-      description,
-      clientNotes: keepClientNotes(rows),
-      keptSettings: keepOtherSettings(rows, data.publishDate),
-    });
+    await postRepository.replaceGroup(
+      {
+        ...data,
+        approvalStep,
+        description,
+        clientNotes: keepClientNotes(rows),
+        keptSettings: keepOtherSettings(rows, data.publishDate),
+      },
+      ...(seen ? [seen] : [])
+    );
     await recurrenceService.saveForGroup(scope.organizationId, group, body.recurrence);
     await queueForPublishing(scope.organizationId, group);
     if (alert) alertClient(scope.organizationId, alert);

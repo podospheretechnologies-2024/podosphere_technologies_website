@@ -38,7 +38,9 @@ export const keepIdeasSchema = z.object({
 });
 export const makeSchema = z.object({ groups, format: z.enum(MADE_FORMATS).optional(), wish });
 export const reviewSchema = z.object({ groups });
-export const usePostSchema = z.object({ replaceMedia: z.boolean().default(false) });
+/** `updatedAt` of the version on screen, so that nobody writes over what they did not see. */
+const version = z.iso.datetime('Load the page again');
+export const usePostSchema = z.object({ version, replaceMedia: z.boolean().default(false) });
 export const messageSchema = z.object({
   kind: z.enum(['approval', 'reply']),
   language: z.enum(CLIENT_MESSAGE_LANGUAGES),
@@ -68,6 +70,7 @@ const slideSchema = z
   .refine((slide) => slide.title || slide.text, 'A slide needs a title');
 
 export const editMadeSchema = z.object({
+  version,
   look: z.enum(SLIDE_LOOKS).optional(),
   slides: z
     .array(slideSchema)

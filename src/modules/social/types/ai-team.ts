@@ -80,7 +80,7 @@ export type TeamJobState =
 export interface TeamJobInfo {
   id: string;
   state: TeamJobState;
-  /** Why it failed, in words for the team. */
+  /** Why it failed, or what to know about this version, in words for the team. */
   note: string | null;
   /** What the person asked to change. */
   wish: string | null;
@@ -199,6 +199,10 @@ export interface AiTeamOverview {
   client: { id: string; name: string };
   /** The client's AI key works; without it the work goes through the work file. */
   aiReady: boolean;
+  /** False: the AI key is of the workspace, so the agency pays. */
+  clientKey: boolean;
+  /** This person may read the client's chat; the work file can hold parts of it. */
+  canChat: boolean;
   /** 'YYYY-MM' */
   month: string;
   months: string[];

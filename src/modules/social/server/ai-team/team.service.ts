@@ -1,5 +1,4 @@
 import 'server-only';
-import type { SocialAiTeamJob } from '@/generated/prisma/client';
 import { getServerEnv } from '@/shared/lib/env';
 import { resolveTimeZone } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
@@ -40,8 +39,8 @@ import { approvalMessage } from './message.prompt';
 import { renderSlide } from './slides/render-slide';
 import {
   asJson,
-  isBusyJob,
   isStale,
+  failJob,
   loadActiveJobs,
   MESSAGE_SUBJECT,
   replaceJob,
@@ -49,8 +48,10 @@ import {
   saveJob,
   startJobs,
   toJobInfo,
+  type TeamJob,
   type TeamTenant,
 } from './team-jobs';
+import { loadLastResearch } from './research.store';
 import { currentMade, loadTeamPosts, reviewSubject, subjectKey, type TeamPost } from './team-posts';
 import { startReview } from './team-run.service';
 import type { EditMadeBody } from './team.schema';
@@ -102,14 +103,16 @@ const plural = (count: number, one: string, many = `${one}s`) =>
 
 // ------------------------------------------------------------------------------------ posts
 
-function stepOf(post: TeamPost, made: SocialAiTeamJob | undefined): TeamPostStep {
+function stepOf(post: TeamPost, made: TeamJob | undefined, aiReady: boolean): TeamPostStep {
   if (post.state === 'PUBLISHED') return 'PUBLISHED';
   if (post.state === 'ERROR') return 'FAILED';
   if (post.state === 'QUEUE') return 'SCHEDULED';
   if (post.approvalStep === 'APPROVED') return 'APPROVED';
   if (post.approvalStep === 'CLIENT') return 'AT_CLIENT';
   if (post.locked?.includes('[HOLD]')) return 'ON_HOLD';
-  if (made && !isStale(made)) {
+  // A key was added since: that work is started again, not answered in a file.
+  const isDropped = made?.status === 'NEEDS_ANSWER' && aiReady;
+  if (made && !isStale(made) && !isDropped) {
     if (made.status === 'READY') return 'TO_CHECK';
     if (made.status !== 'ACCEPTED' && made.status !== 'FAILED') return 'MAKING';
   }
@@ -120,8 +123,8 @@ function stepOf(post: TeamPost, made: SocialAiTeamJob | undefined): TeamPostStep
 
 function toItem(
   post: TeamPost,
-  made: SocialAiTeamJob | undefined,
-  review: SocialAiTeamJob | undefined,
+  made: TeamJob | undefined,
+  review: TeamJob | undefined,
   aiReady: boolean
 ): TeamPostItem {
   const asked = (made?.request as { format?: MadeFormat } | null)?.format;
@@ -133,7 +136,7 @@ function toItem(
     title: post.title,
     publishDate: post.publishDate.toISOString(),
     channels: post.channels,
-    step: stepOf(post, made),
+    step: stepOf(post, made, aiReady),
     format: asked ?? guessFormat(post.content, post.brief),
     hasMedia: post.media.length > 0,
     locked: post.locked,
@@ -171,10 +174,14 @@ async function findPost(client: TeamClient, group: string): Promise<TeamPost> {
   return post;
 }
 
-async function findMade(client: TeamClient, group: string) {
+/** `version`: what the person had on screen. */
+async function findMade(client: TeamClient, group: string, version?: string) {
   const job = (await loadActiveJobs(client, 'MAKE', [group])).get(group);
   if (!job?.output || !['READY', 'ACCEPTED'].includes(job.status)) {
     throw new HttpError(404, 'Nothing was made for this post yet');
+  }
+  if (version && job.updatedAt.getTime() !== new Date(version).getTime()) {
+    throw new HttpError(409, CHANGED_MEANWHILE);
   }
   return { job, made: job.output as unknown as MadePost };
 }
@@ -203,6 +210,18 @@ async function detail(client: TeamClient, group: string): Promise<TeamPostDetail
 
 // --------------------------------------------------------------------------------- pictures
 
+/** Drawing takes the processor; more at once would slow down everybody on a small server. */
+const DRAW_AT_ONCE = 2;
+const lanes: Promise<unknown>[] = Array.from({ length: DRAW_AT_ONCE }, () => Promise.resolve());
+let nextLane = 0;
+function inTurn<T>(draw: () => Promise<T>): Promise<T> {
+  const lane = nextLane;
+  nextLane = (nextLane + 1) % DRAW_AT_ONCE;
+  const turn = lanes[lane].then(draw);
+  lanes[lane] = turn.catch(() => undefined);
+  return turn;
+}
+
 const BRAND_CACHE_MS = 60_000;
 const brandCache = new Map<string, { until: number; brand: Promise<BrandVisuals> }>();
 
@@ -228,13 +247,9 @@ async function uploadSlides(client: TeamClient, made: MadePost): Promise<string[
   const ids: string[] = [];
   try {
     for (const [index, slide] of made.slides.entries()) {
-      const png = await renderSlide({
-        slide,
-        index,
-        total: made.slides.length,
-        look: made.look,
-        brand,
-      });
+      const png = await inTurn(() =>
+        renderSlide({ slide, index, total: made.slides.length, look: made.look, brand })
+      );
       const item = await mediaService.upload({
         scope: client.scope,
         fileName: `${slug || 'brand'}-${stamp}-${index + 1}.png`,
@@ -258,6 +273,8 @@ async function removePictures(client: TeamClient, ids: readonly string[]) {
 
 // ------------------------------------------------------------------------------------- cost
 
+/** Drawing and uploading ten slides takes less. */
+const USE_MS = 2 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const COST_DAYS = 30;
 /** Enough posts to go by what they really cost. */
@@ -409,7 +426,10 @@ export function describeTeam(input: {
   })();
 
   const asked = byStep('CLIENT_ASKED_CHANGE');
-  const ready = byStep('READY');
+  // Those with a mistake are in the list of the reviewer.
+  const ready = posts.filter(
+    (post) => post.step === 'READY' && !(post.review && !post.review.outdated && post.review.must)
+  ).length;
   if (asked) {
     waiting.push({
       role: 'MAKER',
@@ -484,6 +504,8 @@ export const teamService = {
       theme,
       lastChat,
       waitingForFile,
+      lastResearch,
+      clientKey,
     ] = await Promise.all([
       aiReadyFor(client),
       loadTeamPosts(client, { publishDate: { gte: range.start, lt: range.end } }),
@@ -508,6 +530,8 @@ export const teamService = {
       prisma.socialAiTeamJob.count({
         where: { organizationId, customerId, status: 'NEEDS_ANSWER', activeKey: { not: null } },
       }),
+      loadLastResearch(client),
+      aiSettingsService.isClientOwnedTextConfigured(client.scope).catch(() => false),
     ]);
     const [items, cost] = await Promise.all([
       loadItems(client, posts, aiReady),
@@ -518,7 +542,8 @@ export const teamService = {
     const research = researchJob
       ? {
           job: toJobInfo(researchJob, { outdated: false, aiReady }),
-          result: researchJob.output as unknown as TeamResearch | null,
+          // Until a new one is done, the last one stays on screen.
+          result: (lastResearch?.output ?? null) as unknown as TeamResearch | null,
         }
       : null;
     const messageJob = messageJobs.get(MESSAGE_SUBJECT);
@@ -539,6 +564,8 @@ export const teamService = {
     return {
       client: { id: customerId, name: client.name },
       aiReady,
+      clientKey,
+      canChat,
       month,
       months,
       timeZone,
@@ -627,15 +654,25 @@ export const teamService = {
     await startJobs([id]);
   },
 
+  /** Takes a post out of the work file; the version from before comes back. */
+  async stop(scope: ClientScope, group: string): Promise<TeamPostDetail> {
+    const client = await loadTeamClient(scope);
+    const job = (await loadActiveJobs(client, 'MAKE', [group])).get(group);
+    if (job?.status === 'NEEDS_ANSWER') await failJob(job.id, 'Taken out of the work file.');
+    return detail(client, group);
+  },
+
   async keepIdeas(scope: ClientScope, kept: readonly string[]): Promise<void> {
     const client = await loadTeamClient(scope);
-    const job = (await loadActiveJobs(client, 'RESEARCH', [RESEARCH_SUBJECT])).get(
-      RESEARCH_SUBJECT
-    );
+    const job = await loadLastResearch(client);
     const research = job?.output as unknown as TeamResearch | null | undefined;
-    if (!job || !research || isBusyJob(job)) throw new HttpError(404, 'There is no research yet');
+    if (!job || !research) throw new HttpError(404, 'There is no research yet');
     const ideas = research.ideas.map((idea) => ({ ...idea, kept: kept.includes(idea.id) }));
-    if (!(await saveJob(job, { output: asJson({ ...research, ideas }) }))) {
+    const { count } = await prisma.socialAiTeamJob.updateMany({
+      where: { id: job.id, updatedAt: job.updatedAt },
+      data: { output: asJson({ ...research, ideas }) },
+    });
+    if (count === 0) {
       throw new HttpError(409, CHANGED_MEANWHILE);
     }
   },
@@ -699,7 +736,7 @@ export const teamService = {
     const client = await loadTeamClient(scope);
     const post = await findPost(client, group);
     if (post.locked) throw new HttpError(409, post.locked);
-    const { job, made } = await findMade(client, group);
+    const { job, made } = await findMade(client, group, body.version);
     const slides = body.slides ?? made.slides;
     if (
       (made.format === 'reel') !== (slides.length === 0) ||
@@ -730,7 +767,9 @@ export const teamService = {
       leftOut: body.slides || body.reel ? [] : made.leftOut,
     };
     // Changed after it was put in the post: it has to be put there again.
-    if (!(await saveJob(job, { output: asJson(next), status: 'READY' }))) {
+    if (
+      !(await saveJob(job, { output: asJson(next), status: 'READY', note: null, decidedAt: null }))
+    ) {
       throw new HttpError(409, CHANGED_MEANWHILE);
     }
     return detail(client, group);
@@ -741,13 +780,10 @@ export const teamService = {
     const { made } = await findMade(client, group);
     const slide = made.slides[number - 1];
     if (!slide) throw new HttpError(404, 'Slide not found');
-    return renderSlide({
-      slide,
-      index: number - 1,
-      total: made.slides.length,
-      look: made.look,
-      brand: await brandOf(client),
-    });
+    const brand = await brandOf(client);
+    return inTurn(() =>
+      renderSlide({ slide, index: number - 1, total: made.slides.length, look: made.look, brand })
+    );
   },
 
   /**
@@ -757,13 +793,21 @@ export const teamService = {
   async use(
     scope: ClientScope,
     group: string,
-    { replaceMedia }: { replaceMedia: boolean },
+    { version, replaceMedia }: { version: string; replaceMedia: boolean },
     userId: string
   ): Promise<TeamPostDetail> {
     const client = await loadTeamClient(scope);
+    // Read before everything else: whatever changes from here on stops the write at the end.
+    const seen = await prisma.socialPost.findMany({
+      where: { organizationId: client.organizationId, group, deletedAt: null },
+      select: { id: true, updatedAt: true },
+    });
     const post = await findPost(client, group);
     if (post.locked) throw new HttpError(409, post.locked);
-    const { job, made } = await findMade(client, group);
+    const { job, made } = await findMade(client, group, version);
+    if (job.decidedAt && job.status === 'READY' && Date.now() - job.decidedAt.getTime() < USE_MS) {
+      throw new HttpError(409, 'Somebody is putting it in the post right now.');
+    }
     const isReel = made.format === 'reel';
     if (!isReel && post.media.length > 0 && !replaceMedia) {
       throw new HttpError(
@@ -780,9 +824,19 @@ export const teamService = {
     // The composer writes one text for all channels; where someone gave each its own, they stay.
     const sameText = new Set(saved.posts.map((item) => item.values[0]?.content.trim())).size <= 1;
     const content = captionWithTags(made);
-    const mediaIds = isReel ? null : await uploadSlides(client, made);
+    // The claim ends when it did not work, so that the next press can try again.
+    const release = () =>
+      prisma.socialAiTeamJob
+        .updateMany({
+          where: { id: job.id, decidedAt: claimedAt },
+          data: { decidedAt: job.decidedAt, updatedAt: job.updatedAt },
+        })
+        .catch((error) => console.error('[ai-team] a claim was not released', error));
+    let mediaIds: string[] | null = null;
     try {
-      await postService.update(client.scope, group, {
+      const slideIds = isReel ? null : await uploadSlides(client, made);
+      mediaIds = slideIds;
+      const update: Parameters<typeof postService.update>[2] = {
         type: 'draft',
         date: saved.publishDate,
         tagIds: saved.tags.map((tag) => tag.id),
@@ -799,10 +853,10 @@ export const teamService = {
           ...(item.firstComment ? { firstComment: item.firstComment } : {}),
           values: item.values.map((value, index) => {
             const isFirst = index === 0;
-            const keepsMedia = !isFirst || mediaIds === null;
+            const keepsMedia = !isFirst || slideIds === null;
             return {
               content: isFirst && sameText ? content : value.content,
-              mediaIds: keepsMedia ? value.media.map((file) => file.id) : mediaIds,
+              mediaIds: keepsMedia ? value.media.map((file) => file.id) : slideIds,
               ...(keepsMedia
                 ? {
                     mediaFormats: Object.fromEntries(
@@ -814,9 +868,11 @@ export const teamService = {
             };
           }),
         })),
-      });
+      };
+      await postService.update(client.scope, group, update, seen);
     } catch (error) {
       if (mediaIds) await removePictures(client, mediaIds);
+      await release();
       throw error;
     }
     if (isReel && made.reel) {
@@ -828,13 +884,19 @@ export const teamService = {
           group,
           deletedAt: null,
           parentPostId: null,
+          state: 'DRAFT',
         },
         data: { description: reelNotes(made.reel) },
       });
     }
     const now = await findPost(client, group);
     await prisma.socialAiTeamJob.updateMany({
-      where: { id: job.id, activeKey: { not: null } },
+      // Words saved while the pictures were drawn are not in the post yet, so they stay "to check".
+      where: {
+        id: job.id,
+        activeKey: { not: null },
+        decidedAt: claimedAt,
+      },
       data: {
         status: 'ACCEPTED',
         textKey: textKey(now.content),

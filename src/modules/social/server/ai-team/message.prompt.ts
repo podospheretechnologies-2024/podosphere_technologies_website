@@ -40,7 +40,7 @@ export function approvalMessage(
     hinglish: {
       hello: 'Namaste,',
       ready: `${month} ${count === 1 ? 'ki aapki 1 post' : `ki aapki ${count} posts`} taiyaar ${count === 1 ? 'hai' : 'hain'}, ek baar dekh lijiye.`,
-      more: `aur ${more} posts`,
+      more: `aur ${more} ${more === 1 ? 'post' : 'posts'}`,
       ask: `Apna calendar kholein, har post dekhein aur Approve dabayein. Kuch badalna ho to usi post par likh dein:\n${link}`,
       thanks: 'Dhanyavaad,',
     },

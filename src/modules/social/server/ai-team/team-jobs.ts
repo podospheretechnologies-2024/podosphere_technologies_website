@@ -33,6 +33,9 @@ export interface TeamTenant {
   customerId: string;
 }
 
+/** A job without what was given to the AI, which is large and only the worker needs. */
+export type TeamJob = Omit<SocialAiTeamJob, 'material'>;
+
 export function activeKeyOf(customerId: string, kind: SocialAiTeamJobKind, subject: string) {
   return `${customerId}:${kind}:${subject}`;
 }
@@ -53,7 +56,7 @@ export function isBusyJob(
 }
 
 export function toJobInfo(
-  job: SocialAiTeamJob,
+  job: TeamJob,
   { outdated, aiReady }: { outdated: boolean; aiReady: boolean }
 ): TeamJobInfo {
   const info = (state: TeamJobState, note: string | null): TeamJobInfo => ({
@@ -76,7 +79,7 @@ export async function loadActiveJobs(
   { organizationId, customerId }: TeamTenant,
   kind: SocialAiTeamJobKind,
   subjects: readonly string[]
-): Promise<Map<string, SocialAiTeamJob>> {
+): Promise<Map<string, TeamJob>> {
   if (subjects.length === 0) return new Map();
   const jobs = await prisma.socialAiTeamJob.findMany({
     where: {
@@ -84,6 +87,7 @@ export async function loadActiveJobs(
       customerId,
       activeKey: { in: subjects.map((subject) => activeKeyOf(customerId, kind, subject)) },
     },
+    omit: { material: true },
   });
   return new Map(jobs.map((job) => [job.subject, job]));
 }
@@ -112,6 +116,7 @@ export async function replaceJob(
     return await prisma.$transaction(async (tx) => {
       const current = await tx.socialAiTeamJob.findFirst({
         where: { organizationId, customerId, activeKey },
+        select: { id: true, status: true, startedAt: true, updatedAt: true },
       });
       if (current && isBusyJob(current)) return null;
       if (current) {
@@ -149,19 +154,55 @@ export async function startJobs(ids: readonly string[]): Promise<void> {
   try {
     await enqueueTeamJobs(ids);
   } catch (error) {
-    await prisma.socialAiTeamJob.updateMany({
-      where: { id: { in: [...ids] }, status: 'QUEUED' },
-      data: { status: 'FAILED', note: 'It could not start. Try again in a minute.' },
-    });
+    for (const id of ids) await failJob(id, 'It could not start. Try again in a minute.');
     throw error;
   }
 }
 
-/** Ends a job with a reason for the screen. */
+const OPEN = ['QUEUED', 'RUNNING', 'NEEDS_ANSWER'] as const;
+
+/**
+ * Ends a job with a reason for the screen. When the maker had made this post before, that version
+ * comes back with everything a person changed in it: a new try that fails must not cost their work.
+ */
 export async function failJob(id: string, reason: string): Promise<void> {
-  await prisma.socialAiTeamJob.updateMany({
-    where: { id, status: { in: ['QUEUED', 'RUNNING', 'NEEDS_ANSWER'] } },
-    data: { status: 'FAILED', note: reason.slice(0, NOTE_LENGTH) },
+  await prisma.$transaction(async (tx) => {
+    const job = await tx.socialAiTeamJob.findUnique({ where: { id }, omit: { material: true } });
+    if (!job || !OPEN.some((status) => status === job.status)) return;
+    const before =
+      job.kind === 'MAKE' && job.activeKey
+        ? await tx.socialAiTeamJob.findFirst({
+            where: {
+              organizationId: job.organizationId,
+              customerId: job.customerId,
+              kind: job.kind,
+              subject: job.subject,
+              activeKey: null,
+              status: { in: ['READY', 'ACCEPTED'] },
+              createdAt: { lte: job.createdAt },
+              id: { not: id },
+            },
+            orderBy: { createdAt: 'desc' },
+            select: { id: true },
+          })
+        : null;
+    const { count } = await tx.socialAiTeamJob.updateMany({
+      where: { id, status: job.status, activeKey: job.activeKey },
+      data: {
+        status: 'FAILED',
+        note: reason.slice(0, NOTE_LENGTH),
+        ...(before ? { activeKey: null } : {}),
+      },
+    });
+    if (count && before) {
+      await tx.socialAiTeamJob.update({
+        where: { id: before.id },
+        data: {
+          activeKey: job.activeKey,
+          note: `${reason} You see the version from before.`.slice(0, NOTE_LENGTH),
+        },
+      });
+    }
   });
 }
 

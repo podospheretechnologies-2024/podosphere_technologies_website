@@ -9,7 +9,7 @@ import { cn } from '@/shared/lib/cn';
 import type { AiTeamRole } from '../../config/ai-team';
 import { useAiTeam } from '../../hooks/use-ai-team';
 import { useClientScope } from '../../hooks/use-client-scope';
-import { errorText, matchesFilter, usd, type PostFilter } from '../../lib/ai-team.client';
+import { errorText, keyOwner, matchesFilter, usd, type PostFilter } from '../../lib/ai-team.client';
 import { campaignMonthLabel } from '../../lib/campaign-themes.client';
 import { Empty } from '../growth/growth-ui';
 import { useWorkspaceRole } from '../shell/workspace-role-context';
@@ -90,8 +90,7 @@ function ClientTeam({ clientId, canDraft }: { clientId: string; canDraft: boolea
         <p role="status" className="text-muted-foreground text-sm sm:ml-auto">
           {isLoadingMonth
             ? `Loading ${campaignMonthLabel(month)}…`
-            : data.aiReady &&
-              `Used this month: ${usd(data.cost.monthUsd)}, on the client’s own AI key`}
+            : data.aiReady && `Used this month: ${usd(data.cost.monthUsd)}, on ${keyOwner(data)}`}
         </p>
       </div>
       {error && <Problem>Could not load the newest state. {errorText(error)}</Problem>}
@@ -109,6 +108,7 @@ function ClientTeam({ clientId, canDraft }: { clientId: string; canDraft: boolea
             aiReady={data.aiReady}
             waiting={data.waitingForFile}
             canDraft={canDraft}
+            canChat={data.canChat}
             onChanged={refresh}
           />
         )}
@@ -160,7 +160,7 @@ function ClientTeam({ clientId, canDraft }: { clientId: string; canDraft: boolea
           clientId={clientId}
           group={openPost}
           timeZone={data.timeZone}
-          aiReady={data.aiReady}
+          aiKey={data}
           postUsd={data.cost.postUsd}
           canDraft={canDraft}
           onChanged={refresh}

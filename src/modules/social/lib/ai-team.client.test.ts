@@ -107,11 +107,13 @@ describe('addresses', () => {
 
 describe('cost', () => {
   it('says the cost before the press, and never "nothing" for a small one', () => {
-    expect(costLine(12, 0.0017, true)).toBe(
+    expect(costLine(12, 0.0017, { aiReady: true, clientKey: true })).toBe(
       'About $0.02 for 12 posts, on the client’s own AI key.'
     );
-    expect(costLine(1, 0.0017, true)).toBe('About $0.002 for 1 post, on the client’s own AI key.');
-    expect(costLine(3, 0.0017, false)).toContain('work file');
+    expect(costLine(1, 0.0017, { aiReady: true, clientKey: false })).toBe(
+      'About $0.002 for 1 post, on the AI key of your workspace.'
+    );
+    expect(costLine(3, 0.0017, { aiReady: false, clientKey: false })).toContain('work file');
     expect(usd(0)).toBe('$0.00');
     expect(usd(0.00001)).toBe('$0.001');
   });

@@ -75,6 +75,8 @@ export function ClientHelperSection({
   const text = edited?.text ?? result?.text ?? '';
   const isNewer = edited !== null && edited.version !== version && edited.text !== result?.text;
   const writing = isBusy(job);
+  /** Sent, or put away by somebody: the same words must not go out twice. */
+  const isDone = job?.state === 'ACCEPTED' && text === result?.text;
   const ready = posts.filter((post) => post.step === 'READY').map((post) => post.group);
   const chatHref = `${SOCIAL_BASE_PATH}/client-chat?${new URLSearchParams({ chat: clientId })}`;
 
@@ -213,7 +215,9 @@ export function ClientHelperSection({
               (chatOpen ? (
                 <Button
                   size="sm"
-                  disabled={writing || !text.trim() || sentText === text || hasOpenCheck(text)}
+                  disabled={
+                    writing || !text.trim() || sentText === text || isDone || hasOpenCheck(text)
+                  }
                   onClick={() => setAsking(true)}
                 >
                   <Send aria-hidden className="size-3.5" />
@@ -228,6 +232,11 @@ export function ClientHelperSection({
           {hasOpenCheck(text) && (
             <p role="alert" className="text-warning text-sm">
               Check the fact at the top first, then take that line out.
+            </p>
+          )}
+          {isDone && sentText === null && (
+            <p role="status" className="text-muted-foreground text-sm">
+              This message was sent, or somebody marked it as done.
             </p>
           )}
           {sentText !== null && (
@@ -274,6 +283,13 @@ export function ClientHelperSection({
           }}
           onClose={() => setAsking(false)}
         >
+          {result?.kind === 'approval' && ready.length > 0 && (
+            <p className="text-warning">
+              {plural(ready.length, 'post')} of this month {ready.length === 1 ? 'is' : 'are'} not
+              with the client yet, so they cannot approve {ready.length === 1 ? 'it' : 'them'}. Send
+              the posts first, with the button below this message.
+            </p>
+          )}
           <p>
             It goes into the chat of the client portal now. People at {client.name} can read it.
           </p>

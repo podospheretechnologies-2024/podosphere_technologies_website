@@ -16,6 +16,8 @@ interface WorkFilePanelProps {
   /** Jobs that wait for an answer. */
   waiting: number;
   canDraft: boolean;
+  /** The file can hold parts of the client's chat. */
+  canChat: boolean;
   onChanged: () => Promise<unknown>;
 }
 
@@ -25,6 +27,7 @@ export function WorkFilePanel({
   aiReady,
   waiting,
   canDraft,
+  canChat,
   onChanged,
 }: WorkFilePanelProps) {
   const input = useRef<HTMLInputElement>(null);
@@ -55,7 +58,13 @@ export function WorkFilePanel({
           </>
         )}
       </p>
-      {canDraft && (
+      {canDraft && !canChat && (
+        <p className="text-muted-foreground text-sm">
+          The file can hold parts of the client’s chat, so somebody who may read the chat has to
+          download it and put the answers back.
+        </p>
+      )}
+      {canDraft && canChat && (
         <>
           <ol className="list-decimal space-y-1 pl-5 text-sm">
             <li>Press the buttons on this page, for example “Start research” or “Make”.</li>

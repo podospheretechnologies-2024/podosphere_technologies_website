@@ -167,7 +167,7 @@ export function PostsSection({
               </div>
               <p className="text-muted-foreground text-xs">
                 {makeCount > 0
-                  ? costLine(makeCount, cost.postUsd, aiReady)
+                  ? costLine(makeCount, cost.postUsd, overview)
                   : picked.length > 0
                     ? 'None of the ticked posts can be made now.'
                     : 'No post is missing. Tick posts to make them again or to review them.'}
@@ -223,10 +223,10 @@ function queuedLine(
   aiReady: boolean
 ): string {
   if (queued === 0) return 'Nothing was started.';
-  if (!aiReady) return `${plural(queued, 'post')} went into the work file.`;
+  if (!aiReady && did === 'make') return `${plural(queued, 'post')} went into the work file.`;
   return did === 'make'
     ? `The maker works on ${plural(queued, 'post')}. You can leave this page.`
-    : `The reviewer looks at ${plural(queued, 'post')}.`;
+    : `The reviewer looks at ${plural(queued, 'post')}${aiReady ? '' : ', with the fixed rules only'}.`;
 }
 
 function PostRow({

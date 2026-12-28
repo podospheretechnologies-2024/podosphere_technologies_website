@@ -1,5 +1,5 @@
 import 'server-only';
-import { htmlToText } from '@/shared/server/html-text';
+import { dropBetween, htmlToText } from '@/shared/server/html-text';
 import { HttpError } from '@/shared/server/http-error';
 import { pickPages, sameSite } from '../ai/brand-research.site';
 import { loadWebPage } from '../ai/web-page';
@@ -33,7 +33,7 @@ export interface SiteRead {
 /** Marks that these tools leave in the public code of a page. */
 const TOOLS: [string, RegExp][] = [
   ['Shopify', /cdn\.shopify\.com|Shopify\.theme/i],
-  ['WooCommerce', /woocommerce/i],
+  ['WooCommerce', /plugins\/woocommerce|woocommerce-(?:page|js|no-js)/i],
   ['WordPress', /wp-content|wp-includes/i],
   ['Wix', /static\.wixstatic\.com/i],
   ['Webflow', /assets\.website-files\.com|data-wf-site/i],
@@ -44,11 +44,11 @@ const TOOLS: [string, RegExp][] = [
   ['Microsoft Clarity', /clarity\.ms/i],
   ['Hotjar', /static\.hotjar\.com/i],
   ['WhatsApp chat button', /wa\.me\/|api\.whatsapp\.com\/send|wa\.link\//i],
-  ['Razorpay', /checkout\.razorpay\.com|razorpay/i],
-  ['GoKwik', /gokwik/i],
-  ['Judge.me reviews', /judge\.me/i],
-  ['Klaviyo', /klaviyo/i],
-  ['Interakt', /interakt/i],
+  ['Razorpay', /(?:checkout|cdn)\.razorpay\.com/i],
+  ['GoKwik', /gokwik\.(?:co|io|in)\b|gokwik[\w-]*\.js/i],
+  ['Judge.me reviews', /cdn\.judge\.me|judgeme[\w-]*\.js|jdgm-/i],
+  ['Klaviyo', /static\.klaviyo\.com|klaviyo[\w-]*\.js/i],
+  ['Interakt', /interakt\.(?:ai|shop|js)\b/i],
   ['HubSpot', /js\.hs-scripts\.com|hsforms/i],
   ['Calendly', /calendly\.com/i],
   ['Tawk.to chat', /embed\.tawk\.to/i],
@@ -75,14 +75,18 @@ export function readPage(page: {
   text: string;
   html: string;
 }): SitePageRead {
-  const html = page.html.replace(/<(script|style|noscript|svg)\b[\s\S]{0,200000}?<\/\1>/gi, ' ');
+  const html = dropBetween(
+    page.html,
+    /<(script|style|noscript|svg)\b/gi,
+    ([, tag]) => `</${tag.toLowerCase()}>`
+  );
   return {
     url: page.url,
     title: page.title,
     headings: texts(html, /<h[1-3]\b[^<>]{0,1000}>([\s\S]{0,600}?)<\/h[1-3]>/gi, MAX_HEADINGS),
     buttons: texts(
       html,
-      /<(?:button|a)\b[^<>]{0,300}(?:btn|button|cta)[^<>]{0,700}>([\s\S]{0,300}?)<\/(?:button|a)>/gi,
+      /<(?:button\b[^<>]{0,1000}|a\b[^<>]{0,300}(?:btn|button|cta)[^<>]{0,700})>([\s\S]{0,300}?)<\/(?:button|a)>/gi,
       MAX_BUTTONS
     ),
     text: page.text.slice(0, PAGE_TEXT_LENGTH),

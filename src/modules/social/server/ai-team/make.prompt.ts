@@ -53,7 +53,7 @@ export type MakeAnswer =
 
 const SHARED_RULES = `Rules:
 - Keep the topic, the facts and the language of the post in the input. When it is in Hinglish, write Hinglish; Hindi stays Hindi.
-- Use only facts from the post, its notes and the brand kit. Never invent an offer, price, number, date, result, client name, quote or link. Only when the notes ask for a made-up example may a slide use round invented figures, and that slide must say "Example" in its label or title.
+- Use only facts from the post, its notes and the brand kit. Never invent an offer, price, number, date, result, client name, quote or link. Only when the notes ask for a made-up example may a slide use round invented figures, and that slide must say "Example" in its label or title. The caption never has invented figures.
 - Never use words the brand kit asks to avoid, and never promise a result.
 - Simple words and short sentences. Say one thing at a time. No emoji on slides or on screen.
 - caption: ready to post, at most 900 characters: a first line that makes people stop, short paragraphs, one clear next step. No hashtags in it. Do not repeat every slide in it.
@@ -76,7 +76,7 @@ const SLIDES_TASK = {
 
 Think like a good designer and a good teacher:
 - Slide 1 makes one clear promise. Each next slide keeps a part of it, one idea per slide. The last slide says what to do now.
-- When the post has a numbered list, give each number its own slide, in the same order, with a label like "Check 2 of 7". Never leave one out: with too many for 10 slides, put two in one "list" slide.
+- When the post has a numbered list, give each number its own slide, in the same order, with a label like "Check 2 of 7". Never leave one out: with more than 7, put two on one "list" slide.
 - A slide must be understood without the caption, and in three seconds.
 - Use at least two different layouts between the cover and the last slide. Do not use the same one three times in a row, unless it is a numbered list.
 - The slides show words only; the brand's colours and logo are added by themselves. When the notes ask for photos, screens or drawings, write slides that work without them.`,
@@ -86,7 +86,7 @@ The picture shows words only; the brand's colours and logo are added by itself.`
 } as const;
 
 const REEL_TASK = `Your task: turn one planned post into a short reel script of 15 to 30 seconds that a person of a small team can film with a phone. When the notes ask for animation or a screen recording, describe what the screen shows. A person checks it before it is used.
-- When a name, a role or a line only the team knows is missing, write what is needed in square brackets, like [NAME AND ROLE].
+- When a name, a role or a line only the team knows is missing, write what is needed in square brackets, like [NAME AND ROLE]. Never in the caption.
 - hook: the first line, said or shown in the first 2 seconds.
 - scenes: 3 to 6 in order. timecode like "0-3s", visual (what to film, simple to do), onScreenText (at most 6 words).
 - voiceover: what to say, matching the length.
@@ -153,7 +153,7 @@ export function makeInput(input: MakeInput): string {
 export function guessFormat(content: string, brief: string | null): MadeFormat {
   const start = (brief ?? '').trim().toLowerCase();
   if (/^(carousel|slides?)\b/.test(start)) return 'carousel';
-  if (/^(reel|video|short)\b/.test(start)) return 'reel';
+  if (/^(reel|video|shorts|youtube short)\b/.test(start)) return 'reel';
   if (/^(picture|photo|image|single|static|graphic|quote)\b/.test(start)) return 'picture';
   if (/\b(carousel|slides)\b/.test(start)) return 'carousel';
   if (/\breel\b/.test(start)) return 'reel';
@@ -262,9 +262,8 @@ export function cleanHashtags(tags: readonly string[], checks: TextChecks): stri
 function cleanReel(raw: TeamReelScript, checks: TextChecks, leftOut: string[]): TeamReelScript {
   const usable = (text: string, name: string, limit: number): string => {
     const line = shorten(oneLine(text), limit);
-    const problem = textProblem(line, checks);
-    // A gap only the team can fill stays: a script is notes for them, nothing a client's audience sees.
-    if (problem === GAP) return line;
+    // A gap only the team can fill stays: a script is notes for them, nothing the audience sees.
+    const problem = textProblem(line.replace(/\[[^\]]*\]/g, ' '), checks);
     if (problem) leftOut.push(`Script, ${name}: ${problem}.`);
     return problem ? '' : line;
   };

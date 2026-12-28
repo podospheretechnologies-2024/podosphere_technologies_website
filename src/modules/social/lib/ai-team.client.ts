@@ -105,17 +105,25 @@ export function reviewPosts(clientId: string, groups: string[]): Promise<QueueAn
 export function saveMadePost(
   clientId: string,
   group: string,
+  /** The version these changes were made on. */
+  version: string,
   changes: MadeChanges
 ): Promise<TeamPostDetail> {
-  return send(postDetailUrl(clientId, group), 'PATCH', changes);
+  return send(postDetailUrl(clientId, group), 'PATCH', { ...changes, version });
+}
+
+/** Takes a post out of the work file. */
+export function stopMaking(clientId: string, group: string): Promise<TeamPostDetail> {
+  return send(aiTeamUrl(clientId, `${postPath(group)}/stop`), 'POST', {});
 }
 
 export function putInPost(
   clientId: string,
   group: string,
+  version: string,
   replaceMedia: boolean
 ): Promise<TeamPostDetail> {
-  return send(aiTeamUrl(clientId, `${postPath(group)}/use`), 'POST', { replaceMedia });
+  return send(aiTeamUrl(clientId, `${postPath(group)}/use`), 'POST', { version, replaceMedia });
 }
 
 export function writeClientMessage(
@@ -252,9 +260,20 @@ export function usd(amount: number): string {
 }
 
 /** What a press costs, said before the press. */
-export function costLine(count: number, postUsd: number, aiReady: boolean): string {
-  if (!aiReady) return 'This client has no AI key, so the work goes into the work file. No cost.';
-  return `About ${usd(postUsd * count)} for ${plural(count, 'post')}, on the client’s own AI key.`;
+export function costLine(
+  count: number,
+  postUsd: number,
+  key: { aiReady: boolean; clientKey: boolean }
+): string {
+  if (!key.aiReady) {
+    return 'This client has no AI key, so the work goes into the work file. No cost.';
+  }
+  return `About ${usd(postUsd * count)} for ${plural(count, 'post')}, on ${keyOwner(key)}.`;
+}
+
+/** Who pays, in words. */
+export function keyOwner({ clientKey }: { clientKey: boolean }): string {
+  return clientKey ? 'the client’s own AI key' : 'the AI key of your workspace';
 }
 
 /** "Mon, 4 Jan, 6:30 pm" on the clock of the workspace. */
