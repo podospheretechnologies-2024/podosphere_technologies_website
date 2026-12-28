@@ -6,6 +6,7 @@ import { HttpError } from '@/shared/server/http-error';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { organizationScope } from '@/shared/server/client-scope';
 import { logAudit } from '@/shared/server/audit.service';
+import { baseProvider } from '../../config/channel-traits';
 import {
   CSV_BRIEF_HEADER_HINTS,
   CSV_BRIEF_HEADER_PATTERN,
@@ -265,7 +266,14 @@ function resolveChannelToken(
     return { error: `Username "${raw}" matches multiple accounts; use the channel id` };
   }
 
-  const byProvider = integrations.filter((i) => i.providerIdentifier.toLowerCase() === needle);
+  // "LinkedIn Page" is linkedin-page. A platform name alone means the personal profile when there is
+  // one, as it always did, and the page when that is all there is.
+  const provider = needle.replace(/[\s_]+/g, '-');
+  const exact = integrations.filter((i) => i.providerIdentifier.toLowerCase() === provider);
+  const byProvider =
+    exact.length > 0
+      ? exact
+      : integrations.filter((i) => baseProvider(i.providerIdentifier) === provider);
   if (byProvider.length === 1) return { id: byProvider[0].id, name: byProvider[0].name };
   if (byProvider.length > 1) {
     return {

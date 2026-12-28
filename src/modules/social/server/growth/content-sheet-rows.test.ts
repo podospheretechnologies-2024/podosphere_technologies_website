@@ -5,6 +5,7 @@ import {
   draftBrief,
   draftText,
   isClosed,
+  namedPlatforms,
   otherClientsTab,
   parseTime,
   rowChannels,
@@ -141,6 +142,17 @@ describe('rowChannels', () => {
     expect(ids('')).toEqual(['ig', 'fb']);
     expect(ids('All')).toEqual(['ig', 'fb']);
     expect(ids('', [channels[2]])).toBe('Instagram or Facebook not connected');
+  });
+
+  it('sends LinkedIn to the page or the profile, never to both', () => {
+    const both = [...channels, { id: 'page', providerIdentifier: 'linkedin-page' }];
+    expect(ids('LinkedIn', both)).toEqual(['page']);
+    expect(ids('LinkedIn Page, IG', both)).toEqual(['ig', 'page']);
+    expect(ids('LinkedIn (personal)', both)).toEqual(['li']);
+    expect(ids('LinkedIn', [both[3]])).toEqual(['page']);
+    expect(ids('LinkedIn Page')).toEqual(['li']);
+    // Part of the key that stops a row from being added twice.
+    expect(namedPlatforms({ Platform: 'LinkedIn Page' })).toEqual(['linkedin']);
   });
 
   it('gives the reason when only other platforms are named', () => {

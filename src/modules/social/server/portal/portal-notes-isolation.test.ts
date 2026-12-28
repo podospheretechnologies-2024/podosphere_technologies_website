@@ -53,9 +53,9 @@ describe('portal client notes tenant isolation', () => {
 
   it('only loads CLIENT-step drafts for session org + client', async () => {
     db.socialPost.findMany.mockResolvedValueOnce([]);
-    await expect(approvalService.portalAddNote(session, 'group-b', 'Please revise')).rejects.toThrow(
-      /not found/
-    );
+    await expect(
+      approvalService.portalAddNote(session, 'group-b', 'Please revise')
+    ).rejects.toThrow(/not found/);
     expect(whereOf(db.socialPost.findMany)).toEqual({
       organizationId: ORG,
       customerId: CLIENT_A,
@@ -63,6 +63,15 @@ describe('portal client notes tenant isolation', () => {
       deletedAt: null,
       state: 'DRAFT',
       approvalStep: 'CLIENT',
+    });
+  });
+
+  it('keeps the channel options and other settings of the post', async () => {
+    const settings = { options: { youtube: { title: 'T' } }, seriesDate: '2027-01-04T05:30:00Z' };
+    db.socialPost.findMany.mockResolvedValueOnce([{ id: 'post-a', parentPostId: null, settings }]);
+    await approvalService.portalAddNote(session, 'group-a', 'Nice');
+    expect(db.socialPost.update.mock.calls[0]?.[0]).toMatchObject({
+      data: { settings: { ...settings, clientNotes: [{ text: 'Nice' }] } },
     });
   });
 

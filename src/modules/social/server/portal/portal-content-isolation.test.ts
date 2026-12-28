@@ -63,6 +63,8 @@ const channel = (
 const channels = [
   channel('ig', 'instagram'),
   channel('fb', 'facebook'),
+  channel('yt', 'youtube'),
+  channel('pin', 'pinterest'),
   channel('ig-b', 'instagram', 'client-b'),
   channel('ig-x', 'instagram', 'client-a', 'org-x'),
 ];
@@ -173,13 +175,46 @@ describe('what a client sees in the calendar', () => {
     expect((await portalContentService.get(session, '2027-03', true)).month).toBe('2027-03');
   });
 
+  it('shows the channel options in words, without ids', async () => {
+    const options = {
+      youtube: { title: 'Diwali film', privacy: 'unlisted', thumbnailMediaId: 'media-SECRET' },
+      pinterest: { boardId: 'board-SECRET', boardName: 'Lamps', link: 'https://shop.in/lamp' },
+    };
+    const sent = { approvalStep: 'CLIENT', group: 'one', settings: { options } };
+    store.socialPost = [
+      post('Video', { ...sent, integrationId: 'yt' }),
+      post('Pin', { ...sent, integrationId: 'pin' }),
+      // Options of another platform on this channel would not be published.
+      post('Photo', { ...sent, integrationId: 'ig' }),
+    ];
+    const { needsYou } = await january();
+    expect(needsYou[0]!.channels.map((entry) => entry.details)).toEqual([
+      [
+        { label: 'Title', value: 'Diwali film' },
+        { label: 'Visibility', value: 'Unlisted' },
+        { label: 'Thumbnail', value: 'Own picture' },
+      ],
+      [
+        { label: 'Board', value: 'Lamps' },
+        { label: 'Link', value: 'https://shop.in/lamp' },
+      ],
+      undefined,
+    ]);
+    expect(JSON.stringify(needsYou)).not.toContain('SECRET');
+  });
+
   it('says that the team works on a change, without the unfinished version', async () => {
     const asked = {
       clientNotes: [
         { at: '2026-12-20T10:00:00.000Z', text: 'New photo', approverId: 'x', kind: 'change' },
       ],
     };
-    const edited = { settings: asked, title: 'SECRET title', media: [{ url: '/SECRET.jpg' }] };
+    const options = { youtube: { title: 'SECRET option' } };
+    const edited = {
+      settings: { ...asked, options },
+      title: 'SECRET title',
+      media: [{ url: '/SECRET.jpg' }],
+    };
     store.socialPost = [
       post('SECRET edited', { ...edited, group: 'one', firstComment: 'SECRET comment' }),
       post('SECRET reply', { group: 'one', parentPostId: `p${nextId}` }),

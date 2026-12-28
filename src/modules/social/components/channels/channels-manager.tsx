@@ -26,8 +26,8 @@ import { ProviderMark } from './provider-mark';
 interface ChannelsManagerProps {
   connected?: string;
   connectError?: string;
-  /** Meta OAuth returned several Pages: open the Page picker (PS-01). */
-  pickPages?: boolean;
+  /** The provider whose login returned several Pages: open the Page picker (PS-01). */
+  pickPages?: string;
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -219,7 +219,9 @@ export function ChannelsManager({ connected, connectError, pickPages }: Channels
         </div>
       )}
 
-      {canManageCampaigns && pickerOpen ? <PendingPagesPicker onDone={closePicker} /> : null}
+      {canManageCampaigns && pickerOpen && pickPages ? (
+        <PendingPagesPicker provider={pickPages} onDone={closePicker} />
+      ) : null}
 
       {canManageCampaigns ? (
         <AddChannelDialog
