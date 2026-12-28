@@ -5,11 +5,13 @@ import { getAlertQueue, closeAlertQueue, ALERT_JOB, ALERT_QUEUE_NAME } from './a
 import { alertService } from './alert.service';
 import { agencyWhatsAppService } from '../whatsapp/agency-whatsapp.service';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
+import { deleteOldWebsiteChats } from '../website-chat/website-cleanup';
 
 const EVALUATE_ALERTS_EVERY_MS = 60 * 60 * 1000; // Hourly
 const SLA_SWEEP_EVERY_MS = 5 * 60 * 1000; // Every 5 minutes
 const LEAD_FOLLOW_UPS_EVERY_MS = 10 * 60 * 1000; // WhatsApp follow-ups to leads
 const AGENCY_REMINDERS_EVERY_MS = 60 * 60 * 1000; // Approval + payment WhatsApp
+const WEBSITE_CHAT_CLEANUP_EVERY_MS = 24 * 60 * 60 * 1000; // Daily
 
 function processJob(job: Job) {
   switch (job.name) {
@@ -23,6 +25,8 @@ function processJob(job: Job) {
       return agencyWhatsAppService.runApprovalReminders();
     case ALERT_JOB.agencyPaymentReminders:
       return agencyWhatsAppService.runPaymentReminders();
+    case ALERT_JOB.websiteChatCleanup:
+      return deleteOldWebsiteChats();
     default:
       throw new Error(`Unknown job "${job.name}"`);
   }
@@ -55,6 +59,11 @@ export async function startAlertWorker(): Promise<{ close(): Promise<void> }> {
     ALERT_JOB.agencyPaymentReminders,
     { every: AGENCY_REMINDERS_EVERY_MS },
     { name: ALERT_JOB.agencyPaymentReminders }
+  );
+  await queue.upsertJobScheduler(
+    ALERT_JOB.websiteChatCleanup,
+    { every: WEBSITE_CHAT_CLEANUP_EVERY_MS },
+    { name: ALERT_JOB.websiteChatCleanup }
   );
   const worker = new Worker(ALERT_QUEUE_NAME, processJob, {
     connection: createQueueConnection(),
