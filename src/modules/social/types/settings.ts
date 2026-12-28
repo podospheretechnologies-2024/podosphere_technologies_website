@@ -1,3 +1,4 @@
+import type { MediaFormat } from './media';
 import type { PostMedia } from './post';
 
 export interface SignatureItem {
@@ -53,5 +54,5 @@ export interface CreateTemplateInput {
   name: string;
   integrationIds: string[];
   tagIds: string[];
-  values: { content: string; mediaIds: string[] }[];
+  values: { content: string; mediaIds: string[]; mediaFormats?: Record<string, MediaFormat> }[];
 }

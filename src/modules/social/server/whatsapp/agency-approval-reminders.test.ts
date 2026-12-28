@@ -146,4 +146,28 @@ describe('approval reminders', () => {
     ]);
     expect(sent.every((message) => !message.variables.join().includes('token'))).toBe(true);
   });
+
+  it('says before a send if a WhatsApp message goes too', async () => {
+    const plan = (client: object | null) => {
+      db.socialCustomer.findFirst.mockResolvedValueOnce(client);
+      return agencyWhatsAppService.approvalAlertPlan('org-a', 'client-a');
+    };
+    const client = {
+      whatsappPhone: '+91 98888 88888',
+      whatsappApprovalLastAt: null as Date | null,
+      approvers: [] as { phone: string }[],
+    };
+    const byApprover = { ...client, whatsappPhone: null, approvers: [{ phone: '917777777777' }] };
+    expect(await plan(client)).toBe('now');
+    expect(await plan(byApprover)).toBe('now');
+    expect(await plan({ ...client, whatsappApprovalLastAt: hoursAgo(23) })).toBe('later');
+    expect(await plan({ ...byApprover, whatsappApprovalLastAt: hoursAgo(23) })).toBeNull();
+    // Switched off, or no number at all.
+    expect(await plan(null)).toBeNull();
+    expect(await plan({ ...client, whatsappPhone: null })).toBeNull();
+
+    vi.setSystemTime(new Date('2026-12-28T16:00:00Z'));
+    expect(await plan(client)).toBe('later');
+    expect(wa.sendFromAgency).not.toHaveBeenCalled();
+  });
 });

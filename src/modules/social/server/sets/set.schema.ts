@@ -1,5 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
+import { MEDIA_FORMATS } from '../../config/media';
 import { POST_CONTENT_MAX_LENGTH, POST_MAX_MEDIA, POST_MAX_THREAD_ITEMS } from '../../config/posts';
 import { POST_MAX_TAGS, TEMPLATE_NAME_MAX_LENGTH } from '../../config/settings';
 
@@ -18,6 +19,7 @@ export const createSetSchema = z.object({
       z.object({
         content: z.string().max(POST_CONTENT_MAX_LENGTH),
         mediaIds: z.array(z.string().min(1)).max(POST_MAX_MEDIA).default([]),
+        mediaFormats: z.record(z.string(), z.enum(MEDIA_FORMATS)).optional(),
       })
     )
     .min(1)

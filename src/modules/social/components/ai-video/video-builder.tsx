@@ -360,7 +360,8 @@ export function VideoBuilder({
 
       <MediaPicker
         open={pickerOpen}
-        alreadySelected={0}
+        alreadySelected={[]}
+        onePictureFor="the background"
         onClose={() => setPickerOpen(false)}
         onInsert={(media) => {
           const found = media.find((entry) => entry.type === 'image');

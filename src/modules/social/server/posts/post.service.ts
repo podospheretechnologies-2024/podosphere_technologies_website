@@ -21,6 +21,7 @@ import { POST_CONTENT_MAX_LENGTH, POSTS_PAGE_SIZE } from '../../config/posts';
 import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import { threadPublishProblem } from '../../config/publish-rules';
 import { readClientNotes, type ClientNote } from '../../lib/client-notes';
+import { withPostFormat } from '../../lib/post-media';
 import type {
   PostChannel,
   PostGroup,
@@ -154,7 +155,7 @@ function isAgreed(rows: PostRow[]): boolean {
 }
 
 function toThreadItem(row: PostRow): PostThreadItem {
-  return { content: row.content, media: readMedia(row.media), delay: row.delay };
+  return { content: row.content, media: withPostFormat(readMedia(row.media)), delay: row.delay };
 }
 
 // Rebuilds each channel's thread by walking the parent -> child chain.
@@ -257,7 +258,6 @@ async function buildGroupData(
     if (item.customerId == null) return true;
     return scope.customerIds.includes(item.customerId);
   });
-  const mimeTypeById = new Map(mediaInScope.map((item) => [item.id, item.mimeType]));
   const mediaById = new Map<string, PostMedia>(
     mediaInScope.map((item) => [
       item.id,
@@ -267,6 +267,10 @@ async function buildGroupData(
         type: item.type === 'VIDEO' ? 'video' : 'image',
         format: item.format === 'REEL' ? 'reel' : item.format === 'STORY' ? 'story' : 'post',
         alt: item.alt,
+        mimeType: item.mimeType,
+        width: item.width,
+        height: item.height,
+        fileSize: item.fileSize,
       },
     ])
   );
@@ -321,7 +325,12 @@ async function buildGroupData(
       }
       return {
         content,
-        media: value.mediaIds.map((id) => mediaById.get(id)!),
+        media: withPostFormat(
+          value.mediaIds.map((id) => {
+            const item = mediaById.get(id)!;
+            return { ...item, format: value.mediaFormats?.[id] ?? item.format };
+          })
+        ),
         delay: index === 0 ? 0 : value.delay,
       };
     });
@@ -343,16 +352,9 @@ async function buildGroupData(
       : threadPublishProblem(
           integration.providerIdentifier,
           values.map((value, index) => ({
-            content: value.content,
+            ...value,
             options: index === 0 ? options : undefined,
-            ...(index === 0 && thumbnailId
-              ? { thumbnail: { mimeType: mimeTypeById.get(thumbnailId) } }
-              : {}),
-            media: value.media.map((item) => ({
-              type: item.type,
-              format: item.format,
-              mimeType: mimeTypeById.get(item.id),
-            })),
+            ...(index === 0 && thumbnailId ? { thumbnail: mediaById.get(thumbnailId) } : {}),
           }))
         );
     if (problem) {
@@ -485,7 +487,7 @@ async function toListItems(organizationId: string, posts: PostRow[]): Promise<Po
     publishDate: post.publishDate.toISOString(),
     content: post.content,
     mediaBrief: post.state === 'DRAFT' ? post.description : null,
-    media: readMedia(post.media),
+    media: withPostFormat(readMedia(post.media)),
     commentsCount: comments.get(`${post.group}:${post.integrationId}`) ?? 0,
     releaseUrl: post.releaseUrl,
     error: post.error,

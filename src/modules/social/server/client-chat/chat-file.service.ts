@@ -31,9 +31,13 @@ function secret(): Uint8Array {
   return new TextEncoder().encode(getServerEnv().SESSION_SECRET);
 }
 
+export function isPdf(bytes: Uint8Array): boolean {
+  return String.fromCharCode(...bytes.subarray(0, 5)) === '%PDF-';
+}
+
 /** Real type from the first bytes; the browser's file name and type are never trusted. */
 function detectChatFile(bytes: Uint8Array): { mimeType: ChatFileType; extension: string } | null {
-  if (String.fromCharCode(...bytes.subarray(0, 5)) === '%PDF-') {
+  if (isPdf(bytes)) {
     return { mimeType: 'application/pdf', extension: 'pdf' };
   }
   const detected = detectFileType(bytes);

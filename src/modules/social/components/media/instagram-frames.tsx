@@ -173,6 +173,31 @@ function SoundToggle({
   );
 }
 
+/** One slide of a carousel. Only the one on screen plays. */
+function CarouselSlide({
+  media,
+  playing,
+  muted,
+  label,
+}: {
+  media: MediaItem;
+  playing: boolean;
+  muted: boolean;
+  label: string;
+}) {
+  const videoRef = useActiveVideo(playing);
+  return (
+    <div
+      role="group"
+      aria-roledescription="slide"
+      aria-label={label}
+      className="relative h-full w-full shrink-0 snap-center snap-always"
+    >
+      <FrameMedia media={media} muted={muted} videoRef={videoRef} />
+    </div>
+  );
+}
+
 export function InstagramPostFrame({
   media,
   accountName,
@@ -187,6 +212,7 @@ export function InstagramPostFrame({
   const slideKey = slides.map((slide) => slide.id).join('|');
   const [index, setIndex] = useState(0);
   const current = slides[Math.min(index, slides.length - 1)] ?? media;
+  const stripRef = useRef<HTMLDivElement>(null);
   const videoRef = useActiveVideo(active && current.type === 'video');
   const [muted, setMuted] = useState(true);
   const handle = plain ? accountName : toHandle(accountName);
@@ -195,14 +221,21 @@ export function InstagramPostFrame({
 
   useEffect(() => {
     setIndex(0);
+    stripRef.current?.scrollTo({ left: 0, behavior: 'instant' });
   }, [slideKey]);
 
-  function go(delta: number) {
-    setIndex((currentIndex) => {
-      const next = currentIndex + delta;
-      if (next < 0 || next >= slides.length) return currentIndex;
-      return next;
-    });
+  /** Arrows and dots move the same strip a finger does; the number follows the strip. */
+  function show(next: number) {
+    const strip = stripRef.current;
+    if (!strip || next < 0 || next >= slides.length) return;
+    strip.scrollTo({ left: next * strip.clientWidth });
+  }
+
+  function followStrip() {
+    const strip = stripRef.current;
+    if (!strip || strip.clientWidth === 0) return;
+    const next = Math.round(strip.scrollLeft / strip.clientWidth);
+    setIndex(Math.min(Math.max(next, 0), slides.length - 1));
   }
 
   return (
@@ -214,7 +247,25 @@ export function InstagramPostFrame({
       </div>
 
       <div className="relative aspect-[4/5] bg-neutral-100">
-        <FrameMedia media={current} muted={muted} videoRef={videoRef} />
+        {isCarousel ? (
+          <div
+            ref={stripRef}
+            onScroll={followStrip}
+            className="flex h-full snap-x snap-mandatory [scrollbar-width:none] overflow-x-auto overflow-y-hidden overscroll-x-contain motion-safe:scroll-smooth [&::-webkit-scrollbar]:hidden"
+          >
+            {slides.map((slide, slideIndex) => (
+              <CarouselSlide
+                key={slide.id}
+                media={slide}
+                playing={active && slideIndex === index}
+                muted={muted}
+                label={`${slideIndex + 1} of ${slides.length}`}
+              />
+            ))}
+          </div>
+        ) : (
+          <FrameMedia media={current} muted={muted} videoRef={videoRef} />
+        )}
         {current.type === 'video' && controls && (
           <SoundToggle
             muted={muted}
@@ -227,8 +278,8 @@ export function InstagramPostFrame({
             {index > 0 && (
               <button
                 type="button"
-                aria-label="Previous image"
-                onClick={() => go(-1)}
+                aria-label="Previous slide"
+                onClick={() => show(index - 1)}
                 className="absolute top-1/2 left-2 z-10 flex size-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white transition hover:bg-black/70"
               >
                 <ChevronLeft className="size-4" />
@@ -237,8 +288,8 @@ export function InstagramPostFrame({
             {index < slides.length - 1 && (
               <button
                 type="button"
-                aria-label="Next image"
-                onClick={() => go(1)}
+                aria-label="Next slide"
+                onClick={() => show(index + 1)}
                 className="absolute top-1/2 right-2 z-10 flex size-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white transition hover:bg-black/70"
               >
                 <ChevronRight className="size-4" />
@@ -247,18 +298,23 @@ export function InstagramPostFrame({
             <div className="absolute top-3 right-3 z-10 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white tabular-nums">
               {index + 1}/{slides.length}
             </div>
-            <div className="absolute inset-x-0 bottom-3 z-10 flex justify-center gap-1">
+            <div className="pointer-events-none absolute inset-x-0 bottom-2 z-10 flex justify-center *:pointer-events-auto">
               {slides.map((slide, slideIndex) => (
                 <button
                   key={slide.id}
                   type="button"
-                  aria-label={`Go to image ${slideIndex + 1}`}
-                  onClick={() => setIndex(slideIndex)}
-                  className={cn(
-                    'size-1.5 rounded-full transition',
-                    slideIndex === index ? 'bg-white' : 'bg-white/45'
-                  )}
-                />
+                  aria-label={`Go to slide ${slideIndex + 1}`}
+                  onClick={() => show(slideIndex)}
+                  aria-current={slideIndex === index || undefined}
+                  className="p-1"
+                >
+                  <span
+                    className={cn(
+                      'block size-1.5 rounded-full transition',
+                      slideIndex === index ? 'bg-white' : 'bg-white/45'
+                    )}
+                  />
+                </button>
               ))}
             </div>
           </>
