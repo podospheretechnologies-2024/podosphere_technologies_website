@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.128.0",
+    "@huggingface/transformers": "^4.3.2",
     "@mediabunny/aac-encoder": "^1.66.8",
     "@prisma/adapter-mariadb": "7.10.0",
     "@prisma/client": "7.10.0",

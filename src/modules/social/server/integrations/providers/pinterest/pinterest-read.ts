@@ -1,10 +1,8 @@
 import 'server-only';
 import type { SocialIntegration } from '@/generated/prisma/client';
-import { customerIdAllowed, type ClientScope } from '@/shared/server/client-scope';
+import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
-import { ProviderError, TransientProviderError } from '../../core/provider.errors';
-import { integrationRepository } from '../../integration.repository';
-import { integrationService } from '../../integration.service';
+import { findChannelToRead, mustReconnect, tokenToRead } from '../../channel-read';
 import { PINTEREST_API_URL, pinterestErrorMessage } from './pinterest-api';
 
 /*
@@ -14,40 +12,18 @@ import { PINTEREST_API_URL, pinterestErrorMessage } from './pinterest-api';
 const READ_TIMEOUT_MS = 15 * 1000;
 
 /** The Pinterest channel with this id, or a 404 when it is outside the scope. */
-export async function findPinterestChannel(
+export function findPinterestChannel(
   scope: ClientScope,
   integrationId: string
 ): Promise<SocialIntegration> {
-  const integration = await integrationRepository.findById(scope.organizationId, integrationId);
-  if (!integration || !customerIdAllowed(scope, integration.customerId)) {
-    throw new HttpError(404, 'Channel not found');
-  }
-  if (integration.providerIdentifier !== 'pinterest') {
-    throw new HttpError(400, 'This is not a Pinterest channel');
-  }
-  return integration;
-}
-
-function mustReconnect(integration: SocialIntegration): HttpError {
-  return new HttpError(409, `${integration.name} must be reconnected on the Channels page`);
-}
-
-async function accessTokenOf(integration: SocialIntegration): Promise<string> {
-  if (integration.refreshNeeded) throw mustReconnect(integration);
-  try {
-    return await integrationService.getAccessToken(integration);
-  } catch (error) {
-    if (error instanceof TransientProviderError) throw new HttpError(502, error.message);
-    if (error instanceof ProviderError) throw mustReconnect(integration);
-    throw error;
-  }
+  return findChannelToRead(scope, integrationId, 'pinterest', 'a Pinterest');
 }
 
 export type PinterestGet = <T>(path: string, params: Record<string, string>) => Promise<T>;
 
 /** GET requests as this channel; all of them together get one time limit. */
 export async function pinterestReader(integration: SocialIntegration): Promise<PinterestGet> {
-  const accessToken = await accessTokenOf(integration);
+  const accessToken = await tokenToRead(integration);
   const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
 
   return async <T>(path: string, params: Record<string, string>): Promise<T> => {

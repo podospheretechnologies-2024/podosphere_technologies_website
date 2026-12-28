@@ -99,6 +99,7 @@ model Organization {
   teamChats             SocialTeamChat[]
   teamMessages          SocialTeamMessage[]
   clientMessageReads    SocialClientMessageRead[]
+  approvalReminders     SocialApprovalReminder[]
   opsClients            OpsClient[]
   opsClientServices     OpsClientService[]
   opsPayments           OpsPayment[]
