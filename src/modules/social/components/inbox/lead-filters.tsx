@@ -63,7 +63,7 @@ export function LeadFilterBar({
             <Select
               key={key}
               aria-label={label}
-              className="w-auto max-w-full"
+              className="sm:w-auto sm:max-w-60"
               value={filters[key]}
               onChange={(event) => onChange({ ...filters, [key]: event.target.value })}
             >
