@@ -105,6 +105,16 @@ describe('addresses', () => {
   });
 });
 
+describe('the step of a reel', () => {
+  it('asks for the video once the script is in the post', () => {
+    const made = job({ state: 'ACCEPTED' });
+    expect(stepOf(post({ step: 'TO_MAKE', made })).label).toBe(
+      'Script is in the post, add the video'
+    );
+    expect(stepOf(post({ step: 'TO_MAKE', made: null })).label).toBe('To make');
+  });
+});
+
 describe('cost', () => {
   it('says the cost before the press, and never "nothing" for a small one', () => {
     expect(costLine(12, 0.0017, { aiReady: true, clientKey: true })).toBe(

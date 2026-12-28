@@ -205,6 +205,10 @@ const STEPS: Record<TeamPostStep, { label: string; tone: Tone }> = {
 /** Where a post is now. "Being made" says more when we know more. */
 export function stepOf(post: Pick<TeamPostItem, 'step' | 'made'>): { label: string; tone: Tone } {
   const step = STEPS[post.step];
+  // A script went into the notes; the video itself is still to be filmed.
+  if (post.step === 'TO_MAKE' && post.made?.state === 'ACCEPTED') {
+    return { label: 'Script is in the post, add the video', tone: 'info' };
+  }
   if (post.step !== 'MAKING') return step;
   if (post.made?.state === 'QUEUED') return { ...step, label: 'Waits for its turn' };
   if (post.made?.state === 'NEEDS_ANSWER') return { ...step, label: 'Waits for the work file' };
