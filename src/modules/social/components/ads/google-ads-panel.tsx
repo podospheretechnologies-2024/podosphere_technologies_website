@@ -411,11 +411,13 @@ export function GoogleAdsPanel() {
             <div className="min-w-0">
               <h2 className="text-foreground text-base font-semibold tracking-tight">Google Ads</h2>
               <p className="text-muted-foreground mt-0.5 text-sm">
-                {!isAdmin
-                  ? 'Spend, campaigns and conversions of this client (read-only).'
-                  : connection?.connected
-                    ? `Connected as ${connection.email}. Every change here changes the real account and asks you first.`
-                    : 'Connect your Google Ads login to see spend, campaigns and conversions here.'}
+                {!connection?.connected
+                  ? isAdmin
+                    ? 'Google Ads is not connected yet. Connect your Google Ads login to see spend, campaigns and conversions here.'
+                    : 'Google Ads is not connected yet. A workspace admin can connect it.'
+                  : !isAdmin
+                    ? 'Spend, campaigns and conversions of this client (read-only).'
+                    : `Connected as ${connection.email}. Every change here changes the real account and asks you first.`}
               </p>
             </div>
           </div>
@@ -483,7 +485,7 @@ export function GoogleAdsPanel() {
         )}
       </Card>
 
-      {(connection?.connected || !isAdmin) && accounts.length === 0 && !connection?.lastError && (
+      {connection?.connected && accounts.length === 0 && !connection?.lastError && (
         <p className="text-muted-foreground border-border rounded-xl border border-dashed px-3 py-6 text-center text-sm">
           {isAdmin
             ? 'No Google Ads accounts are visible for this client scope. Use “Sync accounts”, or assign an account to this client.'

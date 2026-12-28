@@ -382,8 +382,17 @@ interface DiscoveredAccount {
   loginCustomerId: string | null;
 }
 
-/** Lists accessible customers, expanding manager accounts into their client accounts. */
-async function discoverAccounts(accessToken: string): Promise<DiscoveredAccount[]> {
+interface Discovery {
+  accounts: DiscoveredAccount[];
+  /** Customers Google refused to read this time: what is saved for them stays. */
+  unread: string[];
+}
+
+/**
+ * Lists accessible customers, expanding manager accounts into their client accounts. Throws
+ * Google's own reason when it refused every one of them.
+ */
+async function discoverAccounts(accessToken: string): Promise<Discovery> {
   const { defaultLoginCustomerId } = requireConfigured();
   const listed = await adsRequest<{ resourceNames?: string[] }>(
     'customers:listAccessibleCustomers',
@@ -393,6 +402,8 @@ async function discoverAccounts(accessToken: string): Promise<DiscoveredAccount[
   const ids = (listed.resourceNames ?? []).map((name) => name.replace('customers/', ''));
   const found = new Map<string, DiscoveredAccount>();
   const managers: string[] = [];
+  const unread: string[] = [];
+  let firstError: unknown = null;
 
   for (const id of ids) {
     try {
@@ -416,8 +427,10 @@ async function discoverAccounts(accessToken: string): Promise<DiscoveredAccount[
         status: customer.status ?? 'UNKNOWN',
         loginCustomerId: defaultLoginCustomerId ?? null,
       });
-    } catch {
+    } catch (error) {
       // Not every accessible customer is queryable (cancelled, no permission); skip it.
+      unread.push(id);
+      firstError ??= error;
     }
   }
 
@@ -441,17 +454,20 @@ async function discoverAccounts(accessToken: string): Promise<DiscoveredAccount[
           loginCustomerId: managerId,
         });
       }
-    } catch {
+    } catch (error) {
       // Manager not readable with this login; its clients are skipped.
+      unread.push(managerId);
+      firstError ??= error;
     }
   }
 
-  return [...found.values()];
+  if (found.size === 0 && firstError) throw firstError;
+  return { accounts: [...found.values()], unread };
 }
 
 async function syncAccounts(connection: ConnectionRow, accessToken: string) {
   try {
-    const accounts = await discoverAccounts(accessToken);
+    const { accounts, unread } = await discoverAccounts(accessToken);
     for (const account of accounts) {
       await prisma.socialGoogleAdsAccount.upsert({
         where: {
@@ -477,7 +493,11 @@ async function syncAccounts(connection: ConnectionRow, accessToken: string) {
     await prisma.socialGoogleAdsAccount.deleteMany({
       where: {
         connectionId: connection.id,
-        googleCustomerId: { notIn: accounts.map((account) => account.googleCustomerId) },
+        googleCustomerId: {
+          notIn: [...accounts.map((account) => account.googleCustomerId), ...unread],
+        },
+        // `not in` alone would also skip rows without a manager, so those are named.
+        OR: [{ loginCustomerId: null }, { loginCustomerId: { notIn: unread } }],
       },
     });
     await prisma.socialGoogleAdsConnection.update({

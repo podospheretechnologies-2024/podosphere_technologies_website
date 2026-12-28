@@ -47,7 +47,7 @@ export function GoogleAdsTable<T>({
       </h3>
       {note && <p className="text-muted-foreground text-xs">{note}</p>}
       {rows.length === 0 ? (
-        <p className="text-muted-foreground text-sm">Nothing in this date range.</p>
+        <p className="text-muted-foreground text-sm">Nothing to show.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[560px] text-left text-sm">
