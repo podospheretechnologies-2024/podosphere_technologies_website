@@ -1,14 +1,28 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { EmptyState } from '@/shared/components/ui/empty-state';
 import { Modal } from '@/shared/components/ui/modal';
 import { apiFetch } from '@/shared/lib/fetcher';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
+import {
+  hasLeadFilters,
+  leadSourceLabel,
+  leadsUrl,
+  markAfter,
+  mergeLeads,
+  NO_LEAD_FILTERS,
+  type LeadMark,
+  type LeadPage,
+} from '../../lib/leads.client';
 import type { LeadAnswer } from '../../types/lead';
 import type { LeadWhatsAppChat, LeadWhatsAppSendResult } from '../../types/whatsapp-lead-flow';
 import { sendableTemplates, templateKey } from '../whatsapp/lead-flow-card';
+import { LeadFilterBar } from './lead-filters';
+
+const SEARCH_DEBOUNCE_MS = 300;
 
 const STAGES = [
   { id: 'new', label: 'New' },
@@ -73,9 +87,6 @@ function badgesOf(lead: Lead): string[] {
   ];
 }
 
-const leadsUrl = (formId: string) =>
-  `/api/social/leads${formId ? `?${new URLSearchParams({ formId })}` : ''}`;
-
 const shortDateTime = (iso: string) =>
   new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
 
@@ -89,14 +100,27 @@ function whatsAppStatus(lead: Lead): { text: string; bad: boolean } | null {
   return { text: sent + next, bad: false };
 }
 
+/** Another client on screen starts again: their leads, forms and sources are others. */
 export function LeadsPanel() {
-  const scopeKey = useClientScopeKey();
+  return <LeadsBoard key={useClientScopeKey()} />;
+}
+
+function LeadsBoard() {
   const [leads, setLeads] = useState<Lead[]>([]);
-  /** Every form in the unfiltered list, for the filter; '' as the choice shows all leads. */
+  /** How many leads match in every stage, also those that are not loaded yet. */
+  const [counts, setCounts] = useState<Record<string, number> | null>(null);
+  const [sources, setSources] = useState<string[]>([]);
+  /** The forms of the newest leads, for the filter. */
   const [forms, setForms] = useState<FormOption[]>([]);
-  const [filter, setFilter] = useState({ scopeKey, formId: '' });
-  // A form belongs to one client, so another client on screen starts with all leads again.
-  const formId = filter.scopeKey === scopeKey ? filter.formId : '';
+  /** Where loading goes on: for a stage that loaded more of its own, else for the whole list. */
+  const [marks, setMarks] = useState<{ all: LeadMark | null; [stage: string]: LeadMark | null }>({
+    all: null,
+  });
+  const [loadingStage, setLoadingStage] = useState<string | null>(null);
+  const [filters, setFilters] = useState(NO_LEAD_FILTERS);
+  /** What the leads on screen were asked with: the search waits for the last key. */
+  const [asked, setAsked] = useState(NO_LEAD_FILTERS);
+  const askedRef = useRef(asked);
   const [error, setError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -110,21 +134,39 @@ export function LeadsPanel() {
   const [chat, setChat] = useState<LeadWhatsAppChat | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
 
-  function loadLeads() {
-    return apiFetch<Lead[]>(leadsUrl(formId))
-      .then(setLeads)
+  /** Newer answers about the leads on screen; the ones loaded further down stay. */
+  function refreshLeads() {
+    return apiFetch<LeadPage<Lead>>(leadsUrl(asked))
+      .then((page) => {
+        if (askedRef.current !== asked) return;
+        setLeads((shown) => mergeLeads(shown, page.leads));
+        setCounts(page.counts);
+      })
       .catch((err: Error) => setError(err.message));
   }
 
   useEffect(() => {
+    const timer = setTimeout(
+      () => setAsked(filters),
+      filters.search === askedRef.current.search ? 0 : SEARCH_DEBOUNCE_MS
+    );
+    return () => clearTimeout(timer);
+  }, [filters]);
+
+  useEffect(() => {
     let current = true;
-    void apiFetch<Lead[]>(leadsUrl(formId))
-      .then((rows) => {
+    askedRef.current = asked;
+    void apiFetch<LeadPage<Lead>>(leadsUrl(asked))
+      .then((page) => {
         if (!current) return;
-        setLeads(rows);
-        if (!formId) setForms(formsOf(rows));
+        setLeads(page.leads);
+        setCounts(page.counts);
+        setSources(page.sources);
+        setMarks({ all: markAfter(page) });
+        if (!hasLeadFilters(asked)) setForms(formsOf(page.leads));
         setSelected([]);
         setSendResult(null);
+        setError(null);
       })
       .catch((err: Error) => {
         if (current) setError(err.message);
@@ -132,7 +174,25 @@ export function LeadsPanel() {
     return () => {
       current = false;
     };
-  }, [scopeKey, formId]);
+  }, [asked]);
+
+  const markOf = (stage: string) => (stage in marks ? marks[stage] : marks.all);
+
+  async function loadMore(stage: LeadStage) {
+    setLoadingStage(stage);
+    setError(null);
+    try {
+      const page = await apiFetch<LeadPage<Lead>>(leadsUrl({ ...asked, stage }, markOf(stage)));
+      if (askedRef.current !== asked) return;
+      setLeads((shown) => mergeLeads(shown, page.leads));
+      setCounts((all) => ({ ...all, [stage]: page.counts[stage] ?? 0 }));
+      setMarks((all) => ({ ...all, [stage]: markAfter(page) }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load more leads');
+    } finally {
+      setLoadingStage(null);
+    }
+  }
 
   function toggle(leadId: string) {
     setSelected((prev) =>
@@ -161,7 +221,7 @@ export function LeadsPanel() {
       });
       setSendResult(result);
       setSelected(result.failed.map((item) => item.leadId));
-      await loadLeads();
+      await refreshLeads();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send');
     } finally {
@@ -178,7 +238,7 @@ export function LeadsPanel() {
       .catch((err: Error) => setChatError(err.message));
   }
 
-  async function moveStage(leadId: string, stage: LeadStage) {
+  async function moveStage({ id: leadId, stage: from }: Lead, stage: LeadStage) {
     setSavingId(leadId);
     setError(null);
     try {
@@ -189,10 +249,19 @@ export function LeadsPanel() {
       });
       const payload = (await response.json()) as Lead | { error?: string };
       if (!response.ok) {
-        throw new Error('error' in payload ? (payload.error ?? 'Could not update stage') : 'Could not update stage');
+        throw new Error(
+          'error' in payload
+            ? (payload.error ?? 'Could not update stage')
+            : 'Could not update stage'
+        );
       }
       const updated = payload as Lead;
       setLeads((prev) => prev.map((lead) => (lead.id === leadId ? { ...lead, ...updated } : lead)));
+      setCounts((all) => ({
+        ...all,
+        [from]: Math.max(0, (all?.[from] ?? 0) - 1),
+        [stage]: (all?.[stage] ?? 0) + 1,
+      }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update stage');
     } finally {
@@ -211,7 +280,9 @@ export function LeadsPanel() {
       });
       const payload = (await response.json()) as Lead | { error?: string };
       if (!response.ok) {
-        throw new Error('error' in payload ? (payload.error ?? 'Could not score lead') : 'Could not score lead');
+        throw new Error(
+          'error' in payload ? (payload.error ?? 'Could not score lead') : 'Could not score lead'
+        );
       }
       const updated = payload as Lead;
       setLeads((prev) => prev.map((lead) => (lead.id === leadId ? { ...lead, ...updated } : lead)));
@@ -229,37 +300,32 @@ export function LeadsPanel() {
       const response = await fetch(`/api/social/leads/${leadId}/push`, { method: 'POST' });
       const payload = (await response.json()) as Lead | { error?: string };
       if (!response.ok) {
-        throw new Error('error' in payload ? (payload.error ?? 'Could not push to CRM') : 'Could not push to CRM');
+        throw new Error(
+          'error' in payload ? (payload.error ?? 'Could not send to CRM') : 'Could not send to CRM'
+        );
       }
       const updated = payload as Lead;
       setLeads((prev) => prev.map((lead) => (lead.id === leadId ? { ...lead, ...updated } : lead)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not push to CRM');
+      setError(err instanceof Error ? err.message : 'Could not send to CRM');
     } finally {
       setBusyId(null);
     }
   }
 
+  const shownStages = STAGES.filter((stage) => !asked.stage || stage.id === asked.stage);
+  const total = Object.values(counts ?? {}).reduce((sum, count) => sum + count, 0);
+
   return (
     <div className="space-y-3">
       {error && <p className="text-danger text-sm">{error}</p>}
-      {forms.length > 0 && (
-        <label className="flex flex-wrap items-center gap-2 text-sm">
-          Lead form
-          <select
-            className="border-border bg-background h-8 max-w-full min-w-0 rounded-lg border px-2 text-sm"
-            value={formId}
-            onChange={(event) => setFilter({ scopeKey, formId: event.target.value })}
-          >
-            <option value="">All leads</option>
-            {forms.map((form) => (
-              <option key={form.id} value={form.id}>
-                {form.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      <LeadFilterBar
+        filters={filters}
+        onChange={setFilters}
+        stages={STAGES}
+        sources={sources}
+        forms={forms}
+      />
       {templates.length > 0 && leads.length > 0 && (
         <div className="border-border bg-surface flex flex-wrap items-center gap-2 rounded-xl border p-3">
           <span className="text-sm font-medium">
@@ -304,157 +370,192 @@ export function LeadsPanel() {
           )}
         </div>
       )}
-      <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
-        {STAGES.map((column) => {
-          const columnLeads = leads.filter((lead) => lead.stage === column.id);
-          return (
-            <section key={column.id} className="border-border bg-surface-muted/30 min-h-64 rounded-2xl border p-3">
-              <header className="mb-3 flex items-center justify-between gap-2">
-                <h3 className="text-sm font-medium">{column.label}</h3>
-                <span className="text-muted-foreground text-xs">{columnLeads.length}</span>
-              </header>
-              <ul className="space-y-2">
-                {columnLeads.map((lead) => {
-                  const waStatus = whatsAppStatus(lead);
-                  return (
-                  <li key={lead.id} className="border-border bg-background rounded-xl border p-3">
-                    <div className="flex items-start justify-between gap-2">
-                      {templates.length > 0 && (
-                        <input
-                          type="checkbox"
-                          className="mt-0.5 h-4 w-4 shrink-0"
-                          aria-label={`Select ${lead.name || 'lead'}`}
-                          checked={selected.includes(lead.id)}
-                          onChange={() => toggle(lead.id)}
-                        />
-                      )}
-                      <p className="min-w-0 flex-1 text-sm font-medium">{lead.name || 'Untitled lead'}</p>
-                      {lead.score != null && (
-                        <span className="border-border text-muted-foreground shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium">
-                          {lead.score}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-muted-foreground mt-0.5 truncate text-xs">
-                      {lead.source === 'whatsapp_ad' ? 'WhatsApp ad' : lead.source}
-                      {lead.adName ? ` · ${lead.adName}` : ''}
-                    </p>
-                    {lead.formName && (
-                      <p className="text-muted-foreground truncate text-xs" title={lead.formName}>
-                        Form: {lead.formName}
-                      </p>
-                    )}
-                    {badgesOf(lead).length > 0 && (
-                      <p className="mt-1 flex flex-wrap gap-1">
-                        {badgesOf(lead).map((badge) => (
-                          <span
-                            key={badge}
-                            className="bg-surface-muted text-muted-foreground rounded-md px-1.5 py-0.5 text-[10px]"
-                            title={
-                              badge === 'Recovered'
-                                ? 'Found later on Meta. No WhatsApp or CRM message was sent by itself.'
-                                : undefined
-                            }
+      {!counts ? (
+        !error && <p className="text-muted-foreground text-sm">Loading leads…</p>
+      ) : total === 0 ? (
+        hasLeadFilters(asked) ? (
+          <EmptyState
+            title="No leads match"
+            action={<Button onClick={() => setFilters(NO_LEAD_FILTERS)}>Clear filters</Button>}
+          />
+        ) : (
+          <EmptyState
+            title="No leads yet"
+            description="People who fill in a lead form, or write from a WhatsApp ad, show up here."
+          />
+        )
+      ) : (
+        <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
+          {shownStages.map((column) => {
+            const columnLeads = leads.filter((lead) => lead.stage === column.id);
+            return (
+              <section
+                key={column.id}
+                className="border-border bg-surface-muted/30 min-h-64 rounded-2xl border p-3"
+              >
+                <header className="mb-3 flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">{column.label}</h3>
+                  <span className="text-muted-foreground text-xs">{counts?.[column.id] ?? 0}</span>
+                </header>
+                <ul className="space-y-2">
+                  {columnLeads.map((lead) => {
+                    const waStatus = whatsAppStatus(lead);
+                    return (
+                      <li
+                        key={lead.id}
+                        className="border-border bg-background rounded-xl border p-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          {templates.length > 0 && (
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 h-4 w-4 shrink-0"
+                              aria-label={`Select ${lead.name || 'lead'}`}
+                              checked={selected.includes(lead.id)}
+                              onChange={() => toggle(lead.id)}
+                            />
+                          )}
+                          <p className="min-w-0 flex-1 text-sm font-medium">
+                            {lead.name || 'Untitled lead'}
+                          </p>
+                          {lead.score != null && (
+                            <span className="border-border text-muted-foreground shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium">
+                              {lead.score}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-muted-foreground mt-0.5 truncate text-xs">
+                          {leadSourceLabel(lead.source)}
+                          {lead.adName ? ` · ${lead.adName}` : ''}
+                        </p>
+                        {lead.formName && (
+                          <p
+                            className="text-muted-foreground truncate text-xs"
+                            title={lead.formName}
                           >
-                            {badge}
-                          </span>
-                        ))}
-                      </p>
-                    )}
-                    <p className="text-muted-foreground truncate text-xs">{lead.phone || lead.email || '—'}</p>
-                    {lead.phone && lead.email && (
-                      <p className="text-muted-foreground truncate text-xs">{lead.email}</p>
-                    )}
-                    {lead.answers && lead.answers.length > 0 && (
-                      <details className="mt-1 text-xs">
-                        <summary className="text-muted-foreground cursor-pointer">
-                          Form answers ({lead.answers.length})
-                        </summary>
-                        <dl className="mt-1 space-y-1">
-                          {lead.answers.map((item, index) => (
-                            <div key={index}>
-                              <dt className="text-muted-foreground">{item.question}</dt>
-                              <dd className="break-words whitespace-pre-wrap">{item.answer}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      </details>
-                    )}
-                    {waStatus && (
-                      <p
-                        className={`mt-1 text-[10px] ${waStatus.bad ? 'text-danger' : 'text-muted-foreground'}`}
-                      >
-                        {waStatus.text}
-                      </p>
-                    )}
-                    {lead.crmSyncedAt && (
-                      <p className="text-muted-foreground mt-1 text-[10px]">
-                        Sent to CRM {new Date(lead.crmSyncedAt).toLocaleDateString()}
-                      </p>
-                    )}
-                    <label className="mt-2 block">
-                      <span className="sr-only">Stage</span>
-                      <select
-                        className="border-border bg-background mt-1 w-full rounded-lg border px-2 py-1 text-xs"
-                        value={lead.stage}
-                        disabled={savingId === lead.id}
-                        onChange={(event) => {
-                          void moveStage(lead.id, event.target.value as LeadStage);
-                        }}
-                      >
-                        {STAGES.map((stage) => (
-                          <option key={stage.id} value={stage.id}>
-                            {stage.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      <button
-                        type="button"
-                        className="border-border text-muted-foreground hover:bg-surface-muted rounded-md border px-1.5 py-0.5 text-[10px]"
-                        disabled={busyId === lead.id}
-                        onClick={() => {
-                          void scoreLead(lead.id);
-                        }}
-                      >
-                        Score
-                      </button>
-                      <button
-                        type="button"
-                        className="border-border text-muted-foreground hover:bg-surface-muted rounded-md border px-1.5 py-0.5 text-[10px]"
-                        disabled={busyId === lead.id}
-                        onClick={() => {
-                          void pushLead(lead.id);
-                        }}
-                      >
-                        Push CRM
-                      </button>
-                      {lead.phone && (
-                        <button
-                          type="button"
-                          className="border-border text-muted-foreground hover:bg-surface-muted rounded-md border px-1.5 py-0.5 text-[10px]"
-                          onClick={() => openChat(lead)}
-                        >
-                          WhatsApp chat
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                  );
-                })}
-                {columnLeads.length === 0 && (
-                  <li className="text-muted-foreground px-1 py-4 text-xs">No leads</li>
+                            Form: {lead.formName}
+                          </p>
+                        )}
+                        {badgesOf(lead).length > 0 && (
+                          <p className="mt-1 flex flex-wrap gap-1">
+                            {badgesOf(lead).map((badge) => (
+                              <span
+                                key={badge}
+                                className="bg-surface-muted text-muted-foreground rounded-md px-1.5 py-0.5 text-[10px]"
+                                title={
+                                  badge === 'Recovered'
+                                    ? 'Found later on Meta. No WhatsApp or CRM message was sent by itself.'
+                                    : undefined
+                                }
+                              >
+                                {badge}
+                              </span>
+                            ))}
+                          </p>
+                        )}
+                        <p className="text-muted-foreground truncate text-xs">
+                          {lead.phone || lead.email || '—'}
+                        </p>
+                        {lead.phone && lead.email && (
+                          <p className="text-muted-foreground truncate text-xs">{lead.email}</p>
+                        )}
+                        {lead.answers && lead.answers.length > 0 && (
+                          <details className="mt-1 text-xs">
+                            <summary className="text-muted-foreground cursor-pointer">
+                              Form answers ({lead.answers.length})
+                            </summary>
+                            <dl className="mt-1 space-y-1">
+                              {lead.answers.map((item, index) => (
+                                <div key={index}>
+                                  <dt className="text-muted-foreground">{item.question}</dt>
+                                  <dd className="break-words whitespace-pre-wrap">{item.answer}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                          </details>
+                        )}
+                        {waStatus && (
+                          <p
+                            className={`mt-1 text-[10px] ${waStatus.bad ? 'text-danger' : 'text-muted-foreground'}`}
+                          >
+                            {waStatus.text}
+                          </p>
+                        )}
+                        {lead.crmSyncedAt && (
+                          <p className="text-muted-foreground mt-1 text-[10px]">
+                            Sent to CRM {new Date(lead.crmSyncedAt).toLocaleDateString()}
+                          </p>
+                        )}
+                        <label className="mt-2 block">
+                          <span className="sr-only">Stage</span>
+                          <select
+                            className="border-border bg-background mt-1 w-full rounded-lg border px-2 py-1 text-xs"
+                            value={lead.stage}
+                            disabled={savingId === lead.id}
+                            onChange={(event) => {
+                              void moveStage(lead, event.target.value as LeadStage);
+                            }}
+                          >
+                            {STAGES.map((stage) => (
+                              <option key={stage.id} value={stage.id}>
+                                {stage.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          <button
+                            type="button"
+                            className="border-border text-muted-foreground hover:bg-surface-muted rounded-md border px-1.5 py-0.5 text-[10px]"
+                            disabled={busyId === lead.id}
+                            onClick={() => {
+                              void scoreLead(lead.id);
+                            }}
+                          >
+                            Score
+                          </button>
+                          <button
+                            type="button"
+                            className="border-border text-muted-foreground hover:bg-surface-muted rounded-md border px-1.5 py-0.5 text-[10px]"
+                            disabled={busyId === lead.id}
+                            onClick={() => {
+                              void pushLead(lead.id);
+                            }}
+                          >
+                            Send to CRM
+                          </button>
+                          {lead.phone && (
+                            <button
+                              type="button"
+                              className="border-border text-muted-foreground hover:bg-surface-muted rounded-md border px-1.5 py-0.5 text-[10px]"
+                              onClick={() => openChat(lead)}
+                            >
+                              WhatsApp chat
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                  {columnLeads.length === 0 && (counts?.[column.id] ?? 0) === 0 && (
+                    <li className="text-muted-foreground px-1 py-4 text-xs">No leads</li>
+                  )}
+                </ul>
+                {markOf(column.id) && (counts?.[column.id] ?? 0) > columnLeads.length && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="mt-3 w-full"
+                    disabled={loadingStage !== null}
+                    onClick={() => void loadMore(column.id)}
+                  >
+                    {loadingStage === column.id ? 'Loading…' : 'Load more'}
+                  </Button>
                 )}
-              </ul>
-            </section>
-          );
-        })}
-      </div>
-      {leads.length === 0 && !error && (
-        <p className="text-muted-foreground text-sm">
-          {formId ? 'No leads from this form.' : 'Lead-form webhooks will show up here.'}
-        </p>
+              </section>
+            );
+          })}
+        </div>
       )}
       <Modal
         open={chatLead !== null}

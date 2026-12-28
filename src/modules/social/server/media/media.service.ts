@@ -1,7 +1,9 @@
 import 'server-only';
 import type { Prisma, SocialMedia, SocialMediaFormat } from '@/generated/prisma/client';
+import { instantDayLabel } from '@/shared/lib/day-label';
 import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import {
   DEFAULT_MEDIA_FORMAT,
   getMediaMaxSize,
@@ -386,19 +388,30 @@ export const mediaService = {
     });
   },
 
-  // Soft delete only: scheduled posts may still reference the file.
   async setAlt(scope: ClientScope, id: string, alt: string): Promise<MediaItem> {
-    const media = await mediaRepository.findById(scope, id);
+    const media = await mediaRepository.findUsable(scope, id);
     if (!media) {
       throw new HttpError(404, 'This picture is not in the media library of this client');
     }
     return toMediaItem(await mediaRepository.update(media.id, { alt: alt || null }));
   },
 
+  // Soft delete only: published posts still show the file. A post that has to go out needs it, so
+  // that one keeps it.
   async remove(scope: ClientScope, id: string): Promise<void> {
     const media = await mediaRepository.findById(scope, id);
     if (!media) {
       throw new HttpError(404, 'Media not found');
+    }
+    const waiting = await mediaRepository.listWaitingPosts(scope.organizationId, media.id);
+    if (waiting[0]) {
+      const day = instantDayLabel(waiting[0].publishDate, await orgTimeZone(scope.organizationId));
+      throw new HttpError(
+        409,
+        waiting.length === 1
+          ? `This file is in a post that is not out yet, planned for ${day}. Take it out of that post first.`
+          : `This file is in ${waiting.length} posts that are not out yet, the first one planned for ${day}. Take it out of those posts first.`
+      );
     }
     await mediaRepository.softDelete(media.id);
   },

@@ -262,7 +262,7 @@ function MetaAdsDashboard() {
   const needsReconnect =
     Boolean(selectedAccount?.refreshNeeded) ||
     (Boolean(overview.error?.message) &&
-      /expired or revoked|Reconnect the ad account|no meta token stored/i.test(
+      /expired or revoked|press Reconnect/i.test(
         overview.error?.message ?? ''
       ));
 

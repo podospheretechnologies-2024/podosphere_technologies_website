@@ -89,7 +89,7 @@ export function PortalCalendar({
 
   function goToToday() {
     setCursor(today);
-    // On phones the list starts at the first of the month: go to the first day that is not past.
+    // On phones the earlier days may be open above today.
     requestAnimationFrame(() => {
       const day = shownDays.find((entry) => entry >= today && days.has(entry));
       document.getElementById(`day-${day}`)?.scrollIntoView({ block: 'start' });
@@ -183,7 +183,8 @@ export function PortalCalendar({
           )}
         </div>
         <div className="md:hidden">
-          <DayList {...viewProps} shown={shownDays} />
+          {/* The key hides the earlier days again when the client comes back to this month. */}
+          <DayList key={label} {...viewProps} shown={shownDays} />
         </div>
       </section>
 
