@@ -428,7 +428,7 @@ export function PortalWhatsAppPanel({
         <p className="text-muted-foreground mt-1">
           {canAct
             ? 'Your number, chats, templates, and broadcasts — reply and send when allowed.'
-            : 'Your number, chats, templates, and automation (view only).'}
+            : 'Your number, chats, templates and automatic messages.'}
         </p>
       </div>
 
@@ -971,7 +971,7 @@ export function PortalWhatsAppPanel({
                 </h3>
                 <p className="text-muted-foreground mt-1 text-xs">
                   {summary.broadcastNeedsApproval
-                    ? 'Your agency must approve before messages go out.'
+                    ? 'Your team checks it before messages go out.'
                     : 'Sends immediately under your daily cap.'}
                 </p>
 

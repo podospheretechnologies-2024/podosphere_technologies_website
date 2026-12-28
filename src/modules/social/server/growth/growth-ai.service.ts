@@ -152,14 +152,16 @@ async function buildContext(
       ? { url: last30.store.primaryUrl, currency: last30.store.currency }
       : 'not connected (optional for website / lead-gen clients)',
     brand_facts: settings.brandContext ?? '(none given)',
-    goals: hideSpend ? undefined : {
-      target_roas: settings.targetRoas,
-      daily_budget: settings.dailyBudget,
-      budget_cap: settings.budgetCap,
-      note: leadGen
-        ? 'Primary KPI is leads / CPL. ROAS target applies only when purchase value exists.'
-        : 'Primary KPI is ROAS (sales or Meta purchase value ÷ spend).',
-    },
+    goals: hideSpend
+      ? undefined
+      : {
+          target_roas: settings.targetRoas,
+          daily_budget: settings.dailyBudget,
+          budget_cap: settings.budgetCap,
+          note: leadGen
+            ? 'Primary KPI is leads / CPL. ROAS target applies only when purchase value exists.'
+            : 'Primary KPI is ROAS (sales or Meta purchase value ÷ spend).',
+        },
     last_7_days: kpi(last7),
     last_30_days: kpi(last30),
     campaigns_last_30_days: last30.campaigns.slice(0, 15).map((c) => ({
