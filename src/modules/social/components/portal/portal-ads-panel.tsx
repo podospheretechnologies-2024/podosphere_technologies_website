@@ -5,7 +5,8 @@ import {
   type PortalAdsCampaign,
 } from '@/modules/social/server/portal/portal-ads.service';
 
-function CampaignTable({
+/** Exported for its test. */
+export function CampaignTable({
   rows,
   showSpend,
 }: {
@@ -13,57 +14,77 @@ function CampaignTable({
   showSpend: boolean;
 }) {
   const nf = new Intl.NumberFormat('en-IN');
+  // Google gives one number for all results.
+  const hasPurchases = rows.some((row) => row.purchases !== null);
   if (rows.length === 0) {
     return (
-      <div className="rounded-xl border border-border bg-surface p-8 text-center text-muted-foreground">
-        Campaign stats will show up after the next ads sync.
+      <div className="border-border bg-surface text-muted-foreground rounded-xl border p-8 text-center">
+        No campaign numbers for these dates yet.
       </div>
     );
   }
   return (
     <>
-      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface sm:hidden">
+      <ul className="divide-border border-border bg-surface divide-y overflow-hidden rounded-xl border sm:hidden">
         {rows.map((row, i) => (
           <li key={`${row.name}-${i}`} className="space-y-2 px-4 py-3">
-            <p className="text-sm font-medium text-foreground">{row.name}</p>
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <p className="text-foreground text-sm font-medium">{row.name}</p>
+            <dl className="text-muted-foreground grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
               {showSpend && row.spend != null ? (
                 <>
-                  <dt>Spend</dt>
-                  <dd className="text-right tabular-nums text-foreground">{formatMoneyParts([{ currency: row.currency, amount: row.spend }])}</dd>
+                  <dt>Spent</dt>
+                  <dd className="text-foreground text-right tabular-nums">
+                    {formatMoneyParts([{ currency: row.currency, amount: row.spend }])}
+                  </dd>
                 </>
               ) : null}
-              <dt>Impressions</dt>
-              <dd className="text-right tabular-nums text-foreground">{nf.format(row.impressions)}</dd>
+              <dt>Times shown</dt>
+              <dd className="text-foreground text-right tabular-nums">
+                {nf.format(row.impressions)}
+              </dd>
               <dt>Clicks</dt>
-              <dd className="text-right tabular-nums text-foreground">{nf.format(row.clicks)}</dd>
-              <dt>Results</dt>
-              <dd className="text-right tabular-nums text-foreground">{nf.format(row.leads)}</dd>
+              <dd className="text-foreground text-right tabular-nums">{nf.format(row.clicks)}</dd>
+              <dt>{hasPurchases ? 'Leads' : 'Results'}</dt>
+              <dd className="text-foreground text-right tabular-nums">{nf.format(row.leads)}</dd>
+              {hasPurchases ? (
+                <>
+                  <dt>Purchases</dt>
+                  <dd className="text-foreground text-right tabular-nums">
+                    {nf.format(row.purchases ?? 0)}
+                  </dd>
+                </>
+              ) : null}
             </dl>
           </li>
         ))}
       </ul>
-      <div className="hidden overflow-hidden rounded-xl border border-border bg-surface sm:block">
+      <div className="border-border bg-surface hidden overflow-hidden rounded-xl border sm:block">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-border bg-surface-muted text-xs text-muted-foreground">
+          <thead className="border-border bg-surface-muted text-muted-foreground border-b text-xs">
             <tr>
               <th className="px-4 py-3 font-medium">Campaign</th>
-              {showSpend ? <th className="px-4 py-3 font-medium">Spend</th> : null}
-              <th className="px-4 py-3 font-medium">Impr.</th>
+              {showSpend ? <th className="px-4 py-3 font-medium">Spent</th> : null}
+              <th className="px-4 py-3 font-medium">Times shown</th>
               <th className="px-4 py-3 font-medium">Clicks</th>
-              <th className="px-4 py-3 font-medium">Results</th>
+              <th className="px-4 py-3 font-medium">{hasPurchases ? 'Leads' : 'Results'}</th>
+              {hasPurchases ? <th className="px-4 py-3 font-medium">Purchases</th> : null}
             </tr>
           </thead>
           <tbody>
             {rows.map((row, i) => (
-              <tr key={`${row.name}-${i}`} className="border-b border-border last:border-0">
-                <td className="px-4 py-3 font-medium text-foreground">{row.name}</td>
+              <tr key={`${row.name}-${i}`} className="border-border border-b last:border-0">
+                <td className="text-foreground px-4 py-3 font-medium">{row.name}</td>
                 {showSpend && row.spend != null ? (
-                  <td className="px-4 py-3">{formatMoneyParts([{ currency: row.currency, amount: row.spend }])}</td>
+                  <td className="px-4 py-3">
+                    {formatMoneyParts([{ currency: row.currency, amount: row.spend }])}
+                  </td>
                 ) : null}
                 <td className="px-4 py-3">{nf.format(row.impressions)}</td>
                 <td className="px-4 py-3">{nf.format(row.clicks)}</td>
                 <td className="px-4 py-3">{nf.format(row.leads)}</td>
+                {hasPurchases ? (
+                  <td className="px-4 py-3">{nf.format(row.purchases ?? 0)}</td>
+                ) : null}
               </tr>
             ))}
           </tbody>
@@ -99,110 +120,119 @@ export async function PortalAdsPanel({
     <>
       <div className="mb-8">
         <h2 className="text-2xl font-bold">Your ads</h2>
-        <p className="mt-1 text-muted-foreground">
+        <p className="text-muted-foreground mt-1">
           Last 30 days ({dayRangeLabel(ads.since, ads.until)}). Only your accounts.
         </p>
       </div>
 
       {ads.meta.accounts.length === 0 && ads.google.accounts.length === 0 ? (
-        <div className="rounded-xl border border-border bg-surface p-12 text-center text-muted-foreground">
+        <div className="border-border bg-surface text-muted-foreground rounded-xl border p-12 text-center">
           No ad accounts are linked to your brand yet.
         </div>
       ) : (
         <div className="space-y-10">
           {ads.meta.accounts.length > 0 ? (
             <section>
-              <p className="mb-3 text-sm font-medium text-foreground">
+              <p className="text-foreground mb-3 text-sm font-medium">
                 Meta · {ads.meta.accounts.map((a) => a.name).join(', ')}
               </p>
               <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {ads.showSpend ? (
-                  <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-                    <div className="mb-1 text-sm font-medium text-muted-foreground">Spend</div>
-                    <div className="text-3xl font-bold text-foreground">
+                  <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
+                    <div className="text-muted-foreground mb-1 text-sm font-medium">Spent</div>
+                    <div className="text-foreground text-3xl font-bold">
                       {formatMoneyParts(ads.meta.spendParts)}
                     </div>
                   </div>
                 ) : null}
-                <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-                  <div className="mb-1 text-sm font-medium text-muted-foreground">Impressions</div>
-                  <div className="text-3xl font-bold text-foreground">
+                <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
+                  <div className="text-muted-foreground mb-1 text-sm font-medium">Times shown</div>
+                  <div className="text-foreground text-3xl font-bold">
                     {nf.format(ads.meta.impressions)}
                   </div>
                 </div>
-                <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-                  <div className="mb-1 text-sm font-medium text-muted-foreground">Clicks</div>
-                  <div className="text-3xl font-bold text-foreground">{nf.format(ads.meta.clicks)}</div>
+                <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
+                  <div className="text-muted-foreground mb-1 text-sm font-medium">Clicks</div>
+                  <div className="text-foreground text-3xl font-bold">
+                    {nf.format(ads.meta.clicks)}
+                  </div>
                 </div>
-                <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-                  <div className="mb-1 text-sm font-medium text-muted-foreground">Leads</div>
-                  <div className="text-3xl font-bold text-foreground">{nf.format(ads.meta.leads)}</div>
+                <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
+                  <div className="text-muted-foreground mb-1 text-sm font-medium">Leads</div>
+                  <div className="text-foreground text-3xl font-bold">
+                    {nf.format(ads.meta.leads)}
+                  </div>
                   {ads.meta.costPerLead != null ? (
-                    <div className="mt-1 text-xs text-muted-foreground">
+                    <div className="text-muted-foreground mt-1 text-xs">
                       {metaMoney.format(ads.meta.costPerLead)} per lead
                     </div>
                   ) : null}
                 </div>
                 {ads.meta.purchases > 0 ? (
-                  <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-                    <div className="mb-1 text-sm font-medium text-muted-foreground">Purchases</div>
-                    <div className="text-3xl font-bold text-foreground">{nf.format(ads.meta.purchases)}</div>
+                  <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
+                    <div className="text-muted-foreground mb-1 text-sm font-medium">Purchases</div>
+                    <div className="text-foreground text-3xl font-bold">
+                      {nf.format(ads.meta.purchases)}
+                    </div>
                     {ads.showSpend && ads.meta.spend != null ? (
-                      <div className="mt-1 text-xs text-muted-foreground">
+                      <div className="text-muted-foreground mt-1 text-xs">
                         {metaMoney.format(ads.meta.spend / ads.meta.purchases)} per purchase
                       </div>
                     ) : null}
                   </div>
                 ) : null}
               </div>
-              <h3 className="mb-3 text-lg font-semibold text-foreground">Top Meta campaigns</h3>
+              <h3 className="text-foreground mb-3 text-lg font-semibold">Top Meta campaigns</h3>
               <CampaignTable rows={ads.meta.campaigns} showSpend={ads.showSpend} />
             </section>
           ) : null}
 
           {ads.google.accounts.length > 0 ? (
             <section>
-              <p className="mb-3 text-sm font-medium text-foreground">
+              <p className="text-foreground mb-3 text-sm font-medium">
                 Google Ads · {ads.google.accounts.map((a) => a.name).join(', ')}
               </p>
               {ads.google.error ? (
-                <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-                  Could not refresh Google numbers right now. Linked accounts are still shown.
+                <div className="border-warning/40 bg-warning/10 text-warning mb-4 rounded-lg border p-3 text-sm">
+                  Google did not send its numbers just now. Open this page again in a few minutes.
                 </div>
               ) : null}
               <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {ads.showSpend && ads.google.spend != null ? (
-                  <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-                    <div className="mb-1 text-sm font-medium text-muted-foreground">Spend</div>
-                    <div className="text-3xl font-bold text-foreground">
+                  <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
+                    <div className="text-muted-foreground mb-1 text-sm font-medium">Spent</div>
+                    <div className="text-foreground text-3xl font-bold">
                       {googleMoney.format(ads.google.spend)}
                     </div>
                   </div>
                 ) : null}
-                <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-                  <div className="mb-1 text-sm font-medium text-muted-foreground">Impressions</div>
-                  <div className="text-3xl font-bold text-foreground">
-                    {nf.format(ads.google.impressions)}
+                <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
+                  <div className="text-muted-foreground mb-1 text-sm font-medium">Times shown</div>
+                  <div className="text-foreground text-3xl font-bold">
+                    {ads.google.impressions == null ? '—' : nf.format(ads.google.impressions)}
                   </div>
                 </div>
-                <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-                  <div className="mb-1 text-sm font-medium text-muted-foreground">Clicks</div>
-                  <div className="text-3xl font-bold text-foreground">
-                    {nf.format(ads.google.clicks)}
+                <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
+                  <div className="text-muted-foreground mb-1 text-sm font-medium">Clicks</div>
+                  <div className="text-foreground text-3xl font-bold">
+                    {ads.google.clicks == null ? '—' : nf.format(ads.google.clicks)}
                   </div>
                 </div>
-                <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
-                  <div className="mb-1 text-sm font-medium text-muted-foreground">Conversions</div>
-                  <div className="text-3xl font-bold text-foreground">
-                    {nf.format(ads.google.conversions)}
+                <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
+                  <div className="text-muted-foreground mb-1 text-sm font-medium">Results</div>
+                  <div className="text-foreground text-3xl font-bold">
+                    {ads.google.conversions == null ? '—' : nf.format(ads.google.conversions)}
                   </div>
                 </div>
               </div>
-              <h3 className="mb-3 text-lg font-semibold text-foreground">Top Google campaigns</h3>
-              <CampaignTable
-                rows={ads.google.campaigns}
-                showSpend={ads.showSpend}
-              />
+              {ads.google.error ? null : (
+                <>
+                  <h3 className="text-foreground mb-3 text-lg font-semibold">
+                    Top Google campaigns
+                  </h3>
+                  <CampaignTable rows={ads.google.campaigns} showSpend={ads.showSpend} />
+                </>
+              )}
             </section>
           ) : null}
         </div>

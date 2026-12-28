@@ -2,6 +2,7 @@
 
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { dayLabel } from '@/shared/lib/day-label';
 import { cn } from '@/shared/lib/cn';
 import { Input } from '@/shared/components/ui/input';
 import { Button } from '@/shared/components/ui/button';
@@ -442,7 +443,7 @@ function ClientDesk({
               <div className="text-xs text-white/75">
                 {t.roas != null
                   ? usingShopifyRoas
-                    ? `Shopify sales ÷ ad spend (Meta${data.hasGoogleAds ? ' + Google' : ''}).${t.metaRoas != null ? ` Meta-reported: ${times(t.metaRoas)}.` : ''}`
+                    ? `Shopify sales ÷ ad spend (Meta${data.hasGoogleAds ? ' + Google' : ''})${t.roasFrom ? `, counted from ${dayLabel(t.roasFrom)}, the first day with both` : ''}.${t.metaRoas != null ? ` Meta-reported: ${times(t.metaRoas)}.` : ''}`
                     : `Meta purchase value ÷ Meta spend.${t.metaSpend != null ? ` Spend ${money(t.metaSpend, adCurrency)}.` : ''}`
                   : !data.hasAds
                     ? 'Assign a Meta or Google ad account on the Ads page — Growth works for every website client.'

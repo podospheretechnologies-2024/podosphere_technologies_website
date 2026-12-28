@@ -9,6 +9,7 @@ const { store, prisma } = vi.hoisted(() => {
   const plain = (value: unknown) => (value instanceof Date ? value.getTime() : (value ?? null));
   const matches = (row: Row, where: Row): boolean =>
     Object.entries(where).every(([key, want]) => {
+      if (key === 'AND') return (want as Row[]).every((entry) => matches(row, entry));
       if (key === 'OR') return (want as Row[]).some((entry) => matches(row, entry));
       const value = plain(row[key]) as number;
       if (want === null || typeof want !== 'object') return value === want;
@@ -181,6 +182,28 @@ describe('what a client sees in the calendar', () => {
     expect(Object.values(growth.counts)).toEqual(Array(7).fill(1));
   });
 
+  it('counts a post on two channels once on the Growth page, what needs the client first', async () => {
+    const both = (text: string, extra: Row) => [
+      post(text, { ...extra, group: text }),
+      post(text, { ...extra, group: text, integrationId: 'fb' }),
+    ];
+    store.socialPost = [
+      ...both('Out', { state: 'PUBLISHED', publishDate: new Date('2026-12-20T05:00:00Z') }),
+      ...both('Newer', { state: 'PUBLISHED', publishDate: new Date('2026-12-22T05:00:00Z') }),
+      ...both('Coming', { state: 'QUEUE' }),
+      // Planned long ago and still waiting: the Overview counts it too.
+      ...both('Sent', { approvalStep: 'CLIENT', publishDate: new Date('2026-10-01T05:00:00Z') }),
+    ];
+    const { counts, items } = await portalGrowthContentService.summary(session);
+    expect(counts).toMatchObject({ needs_you: 1, planned: 1, published: 2 });
+    expect(items.map(({ title, channel }) => [title, channel])).toEqual([
+      ['Sent', 'Instagram, Facebook'],
+      ['Coming', 'Instagram, Facebook'],
+      ['Newer', 'Instagram, Facebook'],
+      ['Out', 'Instagram, Facebook'],
+    ]);
+  });
+
   it('shows the channel options in words, without ids', async () => {
     const options = {
       youtube: { title: 'Diwali film', privacy: 'unlisted', thumbnailMediaId: 'media-SECRET' },
@@ -248,8 +271,8 @@ describe('what a client sees in the calendar', () => {
     expect(page.needsYou).toHaveLength(1);
     const growth = await portalGrowthContentService.summary(session);
     expect(growth.items.map((item) => item.title)).toEqual([
-      ...Array(3).fill('Your team is working on your change'),
       'Sent again',
+      ...Array(3).fill('Your team is working on your change'),
     ]);
     expect(JSON.stringify([page, growth])).not.toContain('SECRET');
   });

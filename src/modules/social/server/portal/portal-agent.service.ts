@@ -5,6 +5,7 @@ import { HttpError } from '@/shared/server/http-error';
 import { agentService } from '../ai/agent/agent.service';
 import {
   aiSettingsService,
+  PORTAL_AI_KEY_NEEDED,
   type AiSettingsInput,
   type PortalAiProviderDisplay,
 } from '../ai/ai-settings.service';
@@ -78,12 +79,13 @@ function toPortalThread(
 /**
  * Client-portal AI chat scoped to the session client only.
  * organizationId + customerId always come from the portal session — never from the request body.
- * Each client must add their own API key — agency / .env keys are never used here.
+ * Only a key saved for this client is used, never the workspace's or the server's. There is one
+ * key per client: the agency and the client save into the same place.
  */
 export const portalAgentService = {
   /**
-   * True only when this client saved their own provider key.
-   * Admin workspace + server .env keys do not count (mandatory BYO for every client).
+   * True only when a key is saved for this client.
+   * Admin workspace + server .env keys do not count.
    */
   async status(session: PortalAgentSession): Promise<{ configured: boolean }> {
     return {
@@ -168,10 +170,7 @@ export const portalAgentService = {
   ): Promise<PortalAgentThread> {
     const scope = scopeFor(session);
     if (!(await aiSettingsService.isClientOwnedTextConfigured(scope))) {
-      throw new HttpError(
-        503,
-        'Add your own AI API key to use Agent. Agency keys are not used for client chat.'
-      );
+      throw new HttpError(503, PORTAL_AI_KEY_NEEDED);
     }
 
     let threadId = input.threadId;

@@ -1,6 +1,8 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import { safePortalPath } from '@/modules/social/lib/portal-path';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
@@ -11,6 +13,7 @@ type LoginResponse = {
 };
 
 export function ClientLoginForm() {
+  const next = safePortalPath(useSearchParams().get('next'));
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -31,7 +34,7 @@ export function ClientLoginForm() {
         }),
       });
       // A full page load, so nothing of a client who used this tab before is still in memory.
-      window.location.replace(result.redirectTo);
+      window.location.replace((!result.mustChangePassword && next) || result.redirectTo);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not reach the server. Check your connection.');
       setPending(false);

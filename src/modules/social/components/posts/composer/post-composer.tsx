@@ -30,6 +30,7 @@ import {
   savePost,
   toDateTimeLocal,
 } from '../../../lib/posts.client';
+import { mediaInput, withPostFormat } from '../../../lib/post-media';
 import type { CaptionTonePresetId } from '../../../server/ai/presets';
 import { contentKey } from '../../../server/posts/draft-approval';
 import type { AvailableProvider, ChannelItem } from '../../../types/integration';
@@ -38,6 +39,7 @@ import type { SignatureItem, TemplateItem } from '../../../types/settings';
 import { CaptionTonePicker } from '../../ai/caption-tone-picker';
 import { ProviderMark } from '../../channels/provider-mark';
 import { ClientNotesList } from '../client-notes-list';
+import { PostChanges } from '../post-changes';
 import { ChannelOptionsArea, type OptionsByChannel } from './channel-options';
 import { ChannelSelector, relatedChannels } from './channel-selector';
 import {
@@ -49,6 +51,7 @@ import {
 import { HashtagSelect } from './hashtag-select';
 import { PostHelper } from './post-helper';
 import { PostPreview } from './post-preview';
+import { firstProblem, PublishChecks } from './publish-checks';
 import {
   RecurrencePicker,
   recurrenceDraftToPayload,
@@ -222,6 +225,7 @@ function ComposerForm({
   const [tonePresetId, setTonePresetId] = useState<CaptionTonePresetId | null>(null);
   const [generatingAi, setGeneratingAi] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [videoLengths, setVideoLengths] = useState<Record<string, number>>({});
   const content: ComposerContent = {
     selectedIds,
     items,
@@ -292,6 +296,22 @@ function ComposerForm({
     const channel = channels.find((entry) => entry.id === channelId);
     return channel && optionsForProvider(options[channelId], channel.providerIdentifier);
   }
+
+  // The same rules the server checks, plus the length of a video, which only the browser knows.
+  const checkedItems = items.map((item) => ({
+    content: item.content,
+    media: withPostFormat(item.media).map((media) => ({
+      ...media,
+      durationSeconds: videoLengths[media.id],
+    })),
+  }));
+  const checkedChannels = selectedChannels.map((channel) => ({
+    ...channel,
+    options: optionsFor(channel.id),
+  }));
+  const problem = firstProblem(checkedChannels, checkedItems);
+  const clientIds = new Set(selectedChannels.map((channel) => channel.customer?.id ?? null));
+  const postClientId = clientIds.size === 1 ? [...clientIds][0] : null;
 
   // The server decides the same way: what is agreed stays agreed until the client would see
   // something else, so not when only the date changes.
@@ -486,6 +506,10 @@ function ComposerForm({
       setError('Pick a date and time');
       return;
     }
+    if (type !== 'draft' && problem) {
+      setError(problem);
+      return;
+    }
 
     setError(null);
     setSaving(type);
@@ -502,7 +526,7 @@ function ComposerForm({
             options: optionsFor(integrationId) ?? null,
             values: items.map((item) => ({
               content: item.content,
-              mediaIds: item.media.map((media) => media.id),
+              ...mediaInput(item.media),
               delay: item.delay,
             })),
           })),
@@ -533,13 +557,14 @@ function ComposerForm({
           tagIds,
           values: items.map((item) => ({
             content: item.content,
-            mediaIds: item.media.map((media) => media.id),
+            ...mediaInput(item.media),
           })),
         }}
         onApply={applyTemplate}
       />
 
       <ClientNotesList notes={initial?.clientNotes ?? []} />
+      {group && initial?.clientNotes.some((note) => note.kind) && <PostChanges group={group} />}
 
       <div className="grid min-h-0 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
         <div className="space-y-4">
@@ -568,9 +593,13 @@ function ComposerForm({
                       maxLength={maxLength}
                       channelLimits={channelLimits}
                       postDate={date}
+                      clientId={postClientId}
                       canMoveUp={index > 0}
                       canMoveDown={index < items.length - 1}
                       onChange={updateItem}
+                      onVideoLength={(mediaId, seconds) =>
+                        setVideoLengths((current) => ({ ...current, [mediaId]: seconds }))
+                      }
                       onMoveUp={() => moveItem(index, index - 1)}
                       onMoveDown={() => moveItem(index, index + 1)}
                       onRemove={
@@ -777,6 +806,8 @@ function ComposerForm({
           onSelectedIdsChange={setSelectedIds}
         />
       </div>
+
+      <PublishChecks channels={checkedChannels} items={checkedItems} />
 
       {error && (
         <div

@@ -82,7 +82,7 @@ function autoPushSince(link: { leadScopeSetAt: Date; createdAt: Date }): Date {
 }
 
 /**
- * Older leads were never meant to go out by themselves: only "Push CRM" sends those. A lead
+ * Older leads were never meant to go out by themselves: only "Send to CRM" sends those. A lead
  * PodoCRM already has keeps getting its changes.
  */
 function goesByItself(link: LeadScopeLink, lead: PushableLead): boolean {
@@ -97,7 +97,7 @@ function goesByItself(link: LeadScopeLink, lead: PushableLead): boolean {
  * (same sync_secret / base URL). Endpoint: POST /sync/leads on the CRM API.
  */
 export const podoCrmLeadSyncService = {
-  /** True when this lead may go to PodoCRM without anyone pressing "Push CRM". */
+  /** True when this lead may go to PodoCRM without anyone pressing "Send to CRM". */
   async mayAutoPush(organizationId: string, lead: PushableLead): Promise<boolean> {
     const row = await podoCrmWhatsAppSyncRepository.findByOrganization(organizationId);
     return Boolean(row && goesByItself(row, lead));
@@ -240,7 +240,7 @@ export const podoCrmLeadSyncService = {
         where: {
           source: { in: AUTO_PUSHED_SOURCES },
           crmSyncedAt: null,
-          // Found by the catch-up: these only go to the CRM when someone presses Push CRM.
+          // Found by the catch-up: these only go to the CRM when someone presses Send to CRM.
           catchUpAt: null,
           AND: [
             { OR: leadPushRetryRanges().map((range) => ({ createdAt: range })) },

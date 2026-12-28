@@ -3,6 +3,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import {
   parsePortalTabsConfig,
   portalWhatsAppBroadcastNeedsApproval,
@@ -26,8 +27,9 @@ export type PortalWhatsAppNumberCard = {
 };
 
 export type PortalWhatsAppStats30d = {
-  sent: number;
-  delivered: number;
+  /** Null when WhatsApp did not give the number: that is not zero. */
+  sent: number | null;
+  delivered: number | null;
   replied: number;
 };
 
@@ -50,8 +52,10 @@ export type PortalWhatsAppSummary = {
   sendsUsedToday: number;
   /** When true, client-prepared broadcasts wait for agency approval. */
   broadcastNeedsApproval: boolean;
-  /** Order-flow recovery KPIs (7 or 30 days, read-only). */
+  /** Order-flow recovery KPIs (7 or 30 days, read-only); null when they could not be read. */
   orderFlows: PortalWhatsAppOrderFlows | null;
+  /** The workspace's time zone: every time a client reads is in it. */
+  timeZone: string;
 };
 
 export type PortalWhatsAppBroadcastRow = {
@@ -269,6 +273,7 @@ export const portalWhatsAppService = {
       orderResults,
       tabsConfig,
       sendsUsedToday,
+      timeZone,
     ] = await Promise.all([
       prisma.socialWhatsAppConnection.findFirst({
         where: { organizationId, customerId },
@@ -306,6 +311,7 @@ export const portalWhatsAppService = {
         .catch(() => null),
       loadPortalTabsConfig(session),
       countSendsToday(session),
+      orgTimeZone(organizationId),
     ]);
 
     const numberFromOverview = overview?.number
@@ -328,8 +334,8 @@ export const portalWhatsAppService = {
         : null);
 
     const stats30d: PortalWhatsAppStats30d = {
-      sent: metaStats.status === 'OK' ? metaStats.sent : 0,
-      delivered: metaStats.status === 'OK' ? metaStats.delivered : 0,
+      sent: metaStats.status === 'OK' ? metaStats.sent : null,
+      delivered: metaStats.status === 'OK' ? metaStats.delivered : null,
       replied: replied30d,
     };
 
@@ -351,13 +357,8 @@ export const portalWhatsAppService = {
             revenueRecovered: orderResults.revenueRecovered,
             moneySpentEstimate: orderResults.moneySpentEstimate,
           }
-        : {
-            days: orderDays,
-            messagesSent: 0,
-            cartsRecovered: 0,
-            revenueRecovered: 0,
-            moneySpentEstimate: 0,
-          },
+        : null,
+      timeZone,
     };
   },
 

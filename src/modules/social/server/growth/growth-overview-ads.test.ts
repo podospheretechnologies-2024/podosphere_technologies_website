@@ -66,6 +66,21 @@ describe('ad money on the Growth desk', () => {
     expect(desk.totals.roas).toBe(3);
   });
 
+  it('starts the ROAS on the first day with both sales and ads', async () => {
+    accounts([{ id: 'a', currency: 'INR' }], [1000]);
+    db.shopifyDailyMetric.findMany.mockResolvedValue(
+      ['2026-11-30', '2026-12-01'].map((day) => ({
+        date: new Date(`${day}T00:00:00Z`),
+        orders: 2,
+        sales: dec(3000),
+      }))
+    );
+    db.shopifyDailyMetric.findFirst.mockResolvedValueOnce({ date: new Date('2026-11-30') });
+    db.adInsightDaily.findFirst.mockResolvedValueOnce({ date });
+    const { totals } = await overview(GC, { ...DAY, from: '2026-11-30' });
+    expect(totals).toMatchObject({ sales: 6000, spend: 1000, roas: 3, roasFrom: '2026-12-01' });
+  });
+
   it('shows two currencies side by side, with no total and no ROAS', async () => {
     accounts(
       [

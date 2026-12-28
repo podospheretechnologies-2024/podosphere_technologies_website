@@ -13,6 +13,10 @@
   --danger: #dc2626;
   --success: #16a34a;
   --warning: #b45309;
+  /* The same colours as text: buttons and marks keep the ones above. */
+  --primary-text: var(--primary);
+  --danger-text: var(--danger);
+  --success-text: #15803d;
   /* WhatsApp chat surfaces (light). */
   --wa-accent: #008069;
   --wa-accent-foreground: #ffffff;
@@ -32,6 +36,9 @@
     --foreground: #ffffff;
     --muted-foreground: #a1a1aa;
     --warning: #fbbf24;
+    --primary-text: oklch(from var(--primary) max(l, 0.72) c h);
+    --danger-text: #f87171;
+    --success-text: #22c55e;
     --wa-accent: #00a884;
     --wa-accent-foreground: #0b141a;
     --wa-wallpaper: #0b141a;
@@ -43,6 +50,10 @@
 }
 
 @theme inline {
+  /* These three win over --color-* for text-primary, text-danger and text-success only. */
+  --text-color-primary: var(--primary-text);
+  --text-color-danger: var(--danger-text);
+  --text-color-success: var(--success-text);
   --color-background: var(--background);
   --color-surface: var(--surface);
   --color-surface-muted: var(--surface-muted);
@@ -71,6 +82,15 @@ body {
   color: var(--foreground);
 }
 
+/* An iPhone zooms the page in on a field with text under 16px. */
+@media (width < 48rem) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
 /* Marketing site: locked light neutrals, primary only for CTAs (docs/design.md). */
 .theme-marketing {
   --background: #f7f7f5;
@@ -81,6 +101,9 @@ body {
   --muted-foreground: #5c5c5c;
   --primary: #612bd3;
   --primary-foreground: #ffffff;
+  --primary-text: var(--primary);
+  --danger-text: var(--danger);
+  --success-text: #15803d;
   color-scheme: light;
   background: var(--background);
   color: var(--foreground);
@@ -100,6 +123,10 @@ body {
   --danger: #dc2626;
   --success: #16a34a;
   --warning: #fbbf24;
+  /* At least this light, also for a dark brand colour of the agency. */
+  --primary-text: oklch(from var(--primary) max(l, 0.72) c h);
+  --danger-text: #f87171;
+  --success-text: #22c55e;
   --wa-accent: #00a884;
   --wa-accent-foreground: #0b141a;
   --wa-wallpaper: #0b141a;
@@ -120,6 +147,9 @@ body {
   --foreground: #0e0e0e;
   --muted-foreground: #5f6368;
   --warning: #b45309;
+  --primary-text: var(--primary);
+  --danger-text: var(--danger);
+  --success-text: #15803d;
   --wa-accent: #008069;
   --wa-accent-foreground: #ffffff;
   --wa-wallpaper: #efeae2;

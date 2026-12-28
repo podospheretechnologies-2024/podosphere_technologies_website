@@ -68,7 +68,10 @@ async function buildContent(scope: ClientScope, body: CreateSetBody): Promise<Te
     tagIds: tags.map((tag) => tag.id),
     values: body.values.map((value) => ({
       content: value.content,
-      media: value.mediaIds.flatMap((id) => mediaById.get(id) ?? []),
+      media: value.mediaIds.flatMap((id) => {
+        const item = mediaById.get(id);
+        return item ? { ...item, format: value.mediaFormats?.[id] } : [];
+      }),
     })),
   };
 }

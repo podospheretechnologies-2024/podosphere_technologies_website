@@ -14,6 +14,8 @@ import { usePostsList } from '../../hooks/use-posts';
 import { approvalButtons, canChangePost } from '../../lib/post-rights';
 import {
   deletePostGroup,
+  deletePostQuestion,
+  fetchPostGroup,
   formatPostDate,
   postApprovalAction,
   retryFailedPosts,
@@ -22,51 +24,90 @@ import {
 } from '../../lib/posts.client';
 import type { PostListItem as PostListItemData } from '../../types/post';
 import { PostListItem } from './post-list-item';
+import { SendToClientBar } from './send-to-client';
 
 interface PostsListProps {
   /** Show only this channel's posts. */
   channel?: { id: string; name: string } | null;
   onShowAllChannels?: () => void;
+  /** Show only posts with this tag. */
+  tagId?: string | null;
+  /** Takes the channel and the tag away. */
+  onClearFilters?: () => void;
   onEdit?: (group: string) => void;
+  onDuplicate?: (group: string) => void;
+  /** The one client on screen; without it posts cannot be sent in one go. */
+  client?: { id: string; name: string } | null;
 }
 
 const emptyMessages: Record<PostListFilter, string> = {
   all: 'No upcoming posts. Create one to fill your calendar.',
   scheduled: 'Nothing is scheduled right now.',
   draft: 'No drafts saved.',
+  with_client: 'Nothing is waiting for the client.',
+  change_asked: 'No post was sent back for a change.',
   published: 'Nothing has been published yet.',
   error: 'No failed posts. Nice!',
 };
 
-export function PostsList({ onEdit, channel, onShowAllChannels }: PostsListProps) {
+export function PostsList({
+  onEdit,
+  onDuplicate,
+  client,
+  channel,
+  onShowAllChannels,
+  tagId,
+  onClearFilters,
+}: PostsListProps) {
   const rights = usePostRights();
   const [filter, setFilter] = useState<PostListFilter>('all');
   const [page, setPage] = useState(1);
   const [busyGroup, setBusyGroup] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const sendsMany = rights.canApprove && client;
 
-  const { data, error, isLoading, mutate } = usePostsList(page, filter, channel?.id);
+  const { data, error, isLoading, mutate } = usePostsList(page, filter, channel?.id, tagId);
   const pages = data?.pages ?? 0;
 
   function changeFilter(next: PostListFilter) {
     setFilter(next);
     setPage(1);
+    setPicked([]);
+  }
+
+  /** Tick box of a post that can go to the client as it is. The server checks it again. */
+  function pickFor(post: PostListItemData) {
+    if (
+      !sendsMany ||
+      post.customerId !== client.id ||
+      post.approvalStep === 'REJECTED' ||
+      !approvalButtons(rights, post).sendClient
+    ) {
+      return undefined;
+    }
+    const checked = picked.includes(post.group);
+    return {
+      checked,
+      onChange: () =>
+        setPicked(
+          checked ? picked.filter((group) => group !== post.group) : [...picked, post.group]
+        ),
+    };
   }
 
   async function handleDelete(post: PostListItemData) {
     if (!canChangePost(rights, post.state)) {
       return;
     }
-    if (
-      !window.confirm('Delete this post? It is removed from every channel it was scheduled for.')
-    ) {
-      return;
-    }
-
     setActionError(null);
     setBusyGroup(post.group);
     try {
+      const { posts: all } = await fetchPostGroup(post.group);
+      if (!window.confirm(deletePostQuestion(all.map((entry) => entry.channel)))) {
+        return;
+      }
       await deletePostGroup(post.group);
       await revalidatePosts();
     } catch (deleteError) {
@@ -164,6 +205,10 @@ export function PostsList({ onEdit, channel, onShowAllChannels }: PostsListProps
         )}
       </div>
 
+      {sendsMany && (
+        <SendToClientBar client={client} picked={picked} onClearPicked={() => setPicked([])} />
+      )}
+
       {actionError && (
         <div
           role="alert"
@@ -187,6 +232,11 @@ export function PostsList({ onEdit, channel, onShowAllChannels }: PostsListProps
         />
       ) : isLoading && !data ? (
         <p className="text-muted-foreground text-sm">Loading posts…</p>
+      ) : data && data.results.length === 0 && (channel || tagId) ? (
+        <EmptyState
+          title="No posts match"
+          action={<Button onClick={onClearFilters}>Clear filters</Button>}
+        />
       ) : data && data.results.length === 0 ? (
         <EmptyState title="No posts here" description={emptyMessages[filter]} />
       ) : (
@@ -198,6 +248,8 @@ export function PostsList({ onEdit, channel, onShowAllChannels }: PostsListProps
               busy={busyGroup === post.group}
               onEdit={canChangePost(rights, post.state) ? onEdit : undefined}
               onDelete={canChangePost(rights, post.state) ? handleDelete : undefined}
+              onDuplicate={onDuplicate}
+              pick={pickFor(post)}
               onRetry={rights.canPublish ? handleRetry : undefined}
               approval={approvalButtons(rights, post)}
               onApprovalAction={handleApproval}

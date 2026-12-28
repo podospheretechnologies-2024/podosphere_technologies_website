@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { PortalContentDto, PortalPostItem } from '../../../types/portal-content';
+import { ApproveAll } from './approve-all';
 import { PortalCalendar } from './portal-calendar';
 import { PostSheet } from './post-sheet';
 
@@ -53,6 +54,42 @@ const sheet = (post: PortalPostItem, canAct = true) =>
     })
   );
 
+describe('the list of days on a phone', () => {
+  const list = (month: string, today: string, posts: PortalPostItem[]) => {
+    const initial = { ...page(posts), month, today, needsYou: [] };
+    const out = renderToStaticMarkup(createElement(PortalCalendar, { initial, canAct: true }));
+    return {
+      days: [...out.matchAll(/id="day-([\d-]+)"/g)].map(([, day]) => day),
+      earlier: out.includes('Show earlier days'),
+      out,
+    };
+  };
+  const posts = [
+    item('Old', { date: '2027-01-04T05:00:00.000Z' }),
+    item('Now', { date: '2027-01-20T05:00:00.000Z' }),
+    item('Next', { date: '2027-01-25T05:00:00.000Z' }),
+  ];
+
+  it('starts at today, with the earlier days behind a button', () => {
+    expect(list('2027-01', '2027-01-20', posts)).toMatchObject({
+      days: ['2027-01-20', '2027-01-25'],
+      earlier: true,
+    });
+    const over = list('2027-01', '2027-01-30', posts);
+    expect(over).toMatchObject({ days: [], earlier: true });
+    expect(over.out).toContain('Nothing more is planned here yet.');
+  });
+
+  it('shows a month that is over, or still to come, whole', () => {
+    for (const today of ['2027-02-02', '2026-12-26']) {
+      expect(list('2027-01', today, posts)).toMatchObject({
+        days: ['2027-01-04', '2027-01-20', '2027-01-25'],
+        earlier: false,
+      });
+    }
+  });
+});
+
 describe('PortalCalendar', () => {
   it('counts what needs the client and names the next time', () => {
     const out = calendar([
@@ -65,6 +102,18 @@ describe('PortalCalendar', () => {
     expect(out).toContain('1 is past the planned time');
     expect(out).toContain('Approve all shown (2)');
     expect(out).toContain('Needs you, Fri 1 Jan, 12:10 am, Instagram, Facebook, New year');
+  });
+
+  it('counts the documents that wait', () => {
+    const withDocuments = (posts: PortalPostItem[], waitingDocuments: number) =>
+      renderToStaticMarkup(
+        createElement(PortalCalendar, { initial: page(posts), waitingDocuments, canAct: true })
+      );
+    const alone = withDocuments([], 1);
+    expect(alone).toContain('1 document needs you');
+    expect(alone).toContain('Open the document in the list above.');
+    expect(alone).not.toContain('Nothing needs you');
+    expect(withDocuments([item('One')], 2)).toContain('1 post and 2 documents need you');
   });
 
   it('offers no approval to a client who may only look', () => {
@@ -147,5 +196,52 @@ describe('PostSheet', () => {
       })
     );
     expect(out.match(/Five brands/g)).toHaveLength(1);
+  });
+});
+
+describe('a new version of a post', () => {
+  const asked = { text: 'Other photo', at: '2026-12-25T05:00:00.000Z', slide: 2 };
+  it('shows what the client asked for next to before and now', () => {
+    const out = sheet(
+      item('New text', {
+        notes: [{ ...asked, kind: 'change' }],
+        changes: {
+          asked,
+          channels: [{ channels: 'Instagram', text: { before: 'Old text', now: 'New text' } }],
+          added: [],
+          removed: [],
+        },
+      })
+    );
+    expect(out).toContain('New version');
+    expect(out).toMatch(/You asked: <\/span>Slide 2: Other photo/);
+    expect(out).toMatch(/>Before<.*Old text.*>Now<.*New text/);
+    // Not a second time under "Your notes".
+    expect(out.match(/Other photo/g)).toHaveLength(1);
+  });
+});
+
+describe('ApproveAll', () => {
+  it('says what is inside each post before the yes', () => {
+    const slides = ['a', 'b', 'c'].map((name) => ({
+      url: `/${name}.jpg`,
+      type: 'image' as const,
+      format: 'post' as const,
+      alt: null,
+    }));
+    const carousel = item('Carousel');
+    carousel.channels = carousel.channels.map((channel) => ({ ...channel, media: slides }));
+    const out = renderToStaticMarkup(
+      createElement(ApproveAll, {
+        items: [carousel, item('Words')],
+        now: NOW,
+        timeZone,
+        onChanged: () => {},
+        onClose: () => {},
+      })
+    );
+    expect(out).toContain('>3 slides<');
+    expect(out).toContain('>Text only<');
+    expect(out.match(/Look at all of it/g)).toHaveLength(2);
   });
 });

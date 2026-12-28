@@ -21,10 +21,11 @@ vi.mock('./client-chat-alert.service', () => ({
 }));
 vi.mock('../storage/storage.factory', () => ({
   getStorage: () => ({
-    save: vi.fn(async (_body: unknown, options: { extension: string }) => ({
+    // No `save`: a chat file must never go to the public folder.
+    savePrivate: async (_body: unknown, options: { extension: string }) => ({
       key: `2026/12/file.${options.extension}`,
-      url: `/api/social/media/files/2026/12/file.${options.extension}`,
-    })),
+    }),
+    readPrivate: async (key: string) => Buffer.from(`content of ${key}`),
   }),
 }));
 
@@ -95,7 +96,12 @@ const { store, prisma } = vi.hoisted(() => {
         return [...groups].map(([customerId, rows]) => ({
           customerId,
           _count: { _all: rows.length },
-          _max: { createdAt: rows.map((row) => row.createdAt).sort(compare).at(-1) },
+          _max: {
+            createdAt: rows
+              .map((row) => row.createdAt)
+              .sort(compare)
+              .at(-1),
+          },
         }));
       },
     };
@@ -117,6 +123,8 @@ vi.mock('@/shared/lib/prisma', () => ({ prisma }));
 
 import { getCurrentUser } from '@/modules/auth/server/session';
 import { GET, POST } from '@/app/api/social/client-chat/[clientId]/route';
+import { GET as PORTAL_FILE } from '@/app/api/portal/chat/files/[messageId]/[index]/route';
+import { GET as AGENCY_FILE } from '@/app/api/social/client-chat/[clientId]/files/[messageId]/[index]/route';
 import { POST as MARK_READ } from '@/app/api/social/client-chat/[clientId]/read/route';
 import { GET as LIST } from '@/app/api/social/client-chat/route';
 import type { NextRequest } from 'next/server';
@@ -183,7 +191,15 @@ beforeEach(() => {
     message('x1', 'x', 'CLIENT', 5),
   ];
   store.socialPost = [
-    { id: 'p1', group: 'group-b', organizationId: ORG, customerId: 'client-b', content: 'Secret offer', parentPostId: null, deletedAt: null },
+    {
+      id: 'p1',
+      group: 'group-b',
+      organizationId: ORG,
+      customerId: 'client-b',
+      content: 'Secret offer',
+      parentPostId: null,
+      deletedAt: null,
+    },
   ];
   store.socialPortalRequest = [
     { id: 'req-b', organizationId: ORG, customerId: 'client-b', title: 'Secret request' },
@@ -199,15 +215,24 @@ describe('portal chat', () => {
   });
 
   it('refuses the message id of another client for paging and reading', async () => {
-    await expect(clientChatService.listForPortal(portal('a'), 'b1')).rejects.toMatchObject({ status: 404 });
-    await expect(clientChatService.markReadForPortal(portal('a'), 'b1')).rejects.toMatchObject({ status: 404 });
+    await expect(clientChatService.listForPortal(portal('a'), 'b1')).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(clientChatService.markReadForPortal(portal('a'), 'b1')).rejects.toMatchObject({
+      status: 404,
+    });
     expect(store.socialClientMessageRead).toBeUndefined();
   });
 
   it('writes with the client, organization and name of the session only', async () => {
     await clientChatService.sendFromPortal(
       portal('a'),
-      body({ text: ' Hello ', customerId: 'client-b', organizationId: 'org-x', senderType: 'AGENCY' })
+      body({
+        text: ' Hello ',
+        customerId: 'client-b',
+        organizationId: 'org-x',
+        senderType: 'AGENCY',
+      })
     );
     expect(store.socialClientMessage!.at(-1)).toMatchObject({
       organizationId: ORG,
@@ -250,7 +275,8 @@ describe('portal chat', () => {
     };
     store.socialPost!.push(draft);
     store.socialClientMessage!.push(message('a3', 'a', 'AGENCY', 6, { postGroup: 'group-a' }));
-    const about = async () => (await clientChatService.listForPortal(portal('a'))).messages.at(-1)?.about;
+    const about = async () =>
+      (await clientChatService.listForPortal(portal('a'))).messages.at(-1)?.about;
     const ask = () =>
       clientChatService.sendFromPortal(portal('a'), body({ text: 'Hi', postGroup: 'group-a' }));
 
@@ -397,14 +423,55 @@ describe('chat files', () => {
   it('sends an uploaded PDF in the chat of the same client', async () => {
     const { token } = await clientChatService.uploadForPortal(portal('a'), pdf());
     const sent = await clientChatService.sendFromPortal(portal('a'), body({ files: [token] }));
-    expect(sent.files).toEqual([
-      {
-        url: '/api/social/media/files/2026/12/file.pdf',
-        name: 'plan.pdf',
-        mimeType: 'application/pdf',
-        size: 26,
-      },
+    const file = { name: 'plan.pdf', mimeType: 'application/pdf', size: 26 };
+    expect(sent.files).toEqual([{ ...file, url: `/api/portal/chat/files/${sent.id}/0` }]);
+    // The team gets its own address for the same file, and nobody gets the place it is stored.
+    const page = await clientChatService.getForAgency(tenant('a'));
+    expect(page.messages.at(-1)!.files).toEqual([
+      { ...file, url: `/api/social/client-chat/client-a/files/${sent.id}/0` },
     ]);
+  });
+
+  it('opens a file only from the chat it was sent in', async () => {
+    const { token } = await clientChatService.uploadForPortal(portal('a'), pdf());
+    const { id } = await clientChatService.sendFromPortal(portal('a'), body({ files: [token] }));
+
+    for (const response of [
+      await clientChatService.fileForPortal(portal('a'), id, '0'),
+      await clientChatService.fileForAgency(tenant('a'), id, '0'),
+    ]) {
+      expect(await response.text()).toBe('content of 2026/12/file.pdf');
+      expect(response.headers.get('content-type')).toBe('application/pdf');
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(response.headers.get('content-disposition')).toContain("UTF-8''plan.pdf");
+    }
+
+    const refused = [
+      clientChatService.fileForPortal(portal('b'), id, '0'),
+      clientChatService.fileForAgency(tenant('b'), id, '0'),
+      clientChatService.fileForAgency(tenant('a', 'org-x'), id, '0'),
+      ...['1', '-1', '00', 'length', ''].map((index) =>
+        clientChatService.fileForPortal(portal('a'), id, index)
+      ),
+    ];
+    for (const answer of refused) await expect(answer).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('asks for the client on the team route and for the Chat tab on the portal route', async () => {
+    const at = (clientId: string) =>
+      ({ params: Promise.resolve({ clientId, messageId: 'any', index: '0' }) }) as never;
+    vi.mocked(getCurrentUser).mockResolvedValue(null);
+    expect((await AGENCY_FILE({} as never, at('client-a'))).status).toBe(401);
+    expect((await PORTAL_FILE({} as never, at('client-a'))).status).toBe(401);
+  });
+
+  it('still shows files sent before they were private, and drops unsafe addresses', async () => {
+    const file = { name: 'old.pdf', mimeType: 'application/pdf', size: 1 };
+    const old = { ...file, url: '/api/social/media/files/2026/12/old.pdf' };
+
+    store.socialClientMessage![1]!.media = [{ ...file, url: 'javascript:alert(1)' }, old];
+    const { messages } = await clientChatService.listForPortal(portal('a'));
+    expect(messages.flatMap((message) => message.files)).toEqual([old]);
   });
 
   it('refuses the file of another client and a made-up token', async () => {
@@ -414,9 +481,9 @@ describe('chat files', () => {
         clientChatService.sendFromPortal(portal('a'), body({ files: [bad] }))
       ).rejects.toMatchObject({ status: 400 });
     }
-    await expect(
-      chatFileService.resolve(tenant('b', 'org-x'), [token])
-    ).rejects.toMatchObject({ status: 400 });
+    await expect(chatFileService.resolve(tenant('b', 'org-x'), [token])).rejects.toMatchObject({
+      status: 400,
+    });
     expect(store.socialClientMessage).toHaveLength(5);
   });
 

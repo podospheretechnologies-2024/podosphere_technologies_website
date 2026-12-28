@@ -133,9 +133,10 @@ describe('list queries are limited to the scope', () => {
 
   it('media list and findById', async () => {
     await mediaRepository.list({ scope: memberOfA, page: 1 });
+    // Files without a client are shared by the agency with every client.
     expect(whereOf(prisma.socialMedia.count)).toMatchObject({
       organizationId: 'org-1',
-      customerId: { in: ['client-a'] },
+      OR: [{ customerId: 'client-a' }, { customerId: null }],
     });
     await mediaRepository.findById(memberOfA, 'media-of-client-b');
     expect(whereOf(prisma.socialMedia.findFirst)).toEqual({

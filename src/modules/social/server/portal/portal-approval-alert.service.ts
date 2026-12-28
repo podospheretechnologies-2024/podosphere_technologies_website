@@ -13,9 +13,9 @@ function portalUrl(): string {
 type AlertApprover = { id: string; passwordHash: string | null };
 
 /** The portal needs a login, so an approver without a password gets their own one-time link. */
-function approverLink(approver: AlertApprover): Promise<string> {
+function approverLink(approver: AlertApprover, path = ''): Promise<string> {
   return approver.passwordHash
-    ? Promise.resolve(portalUrl())
+    ? Promise.resolve(`${portalUrl()}${path}`)
     : approvalService.generateMagicLink(approver.id);
 }
 
@@ -81,6 +81,49 @@ export const portalApprovalAlertService = {
       }
     }
     return sent;
+  },
+
+  /**
+   * One email per enabled portal login about a document that was just sent. No WhatsApp: its approval
+   * message counts posts. The words fit a client who approves it and one whose Calendar is View only.
+   */
+  async emailDocument(
+    organizationId: string,
+    customerId: string,
+    document: { id: string; title: string; newVersion: boolean }
+  ): Promise<void> {
+    const [approvers, customer] = await Promise.all([
+      enabledApprovers(organizationId, customerId),
+      prisma.socialCustomer.findFirst({
+        where: { id: customerId, organizationId, deletedAt: null },
+        select: { name: true },
+      }),
+    ]);
+    if (!customer) return;
+    const title = document.newVersion
+      ? 'New version of a document to check'
+      : 'A document is ready for you to check';
+    for (const approver of approvers) {
+      if (!approver.email) continue;
+      try {
+        await sendNotificationEmail({
+          to: approver.email,
+          subject: `[Client portal] ${title}`,
+          title,
+          body: [
+            'Hi,',
+            `"${document.title}" for ${customer.name} is ready for you to check. Open the portal to read it.`,
+            ...(approver.passwordHash
+              ? []
+              : ['The button signs you in. It works once and expires after 3 days.']),
+          ].join('\n\n'),
+          actionUrl: await approverLink(approver, `/documents/${document.id}`),
+          actionLabel: 'Open the document',
+        });
+      } catch (err) {
+        console.error('[portal-alert] email soft-fail', err);
+      }
+    }
   },
 
   /**
