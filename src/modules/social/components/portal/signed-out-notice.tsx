@@ -13,7 +13,6 @@ export function SignedOutNoticeView({ message, href }: { message: string; href: 
       >
         <p className="font-medium">{message}</p>
         {/* A full page load, so nothing of this login stays in memory. */}
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         <a
           href={href}
           className="bg-foreground text-background inline-flex min-h-11 items-center rounded-lg px-4 font-medium"

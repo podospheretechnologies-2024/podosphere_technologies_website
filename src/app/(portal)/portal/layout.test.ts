@@ -42,7 +42,9 @@ describe('login ended while a page is open', () => {
 
   it('gives a way back to the same page', () => {
     const href = '/login?next=%2Fportal%2Fchat';
-    const out = renderToStaticMarkup(SignedOutNoticeView({ message: 'Please sign in again.', href }));
+    const out = renderToStaticMarkup(
+      SignedOutNoticeView({ message: 'Please sign in again.', href })
+    );
     expect(out).toContain(`href="${href}"`);
     expect(out).toContain('Please sign in again.');
   });

@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { portalLoginHref, safePortalPath } from './portal-path';
 
 describe('safePortalPath', () => {
-  it.each(['/portal', '/portal/chat', '/portal/content/documents/d1', '/portal/content?month=2027-01'])(
-    'keeps %s',
-    (path) => expect(safePortalPath(path)).toBe(path)
-  );
+  it.each([
+    '/portal',
+    '/portal/chat',
+    '/portal/content/documents/d1',
+    '/portal/content?month=2027-01',
+  ])('keeps %s', (path) => expect(safePortalPath(path)).toBe(path));
 
   it.each([
     '//evil.test',
