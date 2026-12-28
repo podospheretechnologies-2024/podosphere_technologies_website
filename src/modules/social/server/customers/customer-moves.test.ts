@@ -91,8 +91,20 @@ describe('moving a channel or ad account from another client', () => {
           fromClient: 'Francoleone',
           follows: { posts: 4, threads: 0, leads: 1 },
         },
-        { kind: 'meta_ad', id: 'act_1', name: 'Acme Ads', agency: false, fromClient: 'Francoleone' },
-        { kind: 'google_ad', id: '123', name: 'Acme Google', agency: false, fromClient: 'Francoleone' },
+        {
+          kind: 'meta_ad',
+          id: 'act_1',
+          name: 'Acme Ads',
+          agency: false,
+          fromClient: 'Francoleone',
+        },
+        {
+          kind: 'google_ad',
+          id: '123',
+          name: 'Acme Google',
+          agency: false,
+          fromClient: 'Francoleone',
+        },
       ],
     });
     expect(db.socialIntegration.update).not.toHaveBeenCalled();
@@ -109,7 +121,12 @@ describe('moving a channel or ad account from another client', () => {
 
   it('looks up owners and assets only inside the workspace', async () => {
     await refusal(customerService.updateClientLinks(ORG, 'new', LINKS));
-    for (const model of ['socialIntegration', 'adAccount', 'socialGoogleAdsAccount', 'socialCustomer']) {
+    for (const model of [
+      'socialIntegration',
+      'adAccount',
+      'socialGoogleAdsAccount',
+      'socialCustomer',
+    ]) {
       for (const [args] of db[model].findMany.mock.calls) {
         expect(args.where.organizationId).toBe(ORG);
       }
@@ -134,7 +151,9 @@ describe('moving a channel or ad account from another client', () => {
     for (const model of ['socialIntegration', 'adAccount', 'socialGoogleAdsAccount']) {
       db[model].findMany.mockResolvedValue([]);
     }
-    const groups = [{ clientId: 'new', integrationIds: ['x'], adAccountIds: [], googleAdAccountIds: [] }];
+    const groups = [
+      { clientId: 'new', integrationIds: ['x'], adAccountIds: [], googleAdAccountIds: [] },
+    ];
     db.socialCustomer.findMany.mockResolvedValue([{ id: 'new' }]);
     const tries = [
       ...Object.entries(LINKS).map(([key, ids]) =>
@@ -144,7 +163,8 @@ describe('moving a channel or ad account from another client', () => {
     ];
     for (const run of tries) expect((await refusal(run)).status).toBe(400);
     for (const model of ['socialIntegration', 'adAccount', 'socialGoogleAdsAccount']) {
-      for (const [args] of db[model].findMany.mock.calls) expect(args.where.organizationId).toBe(ORG);
+      for (const [args] of db[model].findMany.mock.calls)
+        expect(args.where.organizationId).toBe(ORG);
       for (const [args] of db[model].updateMany.mock.calls) {
         expect(args.where).toMatchObject({ organizationId: ORG, customerId: 'new' });
       }
@@ -172,7 +192,12 @@ describe('moving a channel or ad account from another client', () => {
   });
 
   it('asks in the create form too, and creates after the yes', async () => {
-    const body = { name: 'New', approverName: 'Pat', approverEmail: 'pat@new.test', adAccountIds: ['act_1'] };
+    const body = {
+      name: 'New',
+      approverName: 'Pat',
+      approverEmail: 'pat@new.test',
+      adAccountIds: ['act_1'],
+    };
     const error = await refusal(customerService.createClient(ORG, body));
     expect(error.details?.moves).toHaveLength(1);
     await expect(customerService.createClient(ORG, { ...body, force: true })).resolves.toEqual({
