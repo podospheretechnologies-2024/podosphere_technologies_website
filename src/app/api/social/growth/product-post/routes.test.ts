@@ -54,10 +54,11 @@ const post = (body: unknown) =>
   new NextRequest(URL, { method: 'POST', body: JSON.stringify(body) });
 const design = { layout: 'clean', look: 'light', language: 'english' };
 const productId = 'gid://shopify/Product/1';
-const picture = { productId, format: 'feed', ...design };
+const shown = { price: 799, oldPrice: null, from: false, percent: null, variant: null };
+const picture = { productId, shown, format: 'feed', ...design };
 const drafts = {
   requestId: '3f0c1f5e-52a3-4f0b-9a55-0a6a3a3f3b11',
-  items: [{ productId }],
+  items: [{ productId, shown }],
   caption: 'Hello',
   channels: { feed: ['ig'] },
   ...design,
@@ -101,6 +102,14 @@ describe('preview', () => {
     expect(JSON.parse(decodeURIComponent(response.headers.get(PICTURE_WARNINGS_HEADER)!))).toEqual([
       'Name “दीया” is cut',
     ]);
+  });
+
+  it('hands over the signal of the request, so a cancelled one is not drawn', async () => {
+    const request = post(picture);
+    await preview(request);
+    expect(vi.mocked(productPostService.preview).mock.calls[0][2]).toBe(request.signal);
+    vi.mocked(productPostService.preview).mockRejectedValueOnce(new HttpError(499, 'Cancelled'));
+    expect((await preview(post(picture))).status).toBe(499);
   });
 
   it('stops after too many', async () => {

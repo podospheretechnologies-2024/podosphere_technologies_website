@@ -156,6 +156,7 @@ import { postRepository, type CreateGroupData } from '../../posts/post.repositor
 import { portalApprovalAlertService } from '../../portal/portal-approval-alert.service';
 import { publishQueue } from '../../publishing/publish.queue';
 import { getProduct } from '../shopify-products';
+import { productPhoto } from './product-photo';
 import { renderProductPicture } from './product-picture';
 import { saveProductPostSchema } from './product-post.schema';
 import { productPostService } from './product-post.service';
@@ -170,11 +171,13 @@ const channel = (id: string, providerIdentifier: string, customerId = 'client-a'
   organizationId: 'org-a',
   postingTimes: [],
 });
+const shown = { price: 799, oldPrice: null, from: false, percent: null, variant: null };
+const pick = (number: number, part: object = {}) => ({ productId: pid(number), shown, ...part });
 let requests = 0;
 const body = (part: object = {}) =>
   saveProductPostSchema.parse({
     requestId: `00000000-0000-4000-8000-${String((requests += 1)).padStart(12, '0')}`,
-    items: [{ productId: pid(1) }],
+    items: [pick(1)],
     layout: 'price-card',
     look: 'brand',
     language: 'english',
@@ -182,8 +185,7 @@ const body = (part: object = {}) =>
     channels: { feed: ['ig', 'fb', 'li'] },
     ...part,
   });
-const products = (count: number) =>
-  Array.from({ length: count }, (_, index) => ({ productId: pid(index + 1) }));
+const products = (count: number) => Array.from({ length: count }, (_, index) => pick(index + 1));
 const groups = () =>
   vi.mocked(postRepository.createGroup).mock.calls.map(([data]) => data as CreateGroupData);
 
@@ -363,10 +365,7 @@ describe('saveDrafts', () => {
       variants: [{ ...product!.variants[0], available: false }],
     });
     await expect(productPostService.saveDrafts(scope, body())).rejects.toThrow(/Sold out/);
-    await productPostService.saveDrafts(
-      scope,
-      body({ items: [{ productId: pid(1), soldOutOk: true }] })
-    );
+    await productPostService.saveDrafts(scope, body({ items: [pick(1, { soldOutOk: true })] }));
     vi.mocked(getProduct).mockResolvedValue({ ...product!, url: null });
     await expect(productPostService.saveDrafts(scope, body())).rejects.toThrow(/not published/);
     vi.mocked(getProduct).mockResolvedValue(product);
@@ -399,6 +398,102 @@ describe('saveDrafts', () => {
     expect(renderProductPicture).not.toHaveBeenCalled();
   });
 
+  it('names the variant and links to it wherever its price stands', async () => {
+    const product = (await getProduct({} as never, pid(1)))!;
+    const [first] = product.variants;
+    const id = 'gid://shopify/ProductVariant/77';
+    vi.mocked(getProduct).mockResolvedValue({
+      ...product,
+      maxPrice: 1499,
+      variants: [
+        { ...first, id, title: 'Single', compareAtPrice: 999 },
+        { ...first, id: 'gid://shopify/ProductVariant/78', title: 'Double', price: 1499 },
+      ],
+    });
+    const single = { ...shown, oldPrice: 999, percent: 20, variant: 'Single' };
+    await productPostService.saveDrafts(
+      scope,
+      body({
+        items: [pick(1, { variantId: id, shown: single, pictureName: 'Vase' })],
+        channels: { feed: ['fb'], pin: ['pin'] },
+      })
+    );
+    const link = 'https://shop.example/products/1?variant=77';
+    const [feed, pin] = groups();
+    expect(feed.threads[0].values[0].content).toBe(`Hello\n\n${link}`);
+    expect(pin.threads[0].options).toMatchObject({
+      pinterest: { title: 'Vase 1, Single', link, altText: 'Vase 1, Single, ₹799' },
+    });
+    expect(mediaService.setAlt).toHaveBeenCalledWith(scope, 'm1', 'Vase 1, Single, ₹799');
+    expect(vi.mocked(renderProductPicture).mock.calls[0][0]).toMatchObject({
+      card: { product: 'Vase 1', variant: 'Single' },
+      pictureName: 'Vase',
+    });
+  });
+
+  it('stops when the shop has another price or variant than the screen showed', async () => {
+    const product = (await getProduct({} as never, pid(1)))!;
+    const changed = {
+      ...product,
+      minPrice: 899,
+      maxPrice: 899,
+      variants: [{ ...product.variants[0], price: 899 }],
+    };
+    vi.mocked(getProduct).mockResolvedValue(changed);
+    await expect(productPostService.saveDrafts(scope, body())).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringMatching(/changed in Shopify: Vase 1/),
+      details: { products: [changed] },
+    });
+    const variantId = 'gid://shopify/ProductVariant/404';
+    await expect(
+      productPostService.saveDrafts(scope, body({ items: [pick(1, { variantId })] }))
+    ).rejects.toMatchObject({ status: 409, details: { products: [changed] } });
+    expect(renderProductPicture).not.toHaveBeenCalled();
+    await productPostService.saveDrafts(
+      scope,
+      body({ items: [pick(1, { shown: { ...shown, price: 899 } })] })
+    );
+    expect(groups()).toHaveLength(2);
+  });
+
+  it('asks for a name that the picture font can write', async () => {
+    const product = (await getProduct({} as never, pid(1)))!;
+    vi.mocked(getProduct).mockResolvedValue({ ...product, title: 'பட்டு சேலை' });
+    await expect(productPostService.saveDrafts(scope, body())).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining('Name on the picture'),
+    });
+    await productPostService.saveDrafts(
+      scope,
+      body({ items: [pick(1, { pictureName: ' Silk saree ' })] })
+    );
+    expect(vi.mocked(renderProductPicture).mock.calls[0][0].pictureName).toBe('Silk saree');
+    // Everywhere else the product keeps its real name.
+    expect(mediaService.setAlt).toHaveBeenCalledWith(scope, 'm1', 'பட்டு சேலை, ₹799');
+  });
+
+  it('gives the drafts of one save different times', async () => {
+    const { drafts } = await productPostService.saveDrafts(
+      scope,
+      body({ items: products(3), channels: { feed: ['ig', 'fb'], story: ['ig'], pin: ['pin'] } })
+    );
+    const dates = drafts.map(({ date }) => date);
+    expect(dates).toHaveLength(6);
+    expect(new Set(dates).size).toBe(6);
+    expect(dates).toEqual([...dates].sort());
+    const date = '2099-01-05T05:30:00.000Z';
+    const planned = await productPostService.saveDrafts(scope, body({ date }));
+    expect(planned.drafts.map((draft) => draft.date)).toEqual([date, date]);
+  });
+
+  it('takes a picture away that got no alt text', async () => {
+    vi.mocked(mediaService.setAlt).mockRejectedValueOnce(new Error('database'));
+    await expect(productPostService.saveDrafts(scope, body())).rejects.toThrow('database');
+    expect(mediaService.remove).toHaveBeenCalledWith(scope, 'm1');
+    expect(groups()).toHaveLength(0);
+  });
+
   it('does not plan a draft in the past', async () => {
     const date = '2020-01-01T00:00:00Z';
     await expect(productPostService.saveDrafts(scope, body({ date }))).rejects.toThrow(/future/);
@@ -406,6 +501,44 @@ describe('saveDrafts', () => {
 });
 
 const scopeRow = (customerId: string) => ({ organizationId: 'org-a', customerId });
+
+describe('preview', () => {
+  const preview = (part: object = {}, signal?: AbortSignal) =>
+    productPostService.preview(
+      scope,
+      {
+        ...pick(9),
+        format: 'feed',
+        layout: 'clean',
+        look: 'light',
+        language: 'english',
+        ...part,
+      },
+      signal
+    );
+
+  it('asks the shop once for one design, and again when its price changed', async () => {
+    await preview();
+    await preview({ format: 'story' });
+    expect(getProduct).toHaveBeenCalledTimes(1);
+    await preview({ shown: { ...shown, price: 899 } });
+    expect(getProduct).toHaveBeenCalledTimes(2);
+  });
+
+  it('neither loads a photo nor draws for somebody who went on', async () => {
+    const gone = new AbortController();
+    gone.abort();
+    await expect(preview({}, gone.signal)).rejects.toMatchObject({ status: 499 });
+    const during = new AbortController();
+    vi.mocked(productPhoto).mockImplementationOnce(async () => {
+      during.abort();
+      return { mode: 'cover' } as never;
+    });
+    await expect(preview({}, during.signal)).rejects.toMatchObject({ status: 499 });
+    expect(productPhoto).toHaveBeenCalledTimes(1);
+    expect(renderProductPicture).not.toHaveBeenCalled();
+  });
+});
 
 describe('products', () => {
   it('says what is missing', async () => {
@@ -439,7 +572,9 @@ describe('saveProductPostSchema', () => {
     [{ items: [] }],
     [{ items: products(11) }],
     [{ items: [...products(1), ...products(1)] }],
-    [{ items: [{ productId: 'gid://shopify/Product/1" OR 1' }] }],
+    [{ items: [pick(1, { productId: 'gid://shopify/Product/1" OR 1' })] }],
+    [{ items: [{ productId: pid(1) }] }],
+    [{ items: [pick(1, { pictureName: 'x'.repeat(81) })] }],
     [{ channels: {} }],
     [{ caption: '  ' }],
     [{ coupon: 'SAVE 10' }],

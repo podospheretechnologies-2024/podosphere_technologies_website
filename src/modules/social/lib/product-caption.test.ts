@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { CAPTION_LANGUAGES, PRODUCT_LAYOUTS } from '../config/product-post';
-import { captionLanguageOf, channelText, productCaption, productFacts } from './product-caption';
+import {
+  captionLanguageOf,
+  channelText,
+  forgottenVariants,
+  productCaption,
+  productFacts,
+} from './product-caption';
 
 const vase = { name: 'Clay vase', price: '₹799', from: false, oldPrice: '₹999', percent: 20 };
 const lamp = { name: 'दीया', price: '₹99', from: true, oldPrice: null, percent: null };
@@ -31,6 +37,15 @@ describe('productCaption', () => {
     );
     expect(productCaption({ ...input, language: 'hindi' })).toContain('Clay vase पर 20% की छूट');
     expect(productCaption({ ...input, language: 'hinglish' })).toContain('₹999 ki jagah ₹799 mein');
+  });
+
+  it('stays true when the post goes out weeks later', () => {
+    const say = (layout: 'offer' | 'new-arrival', language: 'hindi' | 'hinglish') =>
+      productCaption({ products: [vase, lamp], layout, language }).split('\n')[0];
+    expect(say('offer', 'hindi')).toBe('इन पर छूट है:');
+    expect(say('offer', 'hinglish')).toBe('In par offer hai:');
+    expect(say('new-arrival', 'hindi')).toBe('हमारे स्टोर में नए प्रोडक्ट:');
+    expect(say('new-arrival', 'hinglish')).toBe('Humare store ke naye products:');
   });
 
   it('works without a price and without products', () => {
@@ -66,6 +81,12 @@ it('takes the first language of the brand kit', () => {
   expect(captionLanguageOf('हिन्दी')).toBe('hindi');
   expect(captionLanguageOf('Hindi and English')).toBe('hindi');
   for (const none of [null, '', 'Marathi']) expect(captionLanguageOf(none)).toBe('english');
+});
+
+it('notices when the AI drops the variant that a price belongs to', () => {
+  const cards = [{ variant: 'Single / Blue' }, { variant: null }];
+  expect(forgottenVariants('Our single bedsheet in BLUE, ₹899', cards)).toEqual([]);
+  expect(forgottenVariants('Our bedsheet, ₹899', cards)).toEqual(['Single / Blue']);
 });
 
 it('gives the AI facts only', () => {

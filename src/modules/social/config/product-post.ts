@@ -57,6 +57,8 @@ export const PRODUCT_POST_LIMITS = {
   stories: 3,
   caption: 2200,
   search: 80,
+  /** The short name that a person may write for the picture. */
+  pictureName: 80,
 } as const;
 
 /** What a shop's discount code may look like here. It is only written on the picture, never checked. */

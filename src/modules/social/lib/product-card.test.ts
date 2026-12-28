@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { ShopProduct, ShopVariant } from '../types/product-post';
-import { formatPrice, layoutProblem, percentOff, productAlt, productCard } from './product-card';
+import {
+  formatPrice,
+  layoutProblem,
+  percentOff,
+  pictureNameProblem,
+  pictureTitle,
+  productAlt,
+  productCard,
+  productFactsOf,
+  productUrl,
+  sameFacts,
+} from './product-card';
 
 const NOW = Date.parse('2026-12-28T10:00:00Z');
 const DAY = 24 * 60 * 60 * 1000;
@@ -55,6 +66,21 @@ describe('formatPrice', () => {
     expect(formatPrice(20, 'USD')).toBe('$20');
     expect(formatPrice(20, '??')).toBe('?? 20');
   });
+
+  it('writes the code when the picture font has no sign for the currency', () => {
+    expect(formatPrice(12000, 'KRW')).toBe('KRW 12,000');
+    expect(formatPrice(499.5, 'PHP')).toBe('PHP 499.50');
+    expect(formatPrice(90, 'ILS')).toBe('ILS 90');
+    expect(formatPrice(250000, 'VND')).toBe('VND 2,50,000');
+  });
+
+  it('keeps the decimals of the currency', () => {
+    expect(formatPrice(1.25, 'KWD')).toBe('KWD 1.250');
+    expect(formatPrice(12.345, 'BHD')).toBe('BHD 12.345');
+    expect(formatPrice(3, 'OMR')).toBe('OMR 3');
+    expect(formatPrice(1200, 'JPY')).toBe('JP¥1,200');
+    expect(percentOff(1.255, 1.268)).toBe(1);
+  });
 });
 
 describe('productCard', () => {
@@ -72,6 +98,49 @@ describe('productCard', () => {
       oldPrice: '₹1,000',
       percent: 20,
     });
+  });
+
+  it('names a chosen variant when others have another price or discount', () => {
+    const single = {
+      ...variant(899, 1199),
+      id: 'gid://shopify/ProductVariant/11',
+      title: 'Single',
+    };
+    const double = {
+      ...variant(1499),
+      id: 'gid://shopify/ProductVariant/12',
+      title: ' King  size',
+    };
+    const sheet = productOf([single, double], { title: 'Cotton Bedsheet' });
+    expect(productCard(sheet, single.id)).toMatchObject({
+      name: 'Cotton Bedsheet, Single',
+      product: 'Cotton Bedsheet',
+      variant: 'Single',
+      percent: 25,
+      mixed: false,
+    });
+    expect(productCard(sheet, double.id).name).toBe('Cotton Bedsheet, King size');
+    expect(productCard(sheet)).toMatchObject({
+      name: 'Cotton Bedsheet',
+      mixed: true,
+      percent: null,
+    });
+    // The same price with another discount, or variants that were not read.
+    const sale = productOf([variant(899, 1199), { ...variant(899), id: 'b' }]);
+    expect(productCard(sale, sale.variants[0].id).variant).toBe('Size 899');
+    expect(productCard(sale).percent).toBeNull();
+    const many = productOf([variant(899)], { moreVariants: true });
+    expect(productCard(many, many.variants[0].id).variant).toBe('Size 899');
+    // Nothing to tell apart.
+    const same = productOf([variant(899), { ...variant(899), id: 'b' }]);
+    expect(productCard(same, 'b').name).toBe('Clay vase');
+  });
+
+  it('never says one price or discount for all when a sold out variant has another', () => {
+    const gone = productOf([variant(799, 999), variant(999, null, false)]);
+    expect(productCard(gone)).toMatchObject({ price: '₹799', from: true, percent: null });
+    const half = productOf([variant(799, 999), { ...variant(799, null, false), id: 'b' }]);
+    expect(productCard(half)).toMatchObject({ price: '₹799', from: false, percent: null });
   });
 
   it('leaves out variants that cannot be bought, unless none can', () => {
@@ -115,17 +184,79 @@ describe('productCard', () => {
 });
 
 describe('layoutProblem', () => {
-  const plain = { name: 'Vase', price: '₹1', percent: null, isNew: false, from: false };
+  const plain = { name: 'Vase', price: '₹1', percent: null, isNew: false, mixed: false };
 
   it('keeps an offer without a discount and an old new arrival out', () => {
     expect(layoutProblem('offer', [plain])).toMatch(/compare at/);
-    expect(layoutProblem('offer', [{ ...plain, from: true }])).toMatch(/Choose one variant/);
+    expect(layoutProblem('offer', [{ ...plain, mixed: true }])).toMatch(/Choose one variant/);
     expect(layoutProblem('offer', [{ ...plain, percent: 5 }, plain])).toMatch(/^Vase has/);
     expect(layoutProblem('offer', [{ ...plain, percent: 5 }])).toBeNull();
     expect(layoutProblem('new-arrival', [plain])).toMatch(/30 days/);
     expect(layoutProblem('new-arrival', [{ ...plain, isNew: true }])).toBeNull();
     expect(layoutProblem('price-card', [{ ...plain, price: null }])).toMatch(/no price/);
     expect(layoutProblem('clean', [{ ...plain, price: null }])).toBeNull();
+  });
+});
+
+describe('productUrl', () => {
+  it('opens the shop on the chosen variant', () => {
+    const vase = productOf([variant(799), variant(999)], {
+      url: 'https://shop.example/products/vase?ref=a',
+    });
+    expect(productUrl(vase, 'gid://shopify/ProductVariant/999')).toBe(
+      'https://shop.example/products/vase?ref=a&variant=999'
+    );
+    expect(productUrl(vase)).toBe(vase.url);
+    expect(productUrl(vase, 'gone')).toBe(vase.url);
+    expect(productUrl(productOf([variant(799)], { url: null }))).toBe('');
+  });
+});
+
+it('sees when the shop has another price, discount or variant', () => {
+  const vase = productOf([variant(799, 999), variant(1499)]);
+  const [{ id }] = vase.variants;
+  const facts = productFactsOf(vase, id);
+  expect(facts).toEqual({
+    price: 799,
+    oldPrice: 999,
+    from: false,
+    percent: 20,
+    variant: 'Size 799',
+  });
+  expect(sameFacts(facts, productFactsOf(vase, id))).toBe(true);
+  for (const change of [{ price: 849 }, { compareAtPrice: null }, { title: 'Small' }]) {
+    const changed = { ...vase, variants: [{ ...vase.variants[0], ...change }, vase.variants[1]] };
+    expect(sameFacts(facts, productFactsOf(changed, id))).toBe(false);
+  }
+});
+
+describe('the name on the picture', () => {
+  const card = (product: string, variantTitle: string | null = null) => ({
+    product,
+    variant: variantTitle,
+  });
+
+  it('is asked for when the font has no letters for the real one', () => {
+    for (const fine of ['Clay vase', 'दीया', 'Silk சேலை', '501', '𝐂𝐥𝐚𝐲']) {
+      expect(pictureNameProblem(card(fine), '')).toBeNull();
+    }
+    for (const name of ['பட்டு சேலை', 'રેશમી સાડી 100', 'శారీ', '🎁']) {
+      expect(pictureNameProblem(card(name), ' ')).toMatch(/cannot write .*“Name on the picture”/);
+      expect(pictureNameProblem(card(name), 'Silk saree')).toBeNull();
+      expect(pictureNameProblem(card('Vase'), name)).toMatch(/cannot write/);
+    }
+    expect(pictureNameProblem(card('Saree', 'சிவப்பு'), null)).toMatch(/with the variant/);
+  });
+
+  it('always says the variant, and never twice', () => {
+    expect(pictureTitle(card('Vase', 'Small'), null)).toEqual({ name: 'Vase', variant: 'Small' });
+    for (const own of ['Pot', 'Pot, small', 'Pot small']) {
+      expect(pictureTitle(card('Vase', 'Small'), own)).toEqual({ name: 'Pot', variant: 'Small' });
+    }
+    expect(pictureTitle(card('சேலை', 'சிவப்பு'), 'Red saree')).toEqual({
+      name: 'Red saree',
+      variant: null,
+    });
   });
 });
 

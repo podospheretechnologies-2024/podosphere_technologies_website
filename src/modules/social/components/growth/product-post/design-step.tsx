@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { Input } from '@/shared/components/ui/input';
-import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { cn } from '@/shared/lib/cn';
 import {
   CAPTION_LANGUAGE_LABELS,
@@ -13,6 +12,7 @@ import {
   PRODUCT_LAYOUTS,
   PRODUCT_LOOK_LABELS,
   PRODUCT_LOOKS,
+  PRODUCT_POST_LIMITS,
   type CaptionLanguage,
   type ProductLayout,
   type ProductLook,
@@ -20,7 +20,9 @@ import {
 import {
   formatPrice,
   layoutProblem,
+  pictureNameProblem,
   productCard,
+  productFactsOf,
   type ProductCard,
 } from '../../../lib/product-card';
 import type { ShopProduct } from '../../../types/product-post';
@@ -40,6 +42,55 @@ export interface Design {
 export function couponOf(typed: string): string | null {
   const code = typed.trim();
   return COUPON_PATTERN.test(code) ? code : null;
+}
+
+/** Buttons of which one is on. */
+function Choices<T extends string>({
+  label,
+  options,
+  labels,
+  value,
+  onChange,
+  blocked = [],
+  tiles = false,
+}: {
+  label: string;
+  options: readonly T[];
+  labels: Record<T, string>;
+  value: T;
+  onChange: (value: T) => void;
+  blocked?: readonly T[];
+  tiles?: boolean;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className={tiles ? 'grid grid-cols-2 gap-2' : 'flex flex-wrap gap-1'}
+    >
+      {options.map((option) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={value === option}
+          disabled={blocked.includes(option)}
+          onClick={() => onChange(option)}
+          className={cn(
+            'rounded-lg text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50',
+            tiles ? 'border px-3 py-2 text-left' : 'px-3 py-1.5',
+            tiles && value === option && 'border-primary bg-primary/10 text-primary',
+            tiles && value !== option && 'border-border hover:bg-surface-muted',
+            !tiles && value === option && 'bg-primary text-primary-foreground',
+            !tiles &&
+              value !== option &&
+              'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
+          )}
+        >
+          {labels[option]}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function VariantSelect({
@@ -83,6 +134,8 @@ export function DesignStep({
   cards,
   variants,
   onVariant,
+  pictureNames,
+  onPictureName,
   design,
   onDesign,
   shownId,
@@ -94,6 +147,9 @@ export function DesignStep({
   /** Chosen variant by product. */
   variants: Readonly<Record<string, string | null>>;
   onVariant: (productId: string, variantId: string | null) => void;
+  /** Own name for the picture by product, as it is typed. */
+  pictureNames: Readonly<Record<string, string>>;
+  onPictureName: (productId: string, name: string) => void;
   design: Design;
   onDesign: (change: Partial<Design>) => void;
   shownId: string;
@@ -101,6 +157,12 @@ export function DesignStep({
   brandReady: boolean;
 }) {
   const shown = products.find(({ id }) => id === shownId) ?? products[0];
+  const variantId = variants[shown.id] ?? null;
+  const pictureName = pictureNames[shown.id] ?? '';
+  const nameProblems = products.map(({ id }, index) =>
+    pictureNameProblem(cards[index], pictureNames[id])
+  );
+  const nameProblem = nameProblems[products.indexOf(shown)];
   const coupon = couponOf(design.coupon);
   const blocked = PRODUCT_LAYOUTS.flatMap((layout) => {
     const problem = layoutProblem(layout, cards);
@@ -111,26 +173,15 @@ export function DesignStep({
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-col gap-1.5">
           <span className="text-muted-foreground text-xs">Layout</span>
-          <div role="radiogroup" aria-label="Layout" className="grid grid-cols-2 gap-2">
-            {PRODUCT_LAYOUTS.map((layout) => (
-              <button
-                key={layout}
-                type="button"
-                role="radio"
-                aria-checked={design.layout === layout}
-                disabled={blocked.some((entry) => entry.layout === layout)}
-                onClick={() => onDesign({ layout })}
-                className={cn(
-                  'rounded-lg border px-3 py-2 text-left text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50',
-                  design.layout === layout
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border hover:bg-surface-muted'
-                )}
-              >
-                {PRODUCT_LAYOUT_LABELS[layout]}
-              </button>
-            ))}
-          </div>
+          <Choices
+            label="Layout"
+            tiles
+            options={PRODUCT_LAYOUTS}
+            labels={PRODUCT_LAYOUT_LABELS}
+            value={design.layout}
+            onChange={(layout) => onDesign({ layout })}
+            blocked={blocked.map(({ layout }) => layout)}
+          />
           {blocked.map(({ layout, problem }) => (
             <p key={layout} className="text-muted-foreground text-xs">
               {PRODUCT_LAYOUT_LABELS[layout]}: {problem}
@@ -139,9 +190,10 @@ export function DesignStep({
         </div>
         <div className="flex flex-col gap-1.5">
           <span className="text-muted-foreground text-xs">Look</span>
-          <SegmentedControl
+          <Choices
             label="Look"
-            options={PRODUCT_LOOKS.map((value) => ({ value, label: PRODUCT_LOOK_LABELS[value] }))}
+            options={PRODUCT_LOOKS}
+            labels={PRODUCT_LOOK_LABELS}
             value={design.look}
             onChange={(look) => onDesign({ look })}
           />
@@ -157,12 +209,10 @@ export function DesignStep({
         </div>
         <div className="flex flex-col gap-1.5">
           <span className="text-muted-foreground text-xs">Language</span>
-          <SegmentedControl
+          <Choices
             label="Language"
-            options={CAPTION_LANGUAGES.map((value) => ({
-              value,
-              label: CAPTION_LANGUAGE_LABELS[value],
-            }))}
+            options={CAPTION_LANGUAGES}
+            labels={CAPTION_LANGUAGE_LABELS}
             value={design.language}
             onChange={(language) => onDesign({ language })}
           />
@@ -185,9 +235,36 @@ export function DesignStep({
         {shown.variants.length > 1 && (
           <VariantSelect
             product={shown}
-            value={variants[shown.id] ?? null}
-            onChange={(variantId) => onVariant(shown.id, variantId)}
+            value={variantId}
+            onChange={(chosen) => onVariant(shown.id, chosen)}
           />
+        )}
+        <label className="text-muted-foreground flex min-w-0 flex-col gap-1 text-xs">
+          Name on the picture{nameProblem ? '' : ' (optional)'}
+          <Input
+            value={pictureName}
+            maxLength={PRODUCT_POST_LIMITS.pictureName}
+            placeholder={cards[products.indexOf(shown)].product}
+            aria-invalid={nameProblem !== null}
+            onChange={(event) => onPictureName(shown.id, event.target.value)}
+          />
+          {nameProblem ? (
+            <span className="text-danger break-words">{nameProblem}</span>
+          ) : (
+            <span>A shorter one, for example. The caption keeps the real name.</span>
+          )}
+        </label>
+        {products.map(
+          (product, index) =>
+            nameProblems[index] &&
+            product !== shown && (
+              <p key={product.id} className="text-danger text-xs break-words">
+                {product.title} needs a name for the picture too.{' '}
+                <button type="button" className="underline" onClick={() => onShow(product.id)}>
+                  Write it
+                </button>
+              </p>
+            )
         )}
       </div>
       <div className="flex min-w-0 flex-col gap-3">
@@ -217,28 +294,36 @@ export function DesignStep({
             ))}
           </div>
         )}
-        {/* Widths that give the three shapes about the same height. */}
-        <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-[1.42fr_1fr_1.19fr]">
-          {PICTURE_FORMATS.map((format) => (
-            <div
-              key={format}
-              className={cn('min-w-0', format === 'feed' && 'col-span-2 sm:col-span-1')}
-            >
-              <PicturePreview
-                format={format}
-                name={shown.title}
-                request={{
-                  productId: shown.id,
-                  variantId: variants[shown.id] ?? null,
-                  layout: design.layout,
-                  look: design.look,
-                  language: design.language,
-                  coupon,
-                }}
-              />
-            </div>
-          ))}
-        </div>
+        {nameProblem ? (
+          <p className="border-border text-muted-foreground rounded-lg border border-dashed p-6 text-center text-sm">
+            The preview comes when the picture has a name that can be written.
+          </p>
+        ) : (
+          // Widths that give the three shapes about the same height.
+          <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-[1.42fr_1fr_1.19fr]">
+            {PICTURE_FORMATS.map((format) => (
+              <div
+                key={format}
+                className={cn('min-w-0', format === 'feed' && 'col-span-2 sm:col-span-1')}
+              >
+                <PicturePreview
+                  format={format}
+                  name={shown.title}
+                  request={{
+                    productId: shown.id,
+                    variantId,
+                    pictureName: pictureName.trim() || null,
+                    shown: productFactsOf(shown, variantId),
+                    layout: design.layout,
+                    look: design.look,
+                    language: design.language,
+                    coupon,
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

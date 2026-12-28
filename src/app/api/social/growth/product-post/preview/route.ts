@@ -21,7 +21,7 @@ export async function POST(request: NextRequest) {
       WINDOW_SECONDS,
       'Too many previews. Wait a few minutes.'
     );
-    const { data, warnings } = await productPostService.preview(gc.scope, body);
+    const { data, warnings } = await productPostService.preview(gc.scope, body, request.signal);
     return new Response(new Uint8Array(data), {
       headers: {
         'Content-Type': 'image/jpeg',

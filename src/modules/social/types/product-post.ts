@@ -50,6 +50,13 @@ export interface ProductDuplicate {
   date: string;
 }
 
+/** Extra fields of a save that is refused, for the screen to put right. */
+export interface SaveProductPostProblem {
+  duplicates?: ProductDuplicate[];
+  /** The picked products as the shop has them now. */
+  products?: ShopProduct[];
+}
+
 export interface SavedProductDraft {
   group: string;
   format: PictureFormat;

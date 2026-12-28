@@ -57,8 +57,8 @@ const WORDS: Record<CaptionLanguage, Words> = {
     },
     several: {
       'price-card': 'हमारे स्टोर से कुछ चीज़ें:',
-      offer: 'इन पर अभी छूट है:',
-      'new-arrival': 'हमारे स्टोर में नया आया है:',
+      offer: 'इन पर छूट है:',
+      'new-arrival': 'हमारे स्टोर में नए प्रोडक्ट:',
       clean: 'हमारे स्टोर से:',
     },
     percent: (percent) => `${percent}% की छूट`,
@@ -82,8 +82,8 @@ const WORDS: Record<CaptionLanguage, Words> = {
     },
     several: {
       'price-card': 'Humare store se kuch cheezein:',
-      offer: 'In par abhi offer hai:',
-      'new-arrival': 'Humare store mein naya aaya hai:',
+      offer: 'In par offer hai:',
+      'new-arrival': 'Humare store ke naye products:',
       clean: 'Humare store se:',
     },
     percent: (percent) => `${percent}% off`,
@@ -154,6 +154,18 @@ export function captionLanguageOf(brandLanguages: string | null | undefined): Ca
   return found === 'hinglish' ? 'hinglish' : 'hindi';
 }
 
+/** Variants that the AI left out of its caption, so that a price would seem true of all of them. */
+export function forgottenVariants(
+  caption: string,
+  products: readonly Pick<ProductCard, 'variant'>[]
+): string[] {
+  const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const written = new Set(words(caption));
+  return products.flatMap(({ variant }) =>
+    variant && words(variant).some((word) => !written.has(word)) ? [variant] : []
+  );
+}
+
 /** All that "Improve with AI" gets to know: facts from the shop, and what it must not make up. */
 export function productFacts(input: {
   products: readonly CaptionProduct[];
@@ -169,7 +181,7 @@ export function productFacts(input: {
   };
   return lines(
     `Write a short, natural caption in ${name[language]} for a post with product pictures.`,
-    'Use only these facts. Do not add qualities, reviews, stock, deadlines, prices or links.',
+    'Use only these facts. Write every product name as it is here, with its variant. Do not add qualities, reviews, stock, deadlines, prices or links.',
     layout === 'new-arrival' ? 'The products are new in the store.' : null,
     ...products.map((product) =>
       [

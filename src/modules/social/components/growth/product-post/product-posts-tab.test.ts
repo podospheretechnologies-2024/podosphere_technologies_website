@@ -30,7 +30,8 @@ vi.mock('../../../hooks/use-client-rights', () => ({
   usePostRights: () => ({ canDraft: page.canDraft, canPublish: false, canApprove: false }),
 }));
 
-import { DuplicateNotice, ProductPostsTab, SavedDrafts } from './product-posts-tab';
+import { DuplicateNotice, ProductPostsTab, saveBlocker, SavedDrafts } from './product-posts-tab';
+import { CaptionNotice, SoldOutNotice } from './save-notices';
 
 const vase: ShopProduct = {
   id: 'gid://shopify/Product/1',
@@ -137,6 +138,37 @@ describe('ProductPostsTab', () => {
     expect(tab([vase])).toContain('Improve with AI');
   });
 
+  it('has plain buttons that say which one is on', () => {
+    const out = tab([vase]);
+    expect(out).not.toMatch(/role="radio/);
+    expect(out).toMatch(/aria-label="Layout".*aria-pressed="true"[^>]*>Price card/);
+    expect(out).toMatch(/aria-label="Look".*aria-pressed="true"[^>]*>Brand colour/);
+    expect(out).toMatch(/aria-label="Language".*aria-pressed="true"[^>]*>English/);
+  });
+
+  it('asks for a name when the picture cannot show the real one', () => {
+    expect(tab([vase])).toContain('Name on the picture (optional)');
+    const saree = { ...vase, id: 'gid://shopify/Product/2', title: 'பட்டு சேலை' };
+    const out = tab([saree]);
+    expect(out).toMatch(/aria-invalid="true".*cannot write “பட்டு சேலை”/);
+    expect(out).toContain('பட்டு சேலை\n₹799');
+    expect(out).toMatch(/disabled=""[^>]*>Save drafts/);
+    expect(out).toContain('Write a name for the picture in step 2 first: பட்டு சேலை.');
+    expect(tab([vase, saree])).toMatch(/பட்டு சேலை needs a name for the picture too.*Write it/);
+  });
+
+  it('offers "Use anyway" when a product that is picked sells out', () => {
+    const gone = {
+      ...vase,
+      available: false,
+      variants: [{ ...vase.variants[0], available: false }],
+    };
+    page.shop = shop({ products: [gone] });
+    const out = tab([gone]);
+    expect(out).toMatch(/Sold out in the store:.*Clay vase.*Use anyway.*Take out/);
+    expect(out).toMatch(/disabled=""[^>]*>Save drafts/);
+  });
+
   it('only shows the products to somebody who may not draft', () => {
     page.canDraft = false;
     const out = tab([vase]);
@@ -165,6 +197,7 @@ it('links to the drafts and to the post that is open already', () => {
       },
     })
   );
+  expect(saved).toMatch(/Check the\s+price again before you schedule\./);
   expect(saved).toMatch(/Draft saved.*2 pictures.*calendar\?day=2027-01-05.*Name cut/);
   const notice = renderToStaticMarkup(
     createElement(DuplicateNotice, {
@@ -174,4 +207,45 @@ it('links to the drafts and to the post that is open already', () => {
     })
   );
   expect(notice).toMatch(/Clay vase.*calendar\?day=2027-01-05.*scheduled.*Save anyway/);
+});
+
+describe('before a save', () => {
+  const ready = {
+    channels: 1,
+    hasCaption: true,
+    couponWrong: false,
+    unnamed: [],
+    soldOut: [],
+    outdated: [],
+  };
+
+  it('says what is still to do', () => {
+    expect(saveBlocker(ready)).toBeNull();
+    for (const [part, words] of [
+      [{ channels: 0 }, /channel/],
+      [{ hasCaption: false }, /caption/],
+      [{ couponWrong: true }, /discount code/],
+      [{ unnamed: ['சேலை'] }, /name for the picture .*சேலை/],
+      [{ soldOut: ['Vase'] }, /sold out/],
+      [{ outdated: ['₹1,299'] }, /which caption/],
+    ] as const) {
+      expect(saveBlocker({ ...ready, ...part })).toMatch(words);
+    }
+  });
+
+  it('lets a person choose between the new caption and their own', () => {
+    const notice = (outdated: string[]) =>
+      renderToStaticMarkup(
+        createElement(CaptionNotice, { outdated, onNew: () => {}, onKeep: () => {} })
+      );
+    expect(notice(['₹1,299', 'SAVE10'])).toMatch(
+      /role="alert".*still says ₹1,299, SAVE10.*Use the new caption.*Keep mine/
+    );
+    expect(notice([])).toContain('Check that it still fits.');
+    expect(
+      renderToStaticMarkup(
+        createElement(SoldOutNotice, { names: ['Vase'], onUse: () => {}, onTakeOut: () => {} })
+      )
+    ).toMatch(/Vase.*Use anyway/);
+  });
 });

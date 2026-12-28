@@ -24,6 +24,22 @@ const coupon = z
   .nullable()
   .optional();
 
+const pictureName = z
+  .string()
+  .trim()
+  .max(PRODUCT_POST_LIMITS.pictureName, 'The name on the picture is too long')
+  .nullable()
+  .optional();
+/** What the screen shows for the product. The shop is read again and must say the same. */
+const shown = z.object({
+  price: z.number(),
+  oldPrice: z.number().nullable(),
+  from: z.boolean(),
+  percent: z.number().nullable(),
+  variant: z.string().max(1000).nullable(),
+});
+const item = { productId, variantId, pictureName, shown };
+
 const design = {
   layout: z.enum(PRODUCT_LAYOUTS),
   look: z.enum(PRODUCT_LOOKS),
@@ -37,8 +53,7 @@ export const productsQuerySchema = z.object({
 });
 
 export const productPreviewSchema = z.object({
-  productId,
-  variantId,
+  ...item,
   format: z.enum(PICTURE_FORMATS),
   ...design,
 });
@@ -53,8 +68,7 @@ export const saveProductPostSchema = z.object({
   items: z
     .array(
       z.object({
-        productId,
-        variantId,
+        ...item,
         /** The person was told that it is sold out and wants the post anyway. */
         soldOutOk: z.boolean().default(false),
       })

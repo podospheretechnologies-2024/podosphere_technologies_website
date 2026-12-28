@@ -2,7 +2,7 @@
 
 import { Sparkles } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { cn } from '@/shared/lib/cn';
@@ -139,6 +139,7 @@ export function SaveStep({
   isOwnCaption,
   onCaption,
   onAi,
+  captionNotice,
   links,
   language,
   channels,
@@ -155,6 +156,7 @@ export function SaveStep({
   onCaption: (caption: string | null) => void;
   /** Left out while no AI key is set up. */
   onAi?: () => Promise<void>;
+  captionNotice?: ReactNode;
   links: readonly ProductLink[];
   language: CaptionLanguage;
   channels: readonly ChannelItem[];
@@ -210,6 +212,7 @@ export function SaveStep({
             onChange={(event) => onCaption(event.target.value)}
           />
         </label>
+        {captionNotice}
         <div className="flex flex-wrap gap-2">
           {onAi && (
             <Button size="sm" variant="ai" disabled={isWriting} onClick={() => void improve()}>

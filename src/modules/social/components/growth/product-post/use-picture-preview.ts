@@ -7,11 +7,15 @@ import {
   type ProductLayout,
   type ProductLook,
 } from '../../../config/product-post';
+import type { ProductFacts } from '../../../lib/product-card';
 import { errorText, GROWTH_API } from '../growth-api';
 
 export interface PreviewRequest {
   productId: string;
   variantId: string | null;
+  pictureName: string | null;
+  /** Makes a new picture when the shop's price changed, too. */
+  shown: ProductFacts;
   layout: ProductLayout;
   look: ProductLook;
   language: CaptionLanguage;

@@ -9,12 +9,16 @@ import {
   PRODUCT_LAYOUTS,
   PRODUCT_LOOKS,
 } from '../../../config/product-post';
-import type { ProductCard } from '../../../lib/product-card';
+import { formatPrice, type ProductCard } from '../../../lib/product-card';
+import { cleanText } from '../../ai-team/slides/clean-text';
 import { PICTURE_FRAMES, renderProductPicture, type ProductPictureInput } from './product-picture';
 import { readPhoto, type ProductPhoto } from './product-photo';
 
 const card: ProductCard = {
   name: 'Clay vase',
+  product: 'Clay vase',
+  variant: null,
+  mixed: false,
   price: '₹799',
   from: false,
   oldPrice: '₹999',
@@ -103,7 +107,11 @@ describe('renderProductPicture', () => {
   it('writes a Hindi name without missing letters', async () => {
     const name = 'हल्दी चंदन उबटन, 200 ग्राम';
     const { warnings } = await renderProductPicture(
-      input({ card: { ...card, name }, language: 'hindi', photo: await photoOf('#8899aa') })
+      input({
+        card: { ...card, product: name },
+        language: 'hindi',
+        photo: await photoOf('#8899aa'),
+      })
     );
     expect(warnings).toEqual([]);
   });
@@ -112,21 +120,73 @@ describe('renderProductPicture', () => {
     const warn = async (part: Partial<ProductPictureInput>) =>
       (await renderProductPicture(input(part))).warnings.join(' ');
     const photo = await photoOf('#8899aa');
-    const long = { ...card, name: 'Hand painted terracotta flower vase '.repeat(8) };
+    const long = { ...card, product: 'Hand painted terracotta flower vase '.repeat(8) };
     for (const layout of PRODUCT_LAYOUTS) {
       expect(await warn({ card: long, layout, photo })).toMatch(/too long .* is cut/);
     }
-    expect(await warn({ card: { ...card, name: 'Vase 你' }, photo })).toMatch(/cannot draw 你/);
+    expect(await warn({ card: { ...card, product: 'Vase 你' }, photo })).toMatch(/cannot draw 你/);
     expect(await warn({})).toMatch(/no photo/);
-    expect(await warn({ photo: { ...photo, width: 300, height: 300 } })).toMatch(/small/);
+    // What counts is how far the photo is blown up: a long, narrow one is as soft as a tiny one.
+    for (const [width, height] of [
+      [300, 300],
+      [400, 2000],
+    ]) {
+      expect(await warn({ photo: { ...photo, width, height } })).toMatch(/small/);
+    }
+    expect(await warn({ photo })).toBe('');
   });
 
-  it('goes on after a picture that failed', async () => {
-    const broken = { ...(await photoOf('#8899aa')), data: Buffer.from('no picture') };
-    const [bad, good] = await Promise.allSettled([
-      renderProductPicture(input({ photo: broken })),
-      renderProductPicture(input({})),
-    ]);
-    expect([bad.status, good.status]).toEqual(['rejected', 'fulfilled']);
+  it('can draw the price of every currency', () => {
+    for (const currency of Intl.supportedValuesOf('currency')) {
+      for (const amount of [1234, 1234.5]) {
+        expect(cleanText(formatPrice(amount, currency)).missing).toEqual([]);
+      }
+    }
+  });
+
+  it('shows the variant, also when the name is far too long', async () => {
+    const photo = await photoOf('#8899aa');
+    const draw = async (part: Partial<ProductCard>, pictureName?: string) =>
+      renderProductPicture(input({ card: { ...card, ...part }, photo, pictureName }));
+    const same = async (one: Promise<{ data: Buffer }>, other: Promise<{ data: Buffer }>) =>
+      (await one).data.equals((await other).data);
+    expect(await same(draw({ variant: 'Single' }), draw({ product: 'Clay vase, Single' }))).toBe(
+      true
+    );
+    const product = 'Hand painted terracotta flower vase '.repeat(8);
+    expect(await same(draw({ product, variant: 'Single' }), draw({ product }))).toBe(false);
+    expect(
+      await same(draw({ product, variant: 'Single' }), draw({ product, variant: 'Double' }))
+    ).toBe(false);
+    expect((await draw({ product, variant: 'Single' })).warnings.join()).toMatch(/is cut/);
+    // A person's own name replaces the product's, and the variant stays.
+    expect(
+      await same(draw({ product, variant: 'Single' }, 'Vase'), draw({ product: 'Vase, Single' }))
+    ).toBe(true);
+    expect((await draw({ product: 'சேலை', variant: 'சிவப்பு' }, 'Saree')).warnings.join()).toMatch(
+      /only true of “சிவப்பு”/
+    );
+  });
+
+  it('keeps a long brand name inside a new arrival, and draws no empty label', async () => {
+    const photo = await photoOf('#404040');
+    const top = async (brandName: string) => {
+      const { data } = await renderProductPicture(
+        input({ layout: 'new-arrival', photo, brand: { ...brand, brandName } })
+      );
+      const { data: pixels, info } = await sharp(data)
+        .extract({ left: 0, top: 100, width: 1080, height: 1 })
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const white = Array.from({ length: info.width }, (_, x) => x).filter(
+        (x) => pixels[x * info.channels] > 240
+      );
+      return white.length ? [white[0], white[white.length - 1]] : null;
+    };
+    const [left, right] = (await top('The Very Long Name of a Handicraft House '.repeat(3)))!;
+    expect(left).toBeGreaterThanOrEqual(PICTURE_FRAMES.feed.left);
+    expect(right).toBeLessThanOrEqual(PICTURE_FRAMES.feed.right);
+    expect(await top('')).toBeNull();
+    expect(await top('பட்டு')).toBeNull();
   });
 });

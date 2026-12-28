@@ -23,14 +23,20 @@ import {
 } from '../../../config/product-post';
 import { captionLanguageOf, channelText, type ProductLink } from '../../../lib/product-caption';
 import {
+  chosenVariant,
   layoutProblem,
+  pictureNameProblem,
   productAlt,
   productCard,
+  productFactsOf,
+  productUrl,
+  sameFacts,
   type ProductCard,
 } from '../../../lib/product-card';
 import type {
   ProductDuplicate,
   SavedProductDraft,
+  SaveProductPostProblem,
   SaveProductPostResult,
   ShopProduct,
   ShopProductsResponse,
@@ -41,6 +47,7 @@ import { mediaService } from '../../media/media.service';
 import type { BrandVisuals } from '../../media/template-renderer';
 import { postService } from '../../posts/post.service';
 import { canReadProducts, getProduct, listProducts } from '../shopify-products';
+import { assertWanted, queuePicture } from './picture-queue';
 import { renderProductPicture, type ProductPicture } from './product-picture';
 import { productPhoto } from './product-photo';
 import type { ProductPreviewBody, SaveProductPostBody } from './product-post.schema';
@@ -63,6 +70,10 @@ interface Item {
   product: ShopProduct;
   card: ProductCard;
   photo: string | null;
+  /** Where to buy it. */
+  url: string;
+  /** A person's own name for the picture. */
+  pictureName: string | null;
 }
 
 /** The store of the one client in this scope, or null when none is connected. */
@@ -112,10 +123,15 @@ async function clientBrand(scope: ClientScope, store: SocialShopifyStore): Promi
 const previewBrand = remember<BrandVisuals>({ size: 20, ms: 60 * 1000 });
 const previewProduct = remember<ShopProduct | null>({ size: 60, ms: 60 * 1000 });
 
+interface PickedProduct {
+  productId: string;
+  variantId?: string | null;
+  pictureName?: string | null;
+}
+
 async function loadItem(
   store: SocialShopifyStore,
-  productId: string,
-  variantId: string | null | undefined,
+  { productId, variantId, pictureName }: PickedProduct,
   read: () => Promise<ShopProduct | null> = () => getProduct(store, productId)
 ): Promise<Item> {
   const product = await read();
@@ -123,41 +139,80 @@ async function loadItem(
   if (!product.url) {
     throw new HttpError(400, `${product.title} is not published in the online store.`);
   }
-  const variant = product.variants.find((entry) => entry.id === variantId);
-  if (variantId && !variant) throw new HttpError(400, 'This variant no longer exists. Pick again.');
+  const variant = chosenVariant(product, variantId);
+  if (variantId && !variant) {
+    throw new HttpError(409, 'This variant no longer exists. Pick again.', {
+      products: [product],
+    } satisfies SaveProductPostProblem);
+  }
   return {
     product,
     card: productCard(product, variantId),
     photo: variant?.photo ?? product.photo,
+    url: productUrl(product, variantId),
+    pictureName: pictureName || null,
   };
 }
 
-function assertLayout(layout: ProductLayout, items: readonly Item[]): void {
-  const problem = layoutProblem(
-    layout,
-    items.map((item) => item.card)
-  );
+function assertDrawable(layout: ProductLayout, items: readonly Item[]): void {
+  const problem =
+    layoutProblem(
+      layout,
+      items.map((item) => item.card)
+    ) ?? items.map(({ card, pictureName }) => pictureNameProblem(card, pictureName)).find(Boolean);
   if (problem) throw new HttpError(400, problem);
 }
 
-async function draw(
+/** The shop says something else than the screen did, so somebody has to look again first. */
+function assertAsShown(picked: SaveProductPostBody['items'], items: readonly Item[]): void {
+  const products = items.map((item) => item.product);
+  const changed = items.filter(
+    ({ product }, index) =>
+      !sameFacts(productFactsOf(product, picked[index].variantId), picked[index].shown)
+  );
+  if (changed.length > 0) {
+    const names = changed.map(({ card }) => card.name).join(', ');
+    throw new HttpError(
+      409,
+      `The price or the variant changed in Shopify: ${names}. The new price is loaded now. Check the pictures and the caption, then save again.`,
+      { products } satisfies SaveProductPostProblem
+    );
+  }
+  const soldOut = items.filter(({ card }, index) => card.soldOut && !picked[index].soldOutOk);
+  if (soldOut.length > 0) {
+    const names = soldOut.map(({ card }) => card.name).join(', ');
+    throw new HttpError(
+      409,
+      `Sold out in the store: ${names}. Press “Use anyway” or take it out.`,
+      { products } satisfies SaveProductPostProblem
+    );
+  }
+}
+
+function draw(
   item: Item,
   format: PictureFormat,
   design: Design,
-  brand: BrandVisuals
+  brand: BrandVisuals,
+  preview?: { signal?: AbortSignal }
 ): Promise<ProductPicture> {
-  return renderProductPicture({
-    ...design,
-    format,
-    brand,
-    card: item.card,
-    photo: item.photo ? await productPhoto(item.photo) : null,
-  });
+  const { card, pictureName } = item;
+  return queuePicture(
+    async () => {
+      const photo = item.photo ? await productPhoto(item.photo) : null;
+      assertWanted(preview?.signal);
+      return renderProductPicture({ ...design, format, brand, card, pictureName, photo });
+    },
+    { isPreview: preview !== undefined, signal: preview?.signal }
+  );
 }
 
 const numberOf = (gid: string) => gid.slice(gid.lastIndexOf('/') + 1);
 /** Start of the file name; it is how an open post is recognised as one of this product. */
 const filePrefix = (productId: string) => `product-${numberOf(productId)}-`;
+
+const undoFailed = (reason: unknown) =>
+  console.error('[product-post] could not undo a failed save', reason);
 
 /** Draws one picture and puts it in the client's media library, with its alt text. */
 async function makePicture(
@@ -177,7 +232,12 @@ async function makePicture(
     describe: false,
   });
   const alt = productAlt(item.card);
-  await mediaService.setAlt(scope, media.id, alt);
+  try {
+    await mediaService.setAlt(scope, media.id, alt);
+  } catch (error) {
+    await mediaService.remove(scope, media.id).catch(undoFailed);
+    throw error;
+  }
   return { mediaId: media.id, alt, warnings };
 }
 
@@ -316,7 +376,7 @@ function planGroups(
   channels: Record<PictureFormat, Channel[]>
 ): PlannedGroup[] {
   const links = (of: readonly Item[]): ProductLink[] =>
-    of.map(({ card, product }) => ({ name: card.name, url: product.url! }));
+    of.map(({ card, url }) => ({ name: card.name, url }));
   const text = (of: readonly Item[], kind: 'link' | 'bio') =>
     channelText(body.caption, links(of), body.language, kind);
   const isInstagram = ({ providerIdentifier }: Channel) =>
@@ -351,7 +411,7 @@ const cutTo = (text: string, length: number) => [...text].slice(0, length).join(
 function pinOptions(items: readonly Item[], alts: readonly string[]): PinterestOptions {
   return {
     title: cutTo(items[0].card.name, PINTEREST_TITLE_MAX_LENGTH),
-    link: items[0].product.url!,
+    link: items[0].url,
     altText: cutTo(alts.join('; '), PINTEREST_ALT_TEXT_MAX_LENGTH),
     ...(items.length > 1 ? { carousel: true } : {}),
   };
@@ -379,19 +439,15 @@ async function save(scope: ClientScope, body: SaveProductPostBody): Promise<Save
   ]);
   // One after the other: Shopify counts these questions, and there are at most ten.
   const items: Item[] = [];
-  for (const { productId, variantId } of body.items) {
-    items.push(await loadItem(store, productId, variantId));
-  }
-  const soldOut = items.filter(({ card }, index) => card.soldOut && !body.items[index].soldOutOk);
-  if (soldOut.length > 0) {
-    const names = soldOut.map(({ card }) => card.name).join(', ');
-    throw new HttpError(409, `Sold out in the store: ${names}. Press “Use anyway” or take it out.`);
-  }
-  assertLayout(body.layout, items);
+  for (const picked of body.items) items.push(await loadItem(store, picked));
+  assertAsShown(body.items, items);
+  assertDrawable(body.layout, items);
   if (!body.duplicatesOk) {
     const duplicates = await findDuplicates(scope, items);
     if (duplicates.length > 0) {
-      throw new HttpError(409, 'There is an open post with this product already.', { duplicates });
+      throw new HttpError(409, 'There is an open post with this product already.', {
+        duplicates,
+      } satisfies SaveProductPostProblem);
     }
   }
 
@@ -418,7 +474,14 @@ async function save(scope: ClientScope, body: SaveProductPostBody): Promise<Save
       }
       const ids = targets.map((channel) => channel.id);
       const date =
-        body.date ?? (await postService.nextFreeSlot(scope.organizationId, ids)).toISOString();
+        body.date ??
+        (
+          await postService.nextFreeSlot(
+            scope.organizationId,
+            ids,
+            drafts.map((draft) => new Date(draft.date))
+          )
+        ).toISOString();
       // Always a draft: the usual rules, the client's approval too, decide when it may go out.
       const { group } = await postService.create(
         scope,
@@ -455,11 +518,9 @@ async function save(scope: ClientScope, body: SaveProductPostBody): Promise<Save
     }
   } catch (error) {
     // All or nothing, or a second try would leave some of them twice.
-    const failed = (reason: unknown) =>
-      console.error('[product-post] could not undo a failed save', reason);
-    for (const { group } of drafts) await postService.remove(scope, group).catch(failed);
+    for (const { group } of drafts) await postService.remove(scope, group).catch(undoFailed);
     for (const { mediaId } of made.values()) {
-      await mediaService.remove(scope, mediaId).catch(failed);
+      await mediaService.remove(scope, mediaId).catch(undoFailed);
     }
     throw error;
   }
@@ -483,16 +544,22 @@ export const productPostService = {
     };
   },
 
-  /** One picture to look at. Nothing is saved. */
-  async preview(scope: ClientScope, body: ProductPreviewBody): Promise<ProductPicture> {
+  /** One picture to look at. Nothing is saved, and nothing is drawn once `signal` is cancelled. */
+  async preview(
+    scope: ClientScope,
+    body: ProductPreviewBody,
+    signal?: AbortSignal
+  ): Promise<ProductPicture> {
     const store = await requireStore(scope);
-    const { productId, variantId } = body;
-    const item = await loadItem(store, productId, variantId, () =>
-      previewProduct(`${store.id} ${productId}`, () => getProduct(store, productId))
+    assertWanted(signal);
+    // With what the screen shows in the key, a price that changed is read again.
+    const key = [store.id, body.productId, JSON.stringify(body.shown)].join(' ');
+    const item = await loadItem(store, body, () =>
+      previewProduct(key, () => getProduct(store, body.productId))
     );
-    assertLayout(body.layout, [item]);
+    assertDrawable(body.layout, [item]);
     const brand = await previewBrand(store.id, () => clientBrand(scope, store));
-    return draw(item, body.format, body, brand);
+    return draw(item, body.format, body, brand, { signal });
   },
 
   /**
@@ -504,6 +571,8 @@ export const productPostService = {
     input: {
       productId: string;
       variantId?: string | null;
+      /** Needed when the picture font cannot write the product's own name. */
+      pictureName?: string | null;
       layout: ProductLayout;
       look: ProductLook;
       formats: readonly PictureFormat[];
@@ -513,8 +582,8 @@ export const productPostService = {
     }
   ): Promise<{ format: PictureFormat; mediaId: string; alt: string }[]> {
     const store = await requireStore(scope);
-    const item = await loadItem(store, input.productId, input.variantId);
-    assertLayout(input.layout, [item]);
+    const item = await loadItem(store, input);
+    assertDrawable(input.layout, [item]);
     const [brand, language] = await Promise.all([
       clientBrand(scope, store),
       input.language ?? brandKitService.get(scope).then((kit) => captionLanguageOf(kit.languages)),

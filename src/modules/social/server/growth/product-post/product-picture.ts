@@ -6,7 +6,7 @@ import type {
   ProductLayout,
   ProductLook,
 } from '../../../config/product-post';
-import type { ProductCard } from '../../../lib/product-card';
+import { pictureTitle, type ProductCard } from '../../../lib/product-card';
 import { luminance } from '../../../lib/colour';
 import { cleanText } from '../../ai-team/slides/clean-text';
 import type { FontWeight } from '../../ai-team/slides/fonts';
@@ -39,6 +39,8 @@ import type { ProductPhoto } from './product-photo';
  */
 export interface ProductPictureInput {
   card: ProductCard;
+  /** A person's own name for the picture, in place of the product's. */
+  pictureName?: string | null;
   photo: ProductPhoto | null;
   layout: ProductLayout;
   look: ProductLook;
@@ -104,8 +106,8 @@ const WORDS: Record<
 const NAME_STYLE: TextStyle = { weight: 600, lineHeight: 1.16, tracking: -0.02, balance: true };
 const PRICE_STYLE: TextStyle = { weight: 700, lineHeight: 1, tracking: -0.02 };
 const NAME_LINES = 3;
-/** A photo with a shorter side than this looks soft on a picture of 1080. */
-const SHARP_SIDE = 600;
+/** A photo that is drawn this much larger than it is looks soft. */
+const SOFT_SCALE = 1.6;
 
 /** The largest size that shows the whole text; the smallest one cuts it. */
 function fit(
@@ -122,6 +124,30 @@ function fit(
     if (!block.cut && !block.broken) return block;
   }
   return block;
+}
+
+/**
+ * The name with its variant, which decides what the price is true of. So a name that is too long
+ * loses its own last words, never the variant.
+ */
+function fitName(
+  { name, variant }: { name: string; variant: string | null },
+  style: TextStyle,
+  sizes: readonly number[],
+  width: number
+): TextBlock {
+  const whole = fit(variant ? `${name}, ${variant}` : name, style, sizes, width, NAME_LINES);
+  if (!whole.cut || !variant) return whole;
+  const words = cleanText(name).text.split(' ');
+  for (let count = words.length - 1; count > 0; count -= 1) {
+    const start = words
+      .slice(0, count)
+      .join(' ')
+      .replace(/[\s,;:|–-]+$/, '');
+    const block = fit(`${start}…, ${variant}`, style, sizes.slice(-1), width, NAME_LINES);
+    if (!block.cut) return { ...block, cut: true };
+  }
+  return { ...fit(variant, style, sizes, width, NAME_LINES), cut: true };
 }
 
 const oneLine = (text: string, weight: FontWeight, size: number, tracking = 0) =>
@@ -262,10 +288,12 @@ function pillPart(
   text: string,
   pill: { fill: string; ink: string },
   size: number,
-  dashed = false
+  { dashed = false, maxWidth = 10_000 }: { dashed?: boolean; maxWidth?: number } = {}
 ): Part {
-  const block = oneLine(text, 600, size, 0.02);
   const padX = size * 0.85;
+  const style: TextStyle = { weight: 600, lineHeight: 1, tracking: 0.02 };
+  const block = fit(text, style, [size, size * 0.85], maxWidth - padX * 2, 1);
+  if (block.lines.length === 0) return nothing;
   const height = size * 2;
   const width = block.width + padX * 2;
   const line = block.lines[0];
@@ -279,7 +307,6 @@ function pillPart(
       const stitch = dashed
         ? `<rect x="${(x + inset).toFixed(1)}" y="${(y + inset).toFixed(1)}" width="${(width - inset * 2).toFixed(1)}" height="${(height - inset * 2).toFixed(1)}" rx="${(radius - 4).toFixed(1)}" fill="none" stroke="${pill.ink}" stroke-opacity="0.55" stroke-width="2.5" stroke-dasharray="9 8"/>`
         : '';
-      if (!line) return box;
       // Middle of the ink, so that Hindi letters with signs above sit right as well.
       const ink = (line.up + line.down) * block.size;
       const top = y + (height - ink) / 2 - (line.y - line.up * block.size);
@@ -291,7 +318,7 @@ function pillPart(
 function couponPart(input: ProductPictureInput, colours: Colours, scale: number): Part {
   if (!input.coupon) return nothing;
   const text = `${WORDS[input.language ?? 'english'].code} ${input.coupon}`;
-  return pillPart(text, colours.pill, 32 * scale, true);
+  return pillPart(text, colours.pill, 32 * scale, { dashed: true });
 }
 
 /** The client's logo, or the brand name when there is none that can be drawn. */
@@ -356,6 +383,12 @@ function outline({ x, y, width, height }: Box, shape: Shape): string {
   );
 }
 
+interface DrawnPhoto {
+  svg: string;
+  /** How much larger the photo is drawn than it is. */
+  scale: number;
+}
+
 /** The photo in its place: a real photo fills it, a product on a plain background stands in it. */
 async function photoSvg(
   photo: ProductPhoto,
@@ -363,7 +396,7 @@ async function photoSvg(
   shape: Shape,
   shadow: number,
   stand = WHITE
-): Promise<string> {
+): Promise<DrawnPhoto> {
   const box: Box = {
     x: Math.round(place.x),
     y: Math.round(place.y),
@@ -380,7 +413,10 @@ async function photoSvg(
       .resize(box.width, box.height, { fit: 'cover', position: sharp.strategy.attention })
       .jpeg({ quality: 94, chromaSubsampling: '4:4:4' })
       .toBuffer();
-    return `${under}${clip}<image href="data:image/jpeg;base64,${data.toString('base64')}" x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" clip-path="url(#photo)"/>`;
+    return {
+      svg: `${under}${clip}<image href="data:image/jpeg;base64,${data.toString('base64')}" x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" clip-path="url(#photo)"/>`,
+      scale: Math.max(box.width / photo.width, box.height / photo.height),
+    };
   }
   // An arch is narrow at the top, so the product stands lower and gets less height.
   const arch = shape.kind === 'arch';
@@ -396,10 +432,12 @@ async function photoSvg(
     .toBuffer({ resolveWithObject: true });
   const x = Math.round(box.x + (box.width - info.width) / 2);
   const y = Math.round(box.y + head + (room.height - info.height) / 2);
-  return (
-    `${under}${form} fill="${photo.backdrop ?? stand}"/>` +
-    `<image href="data:image/png;base64,${data.toString('base64')}" x="${x}" y="${y}" width="${info.width}" height="${info.height}"/>`
-  );
+  return {
+    svg:
+      `${under}${form} fill="${photo.backdrop ?? stand}"/>` +
+      `<image href="data:image/png;base64,${data.toString('base64')}" x="${x}" y="${y}" width="${info.width}" height="${info.height}"/>`,
+    scale: info.width / photo.width,
+  };
 }
 
 interface Scene {
@@ -409,6 +447,8 @@ interface Scene {
   language: CaptionLanguage;
   /** Filled by the layout: the name did not fit. */
   name: (style: Partial<TextStyle>, sizes: readonly number[], width: number) => TextBlock;
+  /** Draws the photo and remembers whether it became soft. */
+  drawPhoto: (place: Box, shape: Shape, shadow: number, stand?: string) => Promise<string>;
 }
 
 type Compose = (scene: Scene, photo: ProductPhoto) => Promise<string>;
@@ -466,7 +506,7 @@ function stack(
 }
 
 /** Photo above, name and price below on the background of the look. */
-const priceCard: Compose = async ({ input, frame, theme, language, name }, photo) => {
+const priceCard: Compose = async ({ input, frame, theme, language, name, drawPhoto }, photo) => {
   const colours = coloursOf(theme, input);
   const width = inner(frame);
   const s = frame.scale;
@@ -492,8 +532,7 @@ const priceCard: Compose = async ({ input, frame, theme, language, name }, photo
     ? { x: 0, y: 0, width: frame.width, height: textTop - 58 * s }
     : { x: frame.left, y: frame.top, width, height: textTop - 54 * s - frame.top };
   return (
-    (await photoSvg(
-      photo,
+    (await drawPhoto(
       place,
       { kind: 'rect', radius: cover ? 0 : 44 },
       cover ? 0 : theme.shadow,
@@ -503,7 +542,7 @@ const priceCard: Compose = async ({ input, frame, theme, language, name }, photo
 };
 
 /** The percent is the headline; the product stands right under it. */
-const offer: Compose = async ({ input, frame, theme, language, name }, photo) => {
+const offer: Compose = async ({ input, frame, theme, language, name, drawPhoto }) => {
   const colours = coloursOf(theme, input);
   const width = inner(frame);
   const s = frame.scale;
@@ -552,8 +591,7 @@ const offer: Compose = async ({ input, frame, theme, language, name }, photo) =>
     glow +
     brand.draw(frame.left, frame.top) +
     drawText(percent, frame.left - 6 * s, percentTop, colours.accent) +
-    (await photoSvg(
-      photo,
+    (await drawPhoto(
       place,
       { kind: 'rect', radius: 44 },
       theme.shadow,
@@ -564,7 +602,7 @@ const offer: Compose = async ({ input, frame, theme, language, name }, photo) =>
 };
 
 /** A real photo fills the picture; a product on a plain background stands in an arch. */
-const newArrival: Compose = async ({ input, frame, theme, language, name }, photo) => {
+const newArrival: Compose = async ({ input, frame, theme, language, name, drawPhoto }, photo) => {
   const s = frame.scale;
   const label = WORDS[language].isNew;
   if (photo.mode === 'cover') {
@@ -628,9 +666,11 @@ const newArrival: Compose = async ({ input, frame, theme, language, name }, phot
     const nameTag =
       light || plated
         ? nothing
-        : pillPart(input.brand.brandName, { fill: WHITE, ink: NEAR_BLACK }, 26 * s);
+        : pillPart(input.brand.brandName, { fill: WHITE, ink: NEAR_BLACK }, 26 * s, {
+            maxWidth: inner(frame),
+          });
     return (
-      (await photoSvg(photo, full, { kind: 'rect', radius: 0 }, 0)) +
+      (await drawPhoto(full, { kind: 'rect', radius: 0 }, 0)) +
       (light ? card : fade) +
       (plated ?? nameTag).draw(frame.left, frame.top) +
       text.draw(left + pad, textTop)
@@ -670,8 +710,7 @@ const newArrival: Compose = async ({ input, frame, theme, language, name }, phot
   const place: Box = { x: middle - archWidth / 2, y: top, width: archWidth, height };
   return (
     brand.draw(middle - brand.width / 2, frame.top) +
-    (await photoSvg(
-      photo,
+    (await drawPhoto(
       place,
       { kind: 'arch', radius: 36 },
       theme.shadow,
@@ -683,7 +722,7 @@ const newArrival: Compose = async ({ input, frame, theme, language, name }, phot
 };
 
 /** Mostly photo and air: small logo, quiet name, price at the end of the line. */
-const clean: Compose = async ({ input, frame, theme, language, name }, photo) => {
+const clean: Compose = async ({ input, frame, theme, language, name, drawPhoto }) => {
   const colours = coloursOf(theme, input);
   const width = inner(frame);
   const s = frame.scale;
@@ -727,7 +766,7 @@ const clean: Compose = async ({ input, frame, theme, language, name }, photo) =>
   const place: Box = { x: frame.left, y: top, width, height: textTop - 44 * s - top };
   return (
     brand.draw(frame.width / 2 - brand.width / 2, frame.top) +
-    (await photoSvg(photo, place, { kind: 'rect', radius: 10 }, 0, standOf(theme, input.brand))) +
+    (await drawPhoto(place, { kind: 'rect', radius: 10 }, 0, standOf(theme, input.brand))) +
     text.draw(frame.left, textTop)
   );
 };
@@ -773,17 +812,28 @@ async function withoutPhoto({ input, frame, theme, language, name }: Scene): Pro
   );
 }
 
-function warningsOf(input: ProductPictureInput, cut: boolean): string[] {
+function warningsOf(
+  input: ProductPictureInput,
+  title: ReturnType<typeof pictureTitle>,
+  { cut, soft }: { cut: boolean; soft: boolean }
+): string[] {
   const { card, photo, brand } = input;
   const warnings: string[] = [];
   if (!photo) warnings.push('This product has no photo in Shopify, so the picture only has text.');
-  else if (Math.max(photo.width, photo.height) < SHARP_SIDE) {
-    warnings.push('The product photo is small and can look blurry.');
+  else if (soft) warnings.push('The product photo is small and can look blurry.');
+  if (cut) {
+    warnings.push(
+      'The product name is too long for the picture and is cut. Write a shorter one under “Name on the picture”.'
+    );
   }
-  if (cut) warnings.push('The product name is too long for the picture and is cut.');
+  if (card.variant && !title.variant) {
+    warnings.push(
+      `The price is only true of “${card.variant}”, which the picture font cannot write. Check that the name on the picture says so.`
+    );
+  }
   const missing = [
     ...new Set(
-      [card.name, brand.logoDataUri ? '' : brand.brandName].flatMap(
+      [title.name, title.variant, brand.logoDataUri ? '' : brand.brandName].flatMap(
         (text) => cleanText(text).missing
       )
     ),
@@ -796,25 +846,31 @@ function warningsOf(input: ProductPictureInput, cut: boolean): string[] {
   return warnings;
 }
 
-async function render(input: ProductPictureInput): Promise<ProductPicture> {
+/** Goes through `queuePicture`: it needs a lot of memory. */
+export async function renderProductPicture(input: ProductPictureInput): Promise<ProductPicture> {
   const frame = PICTURE_FRAMES[input.format];
   const theme = slideTheme(input.look, input.brand);
-  let cut = false;
+  const title = pictureTitle(input.card, input.pictureName);
+  const seen = { cut: false, soft: false };
   const scene: Scene = {
     input,
     frame,
     theme,
     language: input.language ?? 'english',
     name: (style, sizes, width) => {
-      const block = fit(
-        input.card.name,
+      const block = fitName(
+        title,
         { ...NAME_STYLE, ...style },
         sizes.map((size) => size * frame.scale),
-        width,
-        NAME_LINES
+        width
       );
-      cut ||= block.cut;
+      seen.cut ||= block.cut;
       return block;
+    },
+    drawPhoto: async (...place) => {
+      const { svg, scale } = await photoSvg(input.photo!, ...place);
+      seen.soft ||= scale > SOFT_SCALE;
+      return svg;
     },
   };
   const body = input.photo
@@ -830,14 +886,5 @@ async function render(input: ProductPictureInput): Promise<ProductPicture> {
     .flatten({ background: theme.bg })
     .jpeg({ quality: 90, chromaSubsampling: '4:4:4' })
     .toBuffer();
-  return { data, warnings: warningsOf(input, cut) };
-}
-
-/** One picture at a time: each needs a lot of memory for a second, and the server is small. */
-let last: Promise<unknown> = Promise.resolve();
-
-export function renderProductPicture(input: ProductPictureInput): Promise<ProductPicture> {
-  const next = last.then(() => render(input));
-  last = next.catch(() => undefined);
-  return next;
+  return { data, warnings: warningsOf(input, title, seen) };
 }
