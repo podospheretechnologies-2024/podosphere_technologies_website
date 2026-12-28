@@ -148,6 +148,7 @@ model SocialCustomer {
   brandKits             SocialBrandKit[]
   writingRules          SocialWritingRule[]
   campaignThemes        SocialCampaignTheme[]
+  postSuggestions       SocialPostSuggestion[]
   aiMediaJobs           SocialAiMediaJob[]
   aiConsents            SocialAiConsent[]
   aiSettings            SocialAiSettings[]
@@ -600,6 +601,34 @@ model SocialBrandKit {
 
   @@unique([organizationId, customerId])
   @@map("social_brand_kits")
+}
+
+// AI suggestions for one post (caption, keywords, hashtags...), at most one row per post. They are
+// only shown in the composer: a person puts them into the post. See server/ai/post-helper.service.ts.
+model SocialPostSuggestion {
+  id             String    @id @default(uuid())
+  organizationId String
+  customerId     String
+  /// Post group. No relation, because an edit replaces the rows of a post.
+  group          String
+  /// PostSuggestion (types/post-helper.ts); null while the post only waits for the next round.
+  suggestion     Json?
+  /// Hash of the text the suggestions were made for.
+  textKey        String?   @db.VarChar(16)
+  /// "ai" = the client's AI key, "file" = written outside the app and put back as a file.
+  source         String?   @db.VarChar(8)
+  madeAt         DateTime?
+  /// Somebody asked for (new) suggestions without an AI key: this post comes first in the next file.
+  askedAt        DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@unique([customerId, group])
+  @@index([organizationId])
+  @@map("social_post_suggestions")
 }
 
 enum SocialWritingRuleStatus {

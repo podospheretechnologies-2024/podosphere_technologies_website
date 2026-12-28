@@ -6,6 +6,7 @@ import { BrandKitEditor } from '@/modules/social/components/ai/brand-kit-editor'
 import { PerClient } from '@/modules/social/components/shell/per-client';
 import { ContentStudio } from '@/modules/social/components/ai/content-studio';
 import { CopilotPanel } from '@/modules/social/components/ai/copilot-panel';
+import { PostSuggestionsCard } from '@/modules/social/components/ai/post-suggestions-card';
 import { WeeklyPlanButton } from '@/modules/social/components/ai/weekly-plan-button';
 import { WritingRulesCard } from '@/modules/social/components/ai/writing-rules-card';
 import { AI_MEDIA_PAGE } from '@/modules/social/config/ai-media';
@@ -39,6 +40,7 @@ export default async function AiStudioPage() {
         </PerClient>
       )}
       <WeeklyPlanButton />
+      <PostSuggestionsCard />
       <ContentStudio />
       <CopilotPanel />
       <AiStudio />

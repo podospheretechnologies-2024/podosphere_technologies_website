@@ -383,6 +383,14 @@ export const mediaService = {
   },
 
   // Soft delete only: scheduled posts may still reference the file.
+  async setAlt(scope: ClientScope, id: string, alt: string): Promise<MediaItem> {
+    const media = await mediaRepository.findById(scope, id);
+    if (!media) {
+      throw new HttpError(404, 'This picture is not in the media library of this client');
+    }
+    return toMediaItem(await mediaRepository.update(media.id, { alt: alt || null }));
+  },
+
   async remove(scope: ClientScope, id: string): Promise<void> {
     const media = await mediaRepository.findById(scope, id);
     if (!media) {

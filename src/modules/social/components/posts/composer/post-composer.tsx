@@ -40,6 +40,7 @@ import { ClientNotesList } from '../client-notes-list';
 import { ChannelOptionsArea, type OptionsByChannel } from './channel-options';
 import { ChannelSelector, relatedChannels } from './channel-selector';
 import { HashtagSelect } from './hashtag-select';
+import { PostHelper } from './post-helper';
 import { PostPreview } from './post-preview';
 import {
   RecurrencePicker,
@@ -615,6 +616,31 @@ function ComposerForm({
                 </Button>
               </div>
             )}
+
+            <PostHelper
+              group={group}
+              channels={selectedChannels}
+              content={items[0].content}
+              media={items[0].media}
+              firstComment={firstComment}
+              supportsFirstComment={showsFirstComment}
+              disabled={busy}
+              onContent={(content) =>
+                setItems(([first, ...rest]) => [{ ...first, content }, ...rest])
+              }
+              onFirstComment={setFirstComment}
+              onAlt={(mediaId, alt) =>
+                setItems(([first, ...rest]) => [
+                  {
+                    ...first,
+                    media: first.media.map((entry) =>
+                      entry.id === mediaId ? { ...entry, alt } : entry
+                    ),
+                  },
+                  ...rest,
+                ])
+              }
+            />
 
             {showsFirstComment && (
               <label className="border-border bg-surface block space-y-1.5 rounded-lg border p-3">
