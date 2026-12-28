@@ -12,11 +12,16 @@ const day = z
 export const periodReportMakeSchema = z.object({
   kind: z.enum(['daily', 'weekly']),
   day: day.nullish(),
+  /** Read the numbers again over a draft that is already there. */
+  replace: z.boolean().optional(),
 });
 
 const section = z.array(z.string().trim().min(1).max(500)).max(20);
 
+const version = z.iso.datetime();
+
 export const periodReportEditSchema = z.object({
+  version,
   headline: z.string().trim().min(3).max(500).optional(),
   lines: z
     .object(
@@ -28,7 +33,7 @@ export const periodReportEditSchema = z.object({
     .optional(),
 });
 
-export const periodReportApproveSchema = z.object({ approved: z.boolean() });
+export const periodReportApproveSchema = z.object({ approved: z.boolean(), version });
 
 export const periodReportSettingsSchema = z.object({
   dailyReportAuto: z.boolean().optional(),

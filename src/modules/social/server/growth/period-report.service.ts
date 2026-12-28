@@ -1,12 +1,12 @@
 import 'server-only';
-import { DEFAULT_ORG_TIMEZONE, todayIn, zonedDayRange } from '@/shared/lib/metric-window';
+import { todayIn, zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { toLocal } from '@/shared/lib/zoned-time';
 import { HttpError } from '@/shared/server/http-error';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
-import type { Prisma, SocialPeriodReport } from '@/generated/prisma/client';
+import { Prisma, type SocialPeriodReport } from '@/generated/prisma/client';
 import { PUBLISHED_POST_TYPE_VALUES } from '../../config/published-posts';
-import { hasHold } from '../../config/hold';
+import { hasHold, isOnHold } from '../../config/hold';
 import { dayIn } from '../../lib/portal-calendar';
 import type {
   PeriodReport,
@@ -16,16 +16,18 @@ import type {
   ReportFacts,
   ReportLines,
 } from '../../types/period-report';
-import type { ClientInsights } from '../../types/insights';
 import type { StoreInsights } from '../../types/store-insights';
 import { insightsSummary } from '../insights/insights.service';
-import { contentSheetService } from './content-sheet.service';
+import { linkFromRow, readClientSheet } from './content-sheet.service';
+import { draftText, FORMAT_HINTS, isClosed, pickValue } from './content-sheet-rows';
 import { dayToDate, daysBetween, shiftDay } from './growth-metrics';
 import { workerScope, type GrowthClient } from './growth-scope';
 import { overview } from './growth.service';
+import { readSources, type ReportSources, type SourceName } from './period-report-sources';
 import { contentStage } from './records.service';
 import {
   buildPeriodReport,
+  cutText,
   lastFinished,
   monthRanges,
   reportRange,
@@ -38,7 +40,7 @@ import {
 
 /** How many reports of one kind the page lists. */
 const LIST = 14;
-/** Reports are made by themselves from this hour in India, when the night's numbers are in. */
+/** Reports are made by themselves from this hour in the workspace's time zone. */
 const AUTO_FROM_HOUR = 10;
 /** A late source is waited for until this hour; after it the report is made without its numbers. */
 const AUTO_WAIT_UNTIL_HOUR = 13;
@@ -46,7 +48,6 @@ const AUTO_WAIT_UNTIL_HOUR = 13;
 const MAX_AGE_DAYS = 90;
 
 type Overview = Awaited<ReturnType<typeof overview>>;
-type SourceName = 'Shopify' | 'Meta ads' | 'Google Analytics';
 
 const NO_NUMBERS: PeriodNumbers = {
   sales: null,
@@ -59,57 +60,40 @@ const NO_NUMBERS: PeriodNumbers = {
 };
 
 /** One period of the desk's own overview, without the numbers of a source that is not complete. */
-function numbersOf(data: Overview, missing: Set<SourceName>): PeriodNumbers {
+export function numbersOf(data: Overview, sources: ReportSources): PeriodNumbers {
   const t = data.totals;
-  const store = data.store.connected;
-  const ads = data.hasAds && !missing.has('Meta ads');
-  const noSessions = store ? missing.has('Shopify') : missing.has('Google Analytics');
+  const covers = (name: SourceName) => sources.covers(name, data.range.from);
+  const shop = covers('Shopify');
+  const visits = data.store.connected ? shop && sources.storeVisits : covers('Google Analytics');
+  const meta = data.hasMetaAds && covers('Meta ads');
+  // With one of the two missing, the other alone would look like all of it.
+  const allAds =
+    data.hasAds && (meta || !data.hasMetaAds) && !(data.hasGoogleAds && data.googleError);
   return {
-    sales: missing.has('Shopify') ? null : t.sales,
-    orders: missing.has('Shopify') ? null : t.orders,
-    sessions: noSessions ? null : t.sessions,
-    // Google did not answer: Meta's part alone would look like all of the spend.
-    spend: ads && !data.googleError ? t.spend : null,
-    adPurchases: ads ? t.metaPurchases : null,
-    adRevenue: ads ? t.metaRevenue : null,
-    leads: ads && t.metaLeads !== null ? t.metaLeads + (t.googleConversions ?? 0) : null,
+    sales: shop ? t.sales : null,
+    orders: shop ? t.orders : null,
+    sessions: visits ? t.sessions : null,
+    spend: allAds ? t.spend : null,
+    adPurchases: meta ? t.metaPurchases : null,
+    adRevenue: meta ? t.metaRevenue : null,
+    leads: allAds ? Math.round((t.metaLeads ?? 0) + (t.googleConversions ?? 0)) : null,
   };
 }
 
-function daysOf(data: Overview, missing: Set<SourceName>) {
+function daysOf(data: Overview, sources: ReportSources) {
   return data.days.map((day) => {
-    const store = data.store.connected;
+    const has = (name: SourceName) => sources.covers(name, day.date);
+    const visits = data.store.connected
+      ? has('Shopify') && sources.storeVisits
+      : has('Google Analytics');
     return {
       ...NO_NUMBERS,
       day: day.date,
-      sales: missing.has('Shopify') ? null : day.sales,
-      leads: missing.has('Meta ads') ? null : day.metaLeads,
-      sessions: missing.has(store ? 'Shopify' : 'Google Analytics') ? null : day.sessions,
+      sales: has('Shopify') ? day.sales : null,
+      leads: has('Meta ads') ? day.metaLeads : null,
+      sessions: visits ? day.sessions : null,
     };
   });
-}
-
-/** Which connected sources have not been read since the last day of the report ended. */
-export function lateSources(
-  insights: Pick<ClientInsights, 'shopify' | 'metaAds' | 'website'>,
-  endedAt: Date,
-  adsSpentLately: boolean
-): { late: SourceName[]; broken: { name: SourceName; reason: string }[] } {
-  const late: SourceName[] = [];
-  const broken: { name: SourceName; reason: string }[] = [];
-  const check = (name: SourceName, source: ClientInsights['shopify' | 'metaAds' | 'website']) => {
-    if (source.state === 'not_connected' || source.state === 'hidden') return;
-    const readAfter = source.lastSyncedAt !== null && new Date(source.lastSyncedAt) >= endedAt;
-    if (readAfter) return;
-    if (source.state === 'error')
-      broken.push({ name, reason: source.reason ?? 'It needs a new login.' });
-    else late.push(name);
-  };
-  check('Shopify', insights.shopify);
-  // An account without running ads gets no new rows, so its last read says nothing.
-  if (adsSpentLately || insights.metaAds.state === 'error') check('Meta ads', insights.metaAds);
-  if (insights.shopify.state === 'not_connected') check('Google Analytics', insights.website);
-  return { late, broken };
 }
 
 async function campaignsOf(data: Overview, accountIds: string[]): Promise<CampaignNumbers[]> {
@@ -166,8 +150,28 @@ function clock(date: Date, timeZone: string): string {
   return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
-/** What is coming: scheduled posts, then dated rows of the content sheet that are not in the Calendar. */
-async function plannedOf(gc: GrowthClient, from: string, to: string, timeZone: string) {
+/** This client's own rows of its content sheet; none when it is not clear whose rows they are. */
+async function sheetRowsOf(gc: GrowthClient) {
+  const none = { rows: [], error: null };
+  const settings = await prisma.socialGrowthSettings.findFirst({
+    where: { organizationId: gc.organizationId, customerId: gc.customerId },
+    select: { contentSheetUrl: true, contentSheetTab: true, contentSheetBrand: true },
+  });
+  const link = linkFromRow(settings);
+  if (!settings || !link) return none;
+  try {
+    const { rows, problem } = await readClientSheet(gc, settings, link);
+    return problem ? { rows: [], error: problem } : { rows, error: null };
+  } catch (error) {
+    return {
+      rows: [],
+      error: error instanceof HttpError ? error.message : 'Could not read the sheet from Google.',
+    };
+  }
+}
+
+/** What is coming: scheduled posts, then rows of the content sheet for days without a post. */
+export async function plannedOf(gc: GrowthClient, from: string, to: string, timeZone: string) {
   const [posts, sheet] = await Promise.all([
     prisma.socialPost.findMany({
       where: {
@@ -175,7 +179,7 @@ async function plannedOf(gc: GrowthClient, from: string, to: string, timeZone: s
         customerId: gc.customerId,
         deletedAt: null,
         parentPostId: null,
-        state: { in: ['QUEUE', 'DRAFT'] },
+        state: { in: ['QUEUE', 'DRAFT', 'PUBLISHED'] },
         publishDate: zonedDayRange(from, to, timeZone),
       },
       orderBy: { publishDate: 'asc' },
@@ -189,29 +193,46 @@ async function plannedOf(gc: GrowthClient, from: string, to: string, timeZone: s
         content: true,
       },
     }),
-    contentSheetService.status(gc, { canConnect: false }),
+    sheetRowsOf(gc),
   ]);
   const groups = [...new Map(posts.map((post) => [post.group, post])).values()];
-  const scheduled = groups.filter((post) => contentStage(post) === 'scheduled');
-  const planned: PlannedPost[] = scheduled.map((post) => ({
-    day: dayIn(timeZone, post.publishDate),
-    time: clock(post.publishDate, timeZone),
-    text: post.title?.trim() || post.content,
-    format: null,
-  }));
+  const planned: PlannedPost[] = groups
+    // Already out counts too: the report of yesterday is often made after the first post of today.
+    .filter((post) => ['scheduled', 'posted'].includes(contentStage(post)))
+    .map((post) => ({
+      day: dayIn(timeZone, post.publishDate),
+      time: clock(post.publishDate, timeZone),
+      text: post.title?.trim() || post.content,
+      format: null,
+    }));
   const booked = new Set(groups.map((post) => dayIn(timeZone, post.publishDate)));
-  for (const row of sheet.rows) {
-    if (row.date < from || row.date > to || row.inCalendar || booked.has(row.date)) continue;
-    planned.push({ day: row.date, time: null, text: row.content, format: row.format });
+  let held = groups.filter((post) => hasHold([{ content: post.content }])).length;
+  let withoutCaption = 0;
+  for (const { dateValue, values } of sheet.rows) {
+    if (!dateValue || dateValue < from || dateValue > to || booked.has(dateValue)) continue;
+    if (isClosed(values)) continue;
+    // Only the caption: topics, scripts and notes in the sheet are the team's own words.
+    const draft = draftText(values);
+    if (!('text' in draft)) withoutCaption += 1;
+    else if (isOnHold(draft.text)) held += 1;
+    else {
+      planned.push({
+        day: dateValue,
+        time: null,
+        text: draft.text,
+        format: pickValue(values, FORMAT_HINTS),
+      });
+    }
   }
   planned.sort((a, b) => a.day.localeCompare(b.day));
   return {
     planned,
-    held: groups.filter((post) => hasHold([{ content: post.content }])).length,
+    held,
+    withoutCaption,
     inReview: groups.filter((post) =>
       ['draft', 'internal_review', 'rejected'].includes(contentStage(post))
     ).length,
-    sheetError: sheet.link ? sheet.error : null,
+    sheetError: sheet.error,
   };
 }
 
@@ -229,7 +250,10 @@ const AD_ACTIONS: Record<string, (name: string, after: unknown) => string> = {
   },
 };
 
-/** What the team did: its change log, ad changes made here, finished tasks and new blogs. */
+/**
+ * What the team did: its change log, ad changes made here and new blogs. Finished tasks go to the
+ * team only: their titles are written for the team, not for the client.
+ */
 async function improvedOf(
   gc: GrowthClient,
   accountIds: string[],
@@ -283,18 +307,18 @@ async function improvedOf(
       const line = AD_ACTIONS[row.action];
       return line ? [line(row.entityName.replace(/\s+/g, ' ').trim(), row.after)] : [];
     }),
-    ...tasks.map((row) => row.title),
     ...blogs.map((row) => `New blog: ${row.title}`),
   ];
-  return [...new Set(lines.map((line) => line.replace(/\s+/g, ' ').trim().slice(0, 300)))].slice(
-    0,
-    8
-  );
+  const tidy = (line: string) => cutText(line.replace(/\s+/g, ' ').trim(), 300);
+  return {
+    improved: [...new Set(lines.map(tidy))].slice(0, 8),
+    doneTasks: tasks.map((row) => tidy(row.title)),
+  };
 }
 
 interface Loaded {
   input: ReportInput;
-  late: SourceName[];
+  sources: ReportSources;
 }
 
 async function load(
@@ -309,7 +333,6 @@ async function load(
   const read = (start: string, end: string) =>
     overview(gc, { preset: 'custom', from: start, to: end });
   const month = daily ? null : monthRanges(to);
-  const endedAt = zonedDayRange(from, to, timeZone).lt;
 
   const [now, before, other, monthNow, monthBefore, summary] = await Promise.all([
     read(from, to),
@@ -322,16 +345,15 @@ async function load(
   const insights = summary.clients[0];
   if (!insights) throw new HttpError(404, 'Client not found');
 
-  const adsSpentLately = (now.totals.metaSpend ?? 0) > 0 || (before.totals.metaSpend ?? 0) > 0;
-  const { late, broken } = lateSources(insights, endedAt, adsSpentLately);
-  const missing = new Set<SourceName>([...late, ...broken.map((row) => row.name)]);
+  const sources = await readSources(gc, { from, to }, timeZone, insights);
+  const { late, broken } = sources;
 
   const accounts = await prisma.adAccount.findMany({
     where: { organizationId, customerId, isAgencyAccount: false },
     select: { id: true },
   });
   const accountIds = accounts.map((account) => account.id);
-  const [campaignsNow, campaignsBefore, posts, plan, improved, pendingAds, waiting, leads, store] =
+  const [campaignsNow, campaignsBefore, posts, plan, work, pendingAds, waiting, leads, store] =
     await Promise.all([
       campaignsOf(now, accountIds),
       campaignsOf(before, accountIds),
@@ -374,8 +396,17 @@ async function load(
     ),
     ...broken.map(({ name, reason }) => `${name} is left out: ${reason}`),
   ];
-  if (now.googleError)
-    teamNotes.push(`Google Ads could not be read, so ad spend is left out: ${now.googleError}`);
+  const googleError = [now, before, other, monthNow, monthBefore].find(
+    (data) => data?.googleError
+  )?.googleError;
+  if (googleError) {
+    teamNotes.push(
+      `Google Ads could not be read for all dates, so ad spend is left out there: ${googleError}`
+    );
+  }
+  if (now.store.connected && !sources.storeVisits) {
+    teamNotes.push('Shopify does not give the store visits, so they are left out.');
+  }
   if (now.hasAds && !now.adCurrency) {
     teamNotes.push('The ad accounts use different currencies, so ad spend is left out.');
   } else if (now.hasAds && now.store.connected && now.store.currency !== now.adCurrency) {
@@ -393,6 +424,16 @@ async function load(
   if (plan.inReview > 0) {
     teamNotes.push(
       `Posts for the next ${daily ? 'day' : 'week'} still waiting inside the team: ${plan.inReview}. They are not in the plan.`
+    );
+  }
+  if (plan.withoutCaption > 0) {
+    teamNotes.push(
+      `Rows of the content sheet without a caption: ${plan.withoutCaption}. They are not in the plan.`
+    );
+  }
+  if (work.doneTasks.length > 0) {
+    teamNotes.push(
+      `Tasks finished in these dates, for "What we improved" if the client should read them: ${work.doneTasks.join('; ')}.`
     );
   }
   if (plan.sheetError) teamNotes.push(`Content sheet: ${plan.sheetError}`);
@@ -417,7 +458,7 @@ async function load(
   const stock = stockIsFresh ? ((store?.insights as StoreInsights | null)?.stock ?? []) : [];
 
   return {
-    late,
+    sources,
     input: {
       kind,
       from,
@@ -426,32 +467,36 @@ async function load(
       sameCurrency: !now.store.currency || now.store.currency === now.adCurrency,
       adCurrency: now.adCurrency,
       hasStore: now.store.connected,
-      hasAds: now.hasAds && !missing.has('Meta ads'),
+      hasAds: now.hasAds,
+      hasMetaAds: now.hasMetaAds && sources.covers('Meta ads', from),
       hasGoogleAds: now.hasGoogleAds,
-      periods: [now, before, ...(other ? [other] : [])].map((data) => numbersOf(data, missing)),
+      periods: [now, before, ...(other ? [other] : [])].map((data) => numbersOf(data, sources)),
       month:
         month && monthNow && monthBefore
           ? {
               ...month,
-              now: numbersOf(monthNow, missing),
-              before: numbersOf(monthBefore, new Set()),
+              now: numbersOf(monthNow, sources),
+              before: numbersOf(monthBefore, sources),
             }
           : null,
       // Google's conversions have no day of their own here, so a chart of leads would be short.
       days:
         daily || (!now.store.connected && now.hasGoogleAds)
           ? null
-          : { now: daysOf(now, missing), before: daysOf(before, new Set()) },
-      campaigns: { now: missing.has('Meta ads') ? [] : campaignsNow, before: campaignsBefore },
+          : { now: daysOf(now, sources), before: daysOf(before, sources) },
+      campaigns: {
+        now: sources.covers('Meta ads', from) ? campaignsNow : [],
+        before: sources.covers('Meta ads', before.range.from) ? campaignsBefore : [],
+      },
       posts,
       planned: plan.planned,
-      improved,
+      improved: work.improved,
       pendingAds: pendingAds.length,
       waitingForClient: waiting.length,
       emptyStock: stock
         .filter((row) => row.selling && row.quantity <= 0)
         .map((row) => ({
-          name: `${shortCaption(row.product)}${row.variant ? `, ${row.variant}` : ''}`,
+          name: `${shortCaption(row.product)}${row.variant ? `, ${cutText(row.variant, 40)}` : ''}`,
           quantity: row.quantity,
         })),
       teamNotes,
@@ -475,6 +520,7 @@ function toDto(row: SocialPeriodReport, names: Map<string, string>): PeriodRepor
     approvedBy: row.approvedById ? (names.get(row.approvedById) ?? null) : null,
     approvedAt: row.approvedAt?.toISOString() ?? null,
     madeAt: row.madeAt.toISOString(),
+    version: row.updatedAt.toISOString(),
   };
 }
 
@@ -489,43 +535,68 @@ async function autoSettings(gc: GrowthClient): Promise<PeriodReportSettings> {
   };
 }
 
-/** Writes the report, never over one that a person has approved. */
-async function store(gc: GrowthClient, { input }: Loaded): Promise<string> {
-  const { organizationId, customerId } = gc;
-  const { kind, from, to } = input;
+const keyOf = (gc: GrowthClient, kind: PeriodReportKind, from: string) => ({
+  organizationId: gc.organizationId,
+  customerId: gc.customerId,
+  kind,
+  periodStart: dayToDate(from),
+});
+
+/**
+ * Writes the report. With `replace` an open draft gets the new numbers; an approved report is
+ * never written over, and without `replace` nothing that is there is.
+ */
+async function store(
+  gc: GrowthClient,
+  { input }: Loaded,
+  replace: boolean
+): Promise<{ id: string; made: boolean }> {
   const built = buildPeriodReport(input);
   const data = {
-    headline: built.headline.slice(0, 500),
+    headline: built.headline,
     facts: built.facts as unknown as Prisma.InputJsonObject,
     lines: built.lines as unknown as Prisma.InputJsonObject,
     teamNotes: built.teamNotes,
     madeAt: new Date(),
   };
-  const key = { organizationId, customerId, kind, periodStart: dayToDate(from) };
-  const updated = await prisma.socialPeriodReport.updateMany({
-    where: { ...key, status: 'draft' },
-    data,
-  });
-  if (updated.count === 0) {
+  const key = keyOf(gc, input.kind, input.from);
+  if (replace) {
+    const { count } = await prisma.socialPeriodReport.updateMany({
+      where: { ...key, status: 'draft' },
+      data,
+    });
     const known = await prisma.socialPeriodReport.findFirst({ where: key, select: { id: true } });
-    if (known) {
-      throw new HttpError(409, 'This report is approved. Reopen it first to make it again.');
+    if (known && count === 0) {
+      throw new HttpError(409, 'This report is approved. Open it again first, then make it again.');
     }
+    if (known) return { id: known.id, made: true };
+  }
+  try {
     const row = await prisma.socialPeriodReport.create({
-      data: { ...key, periodEnd: dayToDate(to), ...data },
+      data: { ...key, periodEnd: dayToDate(input.to), ...data },
       select: { id: true },
     });
-    return row.id;
+    return { id: row.id, made: true };
+  } catch (error) {
+    // Someone else, or the morning run, made it in the same moment.
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
+      throw error;
+    }
+    const row = await prisma.socialPeriodReport.findFirstOrThrow({
+      where: key,
+      select: { id: true },
+    });
+    return { id: row.id, made: false };
   }
-  const row = await prisma.socialPeriodReport.findFirstOrThrow({
-    where: key,
-    select: { id: true },
-  });
-  return row.id;
 }
 
 export const periodReportsService = {
-  async list(gc: GrowthClient, canApprove: boolean): Promise<PeriodReportsResponse> {
+  /** The newest reports of both kinds, and also `openId`, which may be an older one. */
+  async list(
+    gc: GrowthClient,
+    canApprove: boolean,
+    openId: string | null = null
+  ): Promise<PeriodReportsResponse> {
     const { organizationId, customerId } = gc;
     const of = (kind: PeriodReportKind) =>
       prisma.socialPeriodReport.findMany({
@@ -533,12 +604,16 @@ export const periodReportsService = {
         orderBy: { periodEnd: 'desc' },
         take: LIST,
       });
-    const [daily, weekly, settings] = await Promise.all([
+    const [daily, weekly, open, settings] = await Promise.all([
       of('daily'),
       of('weekly'),
+      openId
+        ? prisma.socialPeriodReport.findFirst({ where: { id: openId, organizationId, customerId } })
+        : null,
       autoSettings(gc),
     ]);
-    const rows = [...daily, ...weekly];
+    const newest = [...daily, ...weekly];
+    const rows = open && !newest.some((row) => row.id === open.id) ? [...newest, open] : newest;
     const people = await prisma.user.findMany({
       where: {
         organizationId,
@@ -555,8 +630,11 @@ export const periodReportsService = {
     };
   },
 
-  /** Makes the report for a day, or for the week that holds it. Default: the last one that is over. */
-  async make(gc: GrowthClient, kind: PeriodReportKind, chosen: string | null) {
+  /**
+   * Makes the report for a day, or for the week that holds it. Default: the last one that is over.
+   * A report that is there is only made again with `replace`, so nobody's changes get lost.
+   */
+  async make(gc: GrowthClient, kind: PeriodReportKind, chosen: string | null, replace = false) {
     const today = todayIn(await orgTimeZone(gc.organizationId));
     const { from, to } = chosen ? reportRange(kind, chosen) : lastFinished(kind, today);
     if (to >= today) {
@@ -568,13 +646,30 @@ export const periodReportsService = {
     if (daysBetween(to, today).length > MAX_AGE_DAYS) {
       throw new HttpError(400, `Pick one of the last ${MAX_AGE_DAYS} days.`);
     }
-    return { id: await store(gc, await load(gc, kind, from, to)) };
+    if (!replace) {
+      const known = await prisma.socialPeriodReport.findFirst({
+        where: keyOf(gc, kind, from),
+        select: { id: true },
+      });
+      if (known) return { id: known.id, made: false };
+    }
+    return store(gc, await load(gc, kind, from, to), replace);
   },
 
   /** Changes the wording of a draft. The numbers stay as they were read. */
-  async update(gc: GrowthClient, id: string, input: { headline?: string; lines?: ReportLines }) {
+  async update(
+    gc: GrowthClient,
+    id: string,
+    input: { version: string; headline?: string; lines?: ReportLines }
+  ) {
     const res = await prisma.socialPeriodReport.updateMany({
-      where: { id, organizationId: gc.organizationId, customerId: gc.customerId, status: 'draft' },
+      where: {
+        id,
+        organizationId: gc.organizationId,
+        customerId: gc.customerId,
+        status: 'draft',
+        updatedAt: new Date(input.version),
+      },
       data: {
         ...(input.headline === undefined ? {} : { headline: input.headline }),
         ...(input.lines === undefined
@@ -582,38 +677,48 @@ export const periodReportsService = {
           : { lines: input.lines as unknown as Prisma.InputJsonObject }),
       },
     });
-    if (res.count === 0)
-      await this.refuse(gc, id, 'This report is approved. Reopen it first to change it.');
+    if (res.count === 0) await this.refuse(gc, id, 'draft');
   },
 
   /** Marks a report as read and right, or opens it again. Sends nothing to anyone. */
-  async setApproved(gc: GrowthClient, id: string, approved: boolean, userId: string) {
+  async setApproved(
+    gc: GrowthClient,
+    id: string,
+    { approved, version }: { approved: boolean; version: string },
+    userId: string
+  ) {
+    const needed = approved ? 'draft' : 'approved';
     const res = await prisma.socialPeriodReport.updateMany({
       where: {
         id,
         organizationId: gc.organizationId,
         customerId: gc.customerId,
-        status: approved ? 'draft' : 'approved',
+        status: needed,
+        // Only what this person has read can be approved.
+        updatedAt: new Date(version),
       },
       data: approved
         ? { status: 'approved', approvedById: userId, approvedAt: new Date() }
         : { status: 'draft', approvedById: null, approvedAt: null },
     });
-    if (res.count === 0) {
-      await this.refuse(
-        gc,
-        id,
-        approved ? 'This report is already approved.' : 'This report is already open.'
-      );
-    }
+    if (res.count === 0) await this.refuse(gc, id, needed);
   },
 
-  async refuse(gc: GrowthClient, id: string, message: string): Promise<never> {
+  /** Says why a change was not taken. */
+  async refuse(gc: GrowthClient, id: string, needed: PeriodReport['status']): Promise<never> {
     const row = await prisma.socialPeriodReport.findFirst({
       where: { id, organizationId: gc.organizationId, customerId: gc.customerId },
-      select: { id: true },
+      select: { status: true },
     });
-    throw row ? new HttpError(409, message) : new HttpError(404, 'Report not found');
+    if (!row) throw new HttpError(404, 'Report not found');
+    throw new HttpError(
+      409,
+      row.status === needed
+        ? 'Someone changed this report in the meantime. Close it, read it again, then try once more.'
+        : needed === 'draft'
+          ? 'This report is approved. Open it again first to change it.'
+          : 'This report is already open.'
+    );
   },
 
   async saveSettings(gc: GrowthClient, input: Partial<PeriodReportSettings>) {
@@ -631,8 +736,6 @@ export const periodReportsService = {
    * waited for until 1 PM; then the draft is made without its numbers and says so to the team.
    */
   async runDue(now = new Date()): Promise<number> {
-    const { hour } = toLocal(now, DEFAULT_ORG_TIMEZONE);
-    if (hour < AUTO_FROM_HOUR) return 0;
     const rows = await prisma.socialGrowthSettings.findMany({
       where: { OR: [{ dailyReportAuto: true }, { weeklyReportAuto: true }] },
       select: {
@@ -645,6 +748,9 @@ export const periodReportsService = {
     let made = 0;
     for (const row of rows) {
       const { organizationId, customerId } = row;
+      const timeZone = await orgTimeZone(organizationId);
+      const { hour } = toLocal(now, timeZone);
+      if (hour < AUTO_FROM_HOUR) continue;
       const customer = await prisma.socialCustomer.findFirst({
         where: {
           id: customerId,
@@ -667,16 +773,16 @@ export const periodReportsService = {
       ];
       for (const kind of kinds) {
         try {
-          const { from, to } = lastFinished(kind, todayIn(await orgTimeZone(organizationId), now));
+          const { from, to } = lastFinished(kind, todayIn(timeZone, now));
           const known = await prisma.socialPeriodReport.findFirst({
-            where: { organizationId, customerId, kind, periodStart: dayToDate(from) },
+            where: keyOf(gc, kind, from),
             select: { id: true },
           });
           if (known) continue;
           const loaded = await load(gc, kind, from, to);
-          if (loaded.late.length > 0 && hour < AUTO_WAIT_UNTIL_HOUR) continue;
-          await store(gc, loaded);
-          made += 1;
+          if (loaded.sources.late.length > 0 && hour < AUTO_WAIT_UNTIL_HOUR) continue;
+          // Never over a report that a person made while the numbers were read.
+          if ((await store(gc, loaded, false)).made) made += 1;
         } catch (error) {
           console.error(`[growth-worker] ${kind} report failed for ${customerId}`, error);
         }

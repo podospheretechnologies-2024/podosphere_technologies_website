@@ -62,6 +62,8 @@ export interface PeriodReport {
   approvedBy: string | null;
   approvedAt: string | null;
   madeAt: string;
+  /** Changes with every save: an edit or an approval is only taken for the version that was read. */
+  version: string;
 }
 
 export interface PeriodReportSettings {

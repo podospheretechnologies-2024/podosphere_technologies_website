@@ -64,7 +64,8 @@ export interface ReportInput {
   adCurrency: string | null;
   hasStore: boolean;
   hasAds: boolean;
-  /** Google Ads spend is part of `spend`. */
+  /** Which ad sources `spend` and `leads` come from. Campaigns are only known for Meta. */
+  hasMetaAds: boolean;
   hasGoogleAds: boolean;
   /** daily: the day, the day before, the same weekday a week earlier. weekly: this week, last week. */
   periods: PeriodNumbers[];
@@ -113,7 +114,13 @@ const plural = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
 const allOf = (n: number, one: string) => (n === 1 ? `the only ${one}` : `all ${plural(n, one)}`);
 const sum = <T>(rows: T[], pick: (row: T) => number) => rows.reduce((n, row) => n + pick(row), 0);
-const tidy = (name: string) => name.replace(/\s+/g, ' ').trim().slice(0, 80);
+/** At most `max` characters, never cut inside an emoji: half of one cannot be saved. */
+export function cutText(text: string, max: number): string {
+  return text.length <= max ? text : text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
+}
+const tidy = (name: string) => cutText(name.replace(/\s+/g, ' ').trim(), 80);
+/** What one line of a report may hold, also after a person edits it. */
+export const MAX_LINE = 500;
 
 /** "₹1", "$1" */
 const oneOf = (currency: string) => formatValue(1, 'money', currency);
@@ -132,7 +139,7 @@ export function shortCaption(text: string, max = 60): string {
       )
       .find(Boolean) ?? '';
   if (line.length <= max) return line;
-  const cut = line.slice(0, max);
+  const cut = cutText(line, max);
   const space = cut.lastIndexOf(' ');
   return `${cut.slice(0, space > max / 2 ? space : max).replace(/[,.;:\s]+$/, '')}…`;
 }
@@ -197,7 +204,9 @@ function headlineFor(input: ReportInput, mode: Mode): string {
     if (!change || before.sales === null) {
       return `Sales were ${money(now.sales)} this week from ${plural(now.orders, 'order')}.`;
     }
-    if (change === '0%') return `Sales were ${money(now.sales)} this week, the same as last week.`;
+    if (change === '0%') {
+      return `Sales were ${money(now.sales)} this week, about the same as last week.`;
+    }
     return `Sales were ${money(now.sales)} this week, ${change.startsWith('+') ? 'up' : 'down'} ${change.slice(1)} from ${money(before.sales)}.`;
   }
 
@@ -255,47 +264,59 @@ function adsOfTheDay(input: ReportInput, mode: Mode, money: (value: number) => s
   return lines;
 }
 
-/** The best and the weakest campaign of the week, each with the number behind it. */
+/**
+ * The best and the weakest campaigns of the week, each with the number behind it. Only a campaign
+ * that did at least as well as the average is named as one that worked.
+ */
 function campaignFindings(input: ReportInput, mode: Mode, money: (value: number) => string) {
   const worked: string[] = [];
   const notWorked: string[] = [];
   const all = input.campaigns.now.filter((campaign) => campaign.spend > 0);
-  const spent = sum(all, (campaign) => campaign.spend);
-  const clickAds = all.filter(isClickAd);
   const real = all.filter((campaign) => !isClickAd(campaign));
+  const spent = sum(all, (campaign) => campaign.spend);
+  const realSpent = sum(real, (campaign) => campaign.spend);
   const earlier = new Map(input.campaigns.before.map((campaign) => [campaign.id, campaign]));
   const adCurrency = input.adCurrency ?? input.currency;
   const perOne = (value: number) => formatValue(value, 'ratio', adCurrency);
+  const bigEnough = (campaign: CampaignNumbers) => campaign.spend >= spent * MIN_SHARE;
 
   if (mode === 'leads') {
     const total = sum(real, (campaign) => campaign.leads);
-    const best = [...real].sort((a, b) => b.leads - a.leads || a.spend - b.spend)[0];
-    if (best && best.leads > 0) {
+    const average = total ? realSpent / total : 0;
+    const costs = (campaign: CampaignNumbers) => campaign.spend / campaign.leads;
+    const best = real
+      .filter((campaign) => campaign.leads > 0 && costs(campaign) <= average)
+      .sort((a, b) => b.leads - a.leads || a.spend - b.spend)[0];
+    // Google's leads have no campaign here, so the total is only Meta's.
+    const from = input.hasGoogleAds ? ' from Meta' : '';
+    if (best) {
       worked.push(
-        `${tidy(best.name)}: ${best.leads === total ? allOf(total, 'lead') : `${best.leads} of the ${total} leads`}, at ${money(best.spend / best.leads)} each.`
+        `${tidy(best.name)}: ${best.leads === total ? allOf(total, 'lead') : `${best.leads} of the ${total} leads`}${from}, at ${money(costs(best))} each.`
       );
     }
-    const average = total ? sum(real, (campaign) => campaign.spend) / total : null;
     for (const campaign of real
-      .filter((row) => row !== best && row.spend >= spent * MIN_SHARE)
+      .filter((row) => row !== best && bigEnough(row))
       .sort((a, b) => b.spend - a.spend)) {
       if (campaign.leads === 0) {
         notWorked.push(`${tidy(campaign.name)}: ${money(campaign.spend)} spent, no lead.`);
-      } else if (average !== null && campaign.spend / campaign.leads > average * 1.5) {
+      } else if (costs(campaign) > average * 1.5) {
         notWorked.push(
-          `${tidy(campaign.name)}: ${plural(campaign.leads, 'lead')} at ${money(campaign.spend / campaign.leads)} each, against ${money(average)} on average.`
+          `${tidy(campaign.name)}: ${plural(campaign.leads, 'lead')} at ${money(costs(campaign))} each, against ${money(average)} on average.`
         );
       }
     }
   } else {
     const total = sum(real, (campaign) => campaign.purchases);
     const back = (campaign: CampaignNumbers) => campaign.revenue / campaign.spend;
-    const best = [...real].sort((a, b) => b.purchases - a.purchases || a.spend - b.spend)[0];
+    const average = realSpent ? sum(real, (campaign) => campaign.revenue) / realSpent : 0;
+    const best = real
+      .filter((row) => row.purchases > 0 && back(row) >= Math.max(1, average))
+      .sort((a, b) => b.purchases - a.purchases || a.spend - b.spend)[0];
     const then = (campaign: CampaignNumbers) => {
       const old = earlier.get(campaign.id);
       return old && old.spend > 0 ? back(old) : null;
     };
-    if (best && best.purchases > 0) {
+    if (best) {
       const old = then(best);
       const moved =
         old === null || Math.abs(back(best) - old) < 0.05
@@ -305,13 +326,16 @@ function campaignFindings(input: ReportInput, mode: Mode, money: (value: number)
         `${tidy(best.name)}: ${best.purchases === total ? allOf(total, 'purchase') : `${best.purchases} of the ${total} purchases`} Meta counts, for ${money(best.spend)}. It brought back ${perOne(back(best))} for every ${oneOf(adCurrency)} spent${moved}.`
       );
     }
-    const average = spent ? sum(real, (campaign) => campaign.revenue) / spent : 0;
     for (const campaign of real
-      .filter((row) => row !== best && row.spend >= spent * MIN_SHARE)
-      .sort((a, b) => back(a) - back(b))) {
+      .filter((row) => row !== best && bigEnough(row))
+      .sort((a, b) => back(a) - back(b) || b.spend - a.spend)) {
       const old = then(campaign);
       if (campaign.purchases === 0) {
         notWorked.push(`${tidy(campaign.name)}: ${money(campaign.spend)} spent, no purchase.`);
+      } else if (campaign.revenue > 0 && back(campaign) < 1) {
+        notWorked.push(
+          `${tidy(campaign.name)}: it brought back ${perOne(back(campaign))} for every ${oneOf(adCurrency)} spent.`
+        );
       } else if (back(campaign) < average && old !== null && back(campaign) < old) {
         notWorked.push(
           `${tidy(campaign.name)}: it brought back ${perOne(back(campaign))} for every ${oneOf(adCurrency)} spent, down from ${perOne(old)} last week.`
@@ -319,19 +343,32 @@ function campaignFindings(input: ReportInput, mode: Mode, money: (value: number)
       }
     }
   }
-  if (clickAds.length > 0) {
-    notWorked.push(
-      `${clickAds.length === 1 ? 'One ad' : `${clickAds.length} ads`} for clicks or likes: ${money(sum(clickAds, (campaign) => campaign.spend))} spent, and Meta counts no ${mode === 'leads' ? 'lead' : 'purchase'} from ${clickAds.length === 1 ? 'it' : 'them'}.`
-    );
-  }
   return { worked: worked.slice(0, 2), notWorked: notWorked.slice(0, 3) };
 }
 
-/** One entry per post: the same caption on Facebook and Instagram is one post, shown for Instagram. */
+/** Campaigns that buy clicks or likes: the client did not ask them for orders, so only the team reads it. */
+function clickAdsNote(input: ReportInput, mode: Mode, money: (value: number) => string) {
+  const ads = input.campaigns.now.filter((campaign) => campaign.spend > 0 && isClickAd(campaign));
+  if (ads.length === 0) return [];
+  const names = ads.slice(0, 5).map((ad) => `${tidy(ad.name)} (${money(ad.spend)})`);
+  const more = ads.length - names.length;
+  return [
+    `Campaigns for clicks or likes: ${names.join('; ')}${more > 0 ? `; and ${more} more` : ''}. Meta counts no ${mode === 'leads' ? 'lead' : 'purchase'} from ${ads.length === 1 ? 'it' : 'them'}.`,
+  ];
+}
+
+/**
+ * One entry per post: the same caption on Facebook and Instagram is one post, shown for Instagram.
+ * The same caption twice on one channel, or two posts without a caption, stay two posts.
+ */
 function distinctPosts(posts: PostNumbers[]): PostNumbers[] {
   const seen = new Map<string, PostNumbers>();
+  const counts = new Map<string, number>();
   for (const post of posts) {
-    const key = `${post.day}|${shortCaption(post.text).toLowerCase()}`;
+    const caption = `${post.day}|${shortCaption(post.text).toLowerCase()}`;
+    const nth = (counts.get(`${post.provider}|${caption}`) ?? 0) + 1;
+    counts.set(`${post.provider}|${caption}`, nth);
+    const key = `${caption}|${nth}`;
     const known = seen.get(key);
     if (!known || (known.provider !== 'instagram' && post.provider === 'instagram')) {
       seen.set(key, post);
@@ -370,11 +407,18 @@ function plannedLine(kind: PeriodReportKind, post: PlannedPost): string {
 
 function sourceLine(input: ReportInput, mode: Mode): string {
   const parts: string[] = [];
-  if (mode === 'sales') parts.push('Sales, orders and visits: Shopify, without cancelled orders.');
-  if (input.hasAds) {
+  const [now] = input.periods;
+  if (mode === 'sales' && now.sales !== null) {
     parts.push(
-      `${mode === 'leads' ? 'Leads and ad spend' : 'Ad spend'}: Meta${input.hasGoogleAds ? ' and Google Ads' : ''}.`
+      `${now.sessions === null ? 'Sales and orders' : 'Sales, orders and visits'}: Shopify, without cancelled orders.`
     );
+  }
+  const ads = [
+    ...(input.hasMetaAds ? ['Meta'] : []),
+    ...(input.hasGoogleAds ? ['Google Ads'] : []),
+  ].join(' and ');
+  if (ads && (now.spend !== null || now.leads !== null)) {
+    parts.push(`${mode === 'leads' ? 'Leads and ad spend' : 'Ad spend'}: ${ads}.`);
   }
   if (mode !== 'sales' && input.periods[0].sessions !== null) {
     parts.push('Visits: Google Analytics.');
@@ -441,7 +485,7 @@ export function buildPeriodReport(input: ReportInput): BuiltReport {
   };
   // With accounts in two currencies there is no one amount to name, and ads that only bring visits
   // cannot be judged by orders or leads.
-  const adsReadable = input.hasAds && input.adCurrency !== null && mode !== 'visits';
+  const adsReadable = input.hasMetaAds && input.adCurrency !== null && mode !== 'visits';
   if (daily) {
     if (adsReadable) lines.ads = adsOfTheDay(input, mode, adMoney);
     lines.posts = posts.slice(0, 4).map(postLine);
@@ -476,7 +520,10 @@ export function buildPeriodReport(input: ReportInput): BuiltReport {
     );
   }
 
-  const teamNotes = [...input.teamNotes];
+  const teamNotes = [
+    ...input.teamNotes,
+    ...(adsReadable ? clickAdsNote(input, mode, adMoney) : []),
+  ];
   if (input.improved.length === 0) {
     teamNotes.push(
       'The change log is empty for these dates, so "What we improved" is left out. Add a line for every ad or store change.'
@@ -494,7 +541,17 @@ export function buildPeriodReport(input: ReportInput): BuiltReport {
         : 'Nothing is planned for the week after it yet.'
     );
   }
-  return { headline: headlineFor(input, mode), facts, lines, teamNotes };
+  return {
+    headline: cutText(headlineFor(input, mode), MAX_LINE),
+    facts,
+    lines: Object.fromEntries(
+      Object.entries(lines).map(([key, texts]) => [
+        key,
+        texts.map((line: string) => cutText(line, MAX_LINE)),
+      ])
+    ) as ReportLines,
+    teamNotes,
+  };
 }
 
 /** Dates of a report: the day itself, or the Monday to Sunday that holds `day`. */

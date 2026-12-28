@@ -18,6 +18,11 @@ import {
   type AdSetNode,
 } from './ads.graph.schema';
 import { getServerEnv } from '@/shared/lib/env';
+import {
+  ECOMMERCE_BACKFILL_DAYS,
+  ECOMMERCE_BACKFILL_KIND,
+  INSIGHTS_SYNC_KIND,
+} from './ads-sync-kinds';
 import { ecommerceFromInsight } from './ads-ecommerce';
 
 // 2 hours for structure (campaigns/adsets/ads)
@@ -297,8 +302,6 @@ export async function syncStructure() {
 }
 
 const INSIGHT_LOOKBACK_DAYS = 14;
-const ECOMMERCE_BACKFILL_DAYS = 90;
-const ECOMMERCE_BACKFILL_KIND = 'ads.ecommerce.backfill';
 const INSIGHT_LEVELS = [
   { level: 'campaign', idField: 'campaign_id' },
   { level: 'adset', idField: 'adset_id' },
@@ -376,6 +379,21 @@ async function upsertInsightDaily(input: {
   });
 }
 
+/** Notes that all numbers of an account were read. `at` is before the read: later numbers are not in it. */
+async function markInsightsRead(account: { id: string; organizationId: string }, at: Date) {
+  const done = { lastRunAt: at, lastSuccessAt: at };
+  await prisma.socialSyncState.upsert({
+    where: { adAccountId_kind: { adAccountId: account.id, kind: INSIGHTS_SYNC_KIND } },
+    update: done,
+    create: {
+      organizationId: account.organizationId,
+      adAccountId: account.id,
+      kind: INSIGHTS_SYNC_KIND,
+      ...done,
+    },
+  });
+}
+
 async function syncInsights() {
   console.log('[ads-worker] Syncing ad insights...');
   const accounts = await prisma.adAccount.findMany({
@@ -396,6 +414,7 @@ async function syncInsights() {
     if (!token) continue;
 
     try {
+      const startedAt = new Date();
       const until = accountDateOnly(account.timezoneName);
       const since = new Date(until);
       // One-time 90-day backfill so purchases / revenue (added for the Growth Desk) cover history.
@@ -468,6 +487,8 @@ async function syncInsights() {
           },
         });
       }
+
+      await markInsightsRead(account, startedAt);
 
       if (account.refreshNeeded) {
         await prisma.adAccount.update({

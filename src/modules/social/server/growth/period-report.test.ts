@@ -3,6 +3,7 @@ import { changeText, reportAsText } from '../../lib/period-report-text';
 import type { PeriodReport } from '../../types/period-report';
 import {
   buildPeriodReport,
+  cutText,
   lastFinished,
   monthRanges,
   reportRange,
@@ -41,6 +42,7 @@ const input = (over: Partial<ReportInput>): ReportInput => ({
   adCurrency: 'INR',
   hasStore: true,
   hasAds: true,
+  hasMetaAds: true,
   hasGoogleAds: false,
   periods: [
     numbers({
@@ -165,7 +167,7 @@ describe('weekly report', () => {
     });
 
   it('says what worked and what did not, each with its number', () => {
-    const { headline, lines } = buildPeriodReport(
+    const { headline, lines, teamNotes } = buildPeriodReport(
       week({
         campaigns: {
           now: [
@@ -189,8 +191,64 @@ describe('weekly report', () => {
     expect(lines.notWorked).toEqual([
       'Belts: ₹600 spent, no purchase.',
       'Bags: it brought back ₹2.00 for every ₹1 spent, down from ₹6.00 last week.',
-      'One ad for clicks or likes: ₹350 spent, and Meta counts no purchase from it.',
     ]);
+    expect(teamNotes).toContain(
+      'Campaigns for clicks or likes: Boost (₹350). Meta counts no purchase from it.'
+    );
+  });
+
+  const sales = (now: CampaignNumbers[]) =>
+    buildPeriodReport(week({ campaigns: { now, before: [] } })).lines;
+
+  it('does not name a campaign that lost money as one that worked', () => {
+    const { worked, notWorked } = sales([
+      campaign({ id: 'a', name: 'Shoes', spend: 4000, purchases: 5, revenue: 2000 }),
+      campaign({ id: 'b', name: 'Bags', spend: 900, purchases: 1, revenue: 500 }),
+    ]);
+    expect(worked).toEqual([]);
+    expect(notWorked).toEqual([
+      'Shoes: it brought back ₹0.50 for every ₹1 spent.',
+      'Bags: it brought back ₹0.56 for every ₹1 spent.',
+    ]);
+  });
+
+  it('names the biggest spender when no campaign brought anything', () => {
+    const { worked, notWorked } = sales([
+      campaign({ id: 'a', name: 'Small', spend: 900 }),
+      campaign({ id: 'b', name: 'Big', spend: 4000 }),
+    ]);
+    expect(worked).toEqual([]);
+    expect(notWorked).toEqual([
+      'Big: ₹4,000 spent, no purchase.',
+      'Small: ₹900 spent, no purchase.',
+    ]);
+  });
+
+  it('does not count leads of Google as leads of a Meta campaign', () => {
+    const form = { name: 'Form', objective: 'OUTCOME_LEADS', spend: 1000, leads: 10 };
+    const { facts, lines } = buildPeriodReport(
+      week({
+        hasStore: false,
+        hasGoogleAds: true,
+        periods: [numbers({ leads: 14, spend: 1800 }), numbers({ leads: 9, spend: 900 })],
+        campaigns: { now: [campaign(form)], before: [] },
+      })
+    );
+    expect(lines.worked).toEqual(['Form: all 10 leads from Meta, at ₹100 each.']);
+    expect(facts.source).toBe('Leads and ad spend: Meta and Google Ads.');
+  });
+
+  it('names only Google Ads for a client without Meta ads', () => {
+    const { facts, lines } = buildPeriodReport(
+      week({
+        hasStore: false,
+        hasMetaAds: false,
+        hasGoogleAds: true,
+        periods: [numbers({ leads: 4, spend: 800 }), numbers({ leads: 2, spend: 700 })],
+      })
+    );
+    expect(facts.source).toBe('Leads and ad spend: Google Ads.');
+    expect(lines.worked).toEqual([]);
   });
 
   it('asks the client only for what is really waiting', () => {
@@ -266,6 +324,43 @@ describe('dates and wording', () => {
     expect(shortCaption('')).toBe('');
   });
 
+  it('never cuts an emoji in half, which could not be saved', () => {
+    const isWhole = (text: string) => encodeURIComponent(text).length > 0;
+    for (let max = 1; max < 12; max += 1) {
+      expect(isWhole(cutText('ab😀😀😀😀', max))).toBe(true);
+      expect(isWhole(shortCaption('😀😀😀😀😀😀😀😀', max))).toBe(true);
+    }
+    expect(cutText('ab😀', 3)).toBe('ab');
+  });
+
+  it('keeps every line within what an edited line may hold', () => {
+    const long = 'x'.repeat(400);
+    const { lines } = buildPeriodReport(
+      input({
+        kind: 'weekly',
+        emptyStock: [1, 2, 3].map((n) => ({ name: `${n}${long}`, quantity: 0 })),
+      })
+    );
+    expect(lines.needs[0]).toHaveLength(500);
+  });
+
+  it('keeps two posts without a caption apart, but not one post on two channels', () => {
+    const post = (provider: string, likes: number) => ({
+      provider,
+      day: '2026-11-15',
+      text: '',
+      likes,
+      comments: null,
+    });
+    const { lines } = buildPeriodReport(
+      input({ posts: [post('instagram', 1), post('facebook', 2), post('instagram', 3)] })
+    );
+    expect(lines.posts).toEqual([
+      '"Post without a caption" on Instagram: 1 like so far.',
+      '"Post without a caption" on Instagram: 3 likes so far.',
+    ]);
+  });
+
   it('gives no change without a number before', () => {
     expect(changeText(5, 0)).toBeNull();
     expect(changeText(5, null)).toBeNull();
@@ -283,6 +378,7 @@ describe('dates and wording', () => {
       approvedBy: null,
       approvedAt: null,
       madeAt: '2026-11-16T05:00:00.000Z',
+      version: '2026-11-16T05:00:00.000Z',
       ...built,
     };
     const text = reportAsText(report, 'Client A');

@@ -12,8 +12,8 @@ export async function POST(
   try {
     const { gc, userId } = await growthRequest('approve', { ads: true });
     const { id } = await ctx.params;
-    const { approved } = periodReportApproveSchema.parse(await request.json());
-    await periodReportsService.setApproved(gc, id, approved, userId);
+    const { approved, version } = periodReportApproveSchema.parse(await request.json());
+    await periodReportsService.setApproved(gc, id, { approved, version }, userId);
     return new Response(null, { status: 204 });
   } catch (error) {
     return errorResponse(error);

@@ -4,7 +4,7 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/shared/lib/prisma', () => ({ prisma: {} }));
 vi.mock('./report.queue', () => ({ getReportQueue: vi.fn(), REPORT_JOB: {} }));
 
-import { monthBefore, previousMetrics } from './report.service';
+import { monthBefore, previousMetrics, type SavedSince } from './report.service';
 
 const month = (start: string, end: string) => ({
   periodStart: new Date(`${start}T00:00:00.000Z`),
@@ -50,17 +50,49 @@ describe('what is compared', () => {
     adClicks: 0,
     adLeads: 0,
   };
-  const nothing = { hasReach: false, hasImpressions: false, hasAds: false };
+  const nothing = { reachMetric: undefined, impressionsMetric: undefined, hasAds: false };
+  const FROM = '2026-11-01';
+  const since = (over: Partial<SavedSince> = {}): SavedSince => ({
+    client: '2026-06-01',
+    ads: '2026-09-01',
+    social: new Map([['reach', '2026-10-01']]),
+    ...over,
+  });
 
   it('is nothing when the client was not here yet', () => {
-    expect(previousMetrics({ metrics, ...nothing }, 'November 2026')).toBeNull();
+    expect(previousMetrics({ metrics, ...nothing }, 'November 2026', FROM, since())).toBeNull();
   });
 
   it('leaves out a number that was not saved instead of calling it zero', () => {
     const before = previousMetrics(
       { metrics: { ...metrics, leads: 3 }, ...nothing },
-      'November 2026'
+      'November 2026',
+      FROM,
+      since()
     );
     expect(before).toMatchObject({ leads: 3, publishedPosts: 0, socialReach: null, adSpend: null });
+  });
+
+  it('leaves out a number that was only saved for a part of that month', () => {
+    const saved = {
+      metrics: { ...metrics, leads: 3, socialReach: 500, adClicks: 40 },
+      reachMetric: 'reach',
+      impressionsMetric: undefined,
+      hasAds: true,
+    };
+    expect(previousMetrics(saved, 'November 2026', FROM, since())).toMatchObject({
+      leads: 3,
+      socialReach: 500,
+      adClicks: 40,
+    });
+    const late = since({
+      client: '2026-11-10',
+      ads: '2026-11-02',
+      social: new Map([['reach', '2026-11-26']]),
+    });
+    expect(previousMetrics(saved, 'November 2026', FROM, late)).toBeNull();
+    expect(
+      previousMetrics(saved, 'November 2026', FROM, { ...late, ads: '2026-11-01' })
+    ).toMatchObject({ leads: null, socialReach: null, adClicks: 40 });
   });
 });

@@ -5,7 +5,7 @@ import { Button } from '@/shared/components/ui/button';
 import { count, errorText, growthCall, money, times, useGrowth } from './growth-api';
 import { cn } from '@/shared/lib/cn';
 import { CopyButton, Empty, ErrorLine, Panel, Pill } from './growth-ui';
-import { PeriodReports } from './growth-period-reports';
+import { LOSE_CHANGES, PeriodReports } from './growth-period-reports';
 
 const REPORT_VIEWS = [
   { id: 'daily', label: 'Daily' },
@@ -63,6 +63,7 @@ type ReportsTabProps = { clientName: string; currency: string; onChange: () => v
 /** Reports of the desk: the daily and weekly ones the team checks, and the longer performance report. */
 export function ReportsTab(props: ReportsTabProps) {
   const [view, setView] = useState<(typeof REPORT_VIEWS)[number]['id']>('daily');
+  const [dirty, setDirty] = useState(false);
   return (
     <div className="flex flex-col gap-3">
       <div role="group" aria-label="Kind of report" className="flex gap-1">
@@ -71,7 +72,7 @@ export function ReportsTab(props: ReportsTabProps) {
             key={id}
             type="button"
             aria-pressed={view === id}
-            onClick={() => setView(id)}
+            onClick={() => (!dirty || window.confirm(LOSE_CHANGES)) && setView(id)}
             className={cn(
               'border-border rounded-full border px-3 py-1.5 text-sm',
               view === id ? 'bg-foreground text-background' : 'bg-surface hover:bg-surface-muted'
@@ -81,7 +82,9 @@ export function ReportsTab(props: ReportsTabProps) {
           </button>
         ))}
       </div>
-      {view === 'long' ? <PerformanceReports {...props} /> : <PeriodReports key={view} kind={view} />}
+      {view === 'long' ? <PerformanceReports {...props} /> : (
+        <PeriodReports key={view} kind={view} dirty={dirty} onDirty={setDirty} />
+      )}
     </div>
   );
 }

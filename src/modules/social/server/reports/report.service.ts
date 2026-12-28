@@ -29,6 +29,7 @@ import {
   renderReportEmail,
   type ReportEmailBrand,
 } from './report-email';
+import { adsCoverage, allSince } from '../ads/ads-coverage';
 import type { PreviousMonth } from './report-pdf';
 import { getReportQueue, REPORT_JOB, type MonthlyReportJobData } from './report.queue';
 
@@ -272,7 +273,11 @@ function daysLabel({ periodStart, periodEnd }: ReportPeriod): string {
   return next.getUTCDate() === 1 ? label : `1 to ${periodEnd.getUTCDate()} ${label}`;
 }
 
-/** Everything the report counts for one month; `has…` says whether anything was saved for it. */
+/** The first one that was saved is used; Instagram and Facebook name them differently. */
+const REACH_METRICS = ['reach', 'page_impressions_unique'];
+const IMPRESSION_METRICS = ['impressions', 'page_impressions', 'views'];
+
+/** Everything the report counts for one month; the metric names and `hasAds` say whether anything was saved for it. */
 async function monthMetrics({
   where,
   integrationIds,
@@ -317,58 +322,109 @@ async function monthMetrics({
   const insightMap = new Map(
     insightRows.map((row) => [row.metric.toLowerCase(), toNumber(row._sum.value)])
   );
-  const reach = insightMap.get('reach') ?? insightMap.get('page_impressions_unique');
-  const impressions =
-    insightMap.get('impressions') ?? insightMap.get('page_impressions') ?? insightMap.get('views');
+  const saved = (names: string[]) => names.find((name) => insightMap.has(name));
+  const reachMetric = saved(REACH_METRICS);
+  const impressionsMetric = saved(IMPRESSION_METRICS);
+  const valueOf = (name: string | undefined) => (name ? (insightMap.get(name) ?? 0) : 0);
   return {
     metrics: {
       publishedPosts,
       leads,
       inboxThreads,
-      socialReach: reach ?? 0,
-      socialImpressions: impressions ?? 0,
+      socialReach: valueOf(reachMetric),
+      socialImpressions: valueOf(impressionsMetric),
       adSpend: ads.spend,
       adImpressions: ads.impressions,
       adClicks: ads.clicks,
       adLeads: ads.leads,
     },
-    hasReach: reach !== undefined,
-    hasImpressions: impressions !== undefined,
+    reachMetric,
+    impressionsMetric,
     hasAds: ads.hasRows,
   };
 }
 
+/** From which day on the saved numbers are complete; null = never. */
+export interface SavedSince {
+  /** The day the client was added: posts and leads of before are not here. */
+  client: string;
+  ads: string | null;
+  /** By metric name: the day from which every channel that has it was saved. */
+  social: Map<string, string>;
+}
+
+async function savedSince(
+  client: Date,
+  integrationIds: string[],
+  adAccounts: { id: string; status: number; timezoneName: string }[],
+  timeZone: string
+): Promise<SavedSince> {
+  const [coverage, rows] = await Promise.all([
+    adsCoverage(adAccounts),
+    integrationIds.length === 0
+      ? Promise.resolve([])
+      : prisma.socialInsightDaily.groupBy({
+          by: ['integrationId', 'metric'],
+          where: {
+            integrationId: { in: integrationIds },
+            metric: { in: [...REACH_METRICS, ...IMPRESSION_METRICS] },
+          },
+          _min: { date: true },
+        }),
+  ]);
+  const social = new Map<string, string>();
+  for (const row of rows) {
+    const day = row._min.date?.toISOString().slice(0, 10) ?? '';
+    const metric = row.metric.toLowerCase();
+    if (day > (social.get(metric) ?? '')) social.set(metric, day);
+  }
+  // An account that Meta closed before it was ever read has nothing that could be missing.
+  const ads = adAccounts.flatMap(({ id, status }) => {
+    const read = coverage.get(id);
+    return read && (status === 1 || read.since) ? [read] : [];
+  });
+  return { client: todayIn(timeZone, client), ads: allSince(ads), social };
+}
+
 /**
  * The month before for the comparison. Null when nothing at all was saved, and null for a number
- * that was not saved then: a missing number must not read as "zero last month".
+ * that was not saved from its first day on: a missing or half number must not read as a low month.
  */
 export function previousMetrics(
-  { metrics, hasReach, hasImpressions, hasAds }: Awaited<ReturnType<typeof monthMetrics>>,
-  label: string
+  { metrics, reachMetric, impressionsMetric, hasAds }: Awaited<ReturnType<typeof monthMetrics>>,
+  label: string,
+  from: string,
+  since: SavedSince
 ): PreviousMonth | null {
-  const { publishedPosts, leads, inboxThreads } = metrics;
-  if (!publishedPosts && !leads && !inboxThreads && !hasReach && !hasImpressions && !hasAds) {
-    return null;
-  }
+  const full = (metric: string | undefined) => {
+    const day = metric && since.social.get(metric);
+    return Boolean(day && day <= from);
+  };
+  const reach = full(reachMetric);
+  const impressions = full(impressionsMetric);
+  const ads = hasAds && since.ads !== null && since.ads <= from;
+  const client = since.client <= from;
+  const hasOwn = client && (metrics.publishedPosts > 0 || metrics.leads > 0);
+  if (!hasOwn && !reach && !impressions && !ads) return null;
   return {
     label,
-    publishedPosts,
-    leads,
+    publishedPosts: client ? metrics.publishedPosts : null,
+    leads: client ? metrics.leads : null,
     // A thread counts in the month of its last message, so older months always look too small.
     inboxThreads: null,
-    socialReach: hasReach ? metrics.socialReach : null,
-    socialImpressions: hasImpressions ? metrics.socialImpressions : null,
-    adSpend: hasAds ? metrics.adSpend : null,
-    adImpressions: hasAds ? metrics.adImpressions : null,
-    adClicks: hasAds ? metrics.adClicks : null,
-    adLeads: hasAds ? metrics.adLeads : null,
+    socialReach: reach ? metrics.socialReach : null,
+    socialImpressions: impressions ? metrics.socialImpressions : null,
+    adSpend: ads ? metrics.adSpend : null,
+    adImpressions: ads ? metrics.adImpressions : null,
+    adClicks: ads ? metrics.adClicks : null,
+    adLeads: ads ? metrics.adLeads : null,
   };
 }
 
 function previousFacts(previous: PreviousMonth): string {
   return [
-    `published posts ${previous.publishedPosts}`,
-    `leads ${previous.leads}`,
+    previous.publishedPosts === null ? null : `published posts ${previous.publishedPosts}`,
+    previous.leads === null ? null : `leads ${previous.leads}`,
     previous.socialReach === null ? null : `social reach ${previous.socialReach}`,
     previous.socialImpressions === null ? null : `social impressions ${previous.socialImpressions}`,
     previous.adSpend === null
@@ -748,7 +804,7 @@ export const reportService = {
     const [customer, organization, integrations, adAccounts] = await Promise.all([
       prisma.socialCustomer.findFirst({
         where: { id: customerId, organizationId, deletedAt: null },
-        select: { id: true, name: true },
+        select: { id: true, name: true, createdAt: true },
       }),
       prisma.organization.findUnique({
         where: { id: organizationId },
@@ -760,7 +816,7 @@ export const reportService = {
       }),
       prisma.adAccount.findMany({
         where: { ...where, isAgencyAccount: false },
-        select: { id: true, currency: true },
+        select: { id: true, currency: true, status: true, timezoneName: true },
       }),
     ]);
 
@@ -772,8 +828,17 @@ export const reportService = {
     const metricsOf = (month: ReportPeriod) =>
       monthMetrics({ where, integrationIds, adAccounts, period: month, timeZone });
     const before = monthBefore(period, todayIn(timeZone));
-    const [{ metrics }, earlier] = await Promise.all([metricsOf(period), metricsOf(before)]);
-    const previous = previousMetrics(earlier, daysLabel(before));
+    const [{ metrics }, earlier, since] = await Promise.all([
+      metricsOf(period),
+      metricsOf(before),
+      savedSince(customer.createdAt, integrationIds, adAccounts, timeZone),
+    ]);
+    const previous = previousMetrics(
+      earlier,
+      daysLabel(before),
+      before.periodStart.toISOString().slice(0, 10),
+      since
+    );
 
     // "Rs": this text goes into the PDF, whose font has no rupee sign.
     const adSpendText = formatMoneyParts(metrics.adSpend).replaceAll('₹', 'Rs ') || 'no ad account';

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { cn } from '@/shared/lib/cn';
@@ -27,8 +27,21 @@ import { CopyButton, Empty, ErrorLine, Field, Panel, Pill, textareaClass } from 
 
 const API = '/period-reports';
 
-export function PeriodReports({ kind }: { kind: PeriodReportKind }) {
-  const { data, error, isLoading, mutate } = useGrowth<PeriodReportsResponse>(API);
+export const LOSE_CHANGES = 'You have changes that are not saved. Leave without them?';
+
+interface PeriodReportsProps {
+  kind: PeriodReportKind;
+  /** True while someone types changes that are not saved yet. */
+  dirty: boolean;
+  onDirty: (dirty: boolean) => void;
+}
+
+export function PeriodReports({ kind, dirty, onDirty }: PeriodReportsProps) {
+  // The list holds the newest ones; an older one that was just made is asked for by its id.
+  const [madeId, setMadeId] = useState<string | null>(null);
+  const { data, error, isLoading, mutate } = useGrowth<PeriodReportsResponse>(
+    madeId ? `${API}?id=${encodeURIComponent(madeId)}` : API
+  );
   const [openId, setOpenId] = useState<string | null>(null);
   const [day, setDay] = useState('');
   const [busy, setBusy] = useState(false);
@@ -39,28 +52,39 @@ export function PeriodReports({ kind }: { kind: PeriodReportKind }) {
   const auto = kind === 'daily' ? 'dailyReportAuto' : 'weeklyReportAuto';
   const word = kind === 'daily' ? 'day' : 'week';
 
-  async function run(action: () => Promise<string | void>, done: string) {
+  async function run(action: () => Promise<string | void>, done?: string) {
     setBusy(true);
     setMessage(null);
     try {
-      const id = await action();
+      const said = await action();
       await mutate();
-      if (id) setOpenId(id);
-      setMessage(done);
+      setMessage(said || done || null);
       return true;
     } catch (e) {
       setMessage(errorText(e));
+      // What was refused may have been changed by someone else.
+      void mutate();
       return false;
     } finally {
       setBusy(false);
     }
   }
 
-  const make = (chosen: string | null) =>
+  const mayLeave = () => !dirty || window.confirm(LOSE_CHANGES);
+
+  const make = (chosen: string | null, replace: boolean) =>
     run(async () => {
-      const { id } = await growthCall<{ id: string }>(API, 'POST', { kind, day: chosen });
-      return id;
-    }, 'Report made. Read it, change what is not right, then approve it.');
+      const { id, made } = await growthCall<{ id: string; made: boolean }>(API, 'POST', {
+        kind,
+        day: chosen,
+        replace,
+      });
+      setMadeId(id);
+      setOpenId(id);
+      return made
+        ? 'Report made. Read it, change what is not right, then approve it.'
+        : 'This report is already there, so it was only opened. "Make again" reads the numbers again.';
+    });
 
   return (
     <Panel
@@ -74,7 +98,11 @@ export function PeriodReports({ kind }: { kind: PeriodReportKind }) {
             onChange={(event) => setDay(event.target.value)}
             className="h-9 w-auto"
           />
-          <Button size="sm" disabled={busy || !data} onClick={() => void make(day || null)}>
+          <Button
+            size="sm"
+            disabled={busy || !data}
+            onClick={() => mayLeave() && void make(day || null, false)}
+          >
             {busy ? 'Working…' : day ? `Make for this ${word}` : `Make for the last ${word}`}
           </Button>
         </div>
@@ -99,8 +127,8 @@ export function PeriodReports({ kind }: { kind: PeriodReportKind }) {
             }}
           />
           {kind === 'daily'
-            ? 'Make a draft every morning at 10 AM'
-            : 'Make a draft every Monday at 10 AM'}
+            ? 'Make a draft every morning after 10 AM'
+            : 'Make a draft every Monday after 10 AM'}
         </label>
       )}
       {message && (
@@ -118,7 +146,7 @@ export function PeriodReports({ kind }: { kind: PeriodReportKind }) {
               key={report.id}
               type="button"
               aria-pressed={report.id === shown?.id}
-              onClick={() => setOpenId(report.id)}
+              onClick={() => mayLeave() && setOpenId(report.id)}
               className={cn(
                 'border-border rounded-lg border px-3 py-1.5 text-xs whitespace-nowrap',
                 report.id === shown?.id ? 'bg-primary/10 text-primary' : 'hover:bg-surface-muted'
@@ -139,14 +167,19 @@ export function PeriodReports({ kind }: { kind: PeriodReportKind }) {
           clientName={data.clientName}
           canApprove={data.canApprove}
           busy={busy}
+          onDirty={onDirty}
           onSave={(input) => run(() => growthCall(`${API}/${shown.id}`, 'PATCH', input), 'Saved.')}
           onApprove={(approved) =>
             run(
-              () => growthCall(`${API}/${shown.id}/approve`, 'POST', { approved }),
+              () =>
+                growthCall(`${API}/${shown.id}/approve`, 'POST', {
+                  approved,
+                  version: shown.version,
+                }),
               approved ? 'Approved. Nothing was sent.' : 'Open again for changes.'
             )
           }
-          onRemake={() => make(shown.periodEnd)}
+          onRemake={() => make(shown.periodEnd, true)}
         />
       )}
     </Panel>
@@ -158,7 +191,8 @@ interface ReportViewProps {
   clientName: string;
   canApprove: boolean;
   busy: boolean;
-  onSave: (input: { headline: string; lines: ReportLines }) => Promise<boolean>;
+  onDirty: (dirty: boolean) => void;
+  onSave: (input: { version: string; headline: string; lines: ReportLines }) => Promise<boolean>;
   onApprove: (approved: boolean) => Promise<boolean>;
   onRemake: () => Promise<boolean>;
 }
@@ -263,13 +297,34 @@ function ReportView(props: ReportViewProps) {
 function ReportEditor({
   report,
   busy,
+  onDirty,
   onSave,
   onClose,
 }: ReportViewProps & { onClose: () => void }) {
-  const [headline, setHeadline] = useState(report.headline);
-  const [texts, setTexts] = useState(() =>
-    Object.fromEntries(Object.entries(report.lines).map(([key, lines]) => [key, lines.join('\n')]))
-  );
+  // As it was when the editor opened: a report that someone else changed since is not written over.
+  const [read] = useState(() => ({
+    version: report.version,
+    headline: report.headline,
+    texts: Object.fromEntries(
+      Object.entries(report.lines).map(([key, lines]) => [key, lines.join('\n')])
+    ),
+  }));
+  const [headline, setHeadline] = useState(read.headline);
+  const [texts, setTexts] = useState(read.texts);
+  const dirty =
+    headline !== read.headline || Object.keys(texts).some((key) => texts[key] !== read.texts[key]);
+
+  useEffect(() => {
+    onDirty(dirty);
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      onDirty(false);
+    };
+  }, [dirty, onDirty]);
+
   const toLines = (text: string) =>
     text
       .split('\n')
@@ -280,7 +335,7 @@ function ReportEditor({
     const lines = Object.fromEntries(
       Object.entries(texts).map(([key, text]) => [key, toLines(text)])
     ) as ReportLines;
-    if (await onSave({ headline: headline.trim(), lines })) onClose();
+    if (await onSave({ version: read.version, headline: headline.trim(), lines })) onClose();
   }
 
   return (
@@ -387,7 +442,10 @@ function DayBars({ days, currency }: { days: ReportDays; currency: string }) {
             <div className="text-muted-foreground mt-1 text-center text-[11px]">
               {weekday(day.day).slice(0, 3)}
             </div>
-            <div className="truncate text-center text-[11px] tabular-nums">{text(day.now)}</div>
+            <div className="truncate text-center text-[11px] tabular-nums">
+              {text(day.now)}
+              <span className="sr-only">, last week {text(day.before)}</span>
+            </div>
           </div>
         ))}
       </div>
