@@ -20,7 +20,7 @@ export function changeText(now: number | null, previous: number | null): string 
   return `${change > 0 ? '+' : ''}${change}% vs the 30 days before`;
 }
 
-function Stat({ label, value, note }: { label: string; value: string; note?: string | null }) {
+export function Stat({ label, value, note }: { label: string; value: string; note?: string | null }) {
   return (
     <div className="bg-surface-muted min-w-0 rounded-lg p-3">
       <p className="text-muted-foreground text-xs">{label}</p>
@@ -30,7 +30,7 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
   );
 }
 
-function Table({ headers, rows }: { headers: string[]; rows: { key: string; cells: ReactNode[] }[] }) {
+export function Table({ headers, rows }: { headers: string[]; rows: { key: string; cells: ReactNode[] }[] }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm tabular-nums">
@@ -60,7 +60,7 @@ function Table({ headers, rows }: { headers: string[]; rows: { key: string; cell
 }
 
 /** Why a section has no rows: Shopify's refusal, or simply nothing in these 30 days. */
-function Nothing({ error, children }: { error: string | undefined; children: ReactNode }) {
+export function Nothing({ error, children }: { error: string | undefined; children: ReactNode }) {
   return <Empty>{error ?? children}</Empty>;
 }
 

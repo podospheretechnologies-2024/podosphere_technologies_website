@@ -104,6 +104,14 @@ Only for WhatsApp order messages:
 4. Place one test order on the store.
 5. Check the order appears in the dashboard, with the customer's name and phone number.
 
+**Shopify sales** also shows the latest orders with their products, repeat customers, products bought
+together and gifts. These are read live and are not saved. Customers' names are shown only to people
+with the **Leads** right for this client (owners and admins always see them).
+
+Loyalty: Shopify has no points of its own. When the store uses Smile.io with VIP tiers and their sync
+to Shopify is on (a Smile setting), the customer's tier is shown. Points are only in Smile: its API
+needs Smile's Plus plan, and the dashboard does not read it.
+
 The store is connected when **Shopify sales** shows the same orders as the Shopify admin.
 
 ## If something goes wrong
