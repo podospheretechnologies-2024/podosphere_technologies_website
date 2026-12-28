@@ -103,6 +103,7 @@ vi.mock('@/shared/lib/prisma', () => {
   });
   return {
     prisma: {
+      organization: { findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }) },
       socialWhatsAppConnection: model(),
       socialLead: model(),
       whatsAppBroadcast: model(),
@@ -191,6 +192,17 @@ describe('portal WhatsApp tenant isolation', () => {
     expect(summary.stats30d).toEqual({ sent: 12, delivered: 10, replied: 0 });
     expect(summary.broadcastNeedsApproval).toBe(true);
     expect(summary.orderFlows?.days).toBe(30);
+  });
+
+  it('has no number, not zero, for what WhatsApp or the database did not give', async () => {
+    vi.mocked(whatsappOnboardingService.messageStats).mockRejectedValueOnce(new Error('down'));
+    vi.mocked(orderFlowService.results).mockRejectedValueOnce(new Error('down'));
+    const summary = await portalWhatsAppService.summary({
+      organizationId: ORG,
+      customerId: CLIENT_A,
+    });
+    expect(summary.stats30d).toEqual({ sent: null, delivered: null, replied: 0 });
+    expect(summary.orderFlows).toBeNull();
   });
 
   it('passes order recovery day range into orderFlowService.results', async () => {
