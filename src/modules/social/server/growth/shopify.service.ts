@@ -6,6 +6,7 @@ import { getServerEnv } from '@/shared/lib/env';
 import { HttpError } from '@/shared/server/http-error';
 import { Prisma, type SocialShopifyStore } from '@/generated/prisma/client';
 import { SHOPIFY_ORDER_FLOW_TOPICS } from '@/modules/social/config/order-flows';
+import type { StoreCustomers } from '@/modules/social/types/store-customers';
 import {
   SHOPIFY_ACCESS_CHECKS,
   SHOPIFY_LIVE_EVENT_SCOPES,
@@ -41,6 +42,7 @@ import {
   type TrafficDay,
 } from './growth-metrics';
 import { fetchStoreInsights, insightsDue, type StoreInsights } from './shopify-insights';
+import { fetchStoreCustomers } from './shopify-customers';
 import { resolveStoreToken, withTokenLock } from './shopify-token';
 
 export { resolveStoreToken } from './shopify-token';
@@ -532,6 +534,23 @@ export const shopifyService = {
       insights: (store?.insights as StoreInsights | null | undefined) ?? null,
       insightsAt: store?.insightsAt?.toISOString() ?? null,
     };
+  },
+
+  /** Recent orders, repeat customers and gifts, read live. Null without a store. `names`: the user may see customers' names. */
+  async customers(
+    organizationId: string,
+    customerId: string,
+    names: boolean
+  ): Promise<{ currency: string | null; customers: StoreCustomers } | null> {
+    const store = await prisma.socialShopifyStore.findFirst({ where: { organizationId, customerId } });
+    if (!store) return null;
+    try {
+      const token = await resolveStoreToken(store);
+      return { currency: store.currency, customers: await fetchStoreCustomers(store.shopDomain, token, names) };
+    } catch (error) {
+      if (error instanceof ShopifyApiError) throw new HttpError(error.status === 429 ? 429 : 502, error.message);
+      throw error;
+    }
   },
 
   /**

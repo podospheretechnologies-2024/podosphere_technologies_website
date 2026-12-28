@@ -5,6 +5,7 @@ import { cn } from '@/shared/lib/cn';
 import { count, money, pct, times, type CampaignRow, type Overview } from './growth-api';
 import { ADS_HIDDEN } from '../../lib/insights';
 import { oneCurrency } from '../../lib/money-parts';
+import { StoreCustomersPanels } from './growth-store-customers';
 import { StoreInsightsPanels } from './growth-store-insights';
 import { DualChart, Empty, ErrorLine, Panel, Pill } from './growth-ui';
 
@@ -179,6 +180,7 @@ export function PerformanceTab({ data }: { data: Overview }) {
       </div>
 
       {data.store.connected && <StoreInsightsPanels />}
+      {data.store.connected && <StoreCustomersPanels />}
 
       <Panel title="Day by day">
         <div className="overflow-x-auto">
