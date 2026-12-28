@@ -263,7 +263,7 @@ export function canPortalConnectNew(client: PortalClientFlags): boolean {
   return canPortalAct('channels', client) && client.portalTabs?.connectNewChannels === true;
 }
 
-export function isPortalAdSpendVisible(client: PortalClientFlags): boolean {
+export function isPortalAdSpendVisible(client: Pick<PortalClientFlags, 'portalTabs'>): boolean {
   const value = client.portalTabs?.adSpendVisible;
   return typeof value === 'boolean' ? value : true;
 }

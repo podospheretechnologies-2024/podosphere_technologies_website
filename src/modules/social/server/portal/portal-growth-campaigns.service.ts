@@ -1,13 +1,16 @@
 import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
+import { isPortalAdSpendVisible } from '../../config/portal-tabs';
 import { adPlanService } from '../growth/records.service';
 import type { PortalSession } from '../approvals/approval.service';
+import { portalTabsService } from './portal-tabs.service';
 
 export type PortalGrowthCampaignItem = {
   id: string;
   campaignName: string;
   objective: string | null;
+  /** Null as well when the agency hides ad spend from this client. */
   budgetNote: string | null;
   adsetName: string;
   audience: string | null;
@@ -27,13 +30,14 @@ export type PortalGrowthCampaignItem = {
 };
 
 function toPortal(
-  row: Awaited<ReturnType<typeof adPlanService.list>>[number]
+  row: Awaited<ReturnType<typeof adPlanService.list>>[number],
+  showSpend: boolean
 ): PortalGrowthCampaignItem {
   return {
     id: row.id,
     campaignName: row.campaignName,
     objective: row.objective,
-    budgetNote: row.budgetNote,
+    budgetNote: showSpend ? row.budgetNote : null,
     adsetName: row.adsetName,
     audience: row.audience,
     adName: row.adName,
@@ -52,6 +56,14 @@ function toPortal(
   };
 }
 
+async function seesSpend(
+  session: Pick<PortalSession, 'organizationId' | 'customerId'>
+): Promise<boolean> {
+  return isPortalAdSpendVisible(
+    await portalTabsService.getClientFlags(session.organizationId, session.customerId)
+  );
+}
+
 /**
  * Portal campaign plan: list proposed ads; approve/reject with approverId audit.
  * Never trusts clientId from the body — session only.
@@ -60,8 +72,11 @@ export const portalGrowthCampaignsService = {
   async list(
     session: Pick<PortalSession, 'organizationId' | 'customerId'>
   ): Promise<PortalGrowthCampaignItem[]> {
-    const rows = await adPlanService.list(session.organizationId, session.customerId);
-    return rows.map(toPortal);
+    const [rows, showSpend] = await Promise.all([
+      adPlanService.list(session.organizationId, session.customerId),
+      seesSpend(session),
+    ]);
+    return rows.map((row) => toPortal(row, showSpend));
   },
 
   async decide(
@@ -88,6 +103,6 @@ export const portalGrowthCampaignsService = {
       feedback?.trim() || null,
       session.approverId
     );
-    return toPortal(updated);
+    return toPortal(updated, await seesSpend(session));
   },
 };
