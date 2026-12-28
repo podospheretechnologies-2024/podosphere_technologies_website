@@ -50,7 +50,7 @@ function Notice({ children }: { children: ReactNode }) {
 
 /** What the person has to know about the numbers before reading them. */
 function Notices({ data, wasRead }: { data: PostSalesPanel; wasRead: boolean }) {
-  const { state, error, syncedAt } = data.sync;
+  const { state, error, syncedAt, unreadSince } = data.sync;
   const totals = data.summary?.totals;
   const matched =
     totals && totals.code.orders + totals.last_click.orders + totals.first_click.orders;
@@ -66,8 +66,8 @@ function Notices({ data, wasRead }: { data: PostSalesPanel; wasRead: boolean }) 
       {state === 'capped' && syncedAt && (
         <Notice>
           This store has more orders than one check can read. Orders changed up to{' '}
-          {dateTime(syncedAt)} are in, so the numbers are not complete yet. The next check goes on
-          from there.
+          {dateTime(syncedAt)} are in, so the numbers are not complete yet. Press Refresh, or it
+          goes on tomorrow morning.
         </Notice>
       )}
       {error && state !== 'codes_only' && (
@@ -82,10 +82,11 @@ function Notices({ data, wasRead }: { data: PostSalesPanel; wasRead: boolean }) 
           morning.
         </Notice>
       )}
-      {wasRead && !syncedAt && state && (
+      {wasRead && unreadSince && state !== 'capped' && state !== 'refused' && (
         <Notice>
-          A code was added or removed. The orders of the last {SHOPIFY_DAYS} days have to be read
-          again for it: press Refresh, or it happens tomorrow morning.
+          Older orders, from {date(unreadSince)} on, still have to be read, so the numbers may not
+          be complete yet. This happens after a code was added or removed, and in a store with many
+          orders. Press Refresh, or it goes on tomorrow morning.
         </Notice>
       )}
       {wasRead && matched === 0 && Boolean(data.summary?.coverage.orders) && (
@@ -119,7 +120,7 @@ function HowSure({ post }: { post: PostSalesRow }) {
 function EarlierClick({ sum }: { sum: SalesSum }) {
   if (!sum.orders) return <span className="text-muted-foreground">–</span>;
   return (
-    <span className="text-muted-foreground" title={EARLIER_HINT}>
+    <span className="text-muted-foreground whitespace-nowrap" title={EARLIER_HINT}>
       {plural(sum.orders, 'order')} · {formatMoneyParts(sum.sales)}
     </span>
   );
@@ -156,7 +157,7 @@ function CodesAndLinks({
         <Button
           size="sm"
           variant="secondary"
-          className="h-7"
+          className="h-7 whitespace-nowrap"
           onClick={onOpen}
           aria-label={`Code and links of ${post.title}`}
         >
@@ -221,6 +222,12 @@ function totalOf({ totals }: PostSalesSummary): SalesSum {
     orders: counted.reduce((sum, part) => sum + part.orders, 0),
     sales: moneyParts(counted.flatMap((part) => part.sales)),
   };
+}
+
+/** Why the total is less than all orders. */
+function totalHint({ totals }: PostSalesSummary): string | null {
+  const { orders: earlier } = totals.first_click;
+  return earlier ? `Without the ${plural(earlier, 'order')} under Earlier click` : null;
 }
 
 /** Wide screens. */
@@ -292,16 +299,15 @@ function SalesTable({ posts, summary, wasRead, canEdit, onOpen }: ListProps) {
             <tr className="font-semibold">
               <th scope="row" colSpan={4} className="px-2 py-2 text-left">
                 Total
+                <span className="text-muted-foreground block text-xs font-normal">
+                  {totalHint(summary)}
+                </span>
               </th>
               <td className="px-2 py-2 text-right">{orders(totalOf(summary))}</td>
               <td className="px-2 py-2 text-right whitespace-nowrap">{sales(totalOf(summary))}</td>
               <td />
               <td className="px-2 py-2 font-normal" colSpan={2}>
-                {summary.totals.first_click.orders > 0 && (
-                  <>
-                    plus <EarlierClick sum={summary.totals.first_click} />
-                  </>
-                )}
+                <EarlierClick sum={summary.totals.first_click} />
               </td>
             </tr>
           </tfoot>
@@ -349,7 +355,7 @@ function SalesCards({ posts, summary, wasRead, canEdit, onOpen }: ListProps) {
         <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 text-sm tabular-nums">
           {[
             ...restRows(summary),
-            { label: 'Total', hint: 'Earlier clicks not included', sum: totalOf(summary) },
+            { label: 'Total', hint: totalHint(summary), sum: totalOf(summary) },
           ].map(({ label, hint, sum }) => (
             <div key={label} className="contents">
               <dt>
@@ -397,7 +403,7 @@ function TrackingSwitch({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { linkTracking } = data.store;
+  const { linkTracking, sampleLink, url } = data.store;
 
   async function save(postLinkTracking: boolean) {
     setBusy(true);
@@ -425,14 +431,33 @@ function TrackingSwitch({
         <span>
           Track sales from post links
           <span className="text-muted-foreground block text-xs">
-            {linkTracking ? 'On' : 'Off'}. When a post goes out, links to this store in it are
-            swapped for a tracked link, also in the first comment. Only the address changes, the
-            rest of the text stays as approved. Not on Instagram, where a link in a caption cannot
-            be tapped: use a code or a bio link there. Posts that are already out stay as they are.
+            {linkTracking ? 'On' : 'Off'}. When a post goes out, links to this store in it and in
+            its first comment are swapped for a tracked link. The rest of the text stays as
+            approved, and posts that are already out do not change.
             {!data.canApprove && ' Changing this needs the Approve right.'}
           </span>
         </span>
       </label>
+      <dl className="mt-2 ml-5 grid grid-cols-1 gap-x-3 text-xs sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-y-1">
+        <dt className="text-muted-foreground">Link in your text</dt>
+        <dd className="mb-1 break-all sm:mb-0">{url}</dd>
+        <dt className="text-muted-foreground">Followers will see, for example</dt>
+        <dd className="break-words">
+          {sampleLink.slice(0, sampleLink.indexOf('/l/'))}
+          <wbr />
+          {sampleLink.slice(sampleLink.indexOf('/l/'))}
+        </dd>
+      </dl>
+      <ul className="text-muted-foreground mt-2 ml-5 list-disc pl-4 text-xs">
+        <li>
+          Only links that start with https:// or http:// are tracked
+          {url && `, not “${url.replace(/^https?:\/\//, '')}” alone`}.
+        </li>
+        <li>Instagram: a link in a caption cannot be tapped, so use a code or a bio link there.</li>
+        <li>
+          Pinterest: the pin keeps the full store address, with the tracking added at its end.
+        </li>
+      </ul>
       <ErrorLine error={error} />
     </div>
   );
@@ -509,6 +534,10 @@ export function PostSalesSection({
     >
       <div className="text-muted-foreground flex flex-col gap-1 text-xs">
         <p>Which post brought how many Shopify orders. Each order counts once.</p>
+        <p>
+          Sales is the order total as it stands now. Cash on delivery orders count before they are
+          paid. A returned order still counts as an order, only its amount goes down.
+        </p>
         {wasRead && (
           <p className="text-foreground text-sm">
             Shopify told us where {count(coverage.known)} of {plural(coverage.orders, 'order')} came

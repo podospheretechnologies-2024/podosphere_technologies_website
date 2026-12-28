@@ -16,6 +16,7 @@ import { ContentTab } from './growth-content';
 import { PostSalesSection } from './growth-post-sales';
 import { PostSalesTools } from './growth-post-sales-tools';
 
+const sampleLink = 'https://app.test/l/Ab3dE6gh';
 const rupees = (orders: number, amount: number): SalesSum => ({
   orders,
   sales: orders ? [{ currency: 'INR', amount }] : [],
@@ -39,8 +40,14 @@ const row = (postGroup: string, extra: Partial<PostSalesRow> = {}): PostSalesRow
 
 function panel(extra: Partial<PostSalesPanel> = {}): PostSalesPanel {
   return {
-    store: { connected: true, name: 'Asha', url: 'https://asha.in', linkTracking: false },
-    sync: { syncedAt: '2026-12-28T00:00:00.000Z', state: 'ok', error: null },
+    store: {
+      connected: true,
+      name: 'Asha',
+      url: 'https://asha.in',
+      linkTracking: false,
+      sampleLink,
+    },
+    sync: { syncedAt: '2026-12-28T00:00:00.000Z', unreadSince: null, state: 'ok', error: null },
     summary: {
       from: '2026-11-29',
       to: '2026-12-28',
@@ -109,7 +116,9 @@ describe('Sales from posts', () => {
     expect(out).toMatch(/Other sources .*? 20 ₹21,000/);
     expect(out).toMatch(/Not known .*? 18 ₹16,000/);
     // The earlier clicks stand beside the total, never in it.
-    expect(out).toMatch(/Total 58 ₹55,500 plus 2 orders/);
+    expect(out).toMatch(
+      /Total Without the 2 orders under Earlier click 58 ₹55,500 2 orders · ₹1,800/
+    );
   });
 
   it('explains the three levels, and names every column and control', () => {
@@ -140,7 +149,7 @@ describe('Sales from posts', () => {
   });
 
   it('asks for a store first', () => {
-    const none = { connected: false, name: null, url: null, linkTracking: false };
+    const none = { connected: false, name: null, url: null, linkTracking: false, sampleLink };
     const out = text(render(panel({ store: none, summary: null })));
     expect(out).toContain("Connect this client's Shopify store in Setup");
     expect(out).not.toContain('Refresh');
@@ -148,7 +157,7 @@ describe('Sales from posts', () => {
 
   it('shows no numbers before the first check', () => {
     const data = quiet();
-    data.sync = { syncedAt: null, state: null, error: null };
+    data.sync = { syncedAt: null, unreadSince: null, state: null, error: null };
     data.summary!.coverage = { orders: 0, known: 0, cancelled: 0 };
     const out = text(render(data));
     expect(out).toContain('have not been read yet');
@@ -167,13 +176,35 @@ describe('Sales from posts', () => {
     ['refused', 'No permission.', /did not let us read the orders\. No permission\..*from earlier/],
     ['ok', 'Login ended.', /The last check: Login ended\. The numbers below are from earlier/],
   ] as const)('tells about the state %s', (state, error, expected) => {
-    const sync = { syncedAt: '2026-12-28T00:00:00.000Z', state, error };
+    const sync = { syncedAt: '2026-12-28T00:00:00.000Z', unreadSince: null, state, error };
     expect(text(render(panel({ sync })))).toMatch(expected);
   });
 
-  it('asks for a refresh after a code was added', () => {
-    const sync = { syncedAt: null, state: 'ok' as const, error: null };
-    expect(text(render(panel({ sync })))).toMatch(/A code was added or removed.*press Refresh/);
+  it('says that older orders are still to be read', () => {
+    const sync = {
+      ...{ syncedAt: '2026-12-28T00:00:00.000Z', unreadSince: '2026-12-10T10:00:00.000Z' },
+      ...{ state: 'ok' as const, error: null },
+    };
+    expect(text(render(panel({ sync })))).toMatch(
+      /Older orders, from 10 Dec 2026 on, still have to be read.*Press Refresh/
+    );
+    expect(text(render(panel()))).not.toContain('Older orders');
+  });
+
+  it('shows what followers will see before the switch is turned on', () => {
+    const out = text(render(panel()));
+    expect(out).toContain('Link in your text https://asha.in');
+    expect(out).toMatch(/Followers will see, for example https:\/\/app\.test ?\/l\/Ab3dE6gh/);
+    expect(out).toContain(
+      'Only links that start with https:// or http:// are tracked, not “asha.in” alone.'
+    );
+  });
+
+  it('says what the amounts are', () => {
+    const out = text(render(panel()));
+    expect(out).toContain('Sales is the order total as it stands now.');
+    expect(out).toContain('Cash on delivery orders count before they are paid.');
+    expect(out).toContain('A returned order still counts as an order');
   });
 });
 
@@ -216,6 +247,6 @@ it('puts Orders and Sales on the posted table only once orders were read', () =>
   };
   answer.data = panel();
   expect(tab()).toContain('Orders and Sales count coupon codes and last clicks');
-  answer.data = panel({ sync: { syncedAt: null, state: null, error: null } });
+  answer.data = panel({ sync: { syncedAt: null, unreadSince: null, state: null, error: null } });
   expect(tab()).not.toContain('Orders and Sales count');
 });

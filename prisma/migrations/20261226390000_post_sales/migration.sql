@@ -1,5 +1,6 @@
 -- AlterTable
 ALTER TABLE `social_shopify_stores` ADD COLUMN `postLinkTracking` BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN `postSalesBackfillFrom` DATETIME(3) NULL,
     ADD COLUMN `postSalesError` VARCHAR(512) NULL,
     ADD COLUMN `postSalesState` VARCHAR(16) NULL,
     ADD COLUMN `postSalesSyncedAt` DATETIME(3) NULL;

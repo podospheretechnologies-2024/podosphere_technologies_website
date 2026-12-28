@@ -14,6 +14,7 @@ function fits(value: unknown, filter: unknown): boolean {
     if (op === 'not') return a !== b;
     if (a === null || b === null) return false;
     if (op === 'gte') return a >= b;
+    if (op === 'gt') return a > b;
     if (op === 'lte') return a <= b;
     if (op === 'lt') return a < b;
     throw new Error(`The fake database does not know "${op}"`);
@@ -55,6 +56,11 @@ export function fakeTable(defaults: Row = {}) {
       const found = find(where);
       found.forEach((row) => update(row, data));
       return { count: found.length };
+    },
+    deleteMany: async ({ where }: { where?: Where }) => {
+      const gone = find(where);
+      rows.splice(0, rows.length, ...rows.filter((row) => !gone.includes(row)));
+      return { count: gone.length };
     },
     upsert: async (args: { where: Where; update: Row; create: Row }) => {
       const row = find(args.where)[0];

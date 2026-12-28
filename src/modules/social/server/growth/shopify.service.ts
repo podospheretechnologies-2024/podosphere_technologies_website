@@ -236,6 +236,7 @@ export const shopifyService = {
         insights: Prisma.DbNull,
         insightsAt: null,
         postSalesSyncedAt: null,
+        postSalesBackfillFrom: null,
         postSalesState: null,
         postSalesError: null,
         // Token-only stores cannot verify webhook HMAC — keep live events off.
@@ -356,6 +357,7 @@ export const shopifyService = {
           insights: Prisma.DbNull,
           insightsAt: null,
           postSalesSyncedAt: null,
+          postSalesBackfillFrom: null,
           postSalesState: null,
           postSalesError: null,
         };

@@ -53,16 +53,25 @@ export interface OrderPage {
   nodes: SaleOrder[];
 }
 
-/** One page of the orders that changed since then, the ones that changed first come first. */
+/** Orders that changed since then and, if given, before another moment. */
+export interface OrderRange {
+  since: Date;
+  before?: Date;
+}
+
+/** One page of the orders in that range, the ones that changed first come first. */
 export async function fetchOrderPage(
   shopDomain: string,
   token: string,
-  { since, after, journey }: { since: Date; after: string | null; journey: boolean }
+  { since, before, after, journey }: OrderRange & { after: string | null; journey: boolean }
 ): Promise<OrderPage> {
   const data = await shopifyGraphql<{ orders: OrderPage }>(shopDomain, token, ORDERS_QUERY, {
     first: PAGE_SIZE,
     after,
-    query: `updated_at:>='${since.toISOString()}'`,
+    query: [
+      `updated_at:>='${since.toISOString()}'`,
+      ...(before ? [`updated_at:<'${before.toISOString()}'`] : []),
+    ].join(' AND '),
     journey,
   });
   return data.orders;

@@ -179,7 +179,8 @@ export function matchOrder(order: OrderToMatch, { codes, links }: MatchContext):
   if (code) return { ...result, match: 'code', postGroup: code.postGroup, salesCodeId: code.id };
 
   for (const [match, clicked] of [
-    ['last_click', journey?.lastVisit],
+    // With no last visit, the first one is the only one, so it was the last as well.
+    ['last_click', visit],
     ['first_click', journey?.firstVisit],
   ] as const) {
     const link = links.get(trackKeyOf(clicked ?? null) ?? '');

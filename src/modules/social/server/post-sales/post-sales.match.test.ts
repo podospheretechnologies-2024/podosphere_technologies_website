@@ -91,8 +91,12 @@ describe('matchOrder', () => {
     });
   });
 
+  it('takes the only visit for the last one', () => {
+    expect(match(order({ firstVisit: clicked(KEY_A), lastVisit: null })).match).toBe('last_click');
+  });
+
   it('calls it an earlier click when the last visit was another one, even from a platform', () => {
-    for (const lastVisit of [visit(), utm({ source: 'instagram' }), null]) {
+    for (const lastVisit of [visit(), utm({ source: 'instagram' })]) {
       expect(match(order({ firstVisit: clicked(KEY_A), lastVisit }))).toMatchObject({
         match: 'first_click',
         postGroup: 'post-a',

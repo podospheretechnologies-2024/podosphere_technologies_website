@@ -71,7 +71,7 @@ export interface PostSalesSummary {
   posts: PostSalesRow[];
 }
 
-/** "capped": the store has more orders than one check reads; the next check goes on from there. */
+/** "capped": not even all of the newest orders fitted in one check; the next goes on from there. */
 export type PostSalesState = 'ok' | 'codes_only' | 'refused' | 'capped';
 
 export interface PostSalesPanel {
@@ -81,10 +81,14 @@ export interface PostSalesPanel {
     url: string | null;
     /** Links in posts are swapped for tracked ones when they are published. */
     linkTracking: boolean;
+    /** What a tracked link looks like to followers. */
+    sampleLink: string;
   };
   sync: {
-    /** Null before the first check, and after a code was added until the orders are read again. */
+    /** The newest orders are in, up to those that changed at this moment. Null before the first check. */
     syncedAt: string | null;
+    /** Older orders changed since then are still to be read (again): the numbers may not be complete. */
+    unreadSince: string | null;
     state: PostSalesState | null;
     error: string | null;
   };

@@ -34,7 +34,13 @@ import {
   type MatchContext,
   type MatchResult,
 } from './post-sales.match';
-import { fetchOrderPage, toOrder, type OrderPage, type SaleOrder } from './post-sales.query';
+import {
+  fetchOrderPage,
+  toOrder,
+  type OrderPage,
+  type OrderRange,
+  type SaleOrder,
+} from './post-sales.query';
 import { postSalesRepository } from './post-sales.repository';
 import type { PostLinkBody } from './post-sales.schema';
 
@@ -43,13 +49,30 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const FIRST_READ_DAYS = 60;
 /** Read again every time: Shopify may only know the visit some time after the order. */
 const OVERLAP_DAYS = 2;
-const MAX_PAGES = 80;
+/** The newest orders, read before anything older. More than the overlap and a day in between. */
+const RECENT_DAYS = 4;
+
+/** Pages one run reads, and how often it waits when Shopify says "too fast". */
+interface RunLimits {
+  pagesLeft: number;
+  waitsLeft: number;
+}
+const IN_WORKER: RunLimits = { pagesLeft: 80, waitsLeft: 80 };
 /** In a request, so nobody waits long; the worker reads the rest. */
-const MAX_PAGES_NOW = 10;
+const IN_REQUEST: RunLimits = { pagesLeft: 10, waitsLeft: 3 };
+const RATE_LIMIT_WAIT_MS = 4000;
+
 const REFRESH_LIMIT = 6;
 const REFRESH_WINDOW_SECONDS = 15 * 60;
-const LOCK_SECONDS = 15 * 60;
+/** Short and renewed while a read runs, so a worker that was stopped does not block the next one. */
+const LOCK_SECONDS = 30;
+const LOCK_RENEW_MS = 10_000;
+const IF_MINE = `if redis.call('get', KEYS[1]) == ARGV[1] then`;
+const EXTEND_LOCK = `${IF_MINE} return redis.call('expire', KEYS[1], ARGV[2]) end return 0`;
+const RELEASE_LOCK = `${IF_MINE} return redis.call('del', KEYS[1]) end return 0`;
 const DEFAULT_TIME_ZONE = 'Asia/Kolkata';
+/** As long as a real one; it leads nowhere. */
+const SAMPLE_CODE = 'Ab3dE6gh';
 const UNREADABLE = 'The orders could not be read just now. They are read again tomorrow morning.';
 
 type Client = { organizationId: string; customerId: string };
@@ -59,7 +82,15 @@ interface SyncResult {
   ran: boolean;
   state: PostSalesState | null;
   error: string | null;
+  /** There are orders left for the next read. */
+  unfinished: boolean;
+  /** Shopify's rate limit, when it ended this read. */
+  limit: ShopifyApiError | null;
 }
+
+const daysBefore = (now: Date, days: number) => new Date(now.getTime() - days * DAY_MS);
+const earliest = (a: Date, b: Date) => (a < b ? a : b);
+const latest = (a: Date, b: Date) => (a > b ? a : b);
 
 export function orderKey(storeId: string, orderId: string): string {
   return createHash('sha256').update(`${storeId}:${orderId}`).digest('hex');
@@ -147,11 +178,19 @@ function saveOrder(store: SocialShopifyStore, node: SaleOrder, context: MatchCon
   });
 }
 
-/** Where to start reading. A store that had too many orders goes on where the last read stopped. */
-function readFrom(store: SocialShopifyStore, now: Date): Date {
-  if (!store.postSalesSyncedAt) return new Date(now.getTime() - FIRST_READ_DAYS * DAY_MS);
-  if (store.postSalesState === 'capped') return store.postSalesSyncedAt;
-  return new Date(store.postSalesSyncedAt.getTime() - OVERLAP_DAYS * DAY_MS);
+/**
+ * What a read of this store has to cover. The newest orders always come first, so a store with many
+ * orders shows its latest ones at once; what is older is read after them and may take several reads.
+ */
+function rangesOf(store: SocialShopifyStore, now: Date): { recent: Date; older: Date | null } {
+  const { postSalesSyncedAt: syncedAt, postSalesState, postSalesBackfillFrom } = store;
+  const known =
+    syncedAt && postSalesState !== 'capped'
+      ? new Date(syncedAt.getTime() - OVERLAP_DAYS * DAY_MS)
+      : (syncedAt ?? daysBefore(now, FIRST_READ_DAYS));
+  const recent = latest(known, daysBefore(now, RECENT_DAYS));
+  const older = earliest(known, postSalesBackfillFrom ?? known);
+  return { recent, older: older < recent ? latest(older, daysBefore(now, FIRST_READ_DAYS)) : null };
 }
 
 /** Only on the store that was read: it may have been connected to another shop meanwhile. */
@@ -159,83 +198,173 @@ function sameStore({ id, shopDomain }: SocialShopifyStore) {
   return { id, shopDomain };
 }
 
-async function saveState(
-  store: SocialShopifyStore,
-  startedAt: Date,
-  data: { postSalesSyncedAt?: Date; postSalesState?: PostSalesState; postSalesError: string | null }
-): Promise<void> {
-  // A code that was added or removed while we were reading did not count yet.
-  const changed = data.postSalesSyncedAt
-    ? await prisma.socialSalesCode.count({
-        where: {
-          customerId: store.customerId,
-          OR: [{ createdAt: { gte: startedAt } }, { deletedAt: { gte: startedAt } }],
-        },
-      })
-    : 0;
-  await prisma.socialShopifyStore.updateMany({
-    where: sameStore(store),
-    data: { ...data, ...(changed ? { postSalesSyncedAt: null } : {}) },
-  });
+/** The first moment a code of these posts can have counted for. */
+async function firstOrderOf(client: Client, groups: string[]): Promise<Date> {
+  const earliestRead = daysBefore(new Date(), FIRST_READ_DAYS);
+  const dates = await publishedAt(client, groups);
+  if (groups.some((group) => !dates.has(group))) return earliestRead;
+  return latest(earliestRead, [...dates.values()].reduce(earliest));
 }
 
-async function readOrders(store: SocialShopifyStore, maxPages: number): Promise<SyncResult> {
-  const startedAt = new Date();
-  const since = readFrom(store, startedAt);
-  let journey = true;
-  let refused: string | null = null;
+/** One read of a store: what it may still do, and what it found out on the way. */
+interface Run {
+  store: SocialShopifyStore;
+  startedAt: Date;
+  token: string;
+  context: MatchContext;
+  pagesLeft: number;
+  waitsLeft: number;
+  /** False once Shopify refused to tell where customers came from. */
+  journey: boolean;
+  refused: string | null;
+  /** Shopify's rate limit, when the run ended because of it. */
+  limit: ShopifyApiError | null;
+}
+
+type RangeEnd = 'done' | 'unfinished' | 'refused' | 'gone';
+
+const isRateLimit = (error: unknown): error is ShopifyApiError =>
+  error instanceof ShopifyApiError && error.status === 429;
+
+/** Reads and saves the orders of a range, page by page, as far as this run may go. */
+async function readRange(
+  run: Run,
+  range: OrderRange
+): Promise<{ end: RangeEnd; readUpTo: Date | null }> {
+  const { store } = run;
+  let after: string | null = null;
   let readUpTo: Date | null = null;
-
-  const stop = async (state: PostSalesState, syncedAt?: Date): Promise<SyncResult> => {
-    await saveState(store, startedAt, {
-      postSalesState: state,
-      postSalesError: refused,
-      ...(syncedAt ? { postSalesSyncedAt: syncedAt } : {}),
-    });
-    return { ran: true, state, error: refused };
-  };
-
-  try {
-    const token = await resolveStoreToken(store);
-    const context = await loadContext(store);
-    let after: string | null = null;
-    for (let page = 0; page < maxPages;) {
-      let orders: OrderPage;
-      try {
-        orders = await fetchOrderPage(store.shopDomain, token, { since, after, journey });
-      } catch (error) {
-        // Shopify refuses the whole query when one part is not allowed: ask again without the visits.
-        refused = refusalOf(error).slice(0, 512);
-        if (!journey) return await stop('refused');
-        journey = false;
+  while (run.pagesLeft > 0) {
+    let page: OrderPage;
+    try {
+      const { journey } = run;
+      page = await fetchOrderPage(store.shopDomain, run.token, { ...range, after, journey });
+    } catch (error) {
+      if (isRateLimit(error)) {
+        if (run.waitsLeft === 0) {
+          run.limit = error;
+          break;
+        }
+        run.waitsLeft -= 1;
+        await new Promise((resolve) => setTimeout(resolve, RATE_LIMIT_WAIT_MS));
         continue;
       }
-      page += 1;
-      if (!(await prisma.socialShopifyStore.count({ where: sameStore(store) }))) {
-        return { ran: false, state: null, error: null };
-      }
-      const real = orders.nodes.filter((node) => !node.test);
-      await prisma.$transaction(real.map((node) => saveOrder(store, node, context)));
-      const last = orders.nodes.at(-1);
-      if (last) readUpTo = new Date(last.updatedAt);
-      if (!orders.pageInfo.hasNextPage) return await stop(journey ? 'ok' : 'codes_only', startedAt);
-      after = orders.pageInfo.endCursor;
+      // Shopify refuses the whole query when one part is not allowed: ask again without the visits.
+      run.refused = refusalOf(error).slice(0, 512);
+      if (!run.journey) return { end: 'refused', readUpTo };
+      run.journey = false;
+      continue;
     }
-    return await stop('capped', readUpTo ?? undefined);
+    run.pagesLeft -= 1;
+    if (!(await prisma.socialShopifyStore.count({ where: sameStore(store) }))) {
+      return { end: 'gone', readUpTo };
+    }
+    const real = page.nodes.filter((node) => !node.test);
+    if (real.length) {
+      await prisma.$transaction(real.map((node) => saveOrder(store, node, run.context)));
+      const keys = real.map((node) => orderKey(store.id, node.id));
+      await postSalesRepository.releaseRemovedCodes(store, keys);
+    }
+    const last = page.nodes.at(-1);
+    if (last) readUpTo = new Date(last.updatedAt);
+    if (!page.pageInfo.hasNextPage) return { end: 'done', readUpTo };
+    after = page.pageInfo.endCursor;
+  }
+  return { end: 'unfinished', readUpTo };
+}
+
+type SyncState = Partial<
+  Pick<
+    SocialShopifyStore,
+    'postSalesSyncedAt' | 'postSalesBackfillFrom' | 'postSalesState' | 'postSalesError'
+  >
+>;
+
+async function saveState(store: SocialShopifyStore, data: SyncState): Promise<void> {
+  await prisma.socialShopifyStore.updateMany({ where: sameStore(store), data });
+}
+
+/** How far the older orders are. Codes that changed during the run did not count for all of them. */
+async function saveOlder({ store, startedAt }: Run, from: Date | null): Promise<void> {
+  await saveState(store, { postSalesBackfillFrom: from });
+  // Looked up after saving: a code that changes later moves the date back by itself.
+  const changed = await prisma.socialSalesCode.findMany({
+    where: {
+      customerId: store.customerId,
+      OR: [{ createdAt: { gte: startedAt } }, { deletedAt: { gte: startedAt } }],
+    },
+    select: { postGroup: true },
+  });
+  if (changed.length === 0) return;
+  const groups = [...new Set(changed.map((code) => code.postGroup))];
+  await postSalesRepository.readAgain({ id: store.id }, await firstOrderOf(store, groups));
+}
+
+/** The newest orders, then the older ones that are still to be read. */
+async function readOrders(run: Run): Promise<Pick<SyncResult, 'ran' | 'state' | 'unfinished'>> {
+  const { store, startedAt } = run;
+  const { recent, older } = rangesOf(store, startedAt);
+  // Written down first, so that a run that breaks off does not forget it.
+  if (older) await postSalesRepository.readAgain({ id: store.id }, older);
+
+  const newest = await readRange(run, { since: recent });
+  if (newest.end === 'gone') return { ran: false, state: null, unfinished: false };
+  if (newest.end === 'refused') {
+    await saveState(store, { postSalesState: 'refused', postSalesError: run.refused });
+    return { ran: true, state: 'refused', unfinished: false };
+  }
+  const isDone = newest.end === 'done';
+  const state = !isDone ? 'capped' : run.journey ? 'ok' : 'codes_only';
+  const syncedAt = isDone ? startedAt : newest.readUpTo;
+  // Stopped by the rate limit before the first page: nothing is known that was not known before.
+  if (!syncedAt) return { ran: true, state: null, unfinished: true };
+  await saveState(store, {
+    postSalesState: state,
+    postSalesError: run.refused,
+    postSalesSyncedAt: syncedAt,
+  });
+  if (!isDone) return { ran: true, state, unfinished: true };
+
+  if (!older) {
+    await saveOlder(run, null);
+    return { ran: true, state, unfinished: false };
+  }
+  const { end, readUpTo } = await readRange(run, { since: older, before: recent });
+  if (end === 'gone') return { ran: false, state: null, unfinished: false };
+  if (end === 'done' || readUpTo) await saveOlder(run, end === 'done' ? null : readUpTo);
+  return { ran: true, state, unfinished: end !== 'done' };
+}
+
+async function runSync(store: SocialShopifyStore, limits: RunLimits): Promise<SyncResult> {
+  const none = { state: null, unfinished: false, limit: null };
+  try {
+    // From before the codes are loaded: one that is added or removed after this may be missed.
+    const startedAt = new Date();
+    const run: Run = {
+      store,
+      startedAt,
+      token: await resolveStoreToken(store),
+      context: await loadContext(store),
+      ...limits,
+      ...{ journey: true, refused: null, limit: null },
+    };
+    const result = await readOrders(run);
+    if (!run.journey && result.state === 'ok') {
+      // Refused only while reading the older ones.
+      await saveState(store, { postSalesState: 'codes_only', postSalesError: run.refused });
+      result.state = 'codes_only';
+    }
+    return { ...result, error: run.refused, limit: run.limit };
   } catch (error) {
-    if (error instanceof ShopifyApiError && error.status === 429) {
-      // The next try goes on from here instead of reading the same pages again.
-      if (readUpTo) await stop('capped', readUpTo);
-      throw error;
-    }
+    if (isRateLimit(error)) return { ...none, ran: true, error: null, limit: error };
     // Other errors may quote what was being saved, so only their kind is written down.
     const known = error instanceof ShopifyApiError;
     const message = known ? error.message.slice(0, 512) : UNREADABLE;
     console.error(
       `[post-sales] store ${store.id}: ${known ? message : error instanceof Error ? error.name : 'unknown error'}`
     );
-    await saveState(store, startedAt, { postSalesError: message });
-    return { ran: true, state: null, error: message };
+    await saveState(store, { postSalesError: message });
+    return { ...none, ran: true, error: message };
   }
 }
 
@@ -244,11 +373,28 @@ async function withStoreLock<T>(storeId: string, work: () => Promise<T>): Promis
   const key = `social:post-sales:${storeId}`;
   const owner = randomToken(12);
   if (!(await redis.set(key, owner, 'EX', LOCK_SECONDS, 'NX'))) return null;
+  const renewal = setInterval(() => {
+    redis.eval(EXTEND_LOCK, 1, key, owner, LOCK_SECONDS).catch(() => undefined);
+  }, LOCK_RENEW_MS);
   try {
     return await work();
   } finally {
-    if ((await redis.get(key)) === owner) await redis.del(key);
+    clearInterval(renewal);
+    await redis.eval(RELEASE_LOCK, 1, key, owner).catch(() => undefined);
   }
+}
+
+/** Reads one store as far as the limits allow; null when another read is running or it is gone. */
+async function readStore(storeId: string, limits: RunLimits): Promise<SyncResult> {
+  const result = await withStoreLock(storeId, async () => {
+    const store = await prisma.socialShopifyStore.findUnique({ where: { id: storeId } });
+    if (!store) return null;
+    const client = await prisma.socialCustomer.count({
+      where: { id: store.customerId, organizationId: store.organizationId, deletedAt: null },
+    });
+    return client ? runSync(store, limits) : null;
+  });
+  return result ?? { ran: false, state: null, error: null, unfinished: false, limit: null };
 }
 
 // ---------- summary ----------
@@ -440,19 +586,14 @@ export const postSalesService = {
   summary,
 
   /**
-   * Matches the orders that changed since the last read. A rate limit is thrown, so the queue tries
-   * again; any other problem is saved for the screen and what was known stays.
+   * Matches the orders that changed since the last read (worker). When Shopify's rate limit ends it,
+   * that is thrown, so the queue goes on later; any other problem is saved for the screen and what
+   * was known stays.
    */
-  async syncStore(storeId: string, { maxPages = MAX_PAGES } = {}): Promise<SyncResult> {
-    const result = await withStoreLock(storeId, async () => {
-      const store = await prisma.socialShopifyStore.findUnique({ where: { id: storeId } });
-      if (!store) return null;
-      const client = await prisma.socialCustomer.count({
-        where: { id: store.customerId, organizationId: store.organizationId, deletedAt: null },
-      });
-      return client ? readOrders(store, maxPages) : null;
-    });
-    return result ?? { ran: false, state: null, error: null };
+  async syncStore(storeId: string): Promise<SyncResult> {
+    const result = await readStore(storeId, IN_WORKER);
+    if (result.limit) throw result.limit;
+    return result;
   },
 
   /** Every connected store, one after another (worker). */
@@ -480,22 +621,15 @@ export const postSalesService = {
       REFRESH_WINDOW_SECONDS,
       'The orders were just read several times. Try again in a few minutes.'
     );
-    let result: SyncResult;
-    try {
-      result = await this.syncStore(store.id, { maxPages: MAX_PAGES_NOW });
-    } catch (error) {
-      if (!(error instanceof ShopifyApiError)) throw error;
-      const after = await ownStore(client);
-      // Nothing was read before Shopify said stop.
-      if (after?.postSalesState !== 'capped') throw new HttpError(429, error.message);
-      result = { ran: true, state: 'capped', error: null };
-    }
-    if (!result.ran) {
+    const { ran, state, error, unfinished, limit } = await readStore(store.id, IN_REQUEST);
+    if (!ran) {
       throw new HttpError(409, 'The orders are being read right now. Look again in a minute.');
     }
-    if (result.state === 'capped') await enqueuePostSalesSync(store.id);
+    // Nothing was read before Shopify said stop.
+    if (limit && !state) throw new HttpError(429, limit.message);
+    if (unfinished) await enqueuePostSalesSync(store.id);
     // A refusal is a state of its own on the screen; this is a read that did not work.
-    if (!result.state && result.error) throw new HttpError(502, result.error);
+    if (!state && error) throw new HttpError(502, error);
   },
 
   /** Everything the "Sales from posts" panel shows, for the last `days` days of the store. */
@@ -504,10 +638,11 @@ export const postSalesService = {
     days: number
   ): Promise<Omit<PostSalesPanel, 'canEdit' | 'canApprove'>> {
     const store = await ownStore(client);
+    const sampleLink = shortUrlFor(SAMPLE_CODE);
     if (!store) {
       return {
-        store: { connected: false, name: null, url: null, linkTracking: false },
-        sync: { syncedAt: null, state: null, error: null },
+        store: { connected: false, name: null, url: null, linkTracking: false, sampleLink },
+        sync: { syncedAt: null, unreadSince: null, state: null, error: null },
         summary: null,
       };
     }
@@ -519,9 +654,11 @@ export const postSalesService = {
         name: store.shopName,
         url: store.primaryUrl ?? `https://${store.shopDomain}`,
         linkTracking: store.postLinkTracking,
+        sampleLink,
       },
       sync: {
         syncedAt: store.postSalesSyncedAt?.toISOString() ?? null,
+        unreadSince: store.postSalesBackfillFrom?.toISOString() ?? null,
         state: (store.postSalesState as PostSalesState | null) ?? null,
         error: store.postSalesError,
       },
@@ -564,7 +701,7 @@ export const postSalesService = {
     return toLink(await postLinks.create(owned, body.kind, body.targetUrl));
   },
 
-  /** Orders with this code count for the post. The old orders are read again on the next refresh. */
+  /** Orders with this code count for the post; those since the post are read again next time. */
   async addCode(
     { organizationId, customerId }: Client,
     { postGroup, code }: { postGroup: string; code: string }
@@ -573,14 +710,8 @@ export const postSalesService = {
     if (!(await publishedAt(client, [postGroup])).has(postGroup)) {
       throw new HttpError(404, 'This post was not found.');
     }
-    const [row] = await prisma.$transaction([
-      prisma.socialSalesCode.upsert({
-        where: { customerId_code_postGroup: { customerId, code, postGroup } },
-        update: { code, deletedAt: null, createdAt: new Date() },
-        create: { ...client, code, postGroup },
-      }),
-      prisma.socialShopifyStore.updateMany({ where: client, data: { postSalesSyncedAt: null } }),
-    ]);
+    const since = await firstOrderOf(client, [postGroup]);
+    const row = await postSalesRepository.addCode(client, { code, postGroup }, since);
     return { id: row.id, code: row.code };
   },
 
@@ -588,9 +719,10 @@ export const postSalesService = {
     const client = { organizationId, customerId };
     const row = await prisma.socialSalesCode.findFirst({
       where: { id, ...client, deletedAt: null },
-      select: { id: true },
+      select: { id: true, postGroup: true },
     });
     if (!row) throw new HttpError(404, 'This code was not found.');
-    await postSalesRepository.removeCode(row.id, client);
+    const since = await firstOrderOf(client, [row.postGroup]);
+    await postSalesRepository.removeCode({ id: row.id, customerId }, since);
   },
 };

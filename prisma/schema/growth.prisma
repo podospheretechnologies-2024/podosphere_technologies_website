@@ -51,8 +51,11 @@ model SocialShopifyStore {
   orderFlowsPausedReason String?  @db.VarChar(255)
   /// Swap links to this store for tracked ones when a post is published (changes published text).
   postLinkTracking      Boolean   @default(false)
-  /// Orders changed up to this moment are matched to posts. Null = read the last 60 days next time.
+  /// The newest orders are matched to posts, up to those that changed at this moment. Null = never read.
   postSalesSyncedAt     DateTime?
+  /// Older orders that changed since then still have to be read: a first read, or a coupon code was
+  /// added or removed. Null = nothing left.
+  postSalesBackfillFrom DateTime?
   /// "ok" | "codes_only" | "refused" | "capped"; null = never read.
   postSalesState        String?   @db.VarChar(16)
   postSalesError        String?   @db.VarChar(512)
