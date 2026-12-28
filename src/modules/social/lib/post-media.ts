@@ -1,6 +1,23 @@
 import { DEFAULT_MEDIA_FORMAT, MEDIA_FORMATS, type MediaFormat } from '../config/media';
+import type { MediaItem } from '../types/media';
 import type { PortalPostMedia } from '../types/portal-content';
+import type { PostMedia } from '../types/post';
 import { isSafeFileUrl } from './safe-url';
+
+/** A file of the media library as a file of a post. */
+export function toPostMedia(media: MediaItem, format: MediaFormat): PostMedia {
+  return {
+    id: media.id,
+    url: media.url,
+    type: media.type,
+    format,
+    alt: media.alt,
+    mimeType: media.mimeType,
+    width: media.width,
+    height: media.height,
+    fileSize: media.fileSize,
+  };
+}
 
 /** A format as stored or sent, or undefined when there is none. */
 export function readMediaFormat(value: unknown): MediaFormat | undefined {

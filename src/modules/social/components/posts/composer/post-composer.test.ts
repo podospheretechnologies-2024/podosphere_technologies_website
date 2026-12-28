@@ -46,9 +46,14 @@ vi.mock('../../../hooks/use-client-rights', () => ({
   usePostRights: () => ({ canDraft: true, canPublish: true, canApprove: true }),
 }));
 
+vi.mock('../../../hooks/use-client-scope', async (load) => ({
+  ...(await load<object>()),
+  useClientScope: () => ({ clients: [{ id: 'c', name: 'Client' }], scopeKey: 'c' }),
+}));
+
 import { PostComposer } from './post-composer';
 
-const composer = (props: { group: string | null; copyFrom?: string }) =>
+const composer = (props: { group: string | null; copyFrom?: string; initialFiles?: File[] }) =>
   renderToStaticMarkup(
     createElement(PostComposer, { open: true, onClose: () => {}, onSaved: () => {}, ...props })
   );
@@ -79,5 +84,17 @@ describe('PostComposer', () => {
     const out = composer({ group: 'g1' });
     expect(out).toContain('Edit post');
     expect(out).toContain('>Update<');
+  });
+
+  it('opens files that come with a new post in the tray, and says where a PDF can go', () => {
+    const file = (name: string, type: string) => new File(['x'], name, { type });
+    const out = composer({
+      group: null,
+      initialFiles: [file('plan.pdf', 'application/pdf'), file('a.jpg', 'image/jpeg')],
+    });
+    expect(out).toContain('1 of 2');
+    expect(out).toContain('Add to Documents for approval');
+    expect(out).toContain('Write the text of the post');
+    expect(out).toMatch(/Add to post<\/button>/);
   });
 });

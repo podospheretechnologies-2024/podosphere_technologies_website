@@ -440,7 +440,8 @@ describe('sendChatSchema', () => {
   it('needs text or a file and has limits', () => {
     expect(sendChatSchema.safeParse({ text: '  ' }).success).toBe(false);
     expect(sendChatSchema.safeParse({ text: 'x'.repeat(4001) }).success).toBe(false);
-    expect(sendChatSchema.safeParse({ files: Array(6).fill('t') }).success).toBe(false);
+    expect(sendChatSchema.safeParse({ files: Array(10).fill('t') }).success).toBe(true);
+    expect(sendChatSchema.safeParse({ files: Array(11).fill('t') }).success).toBe(false);
     expect(sendChatSchema.safeParse({ files: ['t'] }).success).toBe(true);
   });
 });

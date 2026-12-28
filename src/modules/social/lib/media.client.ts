@@ -1,5 +1,6 @@
 import { mutate } from 'swr';
 import { apiFetch } from '@/shared/lib/fetcher';
+import { uploadFile, type UploadOptions } from '@/shared/lib/upload';
 import {
   DEFAULT_MEDIA_FORMAT,
   getAllowedMimeTypes,
@@ -43,18 +44,19 @@ export function validateMediaFile(
 export function uploadMediaFile(
   file: File,
   format: MediaFormat = DEFAULT_MEDIA_FORMAT,
-  clientId?: string | null
+  clientId?: string | null,
+  options?: UploadOptions
 ): Promise<MediaItem> {
-  return apiFetch<MediaItem>(MEDIA_API_ROUTE, {
-    method: 'POST',
-    headers: {
-      'Content-Type': file.type || 'application/octet-stream',
-      'X-File-Name': encodeURIComponent(file.name),
+  return uploadFile<MediaItem>(
+    MEDIA_API_ROUTE,
+    file,
+    {
+      'X-File-Name': encodeURIComponent(file.name.toWellFormed()),
       'X-Media-Format': format,
       ...(clientId ? { 'X-Client-Id': clientId } : {}),
     },
-    body: file,
-  });
+    options
+  );
 }
 
 export function deleteMediaItem(id: string): Promise<void> {

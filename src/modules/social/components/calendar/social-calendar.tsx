@@ -14,6 +14,7 @@ import { useChannelFilter } from '../../hooks/use-channel-filter';
 import { useChannels } from '../../hooks/use-channels';
 import { usePostRights } from '../../hooks/use-client-rights';
 import { useClientScope } from '../../hooks/use-client-scope';
+import { useFileDrop } from '../../hooks/use-file-drop';
 import { useCalendarPosts, usePostGroup } from '../../hooks/use-posts';
 import {
   daysInRange,
@@ -60,6 +61,7 @@ type ComposerState =
       copyFrom?: string;
       defaultDate?: string;
       initialItems?: ComposerInitialItem[];
+      initialFiles?: File[];
     };
 
 export function SocialCalendar({ initialDay }: { initialDay?: string }) {
@@ -71,6 +73,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   const [composer, setComposer] = useState<ComposerState>({ open: false });
   const [csvImportOpen, setCsvImportOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [campaign, setCampaign] = useState<{ month?: string } | null>(null);
   /** With its client, because another client has other tags. */
@@ -250,6 +253,30 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
     setComposer({ open: true, group: null, defaultDate: toDateTimeLocal(date.toDate()) });
   }
 
+  /** A new post on the day the files were dropped on. Nothing is saved yet. */
+  function createWithFiles(files: File[], date: Dayjs) {
+    setActionError(null);
+    setComposer({
+      open: true,
+      group: null,
+      defaultDate: toDateTimeLocal(date.toDate()),
+      initialFiles: files,
+    });
+  }
+
+  // Files that miss a day would otherwise open in the browser, in place of the calendar.
+  const draggingFiles = useFileDrop({
+    area: pageRef,
+    enabled: canDraft && !composer.open,
+    paste: false,
+    onFiles: () =>
+      setActionError(
+        view === 'list'
+          ? 'Open the week or month to drop files on a day.'
+          : 'Drop the files on a day that is not over yet.'
+      ),
+  });
+
   function seedFromOccasion(seed: OccasionSeed) {
     if (!canDraft) {
       return;
@@ -316,12 +343,21 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
     onDelete: canDraft ? deletePost : undefined,
     onMove: canDraft ? movePost : undefined,
     onCreate: canDraft ? createAt : undefined,
+    onDropFiles: canDraft ? createWithFiles : undefined,
     canChange: (post: PostListItem) => canChangePost(rights, post.state),
   };
 
   return (
-    <div className="space-y-4">
+    <div ref={pageRef} className="space-y-4">
       {toast && <SuccessToast message={toast} />}
+      {draggingFiles && view !== 'list' && (
+        <p
+          role="status"
+          className="bg-primary text-primary-foreground pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full px-5 py-2.5 text-sm font-semibold shadow-xl"
+        >
+          Drop the files on a day to make a post
+        </p>
+      )}
 
       <div className="border-border bg-surface flex flex-wrap items-center gap-3 rounded-xl border p-2">
         <div
@@ -659,6 +695,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
             copyFrom={composer.open ? composer.copyFrom : undefined}
             defaultDate={composer.open ? composer.defaultDate : undefined}
             initialItems={composer.open ? composer.initialItems : undefined}
+            initialFiles={composer.open ? composer.initialFiles : undefined}
             onClose={() => {
               setComposer({ open: false });
               closeLinked();

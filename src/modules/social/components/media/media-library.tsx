@@ -152,7 +152,6 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
             format={uploadFormat}
             clientId={!selectedClientId ? uploadClientId || null : undefined}
             onUploaded={handleUploaded}
-            onErrors={setErrors}
           />
         </div>
       </div>
@@ -201,7 +200,8 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
                 selectedClientId
                   ? undefined
                   : media.customerId
-                    ? (clients.find((client) => client.id === media.customerId)?.name ?? 'Other client')
+                    ? (clients.find((client) => client.id === media.customerId)?.name ??
+                      'Other client')
                     : 'Agency-shared'
               }
               deleting={deletingId === media.id}

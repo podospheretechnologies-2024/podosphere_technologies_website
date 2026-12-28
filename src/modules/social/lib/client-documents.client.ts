@@ -1,5 +1,6 @@
 import { apiFetch } from '@/shared/lib/fetcher';
-import { DOCUMENT_MAX_SIZE } from '../config/client-documents';
+import { uploadFile, type UploadOptions } from '@/shared/lib/upload';
+import { DOCUMENT_MAX_SIZE, DOCUMENT_TITLE_MAX_LENGTH } from '../config/client-documents';
 import type { ClientDocumentKind, DocumentItem, PortalDocument } from '../types/client-document';
 
 export const PORTAL_DOCUMENTS_PATH = '/portal/content/documents';
@@ -18,6 +19,17 @@ export function portalDocumentFileUrl({ id, version }: PortalDocument): string {
   return `${PORTAL_DOCUMENTS_ROUTE}/${id}/versions/${version.id}/file`;
 }
 
+/** "January plan.pdf" becomes "January plan". */
+export function titleFromFile(fileName: string): string {
+  return fileName.replace(/\.pdf$/i, '').slice(0, DOCUMENT_TITLE_MAX_LENGTH);
+}
+
+export function documentsAddedText(count: number): string {
+  return count > 1
+    ? `${count} documents added. The client does not see them until they are sent.`
+    : 'Added. The client does not see it until it is sent.';
+}
+
 /** Quick feedback in the browser; the server checks the real file content. */
 export function documentFileProblem(file: File): string | null {
   if (file.type !== 'application/pdf') return `${file.name}: only PDF files can be added here.`;
@@ -25,16 +37,18 @@ export function documentFileProblem(file: File): string | null {
   return null;
 }
 
-function upload(url: string, file: File, headers: Record<string, string> = {}) {
-  return apiFetch<{ document: DocumentItem }>(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/pdf',
-      'X-File-Name': encodeURIComponent(file.name.toWellFormed()),
-      ...headers,
-    },
-    body: file,
-  });
+function upload(
+  url: string,
+  file: File,
+  headers: Record<string, string> = {},
+  options?: UploadOptions
+) {
+  return uploadFile<{ document: DocumentItem }>(
+    url,
+    file,
+    { 'X-File-Name': encodeURIComponent(file.name.toWellFormed()), ...headers },
+    options
+  );
 }
 
 function send<T>(url: string, method: 'POST' | 'PATCH', body: object): Promise<T> {
@@ -47,12 +61,18 @@ function send<T>(url: string, method: 'POST' | 'PATCH', body: object): Promise<T
 
 export function createDocument(
   clientId: string,
-  input: { file: File; title: string; kind: ClientDocumentKind }
+  input: { file: File; title: string; kind: ClientDocumentKind },
+  options?: UploadOptions
 ) {
-  return upload(documentsRoute(clientId), input.file, {
-    'X-Document-Title': encodeURIComponent(input.title.toWellFormed()),
-    'X-Document-Kind': input.kind,
-  });
+  return upload(
+    documentsRoute(clientId),
+    input.file,
+    {
+      'X-Document-Title': encodeURIComponent(input.title.toWellFormed()),
+      'X-Document-Kind': input.kind,
+    },
+    options
+  );
 }
 
 export function addDocumentVersion(clientId: string, documentId: string, file: File) {
