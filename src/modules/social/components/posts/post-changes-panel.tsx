@@ -51,7 +51,10 @@ export function PostChangesPanel({ changes, viewer, formatDate }: PostChangesPan
               <Difference
                 title={`Pictures and videos${on}`}
                 value={change.media}
-                show={(media) => <Files media={media} asked={asked?.slide} />}
+                show={(media, side) => (
+                  // The client's slide number is about the version they had.
+                  <Files media={media} asked={side === 'before' ? asked?.slide : undefined} />
+                )}
               />
             )}
             {change.text && (
@@ -104,7 +107,7 @@ function Difference<T>({
 }: {
   title: string;
   value: BeforeNow<T>;
-  show: (value: T) => ReactNode;
+  show: (value: T, side: 'before' | 'now') => ReactNode;
 }) {
   return (
     <div className="space-y-1.5">
@@ -120,7 +123,7 @@ function Difference<T>({
           >
             <dt className="text-xs font-semibold">{side === 'now' ? 'Now' : 'Before'}</dt>
             <dd className="mt-1 max-h-60 overflow-y-auto break-words whitespace-pre-wrap">
-              {show(value[side])}
+              {show(value[side], side)}
             </dd>
           </div>
         ))}

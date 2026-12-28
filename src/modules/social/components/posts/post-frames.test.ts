@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MediaFormat } from '../../config/media';
+import { PostChangesPanel } from './post-changes-panel';
 import { ChannelPostFrame } from './post-frames';
 
 const html = (provider: string, format: MediaFormat, plain: boolean) =>
@@ -114,5 +115,43 @@ describe('Instagram carousel', () => {
 
   it('stays a plain picture with one file', () => {
     expect(frame([slide('a.jpg')])).not.toMatch(/snap-x|Next slide/);
+  });
+});
+
+describe('what changed', () => {
+  it('marks the slide the client asked about in the version they had, not in the new one', () => {
+    const file = (url: string, mark?: 'moved') => ({
+      url,
+      type: 'image' as const,
+      format: 'post' as const,
+      alt: null,
+      ...(mark ? { mark } : {}),
+    });
+    const out = renderToStaticMarkup(
+      createElement(PostChangesPanel, {
+        viewer: 'client',
+        formatDate: String,
+        changes: {
+          asked: { text: 'Put it last', at: '2027-01-01T00:00:00Z', slide: 1 },
+          added: [],
+          removed: [],
+          channels: [
+            {
+              channels: 'YouTube',
+              media: {
+                before: [file('/a.jpg'), file('/b.jpg')],
+                now: [file('/b.jpg', 'moved'), file('/a.jpg', 'moved')],
+              },
+              details: { before: [], now: [{ label: 'Title', value: 'New title' }] },
+            },
+          ],
+        },
+      })
+    );
+    const [before, now] = out.split('>Now<');
+    expect(before).toContain('(asked)');
+    expect(now).not.toContain('(asked)');
+    expect(now).toContain('2 Moved');
+    expect(out).toContain('Title: New title');
   });
 });
