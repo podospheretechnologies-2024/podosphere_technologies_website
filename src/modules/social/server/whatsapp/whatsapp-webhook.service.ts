@@ -6,7 +6,7 @@ import { isWhatsAppUserId } from '../../config/whatsapp';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
 import { autoReplyService } from './auto-reply.service';
-import { codReplyService } from './cod-reply.service';
+import { codReplyService, isButton } from './cod-reply.service';
 import { leadWhatsAppService } from './lead-whatsapp.service';
 import { orderFlowRepository } from './order-flow.repository';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
@@ -288,6 +288,7 @@ export const whatsappWebhookService = {
     }
     const envPhoneNumberId = getServerEnv().WHATSAPP_PHONE_NUMBER_ID;
     let stored = 0;
+    let codAnswerLost = false;
 
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
@@ -366,22 +367,25 @@ export const whatsappWebhookService = {
               data: { optedOutAt: timestamp },
             });
           }
+          // Before the automatic answer, which would become the last message they got from us. Also for
+          // a repeated delivery: the first one may have stopped halfway.
+          await codReplyService
+            .record({
+              organizationId,
+              conversationId: conversation.id,
+              waId,
+              wamid: message.id,
+              body,
+              pressedButton: isButton(message.type),
+              quotedWamid: message.context?.id ?? null,
+              phoneNumberId: webhookPhoneNumberId,
+              sentAt: timestamp,
+            })
+            .catch((error: unknown) => {
+              console.error(`[order-flows] could not record a COD answer, message ${message.id}`, error);
+              codAnswerLost = true;
+            });
           if (isNew) {
-            // Before the automatic answer, which would become the last message they got from us.
-            await codReplyService
-              .record({
-                organizationId,
-                conversationId: conversation.id,
-                waId,
-                body,
-                pressedButton: message.type === 'button' || message.type === 'interactive',
-                quotedWamid: message.context?.id ?? null,
-                phoneNumberId: webhookPhoneNumberId,
-                sentAt: timestamp,
-              })
-              .catch((error: unknown) =>
-                console.error(`[order-flows] could not record a COD answer, message ${message.id}`, error)
-              );
             await autoReplyService.maybeReply({
               organizationId,
               customerId,
@@ -463,6 +467,8 @@ export const whatsappWebhookService = {
       }
     }
 
+    // Meta then delivers it again. Everything above is stored and answered only once.
+    if (codAnswerLost) throw new HttpError(503, 'Could not record an answer, send it again');
     return { stored };
   },
 };

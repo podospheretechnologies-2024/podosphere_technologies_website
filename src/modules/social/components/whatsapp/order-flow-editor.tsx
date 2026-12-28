@@ -28,6 +28,8 @@ import { templateKey } from './lead-flow-card';
 
 const fieldClass = 'border-border bg-background h-10 w-full rounded-lg border px-3 text-sm';
 
+let visits = 0;
+
 const SAMPLE_VALUES: Record<OrderFlowVariableField, string> = {
   customer_first_name: 'Priya',
   customer_full_name: 'Priya Sharma',
@@ -130,14 +132,11 @@ export function OrderFlowEditor({
   const templates = orderFlowSendableTemplates(whatsapp.data?.templates);
 
   const { role } = useWorkspaceRole();
-  const {
-    data: detail,
-    error: loadError,
-    isValidating,
-    mutate: setDetail,
-  } = useSWR<OrderFlowDetail>(
-    scopeKey ? [`${ORDER_FLOWS_API}/${flowKey}`, scopeKey] : null,
-    ([url]: [string, string]) => fetcher(url),
+  // A key of its own for every visit: a form filled from an earlier copy would undo what changed since.
+  const [visit] = useState(() => (visits += 1));
+  const { data: detail, error: loadError } = useSWR<OrderFlowDetail>(
+    scopeKey ? [`${ORDER_FLOWS_API}/${flowKey}`, scopeKey, visit] : null,
+    ([url]: [string, string, number]) => fetcher(url),
     { revalidateOnFocus: false }
   );
 
@@ -164,8 +163,7 @@ export function OrderFlowEditor({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    // Not from the copy of an earlier visit: saving that would undo what changed since.
-    if (!detail || hydrated || isValidating || loadError) return;
+    if (!detail || hydrated) return;
     setDelayValue(detail.delayValue ?? definition.defaultDelay?.value ?? 0);
     setDelayUnit(detail.delayUnit ?? definition.defaultDelay?.unit ?? 'minutes');
     setOnlyIf({
@@ -181,7 +179,7 @@ export function OrderFlowEditor({
     });
     setCancelOnNo(detail.cancelOnNo);
     setHydrated(true);
-  }, [detail, hydrated, isValidating, loadError, definition.defaultDelay]);
+  }, [detail, hydrated, definition.defaultDelay]);
 
   const selected = useMemo(
     () =>
@@ -233,7 +231,7 @@ export function OrderFlowEditor({
     setSaving(true);
     setMessage(null);
     try {
-      const saved = await patchOrderFlow(flowKey, {
+      await patchOrderFlow(flowKey, {
         templateName,
         templateLanguage,
         delayValue: showWait ? delayValue : null,
@@ -246,9 +244,9 @@ export function OrderFlowEditor({
           : { minCartValue: null, paymentType: 'any' },
         variableMap,
         stopIf,
-        cancelOnNo: flowKey === 'order_confirmed_cod' ? cancelOnNo : undefined,
+        // Only a change is sent, so that saving another field never flips it.
+        cancelOnNo: cancelOnNo !== detail?.cancelOnNo ? cancelOnNo : undefined,
       });
-      await setDetail(saved, { revalidate: false });
       await onSaved();
       setMessage({ ok: true, text: 'Saved.' });
     } catch (err) {
@@ -267,12 +265,11 @@ export function OrderFlowEditor({
     setMessage(null);
     try {
       // Persist current template mapping first so the test uses latest blanks.
-      const saved = await patchOrderFlow(flowKey, {
+      await patchOrderFlow(flowKey, {
         templateName,
         templateLanguage,
         variableMap,
       });
-      await setDetail(saved, { revalidate: false });
       const result = await testOrderFlow(flowKey, testPhone.trim());
       setMessage({
         ok: true,

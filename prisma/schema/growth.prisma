@@ -154,6 +154,8 @@ model SocialWhatsAppOrderMessage {
   customerReply  String?   @db.VarChar(8)
   /// When they wrote it, by WhatsApp's clock.
   repliedAt      DateTime?
+  /// The WhatsApp message with the answer (whatsapp_messages.wamid).
+  replyWamid     String?   @db.VarChar(128)
   /// Null while the answer still has to be acted on (team alert, cancel).
   replyHandledAt DateTime?
   createdAt      DateTime  @default(now())

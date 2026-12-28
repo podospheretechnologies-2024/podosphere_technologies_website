@@ -8,7 +8,8 @@ const YES = new Set(['yes', 'y', 'haan', 'haa', 'han', 'confirm', 'yes confirm',
 const NO = new Set(['no', 'n', 'nahi', 'nahin', 'cancel order', 'cancel my order', 'cancel it', 'नहीं', 'नही']);
 /** A clear NO on a button. Typed without a comma, "no cancel order" can also mean "keep it". */
 const NO_BUTTON = new Set(['cancel', 'no cancel', 'no cancel it', 'no cancel order']);
-const MAYBE_NO = /(^| )(no|nope|nahi|nahin|nai|mat|cancel|cancelled|dont|don t|do not|नहीं|नही|मत|कैंसल|कैंसिल)( |$)/;
+const MAYBE_NO =
+  /(^| )(no|nope|not|na|nah|nai|nhi|nhin|nahi|nahin|mat|dont|don t|can[cs]\S*|नहीं|नही|नहि|ना|न|मत|रद्द|कैंस\S*|कैन्स\S*)( |$)/;
 
 /**
  * Only whole, plain answers are a clear yes or no, because a cancelled order cannot be brought

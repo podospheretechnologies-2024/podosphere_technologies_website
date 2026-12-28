@@ -4,6 +4,7 @@ ALTER TABLE `social_whatsapp_order_flows` ADD COLUMN `cancelOnNo` BOOLEAN NOT NU
 
 ALTER TABLE `social_whatsapp_order_messages` ADD COLUMN `customerReply` VARCHAR(8) NULL,
     ADD COLUMN `repliedAt` DATETIME(3) NULL,
+    ADD COLUMN `replyWamid` VARCHAR(128) NULL,
     ADD COLUMN `replyHandledAt` DATETIME(3) NULL;
 
 CREATE INDEX `social_whatsapp_order_messages_replyHandledAt_repliedAt_idx` ON `social_whatsapp_order_messages`(`replyHandledAt`, `repliedAt`);

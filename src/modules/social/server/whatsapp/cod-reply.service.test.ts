@@ -15,6 +15,7 @@ const RULES: Record<string, (value: never, limit: never) => boolean> = {
 /** The few Prisma filters the service uses. */
 function fits(row: Row, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, want]) => {
+    if (key === 'NOT') return !fits(row, want as Record<string, unknown>);
     if (key === 'OR') return (want as Record<string, unknown>[]).some((part) => fits(row, part));
     const value = row[key] ?? null;
     if (value instanceof Date && want instanceof Date) return value.getTime() === want.getTime();
@@ -105,21 +106,28 @@ function write(direction: string, seconds: number, body: string, wamid = `w${sec
     wamid,
     organizationId: 'org-1',
     conversationId: 'chat-1',
-    conversation: { waId: PHONE },
     direction,
     body,
     phoneNumberId: number,
     timestamp: at(seconds),
+    type: 'text',
+    createdAt: at(seconds),
   });
 }
 /** Stores the chat message, then records it, as the webhook does. */
-async function says(body: string, seconds: number, over: { quoted?: string; number?: string; button?: boolean } = {}) {
+async function says(body: string, seconds: number, over: { quoted?: string; number?: string; button?: boolean; arrived?: number } = {}) {
   const number = over.number ?? 'number-A';
-  write('inbound', seconds, body, `in${seconds}`, number);
+  const wamid = `in${seconds}-${body}`;
+  write('inbound', seconds, body, wamid, number);
+  Object.assign(db.chat.at(-1)!, {
+    type: over.button ? 'button' : 'text',
+    createdAt: at(over.arrived ?? seconds),
+  });
   await codReplyService.record({
     organizationId: 'org-1',
     conversationId: 'chat-1',
     waId: PHONE,
+    wamid,
     body,
     pressedButton: over.button ?? false,
     quotedWamid: over.quoted ?? null,
@@ -272,5 +280,94 @@ describe('a reply to the COD question', () => {
     expect(order(1).resultLabel).toBe('Customer said NO, not cancelled: the order has a payment');
     await worker(250);
     expect(notify).toHaveBeenCalledTimes(2);
+  });
+
+  it('never cancels on a NO that reached us late', async () => {
+    ask(1, 0);
+    await says('no', 60, { arrived: 700 });
+    await worker(700);
+    expect(cancelled()).toEqual([]);
+    expect(alerts()).toEqual([expect.stringContaining('reached us late')]);
+
+    ask(2, 1000);
+    await says('no', 1060);
+    await worker(1060 + 3 * 86_400);
+    expect(cancelled()).toEqual([]);
+    expect(alerts()).toHaveLength(2);
+  });
+
+  it('gives a slightly late NO its full minute', async () => {
+    ask(1, 0);
+    await says('no', 60, { arrived: 130 });
+    await worker(140);
+    expect(cancelled()).toEqual([]);
+    expect(alerts()).toEqual([]);
+    await worker(191);
+    expect(cancelled()).toEqual(['1']);
+  });
+
+  it('sees what they wrote in the same second, in either order', async () => {
+    ask(1, 0);
+    await says('NO', 60);
+    await says('sorry wrong button', 60);
+    await worker(200);
+    ask(2, 300);
+    await says('YES', 360);
+    await says('NO', 360);
+    await worker(500);
+    expect(cancelled()).toEqual([]);
+    expect(alerts()).toHaveLength(2);
+  });
+
+  it('asks again right before the cancel', async () => {
+    ask(1, 0);
+    await says('no', 60);
+    cancel.mockImplementationOnce(async (_store, _id, stillWanted) => {
+      write('inbound', 125, 'sorry, wrong button');
+      return { done: false, asked: false, reason: '', stopped: !(await stillWanted()) };
+    });
+    await worker(130);
+    await worker(190);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(alerts()).toEqual([expect.stringContaining('then wrote more')]);
+  });
+
+  it('passes on a YES after our own message, and one that comes while the team is being told', async () => {
+    db.flow.cancelOnNo = false;
+    ask(1, 0);
+    await says('no', 60);
+    write('outbound', 61, 'Thanks, we will look at it');
+    await worker(130);
+    await says('yes', 140);
+    await worker(210);
+    expect(alerts()[1]).toContain('now says YES');
+
+    db.orders = [];
+    notify.mockReset();
+    ask(2, 300);
+    await says('no', 360);
+    notify.mockImplementationOnce(() => says('yes', 425));
+    await worker(425);
+    await worker(500);
+    expect(alerts()[1]).toContain('now says YES');
+  });
+
+  it('gives a second unclear message its own alert, and a repeated delivery none', async () => {
+    ask(1, 0);
+    await says('no problem', 60);
+    await worker(130);
+    await says('nahi chahiye', 200);
+    await worker(270);
+    await says('nahi chahiye', 200);
+    await worker(400);
+    expect(alerts()).toHaveLength(2);
+  });
+
+  it('takes two taps on the button as one NO', async () => {
+    ask(1, 0);
+    await says('No, cancel', 60, { quoted: 'q1', button: true });
+    await says('No, cancel', 62, { quoted: 'q1', button: true });
+    await worker(200);
+    expect(cancelled()).toEqual(['1']);
   });
 });

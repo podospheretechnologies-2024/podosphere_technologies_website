@@ -18,6 +18,12 @@ describe('the answer to the COD question', () => {
     'no thanks',
     'no problem',
     'cancel mat karna',
+    'nhi chahiye',
+    'cancle kar do',
+    'order canceled',
+    'not interested',
+    'रद्द करो',
+    'ना',
   ])('"%s" is for a person to read', (body) => expect(readCodAnswer(body)).toBe('unclear'));
   it.each(['when will it come', '', '👍', 'STOP', 'yes but change the address', 'November'])('"%s" is no answer', (body) =>
     expect(readCodAnswer(body)).toBeNull()
