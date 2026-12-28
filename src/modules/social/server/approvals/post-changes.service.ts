@@ -119,16 +119,17 @@ function wasSent(rows: readonly Row[], approvals: readonly Approval[]): boolean 
 
 /** When the client approved, per post. */
 async function clientApprovals(tenant: Tenant, rows: readonly Row[]): Promise<Approval[]> {
-  const groups = [
-    ...new Set(rows.filter((row) => row.approvalStep === 'APPROVED').map((row) => row.group)),
-  ];
-  if (groups.length === 0) return [];
+  const approved = rows.filter((row) => row.approvalStep === 'APPROVED');
+  if (approved.length === 0) return [];
   const logs = await prisma.auditLog.findMany({
     where: {
       organizationId: tenant.organizationId,
       action: 'approval.client_approve',
       targetType: 'post_group',
-      targetId: { in: groups },
+      targetId: { in: [...new Set(approved.map((row) => row.group))] },
+      // A yes is never older than its version. The log grows forever and its only index is on the
+      // time, so without this every look at the calendar would read all of it.
+      createdAt: { gte: new Date(Math.min(...approved.map((row) => row.createdAt.getTime()))) },
     },
     select: { targetId: true, createdAt: true, metadata: true },
   });

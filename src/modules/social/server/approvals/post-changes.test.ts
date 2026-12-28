@@ -13,6 +13,7 @@ const { store, prisma } = vi.hoisted(() => {
       if (want === null || typeof want !== 'object') return plain(row[key]) === want;
       return Object.entries(want).every(([op, operand]) => {
         if (op === 'in') return (operand as unknown[]).includes(row[key]);
+        if (op === 'gte') return Number(plain(row[key])) >= Number(plain(operand));
         if (op === 'not') return plain(row[key]) !== operand;
         throw new Error(`unknown filter ${op}`);
       });
@@ -195,7 +196,10 @@ describe('what changed since the client saw it', () => {
     store.auditLog = [yes('client-b')];
     expect(await forClient()).toBeUndefined();
     store.auditLog = [yes('client-a')];
+    const readLog = vi.spyOn(prisma.auditLog, 'findMany');
     expect(await forClient()).toMatchObject({ channels: [{ text: { before: 'Approved' } }] });
+    // Only the part of the log since that version was made: the whole log is long and has no index.
+    expect(readLog.mock.calls[0]![0].where.createdAt).toEqual({ gte: approved.createdAt });
   });
 
   it('says so when the post came back the same, and when only the time moved', async () => {
