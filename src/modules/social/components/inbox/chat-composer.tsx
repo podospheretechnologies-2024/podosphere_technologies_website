@@ -5,15 +5,16 @@ import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
-import { INBOX_FILES_MAX, INBOX_NOTE_MAX } from '../../config/inbox';
+import { INBOX_NOTE_MAX } from '../../config/inbox';
 import { WEBSITE_PLATFORM } from '../../config/website-chat';
+import { useFileDrop } from '../../hooks/use-file-drop';
 import { useNow } from '../../hooks/use-inbox';
-import { useInboxFiles } from '../../hooks/use-inbox-files';
 import { useSavedReplies } from '../../hooks/use-inbox-tools';
 import {
   appendText,
   defaultComposerMode,
   errorText,
+  filesLeft,
   isLongForInstagram,
   LONG_FOR_INSTAGRAM,
   partlySentText,
@@ -23,10 +24,11 @@ import {
 import { savedRepliesFor, type OwnedSavedReply } from '../../lib/inbox-tools.client';
 import { fillSavedReply } from '../../lib/saved-reply-vars';
 import { visitorLine } from '../../lib/website-chat.client';
-import type { InboxReplyResult, InboxThreadDetail } from '../../types/inbox';
+import type { InboxReplyResult, InboxThreadDetail, InboxUploadedFile } from '../../types/inbox';
+import { DropOverlay } from '../upload/drop-overlay';
 import { inboxTabHref } from './inbox-tabs';
 import { MenuButton, MenuItem } from './menu-button';
-import { AttachButton, ReplyFileChips } from './reply-files';
+import { AttachButton, ReplyFilesTray } from './reply-files';
 
 const REPLY_MAX = 8000;
 const FILTER_SAVED_FROM = 9;
@@ -62,7 +64,9 @@ export function ChatComposer({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const tray = useInboxFiles(chat.id);
+  const areaRef = useRef<HTMLElement>(null);
+  /** The files the tray was opened with. */
+  const [attached, setAttached] = useState<File[] | null>(null);
 
   const mode = picked ?? defaultComposerMode(chat.kind, chat.canReplyAs);
   const isNote = mode === 'note';
@@ -74,13 +78,12 @@ export function ChatComposer({
   const text = drafts[draftKey] ?? '';
   const allowed = isNote || chat.canReplyAs.includes(mode);
   const canDm = chat.canReplyAs.includes('dm');
-  // Files only go in a private message. In another mode they wait, and never go along unseen.
+  const canSend = !sending && allowed && Boolean(text.trim());
+  // Files only go in a private message, never along with a public answer or a note.
   const isDm = mode === 'dm' && !isWebsite;
-  const files = isDm ? tray.files : [];
-  const filesReady = files.every(({ status }) => status === 'ready');
-  const filesBlocked = files.length > 0 && chat.filesBlockedReason;
-  const canSend =
-    !sending && allowed && filesReady && !filesBlocked && Boolean(text.trim() || files.length);
+  const noFilesReason =
+    chat.filesBlockedReason ?? (canDm ? null : (chat.dmBlockedReason ?? 'No DM can go out now.'));
+  const dropping = useFileDrop({ area: areaRef, enabled: !sending && !attached, onFiles: attach });
   const windowLeft = timeLeft(chat.dmWindowEndsAt, now);
   const modes: ComposerMode[] =
     chat.canReplyAs.includes('comment') || mode === 'comment'
@@ -93,9 +96,14 @@ export function ChatComposer({
     setDraft(draftKey, value);
   }
 
-  function addFiles(picked: File[]) {
-    setPicked(mode);
-    tray.add(picked);
+  function attach(files: File[]) {
+    if (!isDm || noFilesReason) {
+      setError(noFilesReason ?? 'Files can only go in a private message. Choose Send DM first.');
+      return;
+    }
+    setPicked('dm');
+    setError(null);
+    setAttached(files);
   }
 
   function insert(value: string) {
@@ -108,31 +116,37 @@ export function ChatComposer({
     setSending(true);
     setError(null);
     try {
-      const result = await onSend(
-        mode,
-        text.trim(),
-        files.flatMap(({ token }) => token ?? [])
-      );
-      if (files.length > 0) tray.keepOnly(result?.unsent?.files ?? []);
-      setDraft(draftKey, result?.unsent?.text ?? '');
-      if (result?.unsent) {
-        // Stay in this mode: what is left is still a private message.
-        setPicked(mode);
-        setError(partlySentText(result));
-        return;
-      }
+      await onSend(mode, text.trim(), []);
+      setDraft(draftKey, '');
       // The next answer follows the person's last message again, public or private.
       setPicked(null);
     } catch (err) {
-      const kept = files.length > 0 ? 'Your text and files are' : 'Your text is';
-      setError(`${errorText(err, 'Could not send')} ${kept} still here.`);
+      setError(`${errorText(err, 'Could not send')} Your text is still here.`);
     } finally {
       setSending(false);
     }
   }
 
+  /** From the tray: the files and the text as private messages. What did not go out stays. */
+  async function sendFiles(uploaded: InboxUploadedFile[]) {
+    const tokens = uploaded.map(({ token }) => token);
+    const result = await onSend('dm', text.trim(), tokens);
+    setDraft(draftKey, result?.unsent?.text ?? '');
+    if (!result?.unsent) {
+      setPicked(null);
+      return;
+    }
+    const rest = filesLeft(uploaded, result);
+    if (rest) return rest;
+    // Every file arrived and only the text did not: it goes on here, without the tray.
+    setError(partlySentText(result));
+  }
+
   return (
-    <footer className={cn('border-border border-t px-3 py-2.5', isNote && 'bg-amber-500/10')}>
+    <footer
+      ref={areaRef}
+      className={cn('border-border border-t px-3 py-2.5', isNote && 'bg-amber-500/10')}
+    >
       <div className="mb-2 flex flex-wrap items-center gap-1">
         <div role="group" aria-label="What to write" className="flex flex-wrap gap-1">
           {modes.map((option) => (
@@ -213,13 +227,6 @@ export function ChatComposer({
       {mode === 'dm' && chat.platform === 'instagram' && isLongForInstagram(text) && (
         <p className="text-warning mb-2 text-xs">{LONG_FOR_INSTAGRAM}</p>
       )}
-      {isDm && <ReplyFileChips tray={tray} sending={sending} />}
-      {!isDm && tray.files.length > 0 && (
-        <p className="text-muted-foreground mb-2 text-xs">
-          Your files are not part of this. They stay under Send DM.
-        </p>
-      )}
-      {filesBlocked && <p className="text-warning mb-2 text-xs">{filesBlocked}</p>}
       {error && (
         <p role="alert" className="text-danger bg-danger/10 mb-2 rounded-lg px-3 py-2 text-xs">
           {error}
@@ -235,9 +242,9 @@ export function ChatComposer({
       >
         {isDm && (
           <AttachButton
-            onPick={addFiles}
-            disabled={sending || !allowed || tray.files.length >= INBOX_FILES_MAX}
-            blockedReason={chat.filesBlockedReason}
+            onPick={attach}
+            disabled={sending || !allowed}
+            blockedReason={noFilesReason}
           />
         )}
         <textarea
@@ -265,6 +272,26 @@ export function ChatComposer({
       <p className="text-muted-foreground mt-1.5 hidden text-[11px] sm:block">
         Enter to send, Shift + Enter for a new line
       </p>
+      <DropOverlay shown={dropping && isDm && !noFilesReason} />
+      {attached && (
+        <ReplyFilesTray
+          chat={chat}
+          files={attached}
+          caption={{
+            value: text,
+            onChange: type,
+            maxLength: REPLY_MAX,
+            placeholder: 'Add a text, it goes out after the files',
+          }}
+          warning={
+            chat.platform === 'instagram' && isLongForInstagram(text) ? LONG_FOR_INSTAGRAM : null
+          }
+          blockedReason={noFilesReason}
+          sendLabel={textOf('dm').send}
+          onSend={sendFiles}
+          onClose={() => setAttached(null)}
+        />
+      )}
     </footer>
   );
 }

@@ -1,5 +1,8 @@
 import { apiFetch } from '@/shared/lib/fetcher';
+import { uploadFile, type UploadOptions } from '@/shared/lib/upload';
 import {
+  INBOX_FILE_MAX,
+  INBOX_FILE_TYPES,
   INBOX_LABEL_MAX,
   INBOX_LABELS_PER_THREAD,
   INSTAGRAM_DM_MAX_BYTES,
@@ -25,6 +28,7 @@ import type {
 } from '../types/inbox';
 import type { InboxBulkAction, InboxBulkInput, InboxBulkResult } from '../types/inbox-tools';
 import type { InboxAccess } from './inbox-access';
+import { UNSUPPORTED_FILE_HELP, unsupportedByName } from './unsupported-file';
 
 export const INBOX_API_ROUTE = '/api/social/inbox';
 export const INBOX_AUTO_API_ROUTE = `${INBOX_API_ROUTE}/auto-replies`;
@@ -81,15 +85,30 @@ export function sendInboxReply(
 }
 
 /** Stores one file for the next reply in this chat. Nothing is sent yet. */
-export function uploadInboxFile(id: string, file: File): Promise<InboxUploadedFile> {
-  return apiFetch(`${INBOX_API_ROUTE}/${id}/files`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': file.type || 'application/octet-stream',
-      'X-File-Name': encodeURIComponent(file.name),
-    },
-    body: file,
-  });
+export function uploadInboxFile(
+  id: string,
+  file: File,
+  options?: UploadOptions
+): Promise<InboxUploadedFile> {
+  return uploadFile(
+    `${INBOX_API_ROUTE}/${id}/files`,
+    file,
+    { 'X-File-Name': encodeURIComponent(file.name.toWellFormed()) },
+    options
+  );
+}
+
+/** Quick feedback in the browser; the server checks the real content. */
+export function replyFileProblem(file: Pick<File, 'name' | 'type' | 'size'>): string | null {
+  if (!(INBOX_FILE_TYPES as readonly string[]).includes(file.type)) {
+    const known = unsupportedByName(file);
+    return `${file.name}: ${
+      known && known !== 'pdf'
+        ? UNSUPPORTED_FILE_HELP[known]
+        : 'only photos, MP4 videos and PDF files can be sent.'
+    }`;
+  }
+  return file.size > INBOX_FILE_MAX ? `${file.name}: the file is larger than 25 MB.` : null;
 }
 
 /** What the composer says when only a part went out. */
@@ -97,6 +116,12 @@ export function partlySentText({ messages, unsent }: InboxReplyResult): string |
   if (!unsent) return null;
   const total = messages.length + unsent.files.length + (unsent.text ? 1 : 0);
   return `${messages.length} of ${total} sent. ${unsent.reason} What is still here was not sent. Press send to try only that again.`;
+}
+
+/** The files that did not go out, in their order, with why. Null when all of them did. */
+export function filesLeft(uploaded: readonly InboxUploadedFile[], result: InboxReplyResult) {
+  const left = uploaded.filter(({ token }) => result.unsent?.files.includes(token));
+  return left.length > 0 ? { left, problem: partlySentText(result) ?? '' } : null;
 }
 
 export function addInboxNote(id: string, text: string): Promise<InboxNoteItem> {

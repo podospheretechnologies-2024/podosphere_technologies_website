@@ -161,6 +161,13 @@ export function sendState<R>(
   return files.some(({ status }) => status === 'failed') ? 'failed' : 'ready';
 }
 
+/** The files that are gone once only a part went out: everything but what is `left`. */
+export function sentIds<R>(entries: readonly UploadEntry<R>[], left: readonly R[]): string[] {
+  return entries
+    .filter(({ status, result }) => status === 'done' && result !== null && !left.includes(result))
+    .map(({ id }) => id);
+}
+
 /** The answers of the server, in the order the files are shown. */
 export function uploadResults<R>(entries: readonly UploadEntry<R>[]): R[] {
   return entries.flatMap((entry) =>

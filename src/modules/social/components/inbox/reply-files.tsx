@@ -1,10 +1,11 @@
 'use client';
 
-import { FileWarning, LoaderCircle, Paperclip, X } from 'lucide-react';
+import { Paperclip } from 'lucide-react';
 import { useRef } from 'react';
-import { cn } from '@/shared/lib/cn';
-import { INBOX_FILE_TYPES } from '../../config/inbox';
-import type { ReplyFiles } from '../../hooks/use-inbox-files';
+import { INBOX_FILE_TYPES, INBOX_FILES_MAX } from '../../config/inbox';
+import { platformName, replyFileProblem, uploadInboxFile } from '../../lib/inbox.client';
+import type { InboxThreadDetail, InboxUploadedFile } from '../../types/inbox';
+import { UploadTray, type PartlySent, type TrayCaption } from '../upload/upload-tray';
 
 /** The paperclip next to the text box. */
 export function AttachButton({
@@ -18,7 +19,7 @@ export function AttachButton({
   blockedReason: string | null;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const label = blockedReason ?? 'Attach photos, a video or a PDF';
+  const label = blockedReason ?? 'Attach photos, videos or PDFs';
   return (
     <>
       <input
@@ -47,56 +48,52 @@ export function AttachButton({
   );
 }
 
-/** The files that go out with the next message. */
-export function ReplyFileChips({ tray, sending }: { tray: ReplyFiles; sending: boolean }) {
-  const notes = tray.files.filter(({ note }) => note);
+/**
+ * Files for a private message in one chat. They upload at once, but go to the person only with Send.
+ * The chat cannot be left without closing the tray, and that asks first.
+ */
+export function ReplyFilesTray({
+  chat,
+  files,
+  caption,
+  warning,
+  blockedReason,
+  sendLabel,
+  onSend,
+  onClose,
+}: {
+  chat: InboxThreadDetail;
+  files: File[];
+  caption: TrayCaption;
+  /** About the text, e.g. that it is too long. */
+  warning: string | null;
+  /** Why no file can go now. It can change while the tray is open. */
+  blockedReason: string | null;
+  sendLabel: string;
+  onSend: (uploaded: InboxUploadedFile[]) => Promise<PartlySent<InboxUploadedFile> | void>;
+  onClose: () => void;
+}) {
+  const person = chat.contactName ?? 'this person';
   return (
-    <>
-      {tray.files.length > 0 && (
-        <ul aria-label="Files to send" className="mb-2 flex flex-wrap gap-2">
-          {tray.files.map(({ id, name, status }) => (
-            <li
-              key={id}
-              className={cn(
-                'border-border bg-surface-muted flex max-w-full items-center gap-2 rounded-lg border px-2 py-1 text-xs',
-                status === 'failed' && 'border-danger text-danger'
-              )}
-            >
-              {status === 'uploading' && (
-                <LoaderCircle className="size-3.5 shrink-0 animate-spin" aria-hidden />
-              )}
-              {status === 'failed' && <FileWarning className="size-3.5 shrink-0" aria-hidden />}
-              <span className="max-w-48 min-w-0 truncate">{name}</span>
-              <span className="sr-only">
-                {status === 'uploading' && 'is uploading'}
-                {status === 'failed' && 'could not be uploaded'}
-              </span>
-              <button
-                type="button"
-                aria-label={`Remove ${name}`}
-                disabled={sending}
-                onClick={() => tray.remove(id)}
-              >
-                <X className="size-3.5" aria-hidden />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {notes.map(({ id, name, status, note }) => (
-        <p
-          key={id}
-          role={status === 'failed' ? 'alert' : undefined}
-          className={cn('mb-2 text-xs', status === 'failed' ? 'text-danger' : 'text-warning')}
-        >
-          {name}: {note}
-        </p>
-      ))}
-      {tray.problem && (
-        <p role="alert" className="text-danger mb-2 text-xs">
-          {tray.problem}
-        </p>
-      )}
-    </>
+    <UploadTray<InboxUploadedFile>
+      title={`Send to ${person} on ${platformName(chat.platform)}`}
+      initialFiles={files}
+      accept={INBOX_FILE_TYPES.join(',')}
+      max={INBOX_FILES_MAX}
+      problem={replyFileProblem}
+      upload={(file, options) => uploadInboxFile(chat.id, file, options)}
+      remark={(file, uploaded) =>
+        // Said before Send, which can be pressed before the server had its say.
+        uploaded || file.type !== 'image/gif' || chat.platform !== 'instagram'
+          ? (uploaded?.note ?? null)
+          : 'This GIF goes out as a still picture.'
+      }
+      caption={caption}
+      options={() => warning && <p className="text-warning text-xs">{warning}</p>}
+      notReady={() => blockedReason}
+      sendLabel={() => sendLabel}
+      onSend={onSend}
+      onClose={onClose}
+    />
   );
 }

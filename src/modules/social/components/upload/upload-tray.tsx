@@ -31,6 +31,7 @@ import { useUploadTray, type UploadTrayRules } from '../../hooks/use-upload-tray
 import { formatFileSize } from '../../lib/media.client';
 import {
   sendState,
+  sentIds,
   totalProgress,
   uploadResults,
   usable,
@@ -48,6 +49,13 @@ export interface TrayCaption {
   field?: (id: string) => ReactNode;
 }
 
+/** What did not go out when a send stopped half way. */
+export interface PartlySent<R> {
+  /** From the results `onSend` got. Only these stay, for another try. */
+  left: R[];
+  problem: string;
+}
+
 export interface UploadTrayProps<R> extends Omit<UploadTrayRules<R>, 'running'> {
   title: string;
   /** For "Add more": the types the file window of the browser offers. */
@@ -61,6 +69,8 @@ export interface UploadTrayProps<R> extends Omit<UploadTrayRules<R>, 'running'> 
   caption?: TrayCaption;
   /** Under the large preview, for one file, e.g. its title. */
   details?: (entry: { id: string; file: File }, locked: boolean) => ReactNode;
+  /** Something to know about a file that can be sent. `result` is null until it is uploaded. */
+  remark?: (file: File, result: R | null) => string | null;
   /** Above Send, once for all files. */
   options?: (locked: boolean) => ReactNode;
   /** Why these files cannot be sent yet, e.g. a title is missing. */
@@ -71,8 +81,11 @@ export interface UploadTrayProps<R> extends Omit<UploadTrayRules<R>, 'running'> 
     fits: (file: File) => boolean;
     onFiles: (files: File[]) => void;
   };
-  /** Gets what `upload` gave for every file, in order. The tray closes after it, or shows why not. */
-  onSend: (results: R[]) => Promise<void> | void;
+  /**
+   * Gets what `upload` gave for every file, in order. The tray closes after it, or shows why not.
+   * With `PartlySent` it stays open with only what is left.
+   */
+  onSend: (results: R[]) => Promise<PartlySent<R> | void> | void;
   /** After sending and after giving up. */
   onClose: () => void;
 }
@@ -112,6 +125,7 @@ export function UploadTray<R>({
   sendLabel,
   caption,
   details,
+  remark,
   options,
   notReady,
   elsewhere,
@@ -148,6 +162,8 @@ export function UploadTray<R>({
     entries.findIndex((entry) => entry.id === selectedId)
   );
   const selected = entries[index];
+  const selectedRemark =
+    selected && selected.status !== 'refused' && remark?.(selected.file, selected.result);
   const missing = notReady?.(good) ?? null;
   /** Saved for good already, so taking it out of the tray would change nothing. */
   const isSaved = (entry: UploadEntry<R>) => startOn === 'send' && entry.status === 'done';
@@ -172,13 +188,19 @@ export function UploadTray<R>({
       setSending(true);
       setError(null);
       try {
-        await onSend(uploadResults(entries));
-        onClose();
+        const rest = await onSend(uploadResults(entries));
+        if (!rest) {
+          onClose();
+          return;
+        }
+        tray.remove(sentIds(entries, rest.left));
+        setError(rest.problem);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : 'That did not work. Please try again.');
-        setWanted(false);
-        setSending(false);
       }
+      // Whatever is still here only goes out when Send is pressed again.
+      setWanted(false);
+      setSending(false);
     };
   });
 
@@ -332,6 +354,9 @@ export function UploadTray<R>({
                 {selected.status === 'failed' && `. ${selected.problem}`}
                 {selected.duplicate && ' · You added this file twice'}
               </span>
+              {selectedRemark && (
+                <span className="text-warning block text-xs">{selectedRemark}</span>
+              )}
             </span>
             <span className="flex items-center gap-0.5">
               {selected.status === 'failed' && (

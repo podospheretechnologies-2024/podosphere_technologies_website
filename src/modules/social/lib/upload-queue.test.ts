@@ -3,6 +3,7 @@ import {
   emptyQueue,
   nextUploads,
   sendState,
+  sentIds,
   totalProgress,
   uploadQueue,
   uploadResults,
@@ -167,5 +168,24 @@ describe('order and sending', () => {
     expect(sendState(failed.entries)).toBe('failed');
     expect(sendState(run(failed, { type: 'remove', ids: ['b'] }).entries)).toBe('ready');
     expect(sendState(run(queue, { type: 'done', id: 'b', result: 'B' }).entries)).toBe('ready');
+  });
+});
+
+describe('when only a part went out', () => {
+  it('drops what was sent and keeps the rest uploaded, in order, with the refused ones', () => {
+    const uploaded = run(
+      run(filled('a', 'b', 'c'), { type: 'add', files: pick(['bad'], 'No HEIC'), max: 10 }),
+      ...['a', 'b', 'c'].flatMap((id): UploadAction<string>[] => [
+        { type: 'started', id },
+        { type: 'done', id, result: `token-${id}` },
+      ])
+    );
+    const queue = run(uploaded, {
+      type: 'remove',
+      ids: sentIds(uploaded.entries, ['token-b', 'token-c']),
+    });
+    expect(status(queue)).toEqual({ b: 'done', c: 'done', bad: 'refused' });
+    expect(uploadResults(queue.entries)).toEqual(['token-b', 'token-c']);
+    expect(nextUploads(queue.entries)).toEqual([]);
   });
 });

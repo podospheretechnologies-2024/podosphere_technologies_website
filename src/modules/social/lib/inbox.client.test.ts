@@ -11,6 +11,7 @@ import {
   cleanAutoRule,
   dayLabel,
   defaultComposerMode,
+  filesLeft,
   inboxListUrl,
   initials,
   isLongForInstagram,
@@ -20,6 +21,7 @@ import {
   NO_INBOX_FILTERS,
   partlySentText,
   platformName,
+  replyFileProblem,
   timeLeft,
 } from './inbox.client';
 
@@ -307,6 +309,20 @@ describe('photos in a chat', () => {
     ]);
   });
 
+  it('keeps only the files that did not go out, in their order', () => {
+    const uploaded = ['t1', 't2', 't3', 't4', 't5'].map((token) => ({ token }) as never);
+    const messages = [photo('a', ''), photo('b', '')];
+    const unsent = { files: ['t3', 't4', 't5'], text: '', reason: 'Meta is slow right now.' };
+    expect(filesLeft(uploaded, { messages, unsent } as never)).toEqual({
+      left: uploaded.slice(2),
+      problem: expect.stringMatching(/^2 of 5 sent\./),
+    });
+    expect(filesLeft(uploaded, { messages, unsent: null } as never)).toBeNull();
+    // Only the text is left: that goes on in the text box.
+    const onlyText = { files: [], text: 'Hi', reason: 'No' };
+    expect(filesLeft(uploaded, { messages, unsent: onlyText } as never)).toBeNull();
+  });
+
   it('says how much of a reply went out', () => {
     const result = { messages: [photo('a', ''), photo('b', '')], unsent: null };
     expect(partlySentText(result as never)).toBeNull();
@@ -314,5 +330,23 @@ describe('photos in a chat', () => {
     expect(partlySentText({ ...result, unsent } as never)).toMatch(
       /^2 of 4 sent\. Meta is slow right now\./
     );
+  });
+});
+
+describe('replyFileProblem', () => {
+  const file = (name: string, type: string, size = 1000) => ({ name, type, size });
+
+  it.each([
+    [file('a.jpg', 'image/jpeg'), null],
+    [file('a.mp4', 'video/mp4'), null],
+    [file('a.pdf', 'application/pdf'), null],
+    [file('a.heic', ''), /HEIC/],
+    [file('a.mov', 'video/quicktime'), /MOV/],
+    [file('a.docx', 'application/msword'), /only photos, MP4 videos and PDF/],
+    [file('a.mp4', 'video/mp4', 26 * 1024 * 1024), /larger than 25 MB/],
+  ])('%j', (picked, problem) => {
+    const answer = replyFileProblem(picked);
+    if (problem) expect(answer).toMatch(problem);
+    else expect(answer).toBeNull();
   });
 });
