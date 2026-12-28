@@ -15,5 +15,7 @@ export interface StoredFile {
 export interface StorageProvider {
   save(body: ReadableStream<Uint8Array>, options: SaveFileOptions): Promise<StoredFile>;
   read(key: string): Promise<Buffer>;
+  /** For big files: the content is only read from disk while the blob is used. */
+  open(key: string): Promise<Blob>;
   remove(key: string): Promise<void>;
 }

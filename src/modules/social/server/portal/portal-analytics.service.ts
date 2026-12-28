@@ -2,6 +2,9 @@ import 'server-only';
 import { lastDays } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
+import { loadDemographics } from '../analytics/audience.service';
+import { sumDailyNumbers } from '../analytics/daily-numbers';
+import { isMetaChannel } from '../../config/channel-traits';
 import type { PortalSession } from '../approvals/approval.service';
 
 export type PortalAnalyticsChannel = {
@@ -9,9 +12,13 @@ export type PortalAnalyticsChannel = {
   picture: string | null;
   provider: string;
   followers: number | null;
-  reach30: number;
-  impressions30: number;
+  /** null for a channel whose platform gives no such number. */
+  reach30: number | null;
+  impressions30: number | null;
   posts30: number;
+  /** Percent of the reach that came from followers; null when Meta gave no split. */
+  followerReachShare: number | null;
+  topCities: string[];
 };
 
 export type PortalAnalyticsBestPost = {
@@ -33,6 +40,13 @@ export type PortalAnalyticsDto = {
   channels: PortalAnalyticsChannel[];
   bestPosts: PortalAnalyticsBestPost[];
 };
+
+const TOP_CITIES = 3;
+
+function percentOf(part: number | undefined, rest: number | undefined): number | null {
+  const total = (part ?? 0) + (rest ?? 0);
+  return total > 0 ? Math.round(((part ?? 0) / total) * 100) : null;
+}
 
 export const portalAnalyticsService = {
   async get(
@@ -67,7 +81,7 @@ export const portalAnalyticsService = {
       };
     }
 
-    const [followers, insights, posts30, bestRaw] = await Promise.all([
+    const [followers, insights, posts30, bestRaw, splits, people] = await Promise.all([
       prisma.socialInsightDaily.findMany({
         where: { integrationId: { in: integrationIds }, metric: 'followers' },
         orderBy: { date: 'desc' },
@@ -110,6 +124,11 @@ export const portalAnalyticsService = {
           engagementRate: true,
         },
       }),
+      sumDailyNumbers(integrationIds, { gte: window.from, lte: window.to }, [
+        'reach.followers',
+        'reach.non_followers',
+      ]),
+      loadDemographics(integrationIds),
     ]);
 
     const followersById = new Map(followers.map((row) => [row.integrationId, Number(row.value)]));
@@ -122,14 +141,23 @@ export const portalAnalyticsService = {
     }
 
     const channelById = new Map(integrations.map((row) => [row.id, row]));
+    // Meta gives both numbers, so there nothing saved is 0. Elsewhere it is not known.
+    const withoutRows = (row: (typeof integrations)[number]) => (isMetaChannel(row) ? 0 : null);
     const channels: PortalAnalyticsChannel[] = integrations.map((row) => ({
       name: row.name,
       picture: row.picture,
       provider: row.providerIdentifier,
       followers: followersById.get(row.id) ?? null,
-      reach30: reachById.get(row.id) ?? 0,
-      impressions30: impressionsById.get(row.id) ?? 0,
+      reach30: reachById.get(row.id) ?? withoutRows(row),
+      impressions30: impressionsById.get(row.id) ?? withoutRows(row),
       posts30: postsById.get(row.id) ?? 0,
+      followerReachShare: percentOf(
+        splits.get(row.id)?.['reach.followers'],
+        splits.get(row.id)?.['reach.non_followers']
+      ),
+      topCities: (people.get(row.id)?.follower?.city ?? [])
+        .slice(0, TOP_CITIES)
+        .map((city) => city.key),
     }));
 
     const bestPosts: PortalAnalyticsBestPost[] = bestRaw.map((post) => ({

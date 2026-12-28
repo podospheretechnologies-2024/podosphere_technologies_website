@@ -140,6 +140,7 @@ export const analyticsRepository = {
         clicks: true,
         saves: true,
         videoViews: true,
+        extraMetrics: true,
         integrationId: true,
       },
       orderBy: { publishedAt: 'desc' },

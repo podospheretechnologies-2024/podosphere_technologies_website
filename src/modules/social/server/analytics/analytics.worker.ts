@@ -36,13 +36,24 @@ import {
 } from './competitor-media';
 import { competitorHandle, competitorService } from './competitor.service';
 
-import { fetchAccountInsights } from './account-insights';
+import { INSIGHTS_KIND } from '../../config/daily-metrics';
+import { fetchAccountInsightsDetailed, fetchAudienceDemographics } from './account-insights';
+import { mergedExtra } from './extra-metrics';
+import { graphErrorText, stopsSync } from './insight-rows';
 import { fetchPostMetrics } from './post-metrics';
+import { syncLinkedIn } from './linkedin-sync';
+import type { ProviderSync, ProviderSyncKind } from './provider-sync';
+import { syncYouTube } from './youtube-sync';
 import { backfillInboxContactNames } from '../inbox/inbox.service';
 
-/** Rethrow rate limits so BullMQ exponential backoff retries the job. */
+/** A rate limit that holds for every channel, not only for the one that was asked. */
+function limitsEveryChannel(error: unknown): boolean {
+  return error instanceof GraphApiError && error.isRateLimitError && !error.isAccountLimitError;
+}
+
+/** Rethrow rate limits so BullMQ exponential backoff retries the job. One busy account doesn't stop the others. */
 function rethrowIfRetryable(error: unknown): void {
-  if (error instanceof GraphApiError && error.isRateLimitError) throw error;
+  if (limitsEveryChannel(error)) throw error;
 }
 
 /**
@@ -66,6 +77,9 @@ const CAPTURE_STORIES_EVERY_MS = 4 * 60 * 60 * 1000;
 const SYNC_DAILY_INSIGHTS_EVERY_MS = 24 * 60 * 60 * 1000;
 const BACKFILL_DAYS = 90;
 const BACKFILL_KIND = 'backfill';
+/** Meta builds the audience once a day, so "Sync now" pressed again doesn't ask again. */
+const AUDIENCE_FRESH_MS = 12 * 60 * 60 * 1000;
+const STORY_LIFE_MS = 24 * 60 * 60 * 1000;
 const BACKFILL_PAGE_LIMIT = 50;
 /** ~90 days of media for busy accounts (50 × 40). */
 const BACKFILL_MAX_PAGES = 40;
@@ -76,11 +90,6 @@ const CONCURRENCY = 3;
 
 const COMPETITOR_MEDIA_FIELDS =
   'id,caption,like_count,comments_count,media_type,permalink,timestamp,media_url,thumbnail_url';
-
-interface InsightRow {
-  name: string;
-  values?: { value: number | Record<string, number> }[];
-}
 
 interface IgMediaItem {
   id: string;
@@ -125,55 +134,6 @@ const SYNCABLE_INTEGRATION = { deletedAt: null, disabled: false, refreshNeeded: 
 
 function utcDateOnly(date = new Date()): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
-
-function insightValue(rows: InsightRow[] | undefined, name: string): number | null {
-  const row = rows?.find((entry) => entry.name === name);
-  const value = row?.values?.[0]?.value;
-  if (typeof value === 'number') return value;
-  if (value && typeof value === 'object') {
-    return Object.values(value).reduce((sum, entry) => sum + (Number(entry) || 0), 0);
-  }
-  return null;
-}
-
-function firstInsight(rows: InsightRow[] | undefined, names: string[]): number | null {
-  for (const name of names) {
-    const value = insightValue(rows, name);
-    if (value !== null) return value;
-  }
-  return null;
-}
-
-async function fetchStoryInsights(
-  config: GraphConfig,
-  storyId: string,
-  token: string
-): Promise<{ reach: number | null; impressions: number | null; replies: number | null }> {
-  // Newer APIs prefer views/reach/replies; older stories still expose impressions.
-  const metricSets = ['reach,views,replies', 'impressions,reach,replies', 'reach,replies'];
-  let reach: number | null = null;
-  let impressions: number | null = null;
-  let replies: number | null = null;
-
-  for (const metric of metricSets) {
-    try {
-      const insights = await graphGet<GraphList<InsightRow>>(config, `${storyId}/insights`, token, {
-        metric,
-      });
-      reach = reach ?? insightValue(insights.data, 'reach');
-      impressions = impressions ?? firstInsight(insights.data, ['views', 'impressions']);
-      replies = replies ?? insightValue(insights.data, 'replies');
-      if (reach !== null || impressions !== null || replies !== null) break;
-    } catch (error) {
-      if (error instanceof GraphApiError && (error.isAuthError || error.isRateLimitError)) {
-        throw error;
-      }
-      // Try the next metric set (permissions / deprecations / "not enough viewers").
-    }
-  }
-
-  return { reach, impressions, replies };
 }
 
 async function markBackfillRun(
@@ -336,21 +296,39 @@ async function syncPostMetrics({ organizationId }: AnalyticsSyncJobData) {
 
   const integrationIds = Array.from(new Set(recentPosts.map((p) => p.integrationId)));
   const integrations = await prisma.socialIntegration.findMany({
-    where: { organizationId, id: { in: integrationIds }, ...SYNCABLE_INTEGRATION },
+    where: {
+      organizationId,
+      id: { in: integrationIds },
+      // Posts of other platforms are stored in the same table by their own sync.
+      providerIdentifier: { in: [...META_PROVIDERS] },
+      ...SYNCABLE_INTEGRATION,
+    },
     select: { id: true, providerIdentifier: true, accessToken: true },
   });
   const integrationMap = new Map<string, any>(integrations.map((i: any) => [i.id, i]));
 
+  const explained = new Set<string>();
+  const limited = new Set<string>();
+
   for (const post of recentPosts) {
     const integration = integrationMap.get(post.integrationId);
-    if (!integration) continue;
+    if (!integration || limited.has(integration.id)) continue;
+    // Meta drops a story's numbers after a day; captureStories saved the last ones.
+    const isStory = post.type === 'story';
+    if (isStory && post.publishedAt.getTime() < Date.now() - STORY_LIFE_MS) continue;
 
     try {
-      const { metrics, unavailable } = await fetchPostMetrics(
+      const { metrics, extra, unavailable, error } = await fetchPostMetrics(
         integration.providerIdentifier,
         post.externalId,
-        integration.accessToken
+        integration.accessToken,
+        isStory ? 'STORY' : undefined
       );
+      // The reason is mostly the same for all posts of a channel, so it is logged once.
+      if (error && !explained.has(`${integration.id} ${error}`)) {
+        explained.add(`${integration.id} ${error}`);
+        console.warn(`[analytics-worker] Post numbers of ${integration.id} incomplete: ${error}`);
+      }
 
       if (!unavailable) {
         await prisma.socialExternalPost.update({
@@ -365,6 +343,7 @@ async function syncPostMetrics({ organizationId }: AnalyticsSyncJobData) {
             videoViews: metrics.views ?? post.videoViews,
             engagement: metrics.engagement ?? post.engagement,
             clicks: metrics.clicks ?? post.clicks,
+            extraMetrics: mergedExtra(post.extraMetrics, extra),
             metricsAt: new Date(),
           },
         });
@@ -378,6 +357,7 @@ async function syncPostMetrics({ organizationId }: AnalyticsSyncJobData) {
         continue;
       }
       rethrowIfRetryable(e);
+      if (e instanceof GraphApiError && e.isAccountLimitError) limited.add(integration.id);
       logGraphFailure(`Failed syncing metrics for post ${post.id}`, e);
     }
   }
@@ -407,40 +387,41 @@ async function captureStories() {
       );
 
       for (const story of stories) {
-        let reach: number | null = null;
-        let impressions: number | null = null;
-        let replies: number | null = null;
-        try {
-          const insights = await fetchStoryInsights(config, story.id, token);
-          reach = insights.reach;
-          impressions = insights.impressions;
-          replies = insights.replies;
-        } catch (error) {
-          if (error instanceof GraphApiError && error.isAuthError) throw error;
-          rethrowIfRetryable(error);
-          console.warn(
-            `[analytics-worker] Story insights unavailable for ${story.id}`,
-            error instanceof Error ? error.message : error
-          );
+        // Dead tokens and rate limits are thrown to the catch below.
+        const { metrics, extra, error } = await fetchPostMetrics(
+          'instagram',
+          story.id,
+          integration.accessToken,
+          'STORY'
+        );
+        if (error) {
+          console.warn(`[analytics-worker] Story insights incomplete for ${story.id}: ${error}`);
         }
+        const { reach, impressions, comments: replies } = metrics;
 
         const publishedAt = new Date(story.timestamp);
         if (Number.isNaN(publishedAt.getTime())) continue;
 
+        const where = {
+          integrationId_externalId: { integrationId: integration.id, externalId: story.id },
+        };
+        const saved = await prisma.socialExternalPost.findUnique({
+          where,
+          select: { extraMetrics: true },
+        });
+        const extraMetrics = mergedExtra(saved?.extraMetrics, extra);
+
         await prisma.socialExternalPost.upsert({
-          where: {
-            integrationId_externalId: {
-              integrationId: integration.id,
-              externalId: story.id,
-            },
-          },
+          where,
           update: {
             caption: story.caption || null,
             permalink: story.permalink || null,
             thumbnailUrl: story.thumbnail_url || story.media_url || null,
-            comments: replies,
-            reach,
-            impressions,
+            // What an earlier run got stays when Meta doesn't answer this time.
+            comments: replies ?? undefined,
+            reach: reach ?? undefined,
+            impressions: impressions ?? undefined,
+            extraMetrics,
             metricsAt: new Date(),
           },
           create: {
@@ -454,6 +435,7 @@ async function captureStories() {
             comments: replies,
             reach,
             impressions,
+            extraMetrics,
             metricsAt: new Date(),
           },
         });
@@ -477,9 +459,9 @@ async function applyPostMetrics(
   externalId: string,
   encryptedAccessToken: string,
   postId: string,
-  seed: { likes?: number | null; comments?: number | null }
+  seed: { likes?: number | null; comments?: number | null; extraMetrics?: unknown }
 ): Promise<void> {
-  const { metrics, unavailable } = await fetchPostMetrics(
+  const { metrics, extra, unavailable } = await fetchPostMetrics(
     providerIdentifier,
     externalId,
     encryptedAccessToken
@@ -490,13 +472,15 @@ async function applyPostMetrics(
     data: {
       likes: metrics.likes ?? seed.likes ?? null,
       comments: metrics.comments ?? seed.comments ?? null,
-      shares: metrics.shares,
-      saves: metrics.saved,
-      reach: metrics.reach,
-      impressions: metrics.impressions,
-      videoViews: metrics.views,
-      engagement: metrics.engagement,
-      clicks: metrics.clicks,
+      // A number Meta left out this time keeps the saved one.
+      shares: metrics.shares ?? undefined,
+      saves: metrics.saved ?? undefined,
+      reach: metrics.reach ?? undefined,
+      impressions: metrics.impressions ?? undefined,
+      videoViews: metrics.views ?? undefined,
+      engagement: metrics.engagement ?? undefined,
+      clicks: metrics.clicks ?? undefined,
+      extraMetrics: mergedExtra(seed.extraMetrics, extra),
       metricsAt: new Date(),
     },
   });
@@ -560,6 +544,7 @@ async function backfillInstagram(
       await applyPostMetrics('instagram', media.id, integration.accessToken, row.id, {
         likes: media.like_count,
         comments: media.comments_count,
+        extraMetrics: row.extraMetrics,
       });
     } catch (error) {
       if (error instanceof GraphApiError && (error.isAuthError || error.isRateLimitError)) {
@@ -650,6 +635,7 @@ async function backfillFacebook(
       await applyPostMetrics('facebook', post.id, integration.accessToken, row.id, {
         likes,
         comments,
+        extraMetrics: row.extraMetrics,
       });
     } catch (error) {
       if (error instanceof GraphApiError && (error.isAuthError || error.isRateLimitError)) {
@@ -713,7 +699,8 @@ async function backfillIntegration(integrationId: string): Promise<void> {
       );
       return;
     }
-    rethrowIfRetryable(e);
+    // Mostly a job of this one channel, so its own limit repeats it too.
+    if (e instanceof GraphApiError && e.isRateLimitError) throw e;
     await markBackfillRun(integration, {
       lastError: e instanceof Error ? e.message : String(e),
       failures: (existing?.failures ?? 0) + 1,
@@ -747,21 +734,10 @@ async function runBackfill(data: BackfillJobData = {}): Promise<void> {
   }
 }
 
-/** Canonical SocialInsightDaily.metric keys written by syncDailyInsights. */
-const DAILY_INSIGHT_METRICS = [
-  'followers',
-  'reach',
-  'impressions',
-  'profile_views',
-  'website_clicks',
-] as const;
-
-type DailyInsightMetric = (typeof DAILY_INSIGHT_METRICS)[number];
-
 async function upsertDailyMetric(
   integrationId: string,
   date: Date,
-  metric: DailyInsightMetric,
+  metric: string,
   value: number | null | undefined
 ): Promise<void> {
   if (value === null || value === undefined || !Number.isFinite(value)) return;
@@ -772,9 +748,39 @@ async function upsertDailyMetric(
   });
 }
 
+/** Notes how the last read of the daily numbers went. Only that: a failed note must not stop a sync. */
+async function markInsightsRun(
+  integration: { id: string; organizationId: string },
+  result: { hasNumbers: boolean; error?: string }
+): Promise<void> {
+  const now = new Date();
+  // Some numbers and one refused metric is a working channel, so it has no error.
+  const lastError = result.hasNumbers ? null : (result.error ?? null);
+  const run = {
+    lastRunAt: now,
+    lastError,
+    ...(result.hasNumbers ? { lastSuccessAt: now } : {}),
+  };
+  await prisma.socialSyncState
+    .upsert({
+      where: { integrationId_kind: { integrationId: integration.id, kind: INSIGHTS_KIND } },
+      update: { ...run, failures: lastError ? { increment: 1 } : 0 },
+      create: {
+        ...run,
+        organizationId: integration.organizationId,
+        integrationId: integration.id,
+        kind: INSIGHTS_KIND,
+        failures: lastError ? 1 : 0,
+      },
+    })
+    .catch((error) => {
+      console.warn(`[analytics-worker] Could not note the insights run: ${graphErrorText(error)}`);
+    });
+}
+
 async function syncDailyInsights({ organizationId }: AnalyticsSyncJobData) {
   console.log(
-    '[analytics-worker] Syncing daily insights (followers, reach, impressions, profile views, website clicks)...'
+    '[analytics-worker] Syncing daily insights (followers, reach, views, engagement, follows...)...'
   );
   const integrations = await prisma.socialIntegration.findMany({
     where: {
@@ -784,6 +790,7 @@ async function syncDailyInsights({ organizationId }: AnalyticsSyncJobData) {
     },
   });
   const config = getGraphConfig();
+  const answering: typeof integrations = [];
 
   for (const integration of integrations) {
     if (!integration.internalId) continue;
@@ -808,8 +815,7 @@ async function syncDailyInsights({ organizationId }: AnalyticsSyncJobData) {
           res.followers_count ?? res.fan_count
         );
       } catch (error) {
-        rethrowIfRetryable(error);
-        if (error instanceof GraphApiError && error.isAuthError) throw error;
+        if (stopsSync(error)) throw error;
         console.warn(
           `[analytics-worker] Followers unavailable for integration ${integration.id}: ${
             error instanceof Error ? error.message : String(error)
@@ -817,25 +823,129 @@ async function syncDailyInsights({ organizationId }: AnalyticsSyncJobData) {
         );
       }
 
-      const insights = await fetchAccountInsights(
+      const { values, errors, refused, stopped } = await fetchAccountInsightsDetailed(
         config,
         provider === 'instagram' ? 'instagram' : 'facebook',
         objectId,
-        token
+        token,
+        'main'
       );
-      for (const metric of ['reach', 'impressions', 'profile_views', 'website_clicks'] as const) {
-        await upsertDailyMetric(integration.id, today, metric, insights[metric]);
+      for (const [metric, value] of Object.entries(values)) {
+        await upsertDailyMetric(integration.id, today, metric, value);
       }
+      if (stopped) throw stopped;
+      const reason = errors.find((error) => error.code === 10 || error.code === 200) ?? errors[0];
+      await markInsightsRun(integration, {
+        hasNumbers: Object.keys(values).length > 0,
+        error: reason?.message,
+      });
+      if (!refused) answering.push(integration);
     } catch (e) {
       if (e instanceof GraphApiError && e.isAuthError) {
         await integrationRepository.markRefreshNeeded(integration.id);
+        await markInsightsRun(integration, { hasNumbers: false, error: graphErrorText(e) });
         console.warn(
           `[analytics-worker] Token invalid for integration ${integration.id}; marked refreshNeeded`
         );
         continue;
       }
       rethrowIfRetryable(e);
+      await markInsightsRun(integration, { hasNumbers: false, error: graphErrorText(e) });
       logGraphFailure(`Failed syncing daily insights for integration ${integration.id}`, e);
+    }
+  }
+  await syncMoreInsights(config, answering);
+}
+
+/**
+ * The further daily numbers, only after every channel has its main ones: they cost more calls, so
+ * Meta may stop us here. Then the rest waits for tomorrow; a repeated job would ask for all again.
+ */
+async function syncMoreInsights(
+  config: GraphConfig,
+  integrations: {
+    id: string;
+    organizationId: string;
+    providerIdentifier: string;
+    internalId: string;
+    accessToken: string;
+  }[]
+): Promise<void> {
+  for (const integration of integrations) {
+    try {
+      const { values, stopped } = await fetchAccountInsightsDetailed(
+        config,
+        integration.providerIdentifier === 'instagram' ? 'instagram' : 'facebook',
+        integration.internalId,
+        decrypt(integration.accessToken),
+        'more'
+      );
+      const today = utcDateOnly();
+      for (const [metric, value] of Object.entries(values)) {
+        await upsertDailyMetric(integration.id, today, metric, value);
+      }
+      if (Object.keys(values).length > 0) await markInsightsRun(integration, { hasNumbers: true });
+      if (stopped) throw stopped;
+    } catch (error) {
+      console.warn(
+        `[analytics-worker] Further numbers of ${integration.id} not read: ${graphErrorText(error)}`
+      );
+      if (limitsEveryChannel(error)) return;
+    }
+  }
+}
+
+/**
+ * Who follows each Instagram account, one row per month and breakdown. Runs after the daily numbers;
+ * a problem here never repeats or stops the rest of the job, tomorrow's run writes the same rows.
+ */
+async function syncAudience({ organizationId }: AnalyticsSyncJobData) {
+  const integrations = await prisma.socialIntegration.findMany({
+    where: { organizationId, providerIdentifier: 'instagram', ...SYNCABLE_INTEGRATION },
+  });
+  const config = getGraphConfig();
+  const today = utcDateOnly();
+  const month = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+
+  for (const integration of integrations) {
+    if (!integration.internalId) continue;
+    try {
+      const fresh = await prisma.socialAudienceSnapshot.findFirst({
+        where: {
+          integrationId: integration.id,
+          month,
+          fetchedAt: { gte: new Date(Date.now() - AUDIENCE_FRESH_MS) },
+        },
+        select: { id: true },
+      });
+      if (fresh) continue;
+
+      const { snapshots, errors } = await fetchAudienceDemographics(
+        config,
+        integration.internalId,
+        decrypt(integration.accessToken)
+      );
+      for (const { kind, breakdown, rows } of snapshots) {
+        const key = { integrationId: integration.id, month, kind, breakdown };
+        // Sent along because Prisma leaves @updatedAt out when nothing else changed.
+        const data = { rows, fetchedAt: new Date() };
+        await prisma.socialAudienceSnapshot.upsert({
+          where: { integrationId_month_kind_breakdown: key },
+          update: data,
+          create: { ...key, ...data },
+        });
+      }
+      if (errors.length > 0) {
+        console.warn(
+          `[analytics-worker] Audience of ${integration.id} incomplete: ${errors[0].metric}: ${errors[0].message}`
+        );
+      }
+    } catch (error) {
+      // A dead token was marked by the daily numbers already.
+      console.warn(
+        `[analytics-worker] Audience of ${integration.id} not read: ${graphErrorText(error)}`
+      );
+      if (limitsEveryChannel(error)) return;
     }
   }
 }
@@ -926,7 +1036,44 @@ async function syncCompetitors({ organizationId }: AnalyticsSyncJobData) {
   }
 }
 
-export function processJob(job: Pick<Job, 'name' | 'data'>): Promise<unknown> {
+/** Platforms other than Meta, each with a module of its own. */
+const PROVIDER_SYNCS: readonly ProviderSync[] = [syncYouTube, syncLinkedIn];
+
+const SYNC_KIND_BY_JOB: Record<string, ProviderSyncKind> = {
+  [ANALYTICS_JOB.syncPosts]: 'posts',
+  [ANALYTICS_JOB.syncPostMetrics]: 'post-metrics',
+  [ANALYTICS_JOB.syncDailyInsights]: 'daily-numbers',
+};
+
+/** One platform never holds up another, and an error here does not run the Meta sync again. */
+async function syncOtherProviders(kind: ProviderSyncKind, data: AnalyticsSyncJobData) {
+  for (const sync of PROVIDER_SYNCS) {
+    try {
+      await sync(kind, data);
+    } catch (error) {
+      console.error(`[analytics-worker] ${sync.name} (${kind}) failed`, error);
+    }
+  }
+}
+
+/**
+ * The Meta sync, then the same job for the other platforms. When Meta fails, the queue runs the job
+ * again; the others already had their turn the first time.
+ */
+export async function processJob(
+  job: Pick<Job, 'name' | 'data'> & Partial<Pick<Job, 'attemptsMade'>>
+): Promise<unknown> {
+  const kind = SYNC_KIND_BY_JOB[job.name];
+  try {
+    return await processMetaJob(job);
+  } finally {
+    if (kind && !job.attemptsMade) {
+      await syncOtherProviders(kind, (job.data ?? {}) as AnalyticsSyncJobData);
+    }
+  }
+}
+
+function processMetaJob(job: Pick<Job, 'name' | 'data'>): Promise<unknown> {
   const data = (job.data ?? {}) as AnalyticsSyncJobData;
   switch (job.name) {
     case ANALYTICS_JOB.syncPosts:
@@ -936,7 +1083,9 @@ export function processJob(job: Pick<Job, 'name' | 'data'>): Promise<unknown> {
     case ANALYTICS_JOB.captureStories:
       return captureStories();
     case ANALYTICS_JOB.syncDailyInsights:
-      return syncDailyInsights(data).then(() => syncCompetitors(data));
+      return syncDailyInsights(data)
+        .then(() => syncAudience(data))
+        .then(() => syncCompetitors(data));
     case ANALYTICS_JOB.backfill:
       return runBackfill((job.data ?? {}) as BackfillJobData);
     case ANALYTICS_JOB.inboxNamesBackfill:

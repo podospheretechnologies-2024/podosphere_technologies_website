@@ -62,6 +62,7 @@ vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     organization: { findUnique: vi.fn() },
     socialIntegration: { findMany: vi.fn(), count: vi.fn() },
+    socialSyncState: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
   },
 }));
 
@@ -194,6 +195,17 @@ describe('after a channel is connected', () => {
     expect(addAnalyticsJob).toHaveBeenCalledTimes(1);
     // BullMQ refuses a custom id with a colon.
     expect(addAnalyticsJob.mock.calls[0][2].jobId).toBe('meta.backfill-p1');
+  });
+
+  it('the saved reason for missing numbers is gone, and a failure there stops nothing', async () => {
+    db.socialSyncState.updateMany.mockRejectedValueOnce(new Error('busy'));
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+    await finish();
+    expect(db.socialSyncState.updateMany).toHaveBeenCalledWith({
+      where: { integrationId: 'p1', kind: 'insights' },
+      data: { lastError: null, failures: 0 },
+    });
+    expect(savedIds()).toEqual(['p1']);
   });
 });
 

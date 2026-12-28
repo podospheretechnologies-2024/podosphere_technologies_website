@@ -5,6 +5,7 @@ import { WEBSITE_PLATFORM } from '../../config/website-chat';
 import { formatDateTime, kindName, platformName } from '../../lib/inbox.client';
 import { visitorPage } from '../../lib/website-chat.client';
 import type { InboxThreadDetail } from '../../types/inbox';
+import { ChatAdSource } from './chat-ad-source';
 import { Chip } from './inbox-fields';
 import { TagInput } from './tag-input';
 
@@ -74,6 +75,7 @@ export function ChatDetails({
           </Detail>
         )}
       </dl>
+      <ChatAdSource chat={chat} />
       <TagInput
         label="Labels"
         values={chat.labels}

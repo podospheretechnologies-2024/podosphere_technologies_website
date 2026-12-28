@@ -173,7 +173,7 @@ describe('weekly plan', () => {
     await weeklyPlanService.generateForClient(JOB);
 
     expect(db.socialInsightDaily.groupBy.mock.calls[0][0].where.metric).toEqual({
-      not: 'followers',
+      in: ['reach', 'impressions', 'profile_views', 'website_clicks'],
     });
     expect(db.socialInsightDaily.findMany.mock.calls[0][0]).toMatchObject({
       orderBy: { date: 'desc' },
@@ -182,6 +182,28 @@ describe('weekly plan', () => {
     const input = JSON.stringify(mocked(askClaude).mock.calls[0][0]);
     expect(input).toContain('followers now: 1250');
     expect(input).toContain('reach: 4200');
+  });
+
+  it.each([
+    ['the company page when there is one', ['linkedin', 'linkedin-page'], 'linkedin-page'],
+    ['the personal profile without a page', ['linkedin'], 'linkedin'],
+  ])('plans LinkedIn for %s', async (_name, providers, expected) => {
+    client();
+    db.socialIntegration.findMany.mockReset().mockResolvedValue([]);
+    db.socialIntegration.findMany.mockResolvedValueOnce(
+      providers.map((provider) => ({ id: provider, name: provider, providerIdentifier: provider }))
+    );
+    mocked(askClaude).mockReset();
+    mocked(askClaude).mockResolvedValueOnce({
+      posts: [
+        { dayOffset: 0, content: 'One', platformHint: 'linkedin' },
+        // Without a match the first channel is taken.
+        { dayOffset: 1, content: 'Two' },
+      ],
+    });
+    await weeklyPlanService.generateForClient(JOB);
+    const used = mocked(postService.create).mock.calls.map(([, body]) => body.posts);
+    expect(used).toMatchObject([[{ integrationId: expected }], [{ integrationId: expected }]]);
   });
 
   it('keeps everything in internal review by default', async () => {

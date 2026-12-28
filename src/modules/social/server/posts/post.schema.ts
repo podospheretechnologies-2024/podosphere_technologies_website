@@ -1,5 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
+import { channelOptionsSchema } from '../../config/channel-options';
 import {
   POST_CONTENT_MAX_LENGTH,
   POST_LIST_FILTER_VALUES,
@@ -37,6 +38,8 @@ const channelPostSchema = z.object({
   integrationId: z.string().min(1),
   /** Posted as the first comment after the main post (FB / IG / LinkedIn). */
   firstComment: z.string().max(POST_CONTENT_MAX_LENGTH, 'First comment is too long').optional(),
+  /** Channel options; null clears them. Left out on an edit, the post keeps the ones it has. */
+  options: channelOptionsSchema.nullable().optional(),
   values: z
     .array(threadItemSchema)
     .min(1, 'A post needs content')

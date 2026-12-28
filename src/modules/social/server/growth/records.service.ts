@@ -377,8 +377,8 @@ export const blogsService = {
         'The Shopify app needs the write_content permission to publish blogs.'
       );
     }
-    const token = await resolveStoreToken(store);
     try {
+      const token = await resolveStoreToken(store);
       const blogs = await listBlogs(store.shopDomain, token);
       const target = blogs[0];
       if (!target)

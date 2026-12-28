@@ -27,9 +27,12 @@ describe('shopify scopes', () => {
         'read_publications',
       ].sort()
     );
-    // read_all_orders is rejected by Shopify's form until approved, so it is not in the paste list.
-    expect(SHOPIFY_SCOPE_STRING.split(',')).toHaveLength(14);
-    expect(SHOPIFY_SCOPE_STRING).not.toContain('read_all_orders');
+  });
+
+  it('asks a new app only for what the dashboard reads', () => {
+    expect(SHOPIFY_SCOPE_STRING).toBe(
+      'read_orders,read_fulfillments,read_customers,read_products,read_reports,read_content,write_content'
+    );
   });
 
   it('has no duplicates and only one write permission', () => {

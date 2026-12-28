@@ -1,13 +1,43 @@
 import 'server-only';
 import { decrypt } from '@/shared/lib/crypto';
 import { getServerEnv } from '@/shared/lib/env';
-import type { AnalyticsPostMetrics } from '../../types/analytics';
+import type { AnalyticsPostMetrics, PostExtraMetrics } from '../../types/analytics';
 import {
   GraphApiError,
   graphGet,
   type GraphConfig,
   type GraphList,
 } from '../integrations/providers/meta/graph-client';
+import {
+  graphErrorText,
+  isBadMetric,
+  isPermissionProblem,
+  isTooFewPeople,
+  readParts,
+  readValue,
+  stopsSync,
+  type InsightRow,
+} from './insight-rows';
+
+/** A post takes 2 to 4 calls; more only when Meta refuses a group and each metric is asked alone. */
+const POST_TIMEOUT_MS = 15_000;
+
+/**
+ * Dead tokens and rate limits that came only after the timeout, by the channel's encrypted token:
+ * the channel's next post throws them, so the sync still hears of it.
+ */
+const lateStops = new Map<string, { error: GraphApiError; at: number }>();
+/** Later than this, Meta may well answer again. */
+const LATE_STOP_MS = 60_000;
+
+export interface PostMetricsResult {
+  metrics: AnalyticsPostMetrics;
+  extra: PostExtraMetrics;
+  /** True when Meta gave no number at all. */
+  unavailable: boolean;
+  /** Why numbers are missing: Meta's words, or `timeout`. */
+  error?: string;
+}
 
 const emptyMetrics = (): AnalyticsPostMetrics => ({
   likes: null,
@@ -32,94 +62,129 @@ function num(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function insightValue(
-  rows: { name: string; values?: { value: number | Record<string, number> }[] }[] | undefined,
-  name: string
-): number | null {
-  const row = rows?.find((entry) => entry.name === name);
-  const value = row?.values?.[0]?.value;
-  if (typeof value === 'number') return value;
-  if (value && typeof value === 'object') {
-    return Object.values(value).reduce((sum, entry) => sum + (Number(entry) || 0), 0);
-  }
-  return null;
+/** Filled step by step, so a timeout still returns what has arrived. */
+interface PostRead {
+  config: GraphConfig;
+  token: string;
+  postId: string;
+  metrics: AnalyticsPostMetrics;
+  extra: PostExtraMetrics;
+  error?: string;
+  /** No permission, the post is gone, or nobody waits any more: no further calls. */
+  stop?: boolean;
 }
 
-function firstInsight(
-  rows: { name: string; values?: { value: number | Record<string, number> }[] }[] | undefined,
-  names: string[]
-): number | null {
-  for (const name of names) {
-    const value = insightValue(rows, name);
-    if (value !== null) return value;
-  }
-  return null;
+/** Meta's subcode for "this object does not exist", e.g. a post deleted on Instagram. */
+const GONE_SUBCODE = 33;
+
+function noteError(read: PostRead, error: unknown): void {
+  read.error ??= isTooFewPeople(error)
+    ? 'Not enough people have seen it yet'
+    : graphErrorText(error);
+  const gone = error instanceof GraphApiError && error.subcode === GONE_SUBCODE;
+  if (gone || isPermissionProblem(error)) read.stop = true;
 }
+
+/** Post insights in one call. If Meta refuses the group, each metric is asked alone to keep the good ones. */
+async function askInsights(
+  read: PostRead,
+  metrics: string[],
+  params: Record<string, string> = {}
+): Promise<InsightRow[]> {
+  if (read.stop) return [];
+  const ask = async (metric: string) => {
+    const path = `${read.postId}/insights`;
+    const res = await graphGet<GraphList<InsightRow>>(read.config, path, read.token, {
+      metric,
+      ...params,
+    });
+    return res.data ?? [];
+  };
+
+  try {
+    return await ask(metrics.join(','));
+  } catch (error) {
+    if (stopsSync(error)) throw error;
+    const gone = error instanceof GraphApiError && error.subcode === GONE_SUBCODE;
+    if (metrics.length === 1 || gone || !isBadMetric(error)) {
+      noteError(read, error);
+      return [];
+    }
+  }
+
+  const rows: InsightRow[] = [];
+  for (const metric of metrics) {
+    if (read.stop) break;
+    try {
+      rows.push(...(await ask(metric)));
+    } catch (error) {
+      if (stopsSync(error)) throw error;
+      noteError(read, error);
+    }
+  }
+  return rows;
+}
+
+function setExtra(read: PostRead, rows: InsightRow[], names: Record<string, NumberKey>): void {
+  for (const [metric, key] of Object.entries(names)) {
+    const value = readValue(rows, metric);
+    if (value !== null) read.extra[key] = value;
+  }
+}
+
+function setParts(
+  read: PostRead,
+  rows: InsightRow[],
+  metric: string,
+  key: 'profileActivity' | 'navigation' | 'reactions'
+): void {
+  const parts = readParts(rows, metric);
+  if (!parts) return;
+  read.extra[key] = Object.fromEntries(
+    Object.entries(parts).map(([name, value]) => [name.toLowerCase(), value])
+  );
+}
+
+type NumberKey = {
+  [K in keyof PostExtraMetrics]-?: NonNullable<PostExtraMetrics[K]> extends number ? K : never;
+}[keyof PostExtraMetrics];
 
 interface FacebookPostFields {
   likes?: { summary?: { total_count?: number } };
   comments?: { summary?: { total_count?: number } };
   reactions?: { summary?: { total_count?: number } };
   shares?: { count?: number };
+  attachments?: { data?: { media_type?: string; type?: string }[] };
 }
 
-interface InstagramMediaFields {
-  like_count?: number;
-  comments_count?: number;
-  media_type?: string;
-  media_product_type?: string;
-}
+const FACEBOOK_COUNTS =
+  'likes.summary(true).limit(0),comments.summary(true).limit(0),reactions.summary(true).limit(0),shares';
 
-interface InsightRow {
-  name: string;
-  values?: { value: number | Record<string, number> }[];
-}
-
-async function facebookMetrics(
-  releaseId: string,
-  token: string
-): Promise<{ metrics: AnalyticsPostMetrics; unavailable: boolean }> {
-  const config = graphConfig();
-  const metrics = emptyMetrics();
-
-  try {
-    const post = await graphGet<FacebookPostFields>(config, releaseId, token, {
-      fields:
-        'likes.summary(true).limit(0),comments.summary(true).limit(0),reactions.summary(true).limit(0),shares',
-    });
-    metrics.likes = num(post.reactions?.summary?.total_count ?? post.likes?.summary?.total_count);
-    metrics.comments = num(post.comments?.summary?.total_count);
-    metrics.shares = num(post.shares?.count);
-  } catch (error) {
-    if (error instanceof GraphApiError && (error.isAuthError || error.isRateLimitError)) throw error;
-    if (!(error instanceof GraphApiError)) throw error;
-  }
-
-  // Graph v26: post_impressions* / post_engaged_users / post_video_views are deprecated above v25
-  // (one bad metric fails the whole call), so each current metric is requested on its own.
-  const fetchOne = async (metric: string): Promise<InsightRow[] | undefined> => {
+async function facebookFields(read: PostRead): Promise<FacebookPostFields | null> {
+  // The kind of post is only a hint; without the right to read it the counts must still come.
+  for (const fields of [`${FACEBOOK_COUNTS},attachments{media_type,type}`, FACEBOOK_COUNTS]) {
+    if (read.stop) return null;
     try {
-      const res = await graphGet<GraphList<InsightRow>>(config, `${releaseId}/insights`, token, {
-        metric,
-      });
-      return res.data;
+      return await graphGet<FacebookPostFields>(read.config, read.postId, read.token, { fields });
     } catch (error) {
-      if (error instanceof GraphApiError && (error.isAuthError || error.isRateLimitError)) throw error;
-      console.warn(
-        `[post-metrics] facebook insight ${metric} failed for ${releaseId}:`,
-        error instanceof Error ? error.message : error
-      );
-      return undefined;
+      if (stopsSync(error) || !(error instanceof GraphApiError)) throw error;
+      const gone = error.subcode === GONE_SUBCODE;
+      if (gone) read.stop = true;
+      if (gone || fields === FACEBOOK_COUNTS) {
+        read.error ??= graphErrorText(error);
+        return null;
+      }
     }
-  };
+  }
+  return null;
+}
 
-  const mediaView = await fetchOne('post_media_view');
-  const mediaViewUnique = await fetchOne('post_total_media_view_unique');
-  const clicksByType = await fetchOne('post_clicks_by_type');
-  metrics.views = insightValue(mediaView, 'post_media_view');
-  metrics.impressions = metrics.views;
-  metrics.reach = insightValue(mediaViewUnique, 'post_total_media_view_unique');
-  metrics.clicks = insightValue(clicksByType, 'post_clicks_by_type');
+async function facebookMetrics(read: PostRead): Promise<void> {
+  const { metrics } = read;
+  const post = await facebookFields(read);
+  metrics.likes = num(post?.reactions?.summary?.total_count ?? post?.likes?.summary?.total_count);
+  metrics.comments = num(post?.comments?.summary?.total_count);
+  metrics.shares = num(post?.shares?.count);
   const interactions = [metrics.likes, metrics.comments, metrics.shares].filter(
     (value): value is number => value !== null
   );
@@ -127,102 +192,189 @@ async function facebookMetrics(
     metrics.engagement = interactions.reduce((sum, value) => sum + value, 0);
   }
 
-  const hasAny = Object.values(metrics).some((value) => value !== null);
-  return { metrics, unavailable: !hasAny };
+  // Graph v26: post_impressions* and post_engaged_users are gone; media views replace them.
+  const rows = await askInsights(read, [
+    'post_media_view',
+    'post_total_media_view_unique',
+    'post_clicks_by_type',
+    'post_reactions_by_type_total',
+  ]);
+  metrics.views = readValue(rows, 'post_media_view');
+  metrics.impressions = metrics.views;
+  metrics.reach = readValue(rows, 'post_total_media_view_unique');
+  metrics.clicks = readValue(rows, 'post_clicks_by_type');
+  setParts(read, rows, 'post_reactions_by_type_total', 'reactions');
+
+  const isVideo = post?.attachments?.data?.some((item) =>
+    /video|reel/i.test(`${item.media_type} ${item.type}`)
+  );
+  if (!isVideo) return;
+  const video = await askInsights(read, [
+    'post_video_views',
+    'post_video_avg_time_watched',
+    'post_video_view_time',
+  ]);
+  setExtra(read, video, {
+    post_video_views: 'videoViews',
+    post_video_avg_time_watched: 'videoAvgTimeMs',
+    post_video_view_time: 'videoViewTimeMs',
+  });
 }
 
-async function instagramMetrics(
-  releaseId: string,
-  token: string
-): Promise<{ metrics: AnalyticsPostMetrics; unavailable: boolean }> {
-  const config = graphConfig();
-  const metrics = emptyMetrics();
+const COMMON_MEDIA_METRICS = [
+  'reach',
+  'views',
+  'saved',
+  'shares',
+  'likes',
+  'comments',
+  'total_interactions',
+];
 
-  try {
-    const media = await graphGet<InstagramMediaFields>(config, releaseId, token, {
-      fields: 'like_count,comments_count,media_type,media_product_type',
-    });
-    metrics.likes = num(media.like_count);
-    metrics.comments = num(media.comments_count);
-  } catch (error) {
-    if (error instanceof GraphApiError && (error.isAuthError || error.isRateLimitError)) throw error;
-    if (!(error instanceof GraphApiError)) throw error;
-  }
+/** What each kind of Instagram post can answer; asking a reel for follows fails the whole call. */
+const MEDIA_METRICS: Record<string, string[]> = {
+  FEED: [...COMMON_MEDIA_METRICS, 'reposts', 'follows', 'profile_visits'],
+  REELS: [
+    ...COMMON_MEDIA_METRICS,
+    'reposts',
+    'ig_reels_avg_watch_time',
+    'ig_reels_video_view_total_time',
+    'reels_skip_rate',
+  ],
+  STORY: [
+    'reach',
+    'views',
+    'replies',
+    'shares',
+    'reposts',
+    'follows',
+    'profile_visits',
+    'link_clicks',
+    'total_interactions',
+  ],
+};
 
-  // Meta rotates IG insight metric names; try a short list (avoid serial Graph storms).
-  const metricSets = [
-    'reach,saved,shares,total_interactions,views,likes,comments',
-    'reach,saved,shares,total_interactions,views',
-    'impressions,reach,engagement,saved',
-  ];
+interface InstagramMediaFields {
+  like_count?: number;
+  comments_count?: number;
+  media_product_type?: string;
+}
 
-  for (const metricSet of metricSets) {
+async function instagramMetrics(read: PostRead, knownType?: 'STORY'): Promise<void> {
+  const { metrics } = read;
+  let type: string | undefined = knownType;
+
+  if (!type) {
     try {
-      const insights = await graphGet<GraphList<InsightRow>>(
-        config,
-        `${releaseId}/insights`,
-        token,
-        { metric: metricSet, period: 'lifetime' }
-      );
-      metrics.impressions =
-        metrics.impressions ?? firstInsight(insights.data, ['impressions', 'views']);
-      metrics.reach = metrics.reach ?? insightValue(insights.data, 'reach');
-      metrics.saved = metrics.saved ?? insightValue(insights.data, 'saved');
-      metrics.shares = metrics.shares ?? insightValue(insights.data, 'shares');
-      metrics.likes = metrics.likes ?? insightValue(insights.data, 'likes');
-      metrics.comments = metrics.comments ?? insightValue(insights.data, 'comments');
-      metrics.engagement =
-        metrics.engagement ??
-        firstInsight(insights.data, ['total_interactions', 'engagement']);
-      metrics.views =
-        metrics.views ?? firstInsight(insights.data, ['views', 'video_views', 'plays']);
-      if (metrics.reach !== null || metrics.impressions !== null || metrics.views !== null) {
-        break;
-      }
+      const media = await graphGet<InstagramMediaFields>(read.config, read.postId, read.token, {
+        fields: 'like_count,comments_count,media_type,media_product_type',
+      });
+      type = media.media_product_type;
+      metrics.likes = num(media.like_count);
+      // For a story the comments are its replies, see below.
+      if (type !== 'STORY') metrics.comments = num(media.comments_count);
     } catch (error) {
-      if (error instanceof GraphApiError && (error.isAuthError || error.isRateLimitError)) throw error;
-      // Try the next metric set.
+      if (stopsSync(error) || !(error instanceof GraphApiError)) throw error;
+      read.error ??= graphErrorText(error);
+      if (error.subcode === GONE_SUBCODE) read.stop = true;
     }
   }
 
-  if (metrics.impressions === null && metrics.views !== null) {
-    metrics.impressions = metrics.views;
-  }
+  const rows = await askInsights(
+    read,
+    MEDIA_METRICS[type ?? ''] ?? COMMON_MEDIA_METRICS,
+    type === 'STORY' ? {} : { period: 'lifetime' }
+  );
+  metrics.reach = readValue(rows, 'reach');
+  metrics.views = readValue(rows, 'views');
+  metrics.impressions = metrics.views;
+  metrics.saved = readValue(rows, 'saved');
+  metrics.shares = readValue(rows, 'shares');
+  metrics.likes ??= readValue(rows, 'likes');
+  metrics.comments ??= readValue(rows, type === 'STORY' ? 'replies' : 'comments');
+  metrics.engagement = readValue(rows, 'total_interactions');
+  setExtra(read, rows, {
+    reposts: 'reposts',
+    follows: 'follows',
+    profile_visits: 'profileVisits',
+    replies: 'replies',
+    link_clicks: 'linkClicks',
+    // Meta's docs give no unit for the two times; they come in milliseconds.
+    ig_reels_avg_watch_time: 'watchTimeAvgMs',
+    ig_reels_video_view_total_time: 'watchTimeTotalMs',
+    reels_skip_rate: 'skipRate',
+  });
 
-  const hasAny = Object.values(metrics).some((value) => value !== null);
-  return { metrics, unavailable: !hasAny };
+  // These two come split by what people did, which needs a call of its own.
+  if (rows.length === 0) return;
+  if (type === 'FEED') {
+    const activity = await askInsights(read, ['profile_activity'], { breakdown: 'action_type' });
+    setParts(read, activity, 'profile_activity', 'profileActivity');
+  } else if (type === 'STORY') {
+    const taps = await askInsights(read, ['navigation'], {
+      breakdown: 'story_navigation_action_type',
+    });
+    setParts(read, taps, 'navigation', 'navigation');
+  }
 }
 
+/**
+ * The numbers of one Facebook or Instagram post. Dead tokens and rate limits are thrown; every other
+ * problem comes back in `error`, next to the numbers that did arrive.
+ */
 export async function fetchPostMetrics(
   providerIdentifier: string,
   releaseId: string | null,
-  encryptedAccessToken: string
-): Promise<{ metrics: AnalyticsPostMetrics; unavailable: boolean }> {
-  if (!releaseId) {
-    return { metrics: emptyMetrics(), unavailable: true };
-  }
+  encryptedAccessToken: string,
+  knownType?: 'STORY'
+): Promise<PostMetricsResult> {
+  const nothing: PostMetricsResult = { metrics: emptyMetrics(), extra: {}, unavailable: true };
+  if (!releaseId) return nothing;
+  if (providerIdentifier !== 'facebook' && providerIdentifier !== 'instagram') return nothing;
 
-  if (providerIdentifier !== 'facebook' && providerIdentifier !== 'instagram') {
-    return { metrics: emptyMetrics(), unavailable: true };
-  }
+  const late = lateStops.get(encryptedAccessToken);
+  lateStops.delete(encryptedAccessToken);
+  if (late && Date.now() - late.at < LATE_STOP_MS) throw late.error;
 
-  const fallback = { metrics: emptyMetrics(), unavailable: true };
+  const metrics = emptyMetrics();
+  const extra: PostExtraMetrics = {};
+  let error: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   try {
-    const token = decrypt(encryptedAccessToken);
-    const fetchMetrics =
-      providerIdentifier === 'facebook'
-        ? facebookMetrics(releaseId, token)
-        : instagramMetrics(releaseId, token);
-
-    return await Promise.race([
-      fetchMetrics,
-      new Promise<typeof fallback>((resolve) => {
-        setTimeout(() => resolve(fallback), 6_000);
+    const read: PostRead = {
+      config: graphConfig(),
+      token: decrypt(encryptedAccessToken),
+      postId: releaseId,
+      metrics,
+      extra,
+    };
+    const work =
+      providerIdentifier === 'facebook' ? facebookMetrics(read) : instagramMetrics(read, knownType);
+    const timedOut = await Promise.race([
+      work.then(() => false),
+      new Promise<true>((resolve) => {
+        timer = setTimeout(() => resolve(true), POST_TIMEOUT_MS);
       }),
     ]);
-  } catch (error) {
-    if (error instanceof GraphApiError && (error.isAuthError || error.isRateLimitError)) throw error;
-    return fallback;
+    error = timedOut ? 'timeout' : read.error;
+    if (timedOut) {
+      read.stop = true;
+      work.catch((caught) => {
+        if (stopsSync(caught)) {
+          lateStops.set(encryptedAccessToken, { error: caught, at: Date.now() });
+        }
+      });
+    }
+  } catch (caught) {
+    if (stopsSync(caught)) throw caught;
+    error = graphErrorText(caught);
+  } finally {
+    clearTimeout(timer);
   }
+
+  const unavailable =
+    Object.values(metrics).every((value) => value === null) && Object.keys(extra).length === 0;
+  // A copy: after a timeout the slow calls may still write into the originals.
+  return { metrics: { ...metrics }, extra: { ...extra }, unavailable, ...(error ? { error } : {}) };
 }
