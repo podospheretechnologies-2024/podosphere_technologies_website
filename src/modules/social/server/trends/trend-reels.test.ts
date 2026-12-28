@@ -421,4 +421,11 @@ describe('copied text', () => {
     expect(copiesText('Diwali sale', 'Our Diwali sale is on')).toBe(false);
     expect(copiesText(null, 'Anything')).toBe(false);
   });
+
+  it('is seen through the bold letters that many captions use', () => {
+    const bold = 'Never wash your saree at home'.replace(/[a-z]/g, (letter) =>
+      String.fromCodePoint(0x1d5ee + letter.charCodeAt(0) - 97)
+    );
+    expect(copiesText(bold, 'Never wash your saree at home')).toBe(true);
+  });
 });

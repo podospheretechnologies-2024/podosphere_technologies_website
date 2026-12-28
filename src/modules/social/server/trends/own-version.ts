@@ -70,7 +70,12 @@ export function ownVersionInput(input: {
 /** This many of the original's words in a row are its text, not its format. */
 const COPIED_WORDS = 5;
 
-const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+/** NFKC turns the bold and italic letters of many captions into plain ones. */
+const wordsOf = (text: string) =>
+  text
+    .normalize('NFKC')
+    .toLowerCase()
+    .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 
 /** True when a run of words, or the whole of a very short original, comes back in the new text. */
 export function copiesText(original: string | null, text: string): boolean {
