@@ -324,23 +324,34 @@ function couponPart(input: ProductPictureInput, colours: Colours, scale: number)
   return pillPart(text, colours.pill, 32 * scale, { dashed: true });
 }
 
+/** Room for a brand name, and somebody to tell when it still does not fit. */
+interface NameRoom {
+  width?: number;
+  lines?: number;
+  align?: 'left' | 'center';
+  onCut?: () => void;
+}
+
 /** The client's logo, or the brand name when there is none that can be drawn. */
 export async function brandPart(
   brand: BrandVisuals,
   background: string,
   ink: string,
-  scale: number
+  scale: number,
+  { width = 420, lines = 1, align = 'left', onCut }: NameRoom = {}
 ): Promise<Part> {
   const logo = await slideLogo(brand.logoDataUri, background);
   if (logo) return logoPart(logo, scale);
   const block = fit(
     brand.brandName,
-    { weight: 600, lineHeight: 1 },
+    { weight: 600, lineHeight: lines > 1 ? 1.15 : 1, balance: lines > 1 },
     [32 * scale, 26 * scale],
-    420,
-    1
+    width,
+    lines
   );
-  return textPart(block, ink);
+  // A word that is wider than the line is split, which is no better.
+  if (block.cut || block.broken) onCut?.();
+  return textPart(block, ink, align, align === 'center' ? block.width : undefined);
 }
 
 function logoPart(logo: SlideLogo, scale: number): Part {

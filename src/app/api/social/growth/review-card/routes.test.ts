@@ -39,6 +39,7 @@ vi.mock('@/modules/social/server/growth/review-card/review-card.service', () => 
     praise: vi.fn(async () => []),
     preview: vi.fn(async () => ({ data: Buffer.from('jpeg'), warnings: ['Left out: 😍'] })),
     saveDrafts: vi.fn(async () => ({ cardId: 'c', drafts: [], warnings: [] })),
+    pictures: vi.fn(async () => ({ total: 2, unused: 1 })),
     remove: vi.fn(),
     setLink: vi.fn(async () => ({ reviewUrl: null })),
     qr: vi.fn(async () => ({ body: '<svg/>', type: 'image/svg+xml', fileName: 'a.svg' })),
@@ -47,7 +48,7 @@ vi.mock('@/modules/social/server/growth/review-card/review-card.service', () => 
 
 import { PICTURE_WARNINGS_HEADER } from '@/modules/social/config/product-post';
 import { reviewCardService } from '@/modules/social/server/growth/review-card/review-card.service';
-import { DELETE as remove } from './[id]/route';
+import { DELETE as remove, GET as pictures } from './[id]/route';
 import { GET as inbox } from './inbox/route';
 import { PUT as setLink } from './link/route';
 import { POST as preview } from './preview/route';
@@ -78,6 +79,8 @@ const status = {
   inbox: async () => (await inbox()).status,
   preview: async () => (await preview(send({ ...review, format: 'feed' }))).status,
   save: async () => (await save(send(drafts))).status,
+  pictures: async () =>
+    (await pictures(new NextRequest(URL), { params: Promise.resolve({ id: 'c' }) })).status,
   remove: async () =>
     (await remove(send({}, 'DELETE'), { params: Promise.resolve({ id: 'c' }) })).status,
   link: async () => (await setLink(send({ link: '' }, 'PUT'))).status,
@@ -100,13 +103,24 @@ describe('rights', () => {
     session.permissions = ['view'];
     expect(await allowed()).toEqual(['overview', 'qr']);
     session.permissions = ['view', 'draft'];
-    expect(await allowed()).toEqual(['overview', 'qr', 'preview', 'save', 'remove']);
+    expect(await allowed()).toEqual(['overview', 'qr', 'preview', 'save', 'pictures', 'remove']);
     session.permissions = ['view', 'inbox'];
     expect(await allowed()).toEqual(['overview', 'qr', 'inbox']);
     session.permissions = ['view', 'approve'];
     expect(await allowed()).toEqual(['overview', 'qr', 'link']);
     session.role = 'ADMIN';
     expect(await allowed()).toEqual(Object.keys(status));
+  });
+
+  it('tells the service whether the person may read notes and private words', async () => {
+    session.permissions = ['view'];
+    await overview();
+    session.permissions = ['view', 'draft'];
+    await overview();
+    expect(vi.mocked(reviewCardService.overview).mock.calls.map(([, who]) => who)).toEqual([
+      { canDraft: false },
+      { canDraft: true },
+    ]);
   });
 
   it('tells the service whether the person may read the inbox', async () => {
@@ -128,6 +142,22 @@ describe('rights', () => {
 describe('answers', () => {
   beforeEach(() => {
     session.role = 'ADMIN';
+  });
+
+  it('deletes pictures only when asked to', async () => {
+    const params = { params: Promise.resolve({ id: 'c' }) };
+    await remove(new NextRequest(`${URL}/c`, { method: 'DELETE' }), params);
+    await remove(new NextRequest(`${URL}/c?pictures=unused`, { method: 'DELETE' }), params);
+    expect(vi.mocked(reviewCardService.remove).mock.calls.map(([, , how]) => how)).toEqual([
+      { withPictures: false },
+      { withPictures: true },
+    ]);
+  });
+
+  it('refuses a save without a source', async () => {
+    const response = await save(send({ ...drafts, source: null }));
+    expect(response.status).toBe(400);
+    expect(reviewCardService.saveDrafts).not.toHaveBeenCalled();
   });
 
   it('refuses a save without consent, in words', async () => {

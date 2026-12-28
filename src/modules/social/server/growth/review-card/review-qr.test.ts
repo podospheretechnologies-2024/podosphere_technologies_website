@@ -5,7 +5,7 @@ vi.mock('server-only', () => ({}));
 
 import { QR_PNG_SIZES } from '../../../config/review-card';
 import { parseReviewLink } from '../../../lib/review-link';
-import { QR_CARD, qrCardPng, qrPng, qrSquares, qrSvg } from './review-qr';
+import { QR_CARD, qrCardPng, qrCardWarnings, qrPng, qrSquares, qrSvg } from './review-qr';
 
 const parsed = parseReviewLink('ChIJTESTxxTESTxxTESTxxTEST') as { url: string };
 const LINKS = [
@@ -235,5 +235,27 @@ describe('QR code', () => {
         .toBuffer();
       expect(read((await squaresIn(plate)).code).text).toBe(LINKS[0]);
     }
+  });
+
+  it('shows the whole name of a shop without a logo, and says when it cannot', async () => {
+    const named = (brandName: string) => ({ ...brand, logoDataUri: null, brandName });
+    for (const name of [
+      'Test Brand',
+      'Shree Ganesh Handicrafts and Marble Emporium, Jaipur',
+      'श्री गणेश हस्तशिल्प और मार्बल एम्पोरियम, जयपुर',
+    ]) {
+      expect(await qrCardWarnings(named(name))).toEqual([]);
+    }
+    for (const name of [
+      'A long name of a shop '.repeat(6),
+      'Handicraftsandmarbleemporium'.repeat(3),
+    ]) {
+      expect((await qrCardWarnings(named(name))).join()).toMatch(/too long for the card/);
+    }
+    const card = await qrCardPng(LINKS[0], {
+      language: 'english',
+      brand: named('Shree Ganesh Handicrafts and Marble Emporium, Jaipur'),
+    });
+    expect(await sharp(card).metadata()).toMatchObject({ width: QR_CARD.width });
   });
 });

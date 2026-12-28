@@ -108,6 +108,14 @@ describe('renderReviewPicture', () => {
     await expect(renderReviewPicture(input({ firstName: 'பிரியா' }))).rejects.toThrow(/this name/);
   });
 
+  it('says when the name of a shop without a logo is cut', async () => {
+    const long = { ...brand, brandName: 'Shree Ganesh Handicrafts and Marble Emporium, Jaipur' };
+    for (const layout of REVIEW_LAYOUTS) {
+      const { warnings } = await renderReviewPicture(input({ layout, brand: long }));
+      expect(warnings).toEqual([expect.stringMatching(/name of the shop is too long/)]);
+    }
+  });
+
   it('uses the photo only in its own layout, and says when it is too small', async () => {
     const photo = await photoOf('#8899aa');
     const small = { ...photo, width: 200, height: 200 };

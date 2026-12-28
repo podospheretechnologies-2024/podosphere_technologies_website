@@ -21,38 +21,13 @@ import {
   claimWarning,
   firstNameOf,
   PERSONAL_LABELS,
-  type ReviewEdit,
+  turnWarning,
   type ReviewWords,
 } from '../../../lib/review-text';
 import type { PraiseItem } from '../../../types/review-card';
 import { errorText, useGrowth } from '../growth-api';
 import { Empty, Field, Pill, selectClass, textareaClass } from '../growth-ui';
-
-export interface ReviewDraft extends ReviewEdit {
-  way: 'paste' | 'inbox';
-  /** What was pasted, unchanged. */
-  pasted: string;
-  picked: PraiseItem | null;
-  /** As it is typed; only the first name is used. */
-  name: string;
-  source: ReviewSource;
-  rating: number | null;
-}
-
-export const NEW_REVIEW: ReviewDraft = {
-  way: 'paste',
-  pasted: '',
-  picked: null,
-  name: '',
-  source: 'google',
-  rating: null,
-  hidePersonal: false,
-  shortenTo: null,
-};
-
-/** The customer's own words, before anything is done to them. */
-export const originalOf = ({ way, pasted, picked }: ReviewDraft) =>
-  way === 'inbox' ? (picked?.text ?? '') : pasted;
+import { originalOf, type ReviewDraft } from './review-state';
 
 const box = 'flex flex-col gap-2 rounded-lg border p-3 text-sm';
 
@@ -159,7 +134,7 @@ function WordsNotice({
   draft: ReviewDraft;
   onChange: (change: Partial<ReviewDraft>) => void;
 }) {
-  const { personal, tooLong, text } = words;
+  const { personal, tooLong, text, isCut } = words;
   if (personal.length > 0) {
     return (
       <div role="alert" className={cn(box, 'border-danger/40 bg-danger/10')}>
@@ -185,8 +160,8 @@ function WordsNotice({
       <div role="alert" className={cn(box, 'border-warning/40 bg-warning/10')}>
         <p>
           <span className="font-medium">Too long to read on a picture:</span> {text.length}{' '}
-          characters, and {REVIEW_LIMITS.words} fit. Shorter shows only the start of the review and
-          “…” behind it.
+          characters, and {REVIEW_LIMITS.words} fit. Shorter keeps the start of the review, up to
+          the end of a sentence where it can, with “…” behind it.
         </p>
         <div className="flex flex-wrap gap-2">
           {REVIEW_LENGTHS.map((length) => (
@@ -199,10 +174,27 @@ function WordsNotice({
     );
   }
   if (!text || (!draft.hidePersonal && !draft.shortenTo)) return null;
+  const turn = turnWarning(words);
   return (
     <div className={cn(box, 'border-border bg-surface-muted')}>
-      <p className="font-medium">On the picture</p>
-      <p className="break-words">{text}</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="font-medium">What the customer wrote</p>
+          <p className="text-muted-foreground max-h-60 overflow-y-auto break-words">
+            {originalOf(draft)}
+          </p>
+        </div>
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="font-medium">On the picture</p>
+          <p className="break-words">{text}</p>
+        </div>
+      </div>
+      {turn && (
+        <p role="alert" className="border-danger/40 bg-danger/10 rounded-lg border p-3 font-medium">
+          {turn}
+        </p>
+      )}
+      {isCut && <p className="font-medium">Check that the meaning is still the same.</p>}
       <div>
         <Button
           size="sm"
@@ -224,8 +216,7 @@ export function WordsStep({
 }: {
   draft: ReviewDraft;
   words: ReviewWords;
-  /** `isNewText`: these are other words than before, so an earlier yes does not count for them. */
-  onChange: (change: Partial<ReviewDraft>, isNewText?: boolean) => void;
+  onChange: (change: Partial<ReviewDraft>) => void;
 }) {
   const { way, picked, pasted } = draft;
   const firstName = firstNameOf(draft.name);
@@ -233,7 +224,6 @@ export function WordsStep({
   const claim = hasWords ? claimWarning(words.text) : null;
   const canShorten =
     hasWords && !words.tooLong && !draft.shortenTo && words.text.length > REVIEW_LENGTHS[1] + 20;
-  const asNew = { hidePersonal: false, shortenTo: null };
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -244,11 +234,7 @@ export function WordsStep({
           { value: 'inbox', label: 'Pick from the inbox' },
         ]}
         value={way}
-        onChange={(value) => {
-          if (value !== way) {
-            onChange({ ...NEW_REVIEW, way: value, pasted, name: '', rating: draft.rating }, true);
-          }
-        }}
+        onChange={(value) => onChange({ way: value })}
       />
       {way === 'paste' && (
         <label className="flex flex-col gap-1.5">
@@ -260,7 +246,7 @@ export function WordsStep({
             className={cn(textareaClass, 'min-h-28')}
             maxLength={REVIEW_LIMITS.pasted}
             value={pasted}
-            onChange={(event) => onChange({ pasted: event.target.value, ...asNew }, true)}
+            onChange={(event) => onChange({ pasted: event.target.value })}
           />
         </label>
       )}
@@ -272,9 +258,7 @@ export function WordsStep({
       )}
       {way === 'inbox' && !picked && (
         <PraiseList
-          onPick={(item) =>
-            onChange({ picked: item, name: item.firstName, source: item.source, ...asNew }, true)
-          }
+          onPick={(item) => onChange({ picked: item, name: item.firstName, source: item.source })}
         />
       )}
       {way === 'inbox' && picked && (
@@ -284,11 +268,7 @@ export function WordsStep({
             <Pill tone={picked.isPrivate ? 'warn' : 'info'}>
               {picked.isPrivate ? 'Private message' : 'Public comment'}
             </Pill>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => onChange({ picked: null, name: '', ...asNew }, true)}
-            >
+            <Button size="sm" variant="secondary" onClick={() => onChange({ picked: null })}>
               Pick another one
             </Button>
           </div>
@@ -307,6 +287,7 @@ export function WordsStep({
           </button>
         </p>
       )}
+      {hasWords && <p className="text-sm">Check for names and addresses before you save.</p>}
       {claim && <p className="text-warning text-sm">{claim}</p>}
       {(way === 'paste' || picked) && (
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
@@ -321,23 +302,27 @@ export function WordsStep({
               {draft.name.trim() && firstName !== draft.name.trim()
                 ? firstName
                   ? `Only “${firstName}” goes on the picture.`
-                  : 'Write a name with letters.'
+                  : 'Write the first name itself, not an account name.'
                 : 'Never the family name.'}
             </span>
           </Field>
           <Field label="Where they wrote it">
             <select
               className={cn(selectClass, 'w-full')}
-              value={draft.source}
+              value={draft.source ?? ''}
               disabled={way === 'inbox'}
               onChange={(event) => onChange({ source: event.target.value as ReviewSource })}
             >
+              <option value="" disabled>
+                Choose
+              </option>
               {REVIEW_SOURCES.map((source) => (
                 <option key={source} value={source}>
                   {REVIEW_SOURCE_LABELS[source]}
                 </option>
               ))}
             </select>
+            {!draft.source && <span>It stands on the picture, so it has to be right.</span>}
           </Field>
           <div className="text-muted-foreground flex flex-col gap-1 text-xs">
             Rating the customer gave

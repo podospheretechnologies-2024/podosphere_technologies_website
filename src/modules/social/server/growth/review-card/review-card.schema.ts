@@ -14,12 +14,11 @@ import { firstNameOf } from '../../../lib/review-text';
 const id = z.string().min(1).max(64);
 
 const review = {
-  /** The pasted words, unchanged. Left out for a message from the inbox, which is read again. */
-  text: z
-    .string()
-    .max(REVIEW_LIMITS.pasted, 'This text is too long for a review')
-    .nullable()
-    .optional(),
+  /**
+   * The words, unchanged: pasted, or of a message as the person saw it. A message is read again, and
+   * other words than these are refused.
+   */
+  text: z.string().max(REVIEW_LIMITS.message, 'This text is too long for a review'),
   inboxMessageId: id.nullable().optional(),
   hidePersonal: z.boolean().default(false),
   shortenTo: z.literal(REVIEW_LENGTHS).nullable().default(null),

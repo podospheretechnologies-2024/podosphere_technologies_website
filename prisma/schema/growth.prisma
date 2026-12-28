@@ -496,8 +496,12 @@ model SocialReviewCard {
   consentNote    String?   @db.VarChar(255)
   /// The comment or message it was picked from. Null = pasted, or that message is gone.
   inboxMessageId String?
+  /// Not from a public place, or we do not know: only people who can draft read the words again.
+  isPrivate      Boolean
   /// Post groups of the drafts it was saved as.
   postGroups     Json
+  /// Its pictures in the media library.
+  mediaIds       Json
   createdAt      DateTime  @default(now())
 
   organization Organization        @relation(fields: [organizationId], references: [id])

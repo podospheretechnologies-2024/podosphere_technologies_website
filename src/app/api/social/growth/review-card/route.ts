@@ -11,8 +11,8 @@ const SAVES = 30;
 /** Earlier cards with their consent, and the client's review link. */
 export async function GET() {
   try {
-    const { gc } = await growthRequest('view');
-    return Response.json(await reviewCardService.overview(gc));
+    const { gc, canDraft } = await growthRequest('view');
+    return Response.json(await reviewCardService.overview(gc, { canDraft }));
   } catch (error) {
     return errorResponse(error);
   }

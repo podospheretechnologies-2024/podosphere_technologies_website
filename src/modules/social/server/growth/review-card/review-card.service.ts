@@ -10,25 +10,29 @@ import {
   type PinterestOptions,
 } from '../../../config/channel-options';
 import { PICTURE_FORMATS } from '../../../config/product-post';
-import { REVIEW_SOURCES, type ReviewSource } from '../../../config/review-card';
+import { REVIEW_LIMITS, REVIEW_SOURCES, type ReviewSource } from '../../../config/review-card';
 import { captionLanguageOf } from '../../../lib/product-caption';
 import { reviewAlt, reviewerName, reviewSourceLine } from '../../../lib/review-caption';
 import { parseReviewLink } from '../../../lib/review-link';
 import {
   claimWarning,
-  firstNameOf,
+  suggestedFirstName,
   normaliseReview,
   reviewWords,
   reviewWordsProblem,
+  turnWarning,
 } from '../../../lib/review-text';
 import type { SavedProductDraft } from '../../../types/product-post';
 import type {
   PraiseItem,
+  ReviewCardPictures,
   ReviewCardsResponse,
   SaveReviewCardResult,
 } from '../../../types/review-card';
 import { brandKitService } from '../../ai/brand-kit.service';
+import { isOurText } from '../../inbox/dm-text';
 import { mediaRepository } from '../../media/media.repository';
+import { mediaService } from '../../media/media.service';
 import type { BrandVisuals } from '../../media/template-renderer';
 import { getStorage } from '../../storage/storage.factory';
 import type { GrowthClient } from '../growth-scope';
@@ -48,7 +52,7 @@ import {
 import { remember } from '../product-post/remember';
 import type { QrQuery, ReviewPreviewBody, SaveReviewCardBody } from './review-card.schema';
 import { renderReviewPicture, type ReviewPictureInput } from './review-picture';
-import { qrCardPng, qrPng, qrSvg } from './review-qr';
+import { qrCardPng, qrCardWarnings, qrPng, qrSvg } from './review-qr';
 
 /** The person who asks: who they are, and whether they may read this client's inbox. */
 export interface Reader {
@@ -72,37 +76,114 @@ const customerMessages = ({ organizationId, customerId }: GrowthClient) =>
 const sourceOf = (platform: string): ReviewSource =>
   REVIEW_SOURCES.find((source) => source === platform) ?? 'other';
 
+interface MessageVersion {
+  id: string;
+  externalId: string | null;
+  body: string;
+  createdAt: Date;
+}
+
+/**
+ * The messages of which no later version is known. An edited comment is stored once more under the
+ * id it has on the platform, and once one of them was hidden or deleted there, none counts any more.
+ */
+async function currentOnly<T extends MessageVersion>(
+  { organizationId, customerId }: GrowthClient,
+  messages: T[]
+): Promise<T[]> {
+  const externalIds = messages.flatMap(({ externalId }) => externalId ?? []);
+  if (externalIds.length === 0) return messages;
+  const versions = await prisma.socialInboxMessage.findMany({
+    where: {
+      externalId: { in: externalIds },
+      direction: 'inbound',
+      thread: { organizationId, customerId },
+    },
+    select: { id: true, externalId: true, body: true, createdAt: true, hiddenAt: true },
+  });
+  const isReplaced = (message: T) =>
+    versions.some(
+      (other) =>
+        other.externalId === message.externalId &&
+        (other.hiddenAt !== null ||
+          other.createdAt > message.createdAt ||
+          // Two texts of the same time: nobody knows which one is the last.
+          (other.createdAt.getTime() === message.createdAt.getTime() &&
+            other.body !== message.body))
+    );
+  const seen = new Set<string>();
+  return messages.filter((message) => {
+    if (message.externalId === null) return true;
+    if (seen.has(message.externalId) || isReplaced(message)) return false;
+    seen.add(message.externalId);
+    return true;
+  });
+}
+
+const PUBLIC_SOURCES: readonly ReviewSource[] = ['google', 'shopify'];
+/** An old row does not say what it is. Then it counts as private, which asks for more care. */
+const isPublicKind = (kind: string | null) => kind === 'comment';
+
+const messageGone = () =>
+  new HttpError(404, 'This comment or message is no longer there. Pick another one.');
+
 type ReviewFields = Pick<
   ReviewPreviewBody,
   'text' | 'inboxMessageId' | 'hidePersonal' | 'shortenTo' | 'source'
 >;
 
-/** The words for the picture. Whoever sends the request never sends them: they are made here. */
+interface LoadedWords {
+  text: string;
+  source: ReviewSource;
+  isPrivate: boolean;
+  /** What a person should look at once more. */
+  warnings: string[];
+}
+
+/** The words for the picture, made here from the whole review. */
 async function loadWords(
   gc: GrowthClient,
   body: ReviewFields,
   reader: Reader
-): Promise<{ text: string; source: ReviewSource }> {
-  let original = body.text ?? '';
+): Promise<LoadedWords> {
   let { source } = body;
+  let isPrivate = !PUBLIC_SOURCES.includes(source);
   if (body.inboxMessageId) {
     if (!reader.canReadInbox) {
       throw new HttpError(403, 'You need the “Inbox” right on this client to use a message.');
     }
     const message = await prisma.socialInboxMessage.findFirst({
       where: { id: body.inboxMessageId, ...customerMessages(gc) },
-      select: { body: true, thread: { select: { platform: true } } },
+      select: {
+        id: true,
+        externalId: true,
+        body: true,
+        kind: true,
+        createdAt: true,
+        thread: { select: { platform: true, kind: true } },
+      },
     });
-    if (!message) {
-      throw new HttpError(404, 'This comment or message is no longer there. Pick another one.');
+    if (!message) throw messageGone();
+    const [current] = await currentOnly(gc, [message]);
+    if (!current || normaliseReview(message.body) !== normaliseReview(body.text)) {
+      throw new HttpError(
+        409,
+        'The customer changed or took back this message after you picked it. Press “Pick another one” to see what is there now. Other words need a new yes.'
+      );
     }
-    original = message.body;
+    if (isOurText(message.body)) throw messageGone();
     source = sourceOf(message.thread.platform);
+    isPrivate = !isPublicKind(message.kind ?? message.thread.kind);
   }
-  const words = reviewWords(original, body);
+  const words = reviewWords(body.text, body);
   const problem = reviewWordsProblem(words);
   if (problem) throw new HttpError(400, problem);
-  return { text: words.text, source };
+  return {
+    text: words.text,
+    source,
+    isPrivate,
+    warnings: [claimWarning(words.text), turnWarning(words)].filter((line) => line !== null),
+  };
 }
 
 const photos = remember<ProductPhoto>({ size: 6, ms: 10 * 60 * 1000 });
@@ -127,7 +208,20 @@ async function brandOf(gc: GrowthClient): Promise<BrandVisuals> {
   const store = await findStore(gc.scope);
   return clientBrand(gc.scope, { shopName: store?.shopName || gc.customerName });
 }
-const previewBrand = remember<BrandVisuals>({ size: 20, ms: 60 * 1000 });
+const rememberedBrand = remember<BrandVisuals>({ size: 20, ms: 60 * 1000 });
+
+/** Loads the logo once for the three pictures of a preview, and again when the brand changed. */
+async function previewBrand(gc: GrowthClient): Promise<BrandVisuals> {
+  const [kit, store] = await Promise.all([brandKitService.get(gc.scope), findStore(gc.scope)]);
+  const key = JSON.stringify([
+    gc.organizationId,
+    gc.customerId,
+    gc.customerName,
+    kit,
+    store?.shopName,
+  ]);
+  return rememberedBrand(key, () => brandOf(gc));
+}
 
 function draw(
   picture: Omit<ReviewPictureInput, 'photo'>,
@@ -159,12 +253,13 @@ async function save(
   if (body.date && Date.parse(body.date) < Date.now()) {
     throw new HttpError(400, 'Pick a date and time in the future');
   }
-  const [channels, { text, source }, photo, brand] = await Promise.all([
+  const [channels, words, photo, brand] = await Promise.all([
     loadChannels(scope, body.channels),
     loadWords(gc, body, reader),
     findPhoto(scope, body.photoId),
     brandOf(gc),
   ]);
+  const { text, source } = words;
   const { firstName, rating, language, layout, look } = body;
   const facts = { firstName, source, rating, language };
   const alt = reviewAlt(text, facts);
@@ -175,8 +270,7 @@ async function save(
     ...(link ? { link } : {}),
   };
 
-  const claim = claimWarning(text);
-  const warnings = new Set<string>(claim ? [claim] : []);
+  const warnings = new Set(words.warnings);
   const mediaIds: string[] = [];
   const drafts: SavedProductDraft[] = [];
   let cardId: string;
@@ -218,7 +312,9 @@ async function save(
         consentAt: new Date(),
         consentNote: body.consentNote,
         inboxMessageId: body.inboxMessageId ?? null,
+        isPrivate: words.isPrivate,
         postGroups: drafts.map(({ group }) => group),
+        mediaIds,
       },
       select: { id: true },
     }));
@@ -242,8 +338,41 @@ const QR_FILES: Record<QrQuery['kind'], (query: QrQuery) => string> = {
   card: ({ language }) => `google-review-card-a6-${language}.png`,
 };
 
+/** The card's pictures that are still in the library, and which of them no post uses. */
+async function picturesOf(
+  { organizationId, customerId }: GrowthClient,
+  id: string
+): Promise<{ all: string[]; unused: string[] }> {
+  const card = await prisma.socialReviewCard.findFirst({
+    where: { id, organizationId, customerId },
+    select: { mediaIds: true },
+  });
+  if (!card) throw new HttpError(404, 'This card is no longer there.');
+  const ids = (Array.isArray(card.mediaIds) ? card.mediaIds : []).filter(
+    (entry) => typeof entry === 'string'
+  );
+  const media = await mediaRepository.findManyByIds(organizationId, ids);
+  const all = media.filter((row) => row.customerId === customerId).map((row) => row.id);
+  const used = await mediaRepository.usedInPosts(organizationId, all);
+  return { all, unused: all.filter((mediaId) => !used.includes(mediaId)) };
+}
+
+async function qrWarningsOf(gc: GrowthClient): Promise<string[]> {
+  try {
+    return await qrCardWarnings(await previewBrand(gc));
+  } catch (error) {
+    // The card itself tells when it cannot be made; the list must not wait for that.
+    console.error('[review-card] could not check the card to print', error);
+    return [];
+  }
+}
+
 export const reviewCardService = {
-  async overview(gc: GrowthClient): Promise<ReviewCardsResponse> {
+  /** The words of private messages and the notes about consent are only for people who can draft. */
+  async overview(
+    gc: GrowthClient,
+    { canDraft }: { canDraft: boolean }
+  ): Promise<ReviewCardsResponse> {
     const { organizationId, customerId } = gc;
     const [rows, settings, kit] = await Promise.all([
       prisma.socialReviewCard.findMany({
@@ -257,27 +386,32 @@ export const reviewCardService = {
       }),
       brandKitService.get(gc.scope),
     ]);
-    const users = await prisma.user.findMany({
-      where: { organizationId, id: { in: [...new Set(rows.map((row) => row.consentBy))] } },
-      select: { id: true, name: true },
-    });
+    const reviewUrl = settings?.googleReviewUrl ?? null;
+    const [users, qrWarnings] = await Promise.all([
+      prisma.user.findMany({
+        where: { organizationId, id: { in: [...new Set(rows.map((row) => row.consentBy))] } },
+        select: { id: true, name: true },
+      }),
+      reviewUrl ? qrWarningsOf(gc) : [],
+    ]);
     const names = new Map(users.map((user) => [user.id, user.name]));
     return {
       cards: rows.map((row) => ({
         id: row.id,
-        text: row.text,
+        text: canDraft || !row.isPrivate ? row.text : null,
         firstName: row.firstName,
         source: sourceOf(row.source),
         rating: row.rating,
         consentAt: row.consentAt.toISOString(),
         consentBy: names.get(row.consentBy) ?? null,
-        consentNote: row.consentNote,
+        consentNote: canDraft ? row.consentNote : null,
         drafts: Array.isArray(row.postGroups) ? row.postGroups.length : 0,
         createdAt: row.createdAt.toISOString(),
       })),
-      reviewUrl: settings?.googleReviewUrl ?? null,
+      reviewUrl,
       language: captionLanguageOf(kit.languages),
       brandReady: Boolean(kit.logo_url.trim() && kit.primary_colour.trim()),
+      qrWarnings,
     };
   },
 
@@ -296,24 +430,25 @@ export const reviewCardService = {
       take: PRAISE,
       select: {
         id: true,
+        externalId: true,
         body: true,
         kind: true,
         createdAt: true,
         thread: { select: { platform: true, kind: true, contactName: true } },
       },
     });
-    return rows.flatMap(({ id, body, kind, createdAt, thread }) => {
+    return (await currentOnly(gc, rows)).flatMap(({ id, body, kind, createdAt, thread }) => {
       const text = normaliseReview(body);
-      // "[Photo] https://…" and "ok" are no reviews.
-      if (text.startsWith('[') || !/\p{L}[\p{L}\p{M}]*\s+\p{L}/u.test(text)) return [];
+      if (isOurText(body) || text.length > REVIEW_LIMITS.message) return [];
+      // "ok" is no review.
+      if (!/\p{L}[\p{L}\p{M}]*\s+\p{L}/u.test(text)) return [];
       return [
         {
           id,
           text,
-          firstName: firstNameOf(thread.contactName ?? ''),
+          firstName: suggestedFirstName(thread.contactName ?? ''),
           source: sourceOf(thread.platform),
-          // An old row does not say what it is. Then it counts as private, which asks for more care.
-          isPrivate: (kind ?? thread.kind) !== 'comment',
+          isPrivate: !isPublicKind(kind ?? thread.kind),
           date: createdAt.toISOString(),
         },
       ];
@@ -330,7 +465,7 @@ export const reviewCardService = {
     const [{ text, source }, photo, brand] = await Promise.all([
       loadWords(gc, body, reader),
       findPhoto(gc.scope, body.photoId),
-      previewBrand(`${gc.organizationId} ${gc.customerId}`, () => brandOf(gc)),
+      previewBrand(gc),
     ]);
     assertWanted(signal);
     const { firstName, rating, language, layout, look, format } = body;
@@ -347,8 +482,30 @@ export const reviewCardService = {
     return once('review-card', gc.scope, body, () => save(gc, body, reader));
   },
 
-  /** Deletes the words and the proof of consent. The posts stay in the Calendar. */
-  async remove({ organizationId, customerId }: GrowthClient, id: string): Promise<void> {
+  /** For the question before a card is deleted. */
+  async pictures(gc: GrowthClient, id: string): Promise<ReviewCardPictures> {
+    const { all, unused } = await picturesOf(gc, id);
+    return { total: all.length, unused: unused.length };
+  },
+
+  /**
+   * Deletes the words and the proof of consent. The posts stay in the Calendar, and so do the
+   * pictures unless `withPictures`; one that a post uses always stays.
+   */
+  async remove(
+    gc: GrowthClient,
+    id: string,
+    { withPictures }: { withPictures: boolean }
+  ): Promise<void> {
+    const { organizationId, customerId } = gc;
+    if (withPictures) {
+      // Before the card, which knows them: when this fails, the person can try again.
+      for (const mediaId of (await picturesOf(gc, id)).unused) {
+        await mediaService.remove(gc.scope, mediaId);
+        // Its description holds the customer's words and name.
+        await mediaRepository.update(mediaId, { alt: null });
+      }
+    }
     const { count } = await prisma.socialReviewCard.deleteMany({
       where: { id, organizationId, customerId },
     });
@@ -357,7 +514,7 @@ export const reviewCardService = {
       action: 'review_card.delete',
       targetType: 'review_card',
       targetId: id,
-      metadata: { customerId },
+      metadata: { customerId, withPictures },
     });
   },
 

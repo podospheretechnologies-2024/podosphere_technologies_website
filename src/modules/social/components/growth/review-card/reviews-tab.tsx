@@ -19,7 +19,15 @@ import { CardList } from './card-list';
 import { LookStep, type ReviewDesign } from './look-step';
 import { PostStep, reviewDraftCount } from './post-step';
 import { ReviewLinkPanel } from './review-link-panel';
-import { NEW_REVIEW, originalOf, WordsStep, type ReviewDraft } from './words-step';
+import {
+  changeDesign,
+  changeReview,
+  newReview,
+  originalOf,
+  photoIdOf,
+  type ReviewDraft,
+} from './review-state';
+import { WordsStep } from './words-step';
 
 /** What still has to be done before a save, in words for next to the button. */
 export function reviewBlocker(state: {
@@ -42,11 +50,7 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
   const { data, error: loadError, mutate } = useGrowth<ReviewCardsResponse>(REVIEW_CARD_PATH);
   const { data: channelData, error: channelError } = useChannels();
 
-  const [draft, setDraft] = useState<ReviewDraft>({ ...NEW_REVIEW, ...startWith });
-  const [consent, setConsent] = useState(false);
-  const [consentNote, setConsentNote] = useState('');
-  const [wanted, setWanted] = useState<Partial<ReviewDesign>>({});
-  const [ownCaption, setOwnCaption] = useState<string | null>(null);
+  const [review, setReview] = useState(() => newReview(startWith));
   const [ownChannels, setOwnChannels] = useState<PickedChannels | null>(null);
   const [date, setDate] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -54,6 +58,7 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
   const [result, setResult] = useState<SaveReviewCardResult | null>(null);
   const lastRequest = useRef({ body: '', id: '' });
 
+  const { draft, consent, consentNote, ownCaption, wanted } = review;
   const design: ReviewDesign = {
     layout: wanted.layout ?? 'quote',
     look: wanted.look ?? 'brand',
@@ -61,7 +66,8 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
     photo: wanted.photo ?? null,
   };
   const words = reviewWords(originalOf(draft), draft);
-  const wordsProblem = reviewWordsProblem(words);
+  const wordsProblem =
+    reviewWordsProblem(words) ?? (draft.source ? null : 'Choose where the customer wrote it.');
   const firstName = firstNameOf(draft.name);
   const caption = ownCaption ?? reviewCaption({ firstName, language: design.language });
   const channels = channelData?.channels ?? [];
@@ -74,9 +80,9 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
     hasCaption: Boolean(caption.trim()),
   });
   const isInbox = draft.way === 'inbox';
-  /** What the server draws from. The words of a message are read there again. */
+  /** What the server draws from. It reads a message again and refuses other words than these. */
   const picture = {
-    text: isInbox ? null : draft.pasted,
+    text: originalOf(draft),
     inboxMessageId: isInbox ? (draft.picked?.id ?? null) : null,
     hidePersonal: draft.hidePersonal,
     shortenTo: draft.shortenTo,
@@ -86,7 +92,7 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
     layout: design.layout,
     look: design.look,
     language: design.language,
-    photoId: design.layout === 'photo' ? (design.photo?.id ?? null) : null,
+    photoId: photoIdOf(design),
   };
 
   async function save() {
@@ -123,11 +129,7 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
   function again() {
     lastRequest.current = { body: '', id: '' };
     setResult(null);
-    setDraft(NEW_REVIEW);
-    setConsent(false);
-    setConsentNote('');
-    setWanted({ ...wanted, photo: null });
-    setOwnCaption(null);
+    setReview(newReview({}, wanted));
     setDate('');
   }
 
@@ -147,12 +149,14 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
             <WordsStep
               draft={draft}
               words={words}
-              onChange={(change, isNewText) => {
-                setDraft({ ...draft, ...change });
-                if (isNewText) setConsent(false);
+              onChange={(change) => {
+                setReview((state) => changeReview(state, change));
                 setError(null);
               }}
             />
+            {!reviewWordsProblem(words) && !draft.source && (
+              <p className="text-warning text-sm">{wordsProblem}</p>
+            )}
           </Step>
           {!wordsProblem && (
             <>
@@ -162,7 +166,7 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
                     type="checkbox"
                     className="accent-primary mt-0.5 size-5 shrink-0"
                     checked={consent}
-                    onChange={(event) => setConsent(event.target.checked)}
+                    onChange={(event) => setReview({ ...review, consent: event.target.checked })}
                   />
                   <span>
                     The customer said yes to showing these words and their first name in posts of
@@ -174,7 +178,7 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
                     value={consentNote}
                     maxLength={REVIEW_LIMITS.consentNote}
                     placeholder="WhatsApp message on 12 December"
-                    onChange={(event) => setConsentNote(event.target.value)}
+                    onChange={(event) => setReview({ ...review, consentNote: event.target.value })}
                   />
                 </Field>
                 <p className="text-muted-foreground text-xs">
@@ -184,7 +188,7 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
               <Step number={3} title="Choose the look">
                 <LookStep
                   design={design}
-                  onDesign={(change) => setWanted({ ...wanted, ...change })}
+                  onDesign={(change) => setReview((state) => changeDesign(state, change))}
                   request={picture}
                   brandReady={data?.brandReady ?? true}
                   clientId={clientId}
@@ -197,7 +201,7 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
                   <PostStep
                     caption={caption}
                     isOwnCaption={ownCaption !== null}
-                    onCaption={setOwnCaption}
+                    onCaption={(caption) => setReview({ ...review, ownCaption: caption })}
                     channels={channels}
                     providers={channelData.providers}
                     picked={chosen}
@@ -238,13 +242,10 @@ export function ReviewsTab({ startWith }: { startWith?: Partial<ReviewDraft> }) 
             reviewUrl={data.reviewUrl}
             language={data.language}
             canChange={rights.canApprove}
+            qrWarnings={data.qrWarnings}
             onSaved={() => void mutate()}
           />
-          <CardList
-            cards={data.cards}
-            canDelete={rights.canDraft}
-            onDeleted={() => void mutate()}
-          />
+          <CardList cards={data.cards} canDraft={rights.canDraft} onDeleted={() => void mutate()} />
         </>
       )}
     </div>

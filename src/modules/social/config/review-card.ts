@@ -32,6 +32,8 @@ export const REVIEW_LIMITS = {
   words: 320,
   /** What can be pasted, before it is shortened. */
   pasted: 4000,
+  /** The longest message from the inbox. Facebook takes comments of 8000. */
+  message: 10_000,
   firstName: 40,
   consentNote: 255,
   caption: 2200,

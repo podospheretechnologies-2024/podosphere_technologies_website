@@ -18,6 +18,18 @@ describe('review words', () => {
     }
   });
 
+  it('says where the words are from', () => {
+    for (const [source, name] of [
+      ['instagram', 'Instagram'],
+      ['facebook', 'Facebook'],
+      ['whatsapp', 'WhatsApp'],
+    ] as const) {
+      expect(reviewSourceLine({ source, rating: null, language: 'hindi' })).toBe(`${name} से`);
+      expect(reviewSourceLine({ source, rating: null, language: 'hinglish' })).toBe(`${name} se`);
+    }
+    expect(reviewCaption({ firstName: '', language: 'hindi' })).toContain('साझा करने के लिए');
+  });
+
   it('thanks without praise, with and without a name', () => {
     for (const language of CAPTION_LANGUAGES) {
       expect(reviewCaption({ firstName: 'Priya', language })).toContain('Priya');

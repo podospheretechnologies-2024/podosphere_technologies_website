@@ -14,7 +14,9 @@ CREATE TABLE `social_review_cards` (
     `consentAt` DATETIME(3) NOT NULL,
     `consentNote` VARCHAR(255) NULL,
     `inboxMessageId` VARCHAR(191) NULL,
+    `isPrivate` BOOLEAN NOT NULL,
     `postGroups` JSON NOT NULL,
+    `mediaIds` JSON NOT NULL,
     `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 
     INDEX `social_review_cards_organizationId_customerId_createdAt_idx`(`organizationId`, `customerId`, `createdAt`),

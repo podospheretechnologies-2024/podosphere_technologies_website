@@ -439,7 +439,8 @@ export const customerService = {
         where: { organizationId, customerId, disabledAt: null },
         data: { disabledAt: now, tokenVersion: { increment: 1 } },
       });
-      // Words and first names of the client's own customers: nobody needs them after this.
+      // Words and first names of the client's own customers: nobody needs them after this. The
+      // pictures made from them stay, like all other files and posts of the client.
       await tx.socialReviewCard.deleteMany({ where: { organizationId, customerId } });
       await tx.socialCustomer.update({
         where: { id: customerId },

@@ -146,6 +146,8 @@ interface Scene {
     width: number,
     height: number
   ) => TextBlock;
+  /** The name of the shop, used when there is no logo, is not all there. */
+  nameCut: () => void;
   drawPhoto: (
     ...place: Parameters<typeof photoSvg> extends [unknown, ...infer Rest] ? Rest : never
   ) => Promise<string>;
@@ -198,7 +200,7 @@ const quote: Compose = async (scene) => {
   const s = frame.scale;
   const mark = quoteMark(118 * s, colours.accent);
   const stars = starsPart(input.rating, 52 * s, colours.accent, emptyStar(theme.bg, theme.ink));
-  const logo = await brandPart(input.brand, theme.bg, colours.ink, 1);
+  const logo = await brandPart(input.brand, theme.bg, colours.ink, 1, { onCut: scene.nameCut });
   const foot = withLogo((room) => byline(scene, colours, room), logo, width, 40 * s);
   const line = 44 * s;
   const footTop = frame.bottom - foot.height;
@@ -234,7 +236,7 @@ const photoCard: Compose = async (scene) => {
   const width = cardWidth - pad * 2;
   const stars = starsPart(input.rating, 44 * s, colours.accent, theme.card.line);
   const mark = quoteMark(60 * s, stars.height ? mix(WHITE, colours.accent, 0.28) : colours.accent);
-  const onCard = await brandPart(input.brand, WHITE, colours.ink, 0.85);
+  const onCard = await brandPart(input.brand, WHITE, colours.ink, 0.85, { onCut: scene.nameCut });
   const head: Part = stars.height
     ? {
         width,
@@ -272,7 +274,7 @@ const photoCard: Compose = async (scene) => {
   };
 
   if (!photo) {
-    const logo = await brandPart(input.brand, theme.bg, theme.ink, 1.15);
+    const logo = await brandPart(input.brand, theme.bg, theme.ink, 1.15, { onCut: scene.nameCut });
     const above = logo.height ? logo.height + 60 * s : 0;
     const room = frame.bottom - frame.top - above - fixed;
     const block = words({ weight: 500 }, [88, 76, 68, 63, 58, 53, 49, 45, 41, 38], width, room);
@@ -331,7 +333,7 @@ const minimal: Compose = async (scene) => {
   const edge = input.format === 'story' ? 0 : 40;
   const width = inner(frame) - 96;
   const left = (frame.width - width) / 2;
-  const logo = await brandPart(input.brand, theme.bg, colours.ink, 0.95);
+  const logo = await brandPart(input.brand, theme.bg, colours.ink, 0.95, { onCut: scene.nameCut });
   const stars = starsPart(input.rating, 42 * s, colours.accent, emptyStar(theme.bg, theme.ink));
   const head = stars.height ? stars : quoteMark(56 * s, colours.accent);
   const by = byline(scene, colours, width, 'center');
@@ -377,7 +379,7 @@ export async function renderReviewPicture(input: ReviewPictureInput): Promise<Pr
   const theme = slideTheme(input.look, input.brand);
   const review = writable(input.text, 'this review');
   if (!review.text) throw new HttpError(422, 'Without its smileys this review has no words.');
-  const seen = { cut: false, soft: false };
+  const seen = { cut: false, soft: false, nameCut: false };
   const body = await LAYOUTS[input.layout]({
     input,
     frame,
@@ -395,6 +397,9 @@ export async function renderReviewPicture(input: ReviewPictureInput): Promise<Pr
       seen.cut = block.cut;
       return block;
     },
+    nameCut: () => {
+      seen.nameCut = true;
+    },
     drawPhoto: async (...place) => {
       const { svg, scale } = await photoSvg(input.photo!, ...place);
       seen.soft ||= scale > SOFT_SCALE;
@@ -408,6 +413,11 @@ export async function renderReviewPicture(input: ReviewPictureInput): Promise<Pr
   if (review.left.length > 0) {
     warnings.push(
       `The picture font cannot draw ${review.left.slice(0, 8).join(' ')}${review.left.length > 8 ? ' and more' : ''}, so ${review.left.length === 1 ? 'it is' : 'they are'} left out. The words stay as they are.`
+    );
+  }
+  if (seen.nameCut) {
+    warnings.push(
+      'The name of the shop is too long for this picture and is cut. Add a logo or a shorter name in the brand kit.'
     );
   }
   if (seen.soft) warnings.push('The photo is small and can look blurry.');

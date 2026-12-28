@@ -2,10 +2,9 @@ import 'server-only';
 import sharp from 'sharp';
 import { encode } from 'uqr';
 import type { CaptionLanguage } from '../../../config/product-post';
-import { cleanText } from '../../ai-team/slides/clean-text';
 import { NEAR_BLACK, slideTheme, WHITE } from '../../ai-team/slides/theme';
 import type { BrandVisuals } from '../../media/template-renderer';
-import { brandPart, fit, stack, textPart } from '../product-post/product-picture';
+import { brandPart, fit, stack, textPart, type Part } from '../product-post/product-picture';
 
 /** Empty squares around the code; scanners need four. */
 const QUIET_ZONE = 4;
@@ -78,6 +77,31 @@ const WORDS: Record<CaptionLanguage, { title: string; line: string }> = {
   },
 };
 
+/** The empty edge of the card. */
+const edge = 110;
+
+/** The logo, or the name of the shop over the whole width of the card, on two lines at most. */
+function brandOnCard(brand: BrandVisuals, onCut?: () => void): Promise<Part> {
+  const theme = slideTheme('brand', brand);
+  return brandPart(brand, theme.bg, theme.ink, 1.75, {
+    width: QR_CARD.width - edge * 2,
+    lines: 2,
+    align: 'center',
+    onCut,
+  });
+}
+
+/** What a person should know before the card is printed. */
+export async function qrCardWarnings(brand: BrandVisuals): Promise<string[]> {
+  const warnings: string[] = [];
+  await brandOnCard(brand, () =>
+    warnings.push(
+      'The name of the shop is too long for the card and is cut. Add a logo or a shorter name in the brand kit.'
+    )
+  );
+  return warnings;
+}
+
 /** The code on a card in the client's colours, to print and put on the counter or into a parcel. */
 export async function qrCardPng(
   url: string,
@@ -85,10 +109,9 @@ export async function qrCardPng(
 ): Promise<Buffer> {
   const { width, height, dpi } = QR_CARD;
   const theme = slideTheme('brand', brand);
-  const edge = 110;
   const room = width - edge * 2;
   const words = WORDS[language];
-  const logo = await brandPart(brand, theme.bg, theme.ink, 1.75);
+  const logo = await brandOnCard(brand);
   const title = fit(
     words.title,
     { weight: 700, lineHeight: 1.12, tracking: -0.025, balance: true },
@@ -138,7 +161,3 @@ export async function qrCardPng(
     .png()
     .toBuffer();
 }
-
-/** Letters of the brand name that the font does not have; only read when there is no logo. */
-export const qrCardMissing = (brand: BrandVisuals) =>
-  brand.logoDataUri ? [] : cleanText(brand.brandName).missing;

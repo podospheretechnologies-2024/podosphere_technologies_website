@@ -47,3 +47,14 @@ export function parseReviewLink(value: string): ReviewLinkResult {
   }
   return { url: url.href };
 }
+
+/**
+ * Whether the link opens the box to write in. A Maps link, or the short g.page name of a business,
+ * opens its page, and the customer goes on from there.
+ */
+export function opensReviewBox(link: string): boolean {
+  const { hostname, pathname, hash } = new URL(link);
+  if (hostname === 'search.google.com') return true;
+  if (hostname === 'g.page') return /\/review\/?$/.test(pathname);
+  return pathname === '/search' && hash.includes('lrd=');
+}

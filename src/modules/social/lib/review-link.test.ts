@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseReviewLink } from './review-link';
+import { opensReviewBox, parseReviewLink } from './review-link';
 
 const PLACE = 'ChIJTESTxxTESTxxTESTxxTEST';
 
@@ -44,6 +44,25 @@ describe('parseReviewLink', () => {
       '',
     ]) {
       expect(parseReviewLink(url)).toHaveProperty('problem');
+    }
+  });
+});
+
+describe('opensReviewBox', () => {
+  it('tells the box to write in from the page of the business', () => {
+    for (const link of [
+      'https://g.page/r/CTestTest/review',
+      `https://search.google.com/local/writereview?placeid=${PLACE}`,
+      'https://www.google.com/search?q=test+brand#lrd=0x1:0x2,3',
+    ]) {
+      expect(opensReviewBox(link)).toBe(true);
+    }
+    for (const link of [
+      'https://www.google.com/maps/place/Test+Brand/',
+      'https://maps.app.goo.gl/TestTest',
+      'https://g.page/testbrand',
+    ]) {
+      expect(opensReviewBox(link)).toBe(false);
     }
   });
 });

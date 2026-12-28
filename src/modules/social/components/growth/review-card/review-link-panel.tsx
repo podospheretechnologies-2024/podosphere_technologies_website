@@ -11,7 +11,7 @@ import {
   type CaptionLanguage,
 } from '../../../config/product-post';
 import { QR_PNG_SIZES, REVIEW_CARD_PATH } from '../../../config/review-card';
-import { parseReviewLink } from '../../../lib/review-link';
+import { opensReviewBox, parseReviewLink } from '../../../lib/review-link';
 import { errorText, GROWTH_API, growthCall } from '../growth-api';
 import { CopyButton, Empty, ErrorLine, Panel } from '../growth-ui';
 import { Choices } from '../product-post/design-step';
@@ -19,16 +19,22 @@ import { Choices } from '../product-post/design-step';
 const downloadClass =
   'border-border bg-surface hover:bg-surface-muted inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium transition';
 
+/** True of a Maps link. */
+const BUSINESS_PAGE = 'This link opens your business page; the customer taps Reviews there.';
+
 /** The client's Google review link, with a QR code and a card to print. */
 export function ReviewLinkPanel({
   reviewUrl,
   language: firstLanguage,
   canChange,
+  qrWarnings,
   onSaved,
 }: {
   reviewUrl: string | null;
   language: CaptionLanguage;
   canChange: boolean;
+  /** What to know before the card is printed. */
+  qrWarnings: readonly string[];
   onSaved: () => void;
 }) {
   const [typed, setTyped] = useState('');
@@ -62,8 +68,9 @@ export function ReviewLinkPanel({
   return (
     <Panel title="Review link and QR code">
       <p className="text-muted-foreground text-sm">
-        Print the code or send the link, and customers land on the box where they write a Google
-        review.
+        {reviewUrl && !opensReviewBox(reviewUrl)
+          ? `Print the code or send the link. ${BUSINESS_PAGE}`
+          : 'Print the code or send the link, and customers land on the box where they write a Google review.'}
       </p>
       <p className="border-warning/40 bg-warning/10 rounded-lg border p-3 text-sm">
         <span className="font-medium">Google’s rules:</span> never offer a gift or a discount for a
@@ -93,6 +100,10 @@ export function ReviewLinkPanel({
             />
             {parsed && 'problem' in parsed ? (
               <span className="text-danger">{parsed.problem}</span>
+            ) : parsed && !opensReviewBox(parsed.url) ? (
+              <span className="text-warning">
+                {BUSINESS_PAGE} The link under “Ask for reviews” opens the box to write in.
+              </span>
             ) : (
               <span>
                 Where to find it: in the Google Business Profile, press “Ask for reviews” and copy
@@ -176,6 +187,11 @@ export function ReviewLinkPanel({
                 unoptimized
                 className="border-border rounded-lg border"
               />
+              {qrWarnings.map((warning) => (
+                <p key={warning} className="text-warning text-xs">
+                  {warning}
+                </p>
+              ))}
               <Choices
                 label="Language of the card"
                 options={CAPTION_LANGUAGES}

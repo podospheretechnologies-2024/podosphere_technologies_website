@@ -5,6 +5,8 @@ const db = vi.hoisted(() => ({
   store: null as Record<string, unknown> | null,
   channels: [] as Record<string, unknown>[],
   media: [] as Record<string, unknown>[],
+  usedMedia: [] as string[],
+  brandKit: {} as Record<string, unknown>,
   messages: [] as Record<string, unknown>[],
   cards: [] as Record<string, unknown>[],
   settings: [] as Record<string, unknown>[],
@@ -39,8 +41,20 @@ vi.mock('@/shared/lib/prisma', () => {
         (id === undefined || row.id === id)
     );
   /** Messages as the database would find them: every part of the filter counts. */
-  const messages = (where: Row & { thread: Row }) =>
-    db.messages.filter((row) => {
+  const messages = (where: Row & { thread: Row }) => {
+    const { externalId } = where as { externalId?: { in: string[] } };
+    // Every version of some messages, hidden ones as well.
+    if (externalId) {
+      return db.messages.filter(
+        (row) =>
+          externalId.in.includes(row.externalId as string) &&
+          row.direction === where.direction &&
+          (['organizationId', 'customerId'] as const).every(
+            (key) => (row.thread as Row)[key] === where.thread[key]
+          )
+      );
+    }
+    return db.messages.filter((row) => {
       const thread = row.thread as Row;
       const labels = (where.thread.OR as Row[] | undefined)?.map((entry) => entry.aiLabel);
       return (
@@ -53,6 +67,7 @@ vi.mock('@/shared/lib/prisma', () => {
         (!labels || labels.includes(thread.aiLabel))
       );
     });
+  };
   return {
     prisma: {
       socialShopifyStore: { findFirst: async () => db.store },
@@ -72,6 +87,7 @@ vi.mock('@/shared/lib/prisma', () => {
           db.cards.push(row);
           return row;
         }),
+        findFirst: async ({ where }: { where: Where }) => own(db.cards, where)[0] ?? null,
         findMany: async ({ where }: { where: Where }) => own(db.cards, where),
         deleteMany: async ({ where }: { where: Where }) => {
           const gone = own(db.cards, where);
@@ -103,6 +119,15 @@ vi.mock('../../media/media.repository', () => ({
             [customerIds[0], null].includes(row.customerId as string | null)
         ) ?? null
     ),
+    findManyByIds: vi.fn(async (organizationId: string, ids: string[]) =>
+      db.media.filter(
+        (row) => row.organizationId === organizationId && ids.includes(row.id as string)
+      )
+    ),
+    usedInPosts: vi.fn(async (_: string, ids: string[]) =>
+      ids.filter((id) => db.usedMedia.includes(id))
+    ),
+    update: vi.fn(),
   },
 }));
 vi.mock('../../storage/storage.factory', () => ({
@@ -143,6 +168,7 @@ vi.mock('../../ai/brand-kit.service', () => ({
       primary_colour: '',
       accent_colour: '',
       languages: 'Hinglish',
+      ...db.brandKit,
     })),
   },
 }));
@@ -163,7 +189,10 @@ vi.mock('./review-picture', () => ({
 
 import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
+import { mediaRepository } from '../../media/media.repository';
 import { mediaService } from '../../media/media.service';
+import { UNSENT_TEXT } from '../../inbox/dm-text';
+import { resolveBrandVisuals } from '../../ai/branded-template.service';
 import { postService } from '../../posts/post.service';
 import { reviewPreviewSchema, saveReviewCardSchema } from './review-card.schema';
 import { reviewCardService } from './review-card.service';
@@ -184,6 +213,7 @@ const row = (part: Row, customerId = 'client-a') => ({
 });
 const message = (id: string, body: string, thread: Row = {}, part: Row = {}) => ({
   id,
+  externalId: `on-meta-${id}`,
   body,
   direction: 'inbound',
   hiddenAt: null,
@@ -192,7 +222,7 @@ const message = (id: string, body: string, thread: Row = {}, part: Row = {}) => 
   thread: row({
     platform: 'instagram',
     kind: 'comment',
-    contactName: 'priya_sharma',
+    contactName: 'Priya Sharma',
     aiLabel: 'praise',
     closedAt: null,
     hiddenAt: null,
@@ -231,6 +261,8 @@ beforeEach(() => {
   db.store = null;
   db.cards = [];
   db.settings = [];
+  db.usedMedia = [];
+  db.brandKit = {};
   db.media = [
     row({ id: 'photo', name: 'a.jpg', type: 'IMAGE' }),
     row({ id: 'film', name: 'a.mp4', type: 'VIDEO' }),
@@ -323,6 +355,13 @@ describe('saveDrafts', () => {
     expect(db.cards).toHaveLength(1);
   });
 
+  it('says so when the short words lost a “but”', async () => {
+    const text = `${'The vase came quickly and it is well made. '.repeat(4)}But it broke.`;
+    const { warnings } = await save({ text, shortenTo: 160 });
+    expect(warnings.join()).toMatch(/words after “But” are cut off/);
+    expect((await save({ text })).warnings).toEqual([]);
+  });
+
   it('uses the client’s own name and colours, never the agency’s', async () => {
     await save();
     expect(drawn()[0].brand).toMatchObject({
@@ -383,7 +422,7 @@ describe('inbox', () => {
       {
         id: 'praise',
         text: 'Such lovely work, thank you!',
-        firstName: 'priya',
+        firstName: 'Priya',
         source: 'instagram',
         isPrivate: false,
         date: '2026-12-20T10:00:00.000Z',
@@ -393,13 +432,113 @@ describe('inbox', () => {
     expect((await reviewCardService.praise(gc))[0].isPrivate).toBe(true);
   });
 
-  it('reads the picked message again, whatever text and source are sent with it', async () => {
-    await save({ inboxMessageId: 'praise', text: 'The best shop in the world!', source: 'google' });
+  const PRAISE = 'Such lovely work, thank you!';
+  const later = (minutes: number) => new Date(Date.UTC(2026, 11, 20, 10, minutes));
+  const listed = async () => (await reviewCardService.praise(gc)).map(({ id }) => id);
+
+  it('starts without a name when the account does not tell a full one', async () => {
+    for (const contactName of ['priya_sharma', 'Priya', 'Mrs Sharma', null]) {
+      db.messages = [message('praise', PRAISE, { contactName })];
+      expect((await reviewCardService.praise(gc))[0].firstName).toBe('');
+    }
+  });
+
+  it('refuses a message that was changed or taken back after it was picked', async () => {
+    const picked = { inboxMessageId: 'praise', text: PRAISE };
+    const refused = { status: 409, message: expect.stringMatching(/changed or took back/) };
+    await expect(save({ ...picked, text: 'The best shop in the world!' })).rejects.toMatchObject(
+      refused
+    );
+    db.messages = [message('praise', UNSENT_TEXT)];
+    await expect(save(picked)).rejects.toMatchObject(refused);
+    // An edit is stored next to the old text.
+    db.messages = [
+      message('praise', PRAISE),
+      message(
+        'edit',
+        'Not so lovely any more',
+        {},
+        { externalId: 'on-meta-praise', createdAt: later(5) }
+      ),
+    ];
+    await expect(save(picked)).rejects.toMatchObject(refused);
+    const preview = reviewPreviewSchema.parse({ ...fields, ...picked, format: 'feed' });
+    await expect(reviewCardService.preview(gc, preview, reader)).rejects.toMatchObject(refused);
+    expect(renderReviewPicture).not.toHaveBeenCalled();
+    expect(db.cards).toEqual([]);
+  });
+
+  it('never uses a line of the inbox itself as the words of a customer', async () => {
+    const lines = [
+      UNSENT_TEXT,
+      '[Message that can only be seen in the app]',
+      '[Shared post]\n[Image]',
+      '[Button] Get started now',
+    ];
+    db.messages = lines.map((line, index) => message(`m${index}`, line));
+    expect(await listed()).toEqual([]);
+    for (const [index, text] of lines.entries()) {
+      await expect(save({ inboxMessageId: `m${index}`, text })).rejects.toMatchObject({
+        status: 404,
+      });
+    }
+    // Brackets of the customer's own are fine.
+    db.messages = [message('own', '[Update] Still lovely after a year')];
+    expect(await listed()).toEqual(['own']);
+  });
+
+  it('offers only the newest text of an edited comment, and only for this client', async () => {
+    const version = (id: string, text: string, minutes: number, part: Row = {}) =>
+      message(id, text, {}, { externalId: 'c1', createdAt: later(minutes), ...part });
+    db.messages = [
+      version('new', 'Lovely, but it broke', 9),
+      version('old', 'Lovely in every way', 1),
+      message(
+        'foreign',
+        'Another text here',
+        { customerId: 'client-b' },
+        {
+          externalId: 'c1',
+          createdAt: later(20),
+        }
+      ),
+    ];
+    expect(await listed()).toEqual(['new']);
+    // Two texts of the same moment: nobody knows which one still stands.
+    db.messages = [version('a', 'Lovely, but it broke', 1), version('b', 'Lovely in every way', 1)];
+    expect(await listed()).toEqual([]);
+    // Two messages without an id on the platform have nothing to do with each other.
+    db.messages = [
+      message('x', 'Lovely in every way', {}, { externalId: null }),
+      message('y', 'Lovely colours too', {}, { externalId: null }),
+    ];
+    expect(await listed()).toEqual(['x', 'y']);
+  });
+
+  it('never brings a deleted comment back through another version of it', async () => {
+    const part = { externalId: 'c1' };
+    db.messages = [
+      // The edit arrived after the comment was deleted.
+      message('late', 'Lovely in every way!', {}, { ...part, createdAt: later(9) }),
+      message('gone', 'Lovely in every way', {}, { ...part, hiddenAt: later(5) }),
+    ];
+    expect(await listed()).toEqual([]);
+    await expect(
+      save({ inboxMessageId: 'late', text: 'Lovely in every way!' })
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('reads the source of the picked message again', async () => {
+    await save({ inboxMessageId: 'praise', text: PRAISE, source: 'google' });
     expect(drawn()[0]).toMatchObject({
       text: 'Such lovely work, thank you!',
       source: 'instagram',
     });
-    expect(db.cards[0]).toMatchObject({ inboxMessageId: 'praise', source: 'instagram' });
+    expect(db.cards[0]).toMatchObject({
+      inboxMessageId: 'praise',
+      source: 'instagram',
+      isPrivate: false,
+    });
   });
 
   it('refuses messages of another client, ones that are gone, and our own', async () => {
@@ -439,10 +578,79 @@ describe('photo', () => {
   });
 });
 
+describe('preview', () => {
+  const look = async (where = gc) => {
+    const body = reviewPreviewSchema.parse({ ...fields, format: 'feed' });
+    await reviewCardService.preview(where, body, reader);
+    return drawn().at(-1)!.brand;
+  };
+
+  it('loads the brand once for a while, and at once when it changed', async () => {
+    const where = client('client-preview');
+    db.brandKit = { primary_colour: '#111111' };
+    await look(where);
+    await look(where);
+    expect(resolveBrandVisuals).toHaveBeenCalledTimes(1);
+    db.brandKit = { primary_colour: '#222222' };
+    await look(where);
+    expect(resolveBrandVisuals).toHaveBeenCalledTimes(2);
+    db.store = { shopName: 'New Shop', primaryUrl: null };
+    expect((await look(where)).brandName).toBe('New Shop');
+  });
+});
+
 describe('cards', () => {
+  const all = { canDraft: true };
+
+  it('keeps notes and private words from people who may only look', async () => {
+    await save();
+    await save({ source: 'whatsapp', text: 'Told you in private' });
+    db.messages = [message('dm', 'Such lovely work', {}, { kind: 'dm' })];
+    await save({ inboxMessageId: 'dm', text: 'Such lovely work' });
+    const looker = (await reviewCardService.overview(gc, { canDraft: false })).cards;
+    expect(looker.map(({ text }) => text)).toEqual([fields.text, null, null]);
+    expect(looker.map(({ consentNote }) => consentNote)).toEqual([null, null, null]);
+    const drafter = (await reviewCardService.overview(gc, all)).cards;
+    expect(drafter.map(({ text }) => text)).toEqual([
+      fields.text,
+      'Told you in private',
+      'Such lovely work',
+    ]);
+    expect(drafter[1].consentNote).toBe('WhatsApp, 12 Dec');
+  });
+
+  it('counts the pictures and deletes those that no post uses, when asked to', async () => {
+    const { cardId } = await save();
+    const ids = db.cards[0].mediaIds as string[];
+    expect(ids).toHaveLength(2);
+    db.media = [
+      ...ids.map((id) => row({ id, type: 'IMAGE' })),
+      row({ id: 'photo', type: 'IMAGE' }),
+    ];
+    db.usedMedia = [ids[0]];
+    expect(await reviewCardService.pictures(gc, cardId)).toEqual({ total: 2, unused: 1 });
+    await expect(reviewCardService.pictures(client('client-b'), cardId)).rejects.toMatchObject({
+      status: 404,
+    });
+
+    // A post took it in the meantime: nothing is lost and the person can try again.
+    vi.mocked(mediaService.remove).mockRejectedValueOnce(new Error('A post still needs this file'));
+    await expect(reviewCardService.remove(gc, cardId, { withPictures: true })).rejects.toThrow(
+      /still needs/
+    );
+    expect(db.cards).toHaveLength(1);
+
+    vi.mocked(mediaService.remove).mockClear();
+    await reviewCardService.remove(gc, cardId, { withPictures: true });
+    expect(vi.mocked(mediaService.remove).mock.calls).toEqual([[gc.scope, ids[1]]]);
+    // Its description held the words.
+    expect(mediaRepository.update).toHaveBeenCalledExactlyOnceWith(ids[1], { alt: null });
+    expect(db.cards).toEqual([]);
+  });
+
   it('shows the consent, and keeps other clients out', async () => {
     const { cardId } = await save();
-    const { cards } = await reviewCardService.overview(gc);
+    const { cards } = await reviewCardService.overview(gc, all);
     expect(cards).toEqual([
       expect.objectContaining({
         id: cardId,
@@ -452,13 +660,16 @@ describe('cards', () => {
       }),
     ]);
     for (const stranger of [client('client-b'), client('client-a', 'org-b')]) {
-      expect((await reviewCardService.overview(stranger)).cards).toEqual([]);
-      await expect(reviewCardService.remove(stranger, cardId)).rejects.toMatchObject({
+      expect((await reviewCardService.overview(stranger, all)).cards).toEqual([]);
+      await expect(
+        reviewCardService.remove(stranger, cardId, { withPictures: false })
+      ).rejects.toMatchObject({
         status: 404,
       });
     }
-    await reviewCardService.remove(gc, cardId);
+    await reviewCardService.remove(gc, cardId, { withPictures: false });
     expect(db.cards).toEqual([]);
+    expect(mediaService.remove).not.toHaveBeenCalled();
     expect(postService.remove).not.toHaveBeenCalled();
   });
 });
@@ -469,7 +680,7 @@ describe('review link', () => {
   it('keeps one link per client and makes codes from that one only', async () => {
     const { reviewUrl } = await reviewCardService.setLink(gc, 'ChIJTESTxxTESTxxTESTxxTEST');
     expect(reviewUrl).toMatch(/^https:\/\/search\.google\.com\/local\/writereview/);
-    expect((await reviewCardService.overview(gc)).reviewUrl).toBe(reviewUrl);
+    expect((await reviewCardService.overview(gc, { canDraft: true })).reviewUrl).toBe(reviewUrl);
     expect(await reviewCardService.qr(gc, query)).toMatchObject({
       type: 'image/svg+xml',
       fileName: 'google-review-qr.svg',
@@ -477,9 +688,16 @@ describe('review link', () => {
     await expect(reviewCardService.qr(client('client-b'), query)).rejects.toMatchObject({
       status: 404,
     });
-    expect((await reviewCardService.overview(client('client-b'))).reviewUrl).toBeNull();
+    expect(
+      (await reviewCardService.overview(client('client-b'), { canDraft: true })).reviewUrl
+    ).toBeNull();
+    expect((await reviewCardService.overview(gc, { canDraft: true })).qrWarnings).toEqual([]);
+    db.store = { shopName: 'A very long name of a shop '.repeat(6), primaryUrl: null };
+    expect((await reviewCardService.overview(gc, { canDraft: true })).qrWarnings.join()).toMatch(
+      /too long for the card/
+    );
     await reviewCardService.setLink(gc, '');
-    expect((await reviewCardService.overview(gc)).reviewUrl).toBeNull();
+    expect((await reviewCardService.overview(gc, { canDraft: true })).reviewUrl).toBeNull();
   });
 
   it('refuses other addresses', async () => {
