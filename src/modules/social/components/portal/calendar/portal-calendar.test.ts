@@ -54,6 +54,42 @@ const sheet = (post: PortalPostItem, canAct = true) =>
     })
   );
 
+describe('the list of days on a phone', () => {
+  const list = (month: string, today: string, posts: PortalPostItem[]) => {
+    const initial = { ...page(posts), month, today, needsYou: [] };
+    const out = renderToStaticMarkup(createElement(PortalCalendar, { initial, canAct: true }));
+    return {
+      days: [...out.matchAll(/id="day-([\d-]+)"/g)].map(([, day]) => day),
+      earlier: out.includes('Show earlier days'),
+      out,
+    };
+  };
+  const posts = [
+    item('Old', { date: '2027-01-04T05:00:00.000Z' }),
+    item('Now', { date: '2027-01-20T05:00:00.000Z' }),
+    item('Next', { date: '2027-01-25T05:00:00.000Z' }),
+  ];
+
+  it('starts at today, with the earlier days behind a button', () => {
+    expect(list('2027-01', '2027-01-20', posts)).toMatchObject({
+      days: ['2027-01-20', '2027-01-25'],
+      earlier: true,
+    });
+    const over = list('2027-01', '2027-01-30', posts);
+    expect(over).toMatchObject({ days: [], earlier: true });
+    expect(over.out).toContain('Nothing more is planned here yet.');
+  });
+
+  it('shows a month that is over, or still to come, whole', () => {
+    for (const today of ['2027-02-02', '2026-12-26']) {
+      expect(list('2027-01', today, posts)).toMatchObject({
+        days: ['2027-01-04', '2027-01-20', '2027-01-25'],
+        earlier: false,
+      });
+    }
+  });
+});
+
 describe('PortalCalendar', () => {
   it('counts what needs the client and names the next time', () => {
     const out = calendar([
