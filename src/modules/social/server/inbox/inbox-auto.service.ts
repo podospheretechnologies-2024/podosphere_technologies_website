@@ -22,7 +22,7 @@ import type { InboxAutoReplyJob, InboxEchoJob } from './inbox-auto.queue';
 import { inboxAutoRepository, toAutoRule, toAutoSettings } from './inbox-auto.repository';
 import { channelFor } from './inbox-channels';
 import { mayGetChat } from './inbox-members';
-import { slaDueFromNow, UNSENT_TEXT } from './store-inbound';
+import { mediaColumn, slaDueFromNow, UNSENT_TEXT } from './store-inbound';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Stops a runaway: automatic messages one client's accounts may send in an hour. */
@@ -548,6 +548,7 @@ export const inboxAutoService = {
         senderName: 'Sent outside Podo Social',
         body: job.body,
         externalId: job.messageExternalId,
+        ...mediaColumn(job.media),
         createdAt: sentAt,
       },
     });
@@ -568,7 +569,7 @@ export const inboxAutoService = {
           ? {}
           : {
               lastDirection: 'outbound',
-              lastPreview: job.body.slice(0, 500),
+              lastPreview: (job.preview ?? job.body).slice(0, 500),
               firstResponseAt: thread.firstResponseAt ?? sentAt,
               unread: false,
             }),

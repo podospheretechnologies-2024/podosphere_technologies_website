@@ -14,24 +14,33 @@ import {
   META_DM_WINDOW_MS,
   META_PRIVATE_REPLY_WINDOW_MS,
   type InboxKind,
+  INSTAGRAM_DM_MAX_BYTES,
+  MESSENGER_DM_MAX,
   type InboxStatus,
   type InboxView,
 } from '../../config/inbox';
 import { WEBSITE_PLATFORM } from '../../config/website-chat';
+import { mediaLine, readInboxMessage } from '../../lib/inbox-media';
 import type {
+  InboxMediaItem,
+  InboxMessageItem,
   InboxNoteItem,
+  InboxReplyResult,
   InboxSummary,
   InboxThreadDetail,
   InboxThreadItem,
+  InboxUploadedFile,
 } from '../../types/inbox';
+import type { ChatUpload } from '../client-chat/chat-file.service';
 import { isAutoReplyOn, mayAnswerComment, queueAutoReply, queueEcho } from './inbox-auto.trigger';
 import { foundTextIn, showsSearch } from './found-text';
-import { channelFor } from './inbox-channels';
+import { channelFor, type SentMessage } from './inbox-channels';
+import { inboxFileService } from './inbox-files.service';
 import { callGraph, graphConfig, resolveChannel } from './meta-channel';
 import { assertInboxAssignee, listInboxMembers } from './inbox-members';
 import { commentNeedsReply } from './inbox-sla';
 import { leadAnswers, leadConsents, leadFormName, leadOrigin } from './lead-answers';
-import { forgetUnsent, metaTime, storeInbound } from './store-inbound';
+import { forgetUnsent, mediaColumn, metaTime, storeInbound } from './store-inbound';
 import { toVisitorInfo, VISITOR_CHANNEL, websiteReplyOptions } from './website-channel';
 import {
   LEAD_STAGES,
@@ -268,10 +277,75 @@ function commentForPrivateReply(thread: StoredThread, now = Date.now()): string 
   return used ? null : comment.externalId;
 }
 
+/** Why no file can go with a direct message now, or null. Sources: docs/INBOX_FILES.md. */
+function filesBlockedReason(thread: StoredThread, now = Date.now()): string | null {
+  if (commentForPrivateReply(thread, now)) {
+    return 'The first private message after a comment can only be text. Photos and files can follow once the person has answered.';
+  }
+  return lastInboundOf(thread, 'dm')
+    ? null
+    : 'Photos and files can go out once the person has written to you directly.';
+}
+
+/**
+ * Meta fetches every file before it answers. A web server in between gives up on a request after
+ * about a minute, and then nobody would know what went out, so no new part starts after this.
+ */
+const SEND_BUDGET_MS = 30_000;
+
+/** Why a later part of a reply did not go out, for the person who sends it. */
+function partProblem(error: unknown): string {
+  if (error instanceof HttpError) return error.message;
+  console.error('[inbox] a part of a reply failed', error);
+  return 'Meta did not answer, so look in the app whether the next one arrived.';
+}
+
+/** Checked before a file goes out, so its text is not refused after it. */
+function assertTextFits(platform: string, text: string): void {
+  const long =
+    platform === 'instagram'
+      ? Buffer.byteLength(text) > INSTAGRAM_DM_MAX_BYTES
+      : text.length >= MESSENGER_DM_MAX;
+  if (long) throw new HttpError(400, 'The text is longer than Meta allows. Make it shorter.');
+}
+
+function mapMessage(row: {
+  id: string;
+  direction: string;
+  body: string;
+  media?: unknown;
+  kind: string | null;
+  sentBy: string | null;
+  senderName: string | null;
+  hiddenAt?: Date | null;
+  createdAt: Date;
+}): InboxMessageItem {
+  return {
+    id: row.id,
+    direction: row.direction,
+    ...readInboxMessage(row.body, row.media),
+    kind: row.kind === 'comment' || row.kind === 'dm' ? row.kind : null,
+    sentBy: row.sentBy,
+    senderName: row.senderName,
+    hiddenAt: row.hiddenAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 /** How the team can answer now, and what stands in the way of a direct message. */
 function replyOptions(
   thread: StoredThread,
   now = Date.now()
+): Pick<
+  InboxThreadDetail,
+  'canReplyAs' | 'dmBlockedReason' | 'filesBlockedReason' | 'dmWindowEndsAt'
+> {
+  return { ...directOptions(thread, now), filesBlockedReason: filesBlockedReason(thread, now) };
+}
+
+function directOptions(
+  thread: StoredThread,
+  now: number
 ): Pick<InboxThreadDetail, 'canReplyAs' | 'dmBlockedReason' | 'dmWindowEndsAt'> {
   const canReplyAs: ThreadKind[] = [];
   if (lastInboundOf(thread, 'comment')?.externalId && !thread.closedAt) canReplyAs.push('comment');
@@ -501,16 +575,7 @@ export const inboxService = {
     const visitor = thread.websiteVisitor;
     return {
       ...mapThread(thread),
-      messages: thread.messages.map((message) => ({
-        id: message.id,
-        direction: message.direction,
-        body: message.body,
-        kind: message.kind === 'comment' || message.kind === 'dm' ? message.kind : null,
-        sentBy: message.sentBy,
-        senderName: message.senderName,
-        hiddenAt: message.hiddenAt?.toISOString() ?? null,
-        createdAt: message.createdAt.toISOString(),
-      })),
+      messages: thread.messages.map(mapMessage),
       notes: thread.notes.map(mapNote),
       ...(thread.platform === WEBSITE_PLATFORM
         ? websiteReplyOptions(visitor)
@@ -604,42 +669,112 @@ export const inboxService = {
     return { open, unread, waiting, mine, labels: labels.map(({ label }) => label) };
   },
 
+  /** Stores a file for the next reply in this chat. Needs the same chat as the reply itself. */
+  async uploadFile(
+    scope: ClientScope,
+    threadId: string,
+    upload: ChatUpload
+  ): Promise<InboxUploadedFile> {
+    const thread = await prisma.socialInboxThread.findFirst({
+      where: { id: threadId, ...scopeWhere(scope) },
+      select: { id: true, organizationId: true, platform: true },
+    });
+    if (!thread) throw new HttpError(404, 'Thread not found');
+    if (!channelFor(thread.platform).sendFile) {
+      throw new HttpError(400, 'Files cannot be sent in this chat.');
+    }
+    return inboxFileService.upload(thread, upload);
+  },
+
   /**
    * A person's reply. `as` chooses between the public answer under the comment and a direct
-   * message; by default it goes the way the person wrote last.
+   * message; by default it goes the way the person wrote last. `files` are upload tokens: every
+   * file is a message of its own, in order, and the text comes last. When Meta refuses one, the
+   * rest stays unsent and `unsent` says what and why.
    */
   async reply(
     scope: ClientScope,
     threadId: string,
     text: string,
-    options?: { as?: InboxKind; sentBy?: 'team' | 'client'; senderName?: string | null }
-  ) {
+    options?: {
+      as?: InboxKind;
+      sentBy?: 'team' | 'client';
+      senderName?: string | null;
+      files?: string[];
+    }
+  ): Promise<InboxReplyResult> {
     const body = text.trim();
-    if (!body) throw new HttpError(400, 'Reply text is required');
+    const tokens = [...new Set(options?.files)];
+    if (!body && tokens.length === 0) throw new HttpError(400, 'Reply text is required');
 
     const thread = await loadThreadInScope(scope, threadId);
     const kind = options?.as ?? resolveKind(thread, thread.messages);
     const channel = channelFor(thread.platform);
     // A direct message goes to the person; after a comment only, it hangs on that comment.
     const privateReplyTo = kind === 'dm' ? commentForPrivateReply(thread) : null;
-    const sent =
-      kind === 'comment'
-        ? await channel.replyToComment(scope, thread, lastInboundCommentId(thread), body)
-        : privateReplyTo
-          ? await channel.sendPrivateReply(scope, thread, privateReplyTo, body)
-          : await channel.sendDirect(scope, thread, body);
 
-    const message = await prisma.socialInboxMessage.create({
-      data: {
-        threadId: thread.id,
-        direction: 'outbound',
-        kind,
-        sentBy: options?.sentBy ?? 'team',
-        senderName: options?.senderName?.slice(0, 120) ?? null,
-        body,
-        externalId: sent.externalId,
-      },
-    });
+    // Everything that can be refused is refused before the first part goes out.
+    if (tokens.length > 0) {
+      if (kind === 'comment') {
+        throw new HttpError(400, 'Photos and files can only go in a private message.');
+      }
+      const reason = channel.sendFile
+        ? filesBlockedReason(thread)
+        : 'Files cannot be sent in this chat.';
+      if (reason) throw new HttpError(400, reason);
+      assertTextFits(thread.platform, body);
+    }
+    const files = await inboxFileService.resolve(thread, tokens);
+
+    const sendText = () =>
+      kind === 'comment'
+        ? channel.replyToComment(scope, thread, lastInboundCommentId(thread), body)
+        : privateReplyTo
+          ? channel.sendPrivateReply(scope, thread, privateReplyTo, body)
+          : channel.sendDirect(scope, thread, body);
+    const parts: { body: string; media: InboxMediaItem[]; send: () => Promise<SentMessage> }[] = [
+      ...files.map((file) => ({
+        body: mediaLine(file),
+        media: [file],
+        send: () => channel.sendFile!(scope, thread, file),
+      })),
+      ...(body ? [{ body, media: [], send: sendText }] : []),
+    ];
+
+    const messages: InboxMessageItem[] = [];
+    let channelInternalId = thread.channelInternalId;
+    let reason: string | null = null;
+    const startedAt = Date.now();
+    for (const part of parts) {
+      if (messages.length > 0 && Date.now() - startedAt > SEND_BUDGET_MS) {
+        reason = 'Meta is slow right now.';
+        break;
+      }
+      let sent: SentMessage;
+      try {
+        sent = await part.send();
+      } catch (error) {
+        // Nothing went out: an ordinary error, and the composer keeps everything.
+        if (messages.length === 0) throw error;
+        reason = partProblem(error);
+        break;
+      }
+      channelInternalId ??= sent.integration?.internalId ?? null;
+      // Saved one by one: Meta's echo of the first can come while the next still goes out.
+      const row = await prisma.socialInboxMessage.create({
+        data: {
+          threadId: thread.id,
+          direction: 'outbound',
+          kind,
+          sentBy: options?.sentBy ?? 'team',
+          senderName: options?.senderName?.slice(0, 120) ?? null,
+          body: part.body,
+          ...mediaColumn(part.media),
+          externalId: sent.externalId,
+        },
+      });
+      messages.push(mapMessage(row));
+    }
 
     // A person answered, so auto replies stay out of this chat until it is closed or resumed.
     // A website chat never gets any, so there is nothing to pause.
@@ -649,30 +784,24 @@ export const inboxService = {
     const updated = await prisma.socialInboxThread.update({
       where: { id: thread.id },
       data: {
-        lastPreview: body.slice(0, 500),
+        lastPreview: parts[messages.length - 1].body.slice(0, 500),
         lastMessageAt: new Date(),
         lastDirection: 'outbound',
         unread: false,
         firstResponseAt: thread.firstResponseAt ?? new Date(),
         ...(autoReplyOn ? { autoPausedAt: new Date() } : {}),
         ...(thread.kind ? {} : { kind }),
-        ...(thread.channelInternalId ? {} : { channelInternalId: sent.integration?.internalId }),
+        ...(thread.channelInternalId ? {} : { channelInternalId }),
       },
       include: THREAD_INCLUDE,
     });
 
     return {
       ...mapThread(updated),
-      message: {
-        id: message.id,
-        direction: message.direction,
-        body: message.body,
-        kind,
-        sentBy: message.sentBy,
-        senderName: message.senderName,
-        hiddenAt: null,
-        createdAt: message.createdAt.toISOString(),
-      },
+      message: messages[messages.length - 1],
+      messages,
+      // The text goes last, so whenever something stopped, it is among what is left.
+      unsent: reason ? { files: tokens.slice(messages.length), text: body, reason } : null,
     };
   },
 
@@ -1102,7 +1231,7 @@ export const inboxService = {
               platform,
               contactExternalId,
               messageExternalId,
-              body: content.body,
+              ...content,
               sentAt: event.timestamp ?? Date.now(),
             });
           }
@@ -1116,9 +1245,8 @@ export const inboxService = {
           channelInternalId: entry.id,
           contactExternalId: sender,
           messageExternalId: event.message?.mid ?? null,
-          body: content.body,
+          ...content,
           sentAt: metaTime(event.timestamp),
-          preview: content.preview,
           lookUpName: () => resolveContactName(entry.id, platform, sender),
           needsReply: true,
         });

@@ -5,9 +5,10 @@ import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
-import { INBOX_NOTE_MAX } from '../../config/inbox';
+import { INBOX_FILES_MAX, INBOX_NOTE_MAX } from '../../config/inbox';
 import { WEBSITE_PLATFORM } from '../../config/website-chat';
 import { useNow } from '../../hooks/use-inbox';
+import { useInboxFiles } from '../../hooks/use-inbox-files';
 import { useSavedReplies } from '../../hooks/use-inbox-tools';
 import {
   appendText,
@@ -15,15 +16,17 @@ import {
   errorText,
   isLongForInstagram,
   LONG_FOR_INSTAGRAM,
+  partlySentText,
   timeLeft,
   type ComposerMode,
 } from '../../lib/inbox.client';
 import { savedRepliesFor, type OwnedSavedReply } from '../../lib/inbox-tools.client';
 import { fillSavedReply } from '../../lib/saved-reply-vars';
 import { visitorLine } from '../../lib/website-chat.client';
-import type { InboxThreadDetail } from '../../types/inbox';
+import type { InboxReplyResult, InboxThreadDetail } from '../../types/inbox';
 import { inboxTabHref } from './inbox-tabs';
 import { MenuButton, MenuItem } from './menu-button';
+import { AttachButton, ReplyFileChips } from './reply-files';
 
 const REPLY_MAX = 8000;
 const FILTER_SAVED_FROM = 9;
@@ -50,7 +53,8 @@ export function ChatComposer({
   userName: string | null;
   drafts: Record<string, string>;
   setDraft: (key: string, text: string) => void;
-  onSend: (mode: ComposerMode, text: string) => Promise<void>;
+  /** Answers null for a note, which is saved and not sent. */
+  onSend: (mode: ComposerMode, text: string, files: string[]) => Promise<InboxReplyResult | null>;
 }) {
   const now = useNow();
   const saved = useSavedReplies();
@@ -58,6 +62,7 @@ export function ChatComposer({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const tray = useInboxFiles(chat.id);
 
   const mode = picked ?? defaultComposerMode(chat.kind, chat.canReplyAs);
   const isNote = mode === 'note';
@@ -69,6 +74,13 @@ export function ChatComposer({
   const text = drafts[draftKey] ?? '';
   const allowed = isNote || chat.canReplyAs.includes(mode);
   const canDm = chat.canReplyAs.includes('dm');
+  // Files only go in a private message. In another mode they wait, and never go along unseen.
+  const isDm = mode === 'dm' && !isWebsite;
+  const files = isDm ? tray.files : [];
+  const filesReady = files.every(({ status }) => status === 'ready');
+  const filesBlocked = files.length > 0 && chat.filesBlockedReason;
+  const canSend =
+    !sending && allowed && filesReady && !filesBlocked && Boolean(text.trim() || files.length);
   const windowLeft = timeLeft(chat.dmWindowEndsAt, now);
   const modes: ComposerMode[] =
     chat.canReplyAs.includes('comment') || mode === 'comment'
@@ -81,22 +93,39 @@ export function ChatComposer({
     setDraft(draftKey, value);
   }
 
+  function addFiles(picked: File[]) {
+    setPicked(mode);
+    tray.add(picked);
+  }
+
   function insert(value: string) {
     type(appendText(text, value));
     requestAnimationFrame(() => inputRef.current?.focus());
   }
 
   async function send() {
-    if (sending || !allowed || !text.trim()) return;
+    if (!canSend) return;
     setSending(true);
     setError(null);
     try {
-      await onSend(mode, text.trim());
-      setDraft(draftKey, '');
+      const result = await onSend(
+        mode,
+        text.trim(),
+        files.flatMap(({ token }) => token ?? [])
+      );
+      if (files.length > 0) tray.keepOnly(result?.unsent?.files ?? []);
+      setDraft(draftKey, result?.unsent?.text ?? '');
+      if (result?.unsent) {
+        // Stay in this mode: what is left is still a private message.
+        setPicked(mode);
+        setError(partlySentText(result));
+        return;
+      }
       // The next answer follows the person's last message again, public or private.
       setPicked(null);
     } catch (err) {
-      setError(`${errorText(err, 'Could not send')} Your text is still here.`);
+      const kept = files.length > 0 ? 'Your text and files are' : 'Your text is';
+      setError(`${errorText(err, 'Could not send')} ${kept} still here.`);
     } finally {
       setSending(false);
     }
@@ -184,6 +213,13 @@ export function ChatComposer({
       {mode === 'dm' && chat.platform === 'instagram' && isLongForInstagram(text) && (
         <p className="text-warning mb-2 text-xs">{LONG_FOR_INSTAGRAM}</p>
       )}
+      {isDm && <ReplyFileChips tray={tray} sending={sending} />}
+      {!isDm && tray.files.length > 0 && (
+        <p className="text-muted-foreground mb-2 text-xs">
+          Your files are not part of this. They stay under Send DM.
+        </p>
+      )}
+      {filesBlocked && <p className="text-warning mb-2 text-xs">{filesBlocked}</p>}
       {error && (
         <p role="alert" className="text-danger bg-danger/10 mb-2 rounded-lg px-3 py-2 text-xs">
           {error}
@@ -197,6 +233,13 @@ export function ChatComposer({
           void send();
         }}
       >
+        {isDm && (
+          <AttachButton
+            onPick={addFiles}
+            disabled={sending || !allowed || tray.files.length >= INBOX_FILES_MAX}
+            blockedReason={chat.filesBlockedReason}
+          />
+        )}
         <textarea
           ref={inputRef}
           value={text}
@@ -214,7 +257,7 @@ export function ChatComposer({
           }}
           className="border-border bg-surface placeholder:text-muted-foreground focus:border-primary field-sizing-content max-h-36 min-h-14 min-w-0 flex-1 resize-none rounded-xl border px-3 py-2 text-sm"
         />
-        <Button type="submit" disabled={sending || !allowed || !text.trim()}>
+        <Button type="submit" disabled={!canSend}>
           <SendHorizontal className="hidden size-4 sm:block" aria-hidden />
           {sending ? 'Sending…' : textOf(mode).send}
         </Button>

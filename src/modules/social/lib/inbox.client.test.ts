@@ -18,6 +18,7 @@ import {
   mergePages,
   newAutoRule,
   NO_INBOX_FILTERS,
+  partlySentText,
   platformName,
   timeLeft,
 } from './inbox.client';
@@ -27,6 +28,7 @@ function message(id: string, createdAt: string, rest: Partial<InboxMessageItem> 
     id,
     direction: 'inbound',
     body: id,
+    media: [],
     kind: 'dm',
     sentBy: null,
     senderName: null,
@@ -272,5 +274,45 @@ describe('autoReplyBlocker', () => {
       autoReplyBlocker({ channels: [channel], rules: [{ ...active, active: false }] })
     ).toMatch(/rule/);
     expect(autoReplyBlocker({ channels: [channel], rules: [active] })).toBeNull();
+  });
+});
+
+describe('photos in a chat', () => {
+  const photo = (id: string, createdAt: string, rest: Partial<InboxMessageItem> = {}) =>
+    message(id, createdAt, {
+      direction: 'outbound',
+      body: '',
+      media: [{ type: 'image', url: `/api/social/media/files/${id}.jpg`, name: null }],
+      ...rest,
+    });
+
+  it('shows photos sent one after the other as one block, and nothing else with them', () => {
+    const items = buildTimeline(
+      [
+        photo('a', '2026-12-28T10:00:00Z'),
+        photo('b', '2026-12-28T10:00:05Z'),
+        message('text', '2026-12-28T10:00:09Z', { direction: 'outbound' }),
+        photo('c', '2026-12-28T10:00:12Z'),
+        photo('later', '2026-12-28T10:30:00Z'),
+        photo('theirs', '2026-12-28T10:30:05Z', { direction: 'inbound' }),
+      ],
+      []
+    ).filter((item) => item.type === 'message');
+    expect(items.map((item) => [item.id, item.message.media.length])).toEqual([
+      ['a', 2],
+      ['text', 0],
+      ['c', 1],
+      ['later', 1],
+      ['theirs', 1],
+    ]);
+  });
+
+  it('says how much of a reply went out', () => {
+    const result = { messages: [photo('a', ''), photo('b', '')], unsent: null };
+    expect(partlySentText(result as never)).toBeNull();
+    const unsent = { files: ['t3'], text: 'Here you go', reason: 'Meta is slow right now.' };
+    expect(partlySentText({ ...result, unsent } as never)).toMatch(
+      /^2 of 4 sent\. Meta is slow right now\./
+    );
   });
 });

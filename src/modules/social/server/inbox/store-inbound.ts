@@ -1,6 +1,8 @@
 import 'server-only';
+import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import type { InboxKind } from '../../config/inbox';
+import type { InboxMediaItem } from '../../types/inbox';
 import { slaChangeForInbound } from './inbox-sla';
 import { DEFAULT_INBOX_SLA_HOURS } from './inbox.schema';
 
@@ -21,6 +23,8 @@ export interface InboundMessage {
   /** The message or comment id, used to skip a repeated delivery. */
   messageExternalId: string | null;
   body: string;
+  /** Pictures, videos and files that came with it. */
+  media?: InboxMediaItem[];
   /** When the person sent it, if the service says so. Defaults to now. */
   sentAt?: Date | null;
   /** Short version for the list, when the body holds long links. */
@@ -31,6 +35,13 @@ export interface InboundMessage {
   lookUpName?: () => Promise<string | null>;
   /** False for reactions such as an emoji comment: kept, but no answer is owed. */
   needsReply: boolean;
+}
+
+/** The `media` column, left empty for a message that is only text. */
+export function mediaColumn(media: InboxMediaItem[] | undefined): {
+  media?: Prisma.InputJsonArray;
+} {
+  return media?.length ? { media: media.map(({ type, url, name }) => ({ type, url, name })) } : {};
 }
 
 export interface StoredInbound {
@@ -107,6 +118,7 @@ export async function storeInbound(input: InboundMessage): Promise<StoredInbound
       kind: input.kind,
       body: input.body,
       externalId: input.messageExternalId,
+      ...mediaColumn(input.media),
       ...(input.sentAt && input.sentAt < now ? { createdAt: input.sentAt } : {}),
     },
   });
@@ -115,7 +127,7 @@ export async function storeInbound(input: InboundMessage): Promise<StoredInbound
 
 export const UNSENT_TEXT = '[Message unsent by the person]';
 
-/** The person took a message back. Meta asks us to drop its text too; the chat keeps a marker. */
+/** The person took a message back. Meta asks us to drop its text and pictures too; the chat keeps a marker. */
 export async function forgetUnsent(
   organizationId: string,
   platform: string,
@@ -132,7 +144,7 @@ export async function forgetUnsent(
   if (!message) return;
   await prisma.socialInboxMessage.update({
     where: { id: message.id },
-    data: { body: UNSENT_TEXT },
+    data: { body: UNSENT_TEXT, media: Prisma.DbNull },
   });
   await prisma.socialInboxThread.updateMany({
     where: { id: message.threadId, lastPreview: message.body.slice(0, 500) },

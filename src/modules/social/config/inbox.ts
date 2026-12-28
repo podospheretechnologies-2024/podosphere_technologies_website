@@ -25,6 +25,30 @@ export const META_DM_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** Meta: one private message per comment, within 7 days of the comment. */
 export const META_PRIVATE_REPLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Meta's text limits: 1,000 bytes on Instagram, 2,000 characters on Messenger. */
+export const INSTAGRAM_DM_MAX_BYTES = 1000;
+export const MESSENGER_DM_MAX = 2000;
+
+/** Files in one reply. Each goes out as its own message. Limits and sources: docs/INBOX_FILES.md. */
+export const INBOX_FILES_MAX = 10;
+/** What Meta takes per picture. A bigger one is made smaller here. */
+export const INBOX_IMAGE_SEND_MAX = 8 * 1024 * 1024;
+/** Meta's limit for a video or a PDF, and ours for a picture before it is made smaller. */
+export const INBOX_FILE_MAX = 25 * 1024 * 1024;
+/** What a person can pick. The server looks at the real content and converts pictures. */
+export const INBOX_FILE_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/tiff',
+  'video/mp4',
+  'application/pdf',
+] as const;
+
+export const INBOX_MEDIA_TYPES = ['image', 'video', 'audio', 'file'] as const;
+export type InboxMediaType = (typeof INBOX_MEDIA_TYPES)[number];
+
 export const INBOX_AUTO_DM_MAX = 900;
 export const INBOX_AUTO_COMMENT_MAX = 300;
 

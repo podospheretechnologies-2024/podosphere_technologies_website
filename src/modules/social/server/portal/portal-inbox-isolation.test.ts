@@ -198,6 +198,35 @@ describe('portal inbox tenant isolation', () => {
     db.clientApprover.findFirst.mockReset().mockResolvedValue(null);
   });
 
+  it('shows pictures as pictures, and never loads one from an unknown host', async () => {
+    const own = '/api/social/media/files/2026/12/a.jpg';
+    const row = (id: string, body: string, media: unknown) => ({
+      id,
+      direction: 'inbound',
+      sentBy: null,
+      body,
+      media,
+      createdAt: new Date(),
+    });
+    db.socialInboxThread.findFirst.mockResolvedValueOnce({
+      id: 'thread-a',
+      platform: 'instagram',
+      kind: 'dm',
+      lastMessageAt: new Date(),
+      messages: [
+        row('new', '[Image]', [{ type: 'image', url: own, name: null }]),
+        row('old', '[Image] https://scontent.xx.fbcdn.net/a.jpg', null),
+        row('odd', '[Image] https://evil.test/a.jpg', null),
+      ],
+    });
+    const { messages } = await portalInboxService.getThread(sessionA, 'thread-a');
+    expect(messages.map(({ body, media }) => [body, media.map(({ url }) => url)])).toEqual([
+      ['', [own]],
+      ['', ['https://scontent.xx.fbcdn.net/a.jpg']],
+      ['[Image] https://evil.test/a.jpg', []],
+    ]);
+  });
+
   it('never uses another client id when building scope for reply', async () => {
     db.socialIntegration.findMany.mockResolvedValue([{ internalId: 'page-a' }]);
     db.socialInboxThread.findFirst.mockResolvedValueOnce({

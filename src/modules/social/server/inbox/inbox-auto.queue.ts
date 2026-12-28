@@ -1,5 +1,6 @@
 import { Queue } from 'bullmq';
 import { createQueueConnection } from '@/shared/lib/queue';
+import type { InboxMediaItem } from '../../types/inbox';
 
 export const INBOX_QUEUE_NAME = 'social-inbox-queue';
 
@@ -26,6 +27,9 @@ export interface InboxEchoJob {
   contactExternalId: string;
   messageExternalId: string;
   body: string;
+  /** Missing on jobs from before these were kept. */
+  preview?: string;
+  media?: InboxMediaItem[];
   /** When Meta says it was sent (ms). */
   sentAt: number;
 }
