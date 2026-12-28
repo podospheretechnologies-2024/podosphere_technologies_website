@@ -4,6 +4,8 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({}) }));
 vi.mock('@/shared/lib/queue', () => ({ createQueueConnection: vi.fn() }));
 vi.mock('../inbox/inbox.service', () => ({ backfillInboxContactNames: vi.fn() }));
+vi.mock('./linkedin-sync', () => ({ syncLinkedIn: vi.fn() }));
+vi.mock('./youtube-sync', () => ({ syncYouTube: vi.fn() }));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialIntegration: { findMany: vi.fn().mockResolvedValue([]) },
@@ -15,6 +17,7 @@ vi.mock('@/shared/lib/prisma', () => ({
 import { prisma } from '@/shared/lib/prisma';
 import { ANALYTICS_JOB } from './analytics.queue';
 import { processJob } from './analytics.worker';
+import { syncYouTube } from './youtube-sync';
 
 const { syncPosts, syncPostMetrics, syncDailyInsights } = ANALYTICS_JOB;
 
@@ -40,5 +43,28 @@ describe('Facebook and Instagram sync', () => {
 
   it('reads every workspace on its own timer', async () => {
     expect(await workspacesRead(undefined)).toEqual(Array(5).fill(undefined));
+  });
+});
+
+describe('sync of other platforms', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  it('runs with the same job, once, and never fails it', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(syncYouTube).mockRejectedValueOnce(new Error('quota'));
+    const data = { organizationId: 'org-a' };
+    await processJob({ name: syncPosts, data });
+    await processJob({ name: syncDailyInsights, data });
+    await processJob({ name: syncPostMetrics, data, attemptsMade: 1 });
+    await processJob({ name: ANALYTICS_JOB.inboxNamesBackfill, data });
+    expect(vi.mocked(syncYouTube).mock.calls).toEqual([
+      ['posts', data],
+      ['daily-numbers', data],
+    ]);
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
   });
 });

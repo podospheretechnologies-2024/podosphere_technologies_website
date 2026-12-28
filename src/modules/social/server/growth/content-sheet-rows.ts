@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { baseProvider, preferPages } from '../../config/channel-traits';
 import type { GoogleSheetRow } from '../../types/google-sheets';
 
 /**
@@ -244,8 +245,15 @@ const PLATFORMS: { id: string; label: string; pattern: RegExp }[] = [
 ];
 const DEFAULT_PLATFORMS = ['instagram', 'facebook'];
 
+const PERSONAL_PROFILE = /linked ?in \W?(personal|profile)\b/;
+
+function platformText(values: Values): string {
+  return (pickValue(values, PLATFORM_HINTS) ?? '').toLowerCase().replace(/_/g, ' ');
+}
+
+/** Part of `rowKey`: a page and a profile are both "linkedin", so no row is added a second time. */
 export function namedPlatforms(values: Values): string[] {
-  const text = (pickValue(values, PLATFORM_HINTS) ?? '').toLowerCase().replace(/_/g, ' ');
+  const text = platformText(values);
   return PLATFORMS.filter(({ pattern }) => pattern.test(text)).map(({ id }) => id);
 }
 
@@ -256,8 +264,16 @@ export function rowChannels<T extends { providerIdentifier: string }>(
 ): { channels: T[] } | { problem: string } {
   const named = namedPlatforms(values);
   const wanted = named.length > 0 ? named : DEFAULT_PLATFORMS;
-  const matches = channels.filter((channel) => wanted.includes(channel.providerIdentifier));
-  if (matches.length > 0) return { channels: matches };
+  const matches = channels.filter((channel) =>
+    wanted.includes(baseProvider(channel.providerIdentifier))
+  );
+  // "LinkedIn" goes to the company page when there is one, "LinkedIn personal" to the profile.
+  const personal = PERSONAL_PROFILE.test(platformText(values))
+    ? matches.filter(({ providerIdentifier }) => wanted.includes(providerIdentifier))
+    : [];
+  if (matches.length > 0) {
+    return { channels: personal.length > 0 ? personal : preferPages(matches) };
+  }
   const labels = PLATFORMS.filter(({ id }) => wanted.includes(id)).map(({ label }) => label);
   return { problem: `${labels.join(named.length > 0 ? ' and ' : ' or ')} not connected` };
 }

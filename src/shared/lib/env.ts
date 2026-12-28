@@ -79,6 +79,10 @@ const serverEnvSchema = z.object({
   // Pinterest (OAuth + /v5/pins). Optional — Connect stays disabled until both are set.
   PINTEREST_CLIENT_ID: z.string().optional(),
   PINTEREST_CLIENT_SECRET: z.string().optional(),
+  // LinkedIn company pages. An OAuth app of their own: LinkedIn does not allow the page permissions
+  // on the app of the personal profile (LINKEDIN_CLIENT_*). Optional, like that one.
+  LINKEDIN_PAGE_CLIENT_ID: z.string().optional(),
+  LINKEDIN_PAGE_CLIENT_SECRET: z.string().optional(),
   // Meta app id for WhatsApp Embedded Signup (client-side FB.login).
   META_APP_ID: z.string().optional(),
   WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID: z.string().optional(),

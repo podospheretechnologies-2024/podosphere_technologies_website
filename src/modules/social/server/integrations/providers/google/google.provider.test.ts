@@ -46,6 +46,19 @@ describe('YouTubeProvider', () => {
     expect(calledUrls().some((u) => u.includes('userinfo'))).toBe(false);
   });
 
+  it('keeps what the person allowed', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ access_token: 'at', scope: 'scope-a scope-b' }))
+      .mockResolvedValueOnce(json({ items: [{ id: 'UC123' }] }));
+    const params = { code: 'c', codeVerifier: '', redirectUri: 'r' };
+    const out = await new YouTubeProvider().authenticate(params);
+    expect(out).toMatchObject({ grantedScopes: ['scope-a', 'scope-b'] });
+  });
+
+  it('never revokes on removal: Google would cut off every channel of that person', () => {
+    expect(new YouTubeProvider()).not.toHaveProperty('onDisconnect');
+  });
+
   it('explains when the Google account has no channel', async () => {
     fetchMock.mockResolvedValueOnce(json({ access_token: 'at' })).mockResolvedValueOnce(json({ items: [] }));
     await expect(new YouTubeProvider().authenticate({ code: 'c', codeVerifier: '', redirectUri: 'r' })).rejects.toThrow(

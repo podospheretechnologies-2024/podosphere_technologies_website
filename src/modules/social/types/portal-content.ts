@@ -1,3 +1,4 @@
+import type { OptionLine } from '../config/channel-options';
 import type { MediaFormat } from '../config/media';
 import type { ClientNote } from '../lib/client-notes';
 import type { MediaKind } from './media';
@@ -26,6 +27,8 @@ export interface PortalPostChannel extends PortalPostContent {
   permalink?: string;
   /** Follow-up posts and the first comment, in the order they go out. */
   comments: PortalPostContent[];
+  /** What the team filled in for this channel only, e.g. the title of a video. */
+  details?: OptionLine[];
 }
 
 export interface PortalPostItem extends PortalPostContent {

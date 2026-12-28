@@ -6,6 +6,7 @@ import { type ClientScope, scopeWhere } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { BRAND_KIT_FIELDS } from '../../config/brand-kit';
 import { MAIN_DAILY_METRICS } from '../../config/daily-metrics';
+import { preferPages } from '../../config/channel-traits';
 import { isOnHold } from '../../config/hold';
 import { publishProblem, type PublishRuleMedia } from '../../config/publish-rules';
 import { TAG_DEFAULT_COLOR } from '../../config/settings';
@@ -377,7 +378,7 @@ async function loadContext(organizationId: string, customerId: string, timeZone:
   const since = new Date();
   since.setUTCDate(since.getUTCDate() - INSIGHT_LOOKBACK_DAYS);
 
-  const [customer, brandKit, integrations] = await Promise.all([
+  const [customer, brandKit, channels] = await Promise.all([
     prisma.socialCustomer.findFirst({
       where: { id: customerId, organizationId, deletedAt: null },
       select: {
@@ -395,6 +396,9 @@ async function loadContext(organizationId: string, customerId: string, timeZone:
       orderBy: { createdAt: 'asc' },
     }),
   ]);
+
+  // LinkedIn is planned for the company page, or for the personal profile without one: never both.
+  const integrations = preferPages(channels);
 
   if (!customer) {
     throw new HttpError(404, 'Client not found');
