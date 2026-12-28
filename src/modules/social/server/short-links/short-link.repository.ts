@@ -20,9 +20,10 @@ export interface ShortLinkCreateData {
 }
 
 export const shortLinkRepository = {
+  /** The links made by hand; those of a post are on the Growth desk. */
   list(scope: ClientScope): Promise<SocialShortLink[]> {
     return prisma.socialShortLink.findMany({
-      where: { ...scopeWhere(scope), deletedAt: null, postGroup: null },
+      where: { ...scopeWhere(scope), deletedAt: null, kind: null },
       orderBy: { createdAt: 'desc' },
     });
   },

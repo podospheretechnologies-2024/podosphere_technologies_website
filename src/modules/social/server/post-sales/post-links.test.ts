@@ -6,6 +6,7 @@ const db = vi.hoisted(() => ({}) as Record<string, ReturnType<typeof fakeTable>>
 vi.mock('@/shared/lib/prisma', () => ({ prisma: db }));
 
 import type { PublishItem } from '../integrations/core/social-provider.interface';
+import { youtubeVideo } from '../integrations/providers/google/youtube-video';
 import { buildDestinationUrl } from '../short-links/short-link.service';
 import { postLinks, type LinkedPost } from './post-links';
 import { fakeTable } from './post-sales.fake-db';
@@ -18,6 +19,7 @@ const channels: Record<string, string> = {
   ig: 'instagram',
   li: 'linkedin-page',
   pin: 'pinterest',
+  yt: 'youtube',
 };
 const post = (integrationId = 'fb', extra: Partial<LinkedPost> = {}): LinkedPost => ({
   id: 'post-1',
@@ -104,6 +106,9 @@ describe('links to the store in a published post', () => {
     'asha.in/products/serum',
     'https://asha.in/products/कुर्ता',
     'https://other.test/?to=https://asha.in/a',
+    'https://other.test/web/https://asha.in/a',
+    // One odd address or two links typed together: nobody can tell.
+    'https://asha.in/https://wa.me/911',
   ])('leaves %s alone', async (url) => {
     expect(await publish(`See ${url}`)).toBe(`See ${url}`);
     expect(saved()).toHaveLength(0);
@@ -118,6 +123,20 @@ describe('links to the store in a published post', () => {
     expect(saved().map((row) => row.targetUrl)).toEqual([
       'https://asha.in/a',
       'https://asha.in/set_(2)',
+    ]);
+  });
+
+  it('takes links without a space between them one by one', async () => {
+    expect(await publish('https://asha.in/c,https://wa.me/911')).toMatch(
+      /^https:\/\/app\.test\/l\/[\w-]{8},https:\/\/wa\.me\/911$/
+    );
+    expect(await publish('https://wa.me/911|https://asha.in/c')).toMatch(
+      /^https:\/\/wa\.me\/911\|https:\/\/app\.test\/l\/[\w-]{8}$/
+    );
+    await publish('https://asha.in/login?next=https://asha.in/b');
+    expect(saved().map((row) => row.targetUrl)).toEqual([
+      'https://asha.in/c',
+      'https://asha.in/login?next=https://asha.in/b',
     ]);
   });
 
@@ -198,6 +217,32 @@ describe('links to the store in a published post', () => {
     // Shorter than before is fine at any length.
     const longLink = `${'a'.repeat(480)} https://asha.in/${'b'.repeat(80)}`;
     expect(await publish(longLink, post(), 500)).not.toBe(longLink);
+  });
+
+  it('counts bytes for a YouTube description', async () => {
+    // 4,800 bytes in 1,600 characters, and YouTube takes 5,000 bytes.
+    const hindi = 'क'.repeat(1600);
+    const video = post('yt');
+    const links = (count: number) => Array(count).fill('https://asha.in/a').join(' ');
+    expect(await publish(`${hindi} ${links(11)}`, video)).toBe(`${hindi} ${links(11)}`);
+    expect(saved()).toHaveLength(0);
+    expect(await publish(`${hindi} ${links(2)}`, video)).not.toContain('asha.in');
+    // Already too long: a shorter text is no worse.
+    const long = `${hindi} https://asha.in/${'b'.repeat(300)}`;
+    expect(await publish(long, video)).toMatch(/app\.test/);
+  });
+
+  it('keeps the text as written, for titles that are made from it', async () => {
+    const item: PublishItem = { content: PAGE, media: [] };
+    const out = await postLinks.rewriteForPublish(post('yt'), item, limits(5000));
+    expect(out.content).toMatch(SHORT);
+    expect(out.writtenContent).toBe(PAGE);
+    expect(youtubeVideo(out.content, {}, out.writtenContent).snippet).toEqual({
+      title: PAGE,
+      description: out.content,
+    });
+    const other: PublishItem = { content: 'No link', media: [] };
+    expect(await postLinks.rewriteForPublish(post('yt'), other, limits(5000))).toBe(other);
   });
 
   it('changes nothing with the switch off, without a store or without a client', async () => {

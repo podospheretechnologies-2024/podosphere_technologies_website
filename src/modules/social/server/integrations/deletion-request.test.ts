@@ -195,7 +195,7 @@ describe('the deletion job', () => {
     // People still click the link in the live post, so it stays, without the post.
     expect(db.socialShortLink.updateMany).toHaveBeenCalledWith({
       where: { integrationId: 'fb-1' },
-      data: { postGroup: null, integrationId: null, kind: null, trackKey: null },
+      data: { postGroup: null, integrationId: null, trackKey: null },
     });
     expect(db.socialPostSale.updateMany).toHaveBeenCalledTimes(3);
   });

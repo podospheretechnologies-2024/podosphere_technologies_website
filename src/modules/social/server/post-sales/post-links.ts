@@ -13,6 +13,7 @@ import {
 import { campaignSlug } from '../../lib/campaign-slug';
 import type { PostLinkKind } from '../../types/post-sales';
 import type { PublishItem, SocialProvider } from '../integrations/core/social-provider.interface';
+import { descriptionBytes } from '../integrations/providers/google/youtube-video';
 import {
   buildDestinationUrl,
   insertShortLink,
@@ -45,7 +46,13 @@ interface StoreHosts {
 }
 
 const HAS_LINK = /https?:\/\//i;
-const LINKS = /https?:\/\/[^\s<>"]+/gi;
+/**
+ * Two links without a space between them ("https://a.in/c,https://wa.me/911") are two. One that comes
+ * after "=" or "/" is part of the address before it ("?to=https://a.in").
+ */
+const LINKS = /https?:\/\/(?:(?!(?<![=/])https?:\/\/)[^\s<>"])+/gi;
+/** "https://a.in/https://b.in": one odd address, or two links that were typed together. */
+const LINK_IN_PATH = /.\/https?:\/\//i;
 /** What a sentence puts behind a link. */
 const TRAILING = /[.,;:!?'*)\]}]+$/;
 /** A comment takes less text than a post there, and nobody would see it fail. */
@@ -82,6 +89,7 @@ function linkIn(raw: string): string | null {
   if (other && /[\p{L}\p{M}\p{N}]/u.test(String.fromCodePoint(raw.codePointAt(other.index)!))) {
     return null;
   }
+  if (LINK_IN_PATH.test(raw)) return null;
   let link = other ? raw.slice(0, other.index) : raw;
   const end = TRAILING.exec(link)?.[0] ?? '';
   link = link.slice(0, link.length - end.length);
@@ -166,7 +174,7 @@ async function rewriteText(
   text: string,
   post: LinkedPost & { customerId: string },
   store: StoreHosts,
-  maxLength: number
+  { max, sizeOf }: TextLimit
 ): Promise<string> {
   const found = new Map<string, LinkSource>();
   for (const [raw] of text.matchAll(LINKS)) {
@@ -186,8 +194,8 @@ async function rewriteText(
 
   // Every code is equally long, so a text that would not fit is seen before anything is saved.
   const sample = shortUrlFor('x'.repeat(Math.ceil((SHORT_LINK_CODE_BYTES * 4) / 3)));
-  const length = textLength(replaceLinks((link) => (found.has(link) ? sample : undefined)));
-  if (length > maxLength && length > textLength(text)) return text;
+  const size = sizeOf(replaceLinks((link) => (found.has(link) ? sample : undefined)));
+  if (size > max && size > sizeOf(text)) return text;
 
   const links = new Map<string, string>();
   for (const [link, source] of found) {
@@ -211,9 +219,15 @@ async function trackedStore(post: LinkedPost): Promise<StoreHosts | null> {
 
 type Limits = Pick<SocialProvider, 'maxLength'>;
 
-function limitOf(provider: string, limits: Limits, isComment: boolean): number {
+interface TextLimit {
+  max: number;
+  sizeOf: (text: string) => number;
+}
+
+function limitOf(provider: string, limits: Limits, isComment: boolean): TextLimit {
   const max = limits.maxLength();
-  return isComment ? Math.min(max, COMMENT_MAX[provider] ?? max) : max;
+  if (isComment) return { max: Math.min(max, COMMENT_MAX[provider] ?? max), sizeOf: textLength };
+  return { max, sizeOf: provider === 'youtube' ? descriptionBytes : textLength };
 }
 
 /** Whatever goes wrong here, the post goes out as it was written. */
@@ -245,7 +259,7 @@ export const postLinks = {
       if (!isPin) {
         const limit = limitOf(provider, limits, Boolean(post.parentPostId));
         const content = await rewriteText(item.content, owned, store, limit);
-        return content === item.content ? item : { ...item, content };
+        return content === item.content ? item : { ...item, content, writtenContent: item.content };
       }
       const source = await sourceOf(pinLink!, owned, store);
       if (!source) return item;
