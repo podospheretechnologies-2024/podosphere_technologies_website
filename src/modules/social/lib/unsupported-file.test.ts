@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { unsupportedByContent, unsupportedByName } from './unsupported-file';
+import { portalPdfHelp, unsupportedByContent, unsupportedByName } from './unsupported-file';
 
 const bytes = (text: string) => new TextEncoder().encode(text.padEnd(16, '\0'));
 
@@ -10,6 +10,13 @@ describe('unsupported files', () => {
     expect(unsupportedByName({ name: 'plan.pdf', type: 'application/pdf' })).toBe('pdf');
     expect(unsupportedByName({ name: 'a.jpg', type: 'image/jpeg' })).toBeNull();
     expect(unsupportedByName({ name: 'noextension', type: '' })).toBeNull();
+  });
+
+  it('sends a client with a PDF to the chat, not to a page only the team has', () => {
+    const pdf = { name: 'rates.pdf', type: 'application/pdf' };
+    expect(portalPdfHelp(pdf, true)).toContain('Send PDFs in Chat.');
+    expect(portalPdfHelp(pdf, false)).not.toContain('Chat');
+    expect(portalPdfHelp({ name: 'a.jpg', type: 'image/jpeg' }, true)).toBeNull();
   });
 
   it('knows them by their first bytes, also when they are renamed', () => {

@@ -1,6 +1,5 @@
 import { PortalContentPanel } from '@/modules/social/components/portal/portal-content-panel';
 import { PortalShell } from '@/modules/social/components/shell/portal-shell';
-import { WAITING_POSTS_PATH } from '@/modules/social/lib/approval-reminder';
 import { requirePortalPage } from '@/modules/social/server/portal/portal-page';
 
 export default async function PortalContentPage(props: {
@@ -8,7 +7,7 @@ export default async function PortalContentPage(props: {
 }) {
   const searchParams = await props.searchParams;
   const showWaiting = searchParams.show === 'waiting';
-  const ctx = await requirePortalPage('content', showWaiting ? WAITING_POSTS_PATH : undefined);
+  const ctx = await requirePortalPage('content');
   return (
     <PortalShell branding={ctx.branding} nav={ctx.nav} clientName={ctx.clientName}>
       <PortalContentPanel
@@ -21,6 +20,7 @@ export default async function PortalContentPage(props: {
         month={searchParams.month}
         showWaiting={showWaiting}
         canAct={ctx.canAct('content')}
+        requestsHref={ctx.tabs.find((tab) => tab.id === 'requests')?.href}
       />
     </PortalShell>
   );

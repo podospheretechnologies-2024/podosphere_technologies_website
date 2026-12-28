@@ -19,7 +19,7 @@ export interface AiConfiguredClientKey {
   keyLast4: string | null;
 }
 
-/** AI provider config for the admin panel (agency can view/edit the client key). */
+/** AI provider config for the admin panel (the stored key itself is never sent back). */
 export interface AiProviderDisplay {
   /** Which level the current scope edits. */
   level: 'client' | 'workspace';
@@ -27,8 +27,6 @@ export interface AiProviderDisplay {
   provider: AiProvider | null;
   model: string | null;
   keyLast4: string | null;
-  /** Decrypted key stored at this level (null when none). Env keys are never returned. */
-  apiKey: string | null;
   /** All clients in this org that already have a saved key. */
   configuredKeys: AiConfiguredClientKey[];
   /** What actually runs for this scope, and where it comes from. */

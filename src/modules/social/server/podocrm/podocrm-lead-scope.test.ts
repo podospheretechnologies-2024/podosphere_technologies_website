@@ -86,7 +86,7 @@ describe('whose leads PodoCRM gets', () => {
     expect(await podoCrmLeadSyncService.mayAutoPush('org-a', stored('c1'))).toBe(false);
   });
 
-  it('leaves leads from before the choice to the Push CRM button', async () => {
+  it('leaves leads from before the choice to the Send to CRM button', async () => {
     db.socialPodoCrmWhatsAppSync.findUnique.mockResolvedValue(link('c1'));
     const old = stored('c1', new Date(CHOSEN.getTime() - 1000));
     expect(await podoCrmLeadSyncService.mayAutoPush('org-a', old)).toBe(false);

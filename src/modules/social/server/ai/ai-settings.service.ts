@@ -13,6 +13,10 @@ import { generateStructured, type ResolvedAiConfig } from './providers';
 const OWN_KEY_NEEDED =
   'This workspace needs its own AI key. Pick a client and add the key on the AI assistant page.';
 
+/** Client portal: only a key saved for that client answers there, whoever saved it. */
+export const PORTAL_AI_KEY_NEEDED =
+  'The assistant has no AI key for your brand yet. Ask your team to switch it on, or add a key.';
+
 /** Shape accepted by the save route. `apiKey` omitted = keep the stored key (edit model only). */
 export const aiSettingsInputSchema = z.object({
   provider: z.enum(AI_PROVIDERS),
@@ -20,12 +24,6 @@ export const aiSettingsInputSchema = z.object({
   apiKey: z.string().trim().min(1).max(500).optional(),
 });
 export type AiSettingsInput = z.infer<typeof aiSettingsInputSchema>;
-
-/** Test a key before saving: the key is required here. */
-export const aiSettingsTestSchema = aiSettingsInputSchema.extend({
-  apiKey: z.string().trim().min(1).max(500),
-});
-export type AiSettingsTestInput = z.infer<typeof aiSettingsTestSchema>;
 
 type SettingsRow = {
   provider: string;
@@ -157,7 +155,7 @@ export const aiSettingsService = {
       throw new HttpError(
         503,
         options?.clientOwnedOnly
-          ? 'Add your own AI API key to use Agent. Agency keys are not used for client chat.'
+          ? PORTAL_AI_KEY_NEEDED
           : envTextConfig()
             ? OWN_KEY_NEEDED
             : 'AI is not configured. An admin can set a provider + API key on the AI assistant page, or set ANTHROPIC_API_KEY.'
@@ -175,7 +173,7 @@ export const aiSettingsService = {
   },
 
   /**
-   * Portal / mandatory client key: true only when this client saved their own provider key.
+   * Portal: true only when a key is saved for this client.
    * Admin workspace + .env keys never count.
    */
   async isClientOwnedTextConfigured(scope: ClientScope): Promise<boolean> {
@@ -246,9 +244,7 @@ export const aiSettingsService = {
       },
       select: { customerId: true, provider: true, model: true, apiKeyEncrypted: true },
     });
-    const own = customerId
-      ? activeConfig(rows.find((row) => row.customerId === customerId))
-      : null;
+    const own = customerId ? activeConfig(rows.find((row) => row.customerId === customerId)) : null;
     if (own) return { apiKey: own.apiKey, source: 'client' };
     const workspace = activeConfig(rows.find((row) => row.customerId === null));
     if (workspace) return { apiKey: workspace.apiKey, source: 'workspace' };
@@ -290,7 +286,7 @@ export const aiSettingsService = {
     return out;
   },
 
-  /** Settings for the UI — stored config at this level + what actually runs. Includes the client key. */
+  /** Settings for the UI: stored config at this level + what actually runs. Never the key itself. */
   async getDisplay(scope: ClientScope): Promise<AiProviderDisplay> {
     const organizationId = scope.organizationId;
     const customerId = levelCustomerId(scope);
@@ -312,10 +308,13 @@ export const aiSettingsService = {
       provider,
       model: row?.model ?? null,
       keyLast4,
-      apiKey,
       configuredKeys,
       effective: resolved
-        ? { provider: resolved.config.provider, model: resolved.config.model, source: resolved.source }
+        ? {
+            provider: resolved.config.provider,
+            model: resolved.config.model,
+            source: resolved.source,
+          }
         : null,
     };
   },
@@ -328,10 +327,11 @@ export const aiSettingsService = {
 
     const existing = await prisma.socialAiSettings.findFirst({
       where: { organizationId, customerId },
-      select: { id: true, apiKeyEncrypted: true },
+      select: { id: true, provider: true, apiKeyEncrypted: true },
     });
 
-    if (!existing && !input.apiKey) {
+    // A key works only at the provider it was made for.
+    if (!input.apiKey && existing?.provider !== input.provider) {
       throw new HttpError(400, 'Enter an API key to turn on this provider.');
     }
     const apiKeyEncrypted = input.apiKey
@@ -359,13 +359,20 @@ export const aiSettingsService = {
     return this.getDisplay(scope);
   },
 
-  /** One tiny live call to verify a key/provider/model, without persisting anything. */
+  /**
+   * One tiny live call to verify a key/provider/model, without persisting anything. No `apiKey` =
+   * the one saved for this client, and only at the provider it was saved for.
+   */
   async test(
-    input: AiSettingsTestInput
+    scope: ClientScope,
+    input: AiSettingsInput
   ): Promise<{ ok: true; reply: string; model: string } | { ok: false; error: string }> {
+    const saved = input.apiKey ? null : (await resolveClientOwned(scope))?.config;
+    const apiKey = input.apiKey ?? (saved?.provider === input.provider ? saved.apiKey : undefined);
+    if (!apiKey) return { ok: false, error: 'Enter the API key you want to test first.' };
     const cfg: ResolvedAiConfig = {
       provider: input.provider,
-      apiKey: input.apiKey,
+      apiKey,
       model: input.model?.trim() || defaultModel(input.provider),
     };
     const schema = z.object({ reply: z.string() });
@@ -384,7 +391,10 @@ export const aiSettingsService = {
         const parsed = schema.parse(result.outcome.parsed);
         return { ok: true, reply: parsed.reply.trim(), model: result.model };
       }
-      return { ok: false, error: 'The provider accepted the key but did not return a usable answer.' };
+      return {
+        ok: false,
+        error: 'The provider accepted the key but did not return a usable answer.',
+      };
     } catch (error) {
       if (error instanceof HttpError) return { ok: false, error: error.message };
       return { ok: false, error: 'Could not reach the provider with that key.' };

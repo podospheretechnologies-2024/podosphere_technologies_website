@@ -4,14 +4,18 @@ import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 import { TEAM_MESSAGE_UNDO_MINUTES } from '../../config/team-chat';
 import type { TeamChatListItem, TeamMessage, TeamPerson } from '../../types/team-chat';
-import { chatFileService } from '../client-chat/chat-file.service';
-import { readFiles } from '../client-chat/client-chat.service';
+import {
+  chatFileResponse,
+  chatFileService,
+  hasFiles,
+  messageFiles,
+} from '../client-chat/chat-file.service';
 import type { TeamUser } from './team-access';
 import type { SendTeamMessageBody } from './team-chat.schema';
 
 /*
  * Messages of direct chats, groups and team notes. Nothing here checks who may read a chat: the
- * two services do that first and pass the id of a chat they checked.
+ * two services do that first and pass a chat they checked.
  */
 
 const PREVIEW_LENGTH = 140;
@@ -28,6 +32,12 @@ const messageSelect = {
 } satisfies Prisma.SocialTeamMessageSelect;
 
 type MessageRow = Prisma.SocialTeamMessageGetPayload<{ select: typeof messageSelect }>;
+
+/** A chat the caller checked, and the address its screens use: files open under it. */
+export interface OpenChat {
+  id: string;
+  route: string;
+}
 
 /** Messages this person has not seen: newer than `since`, or all of them. */
 export type UnreadFrom = { chatId: string; since: Date | null };
@@ -62,7 +72,11 @@ export async function peopleById(organizationId: string, ids: string[]) {
 
 const undoLimit = () => new Date(Date.now() - TEAM_MESSAGE_UNDO_MINUTES * 60_000);
 
-async function toMessages(user: TeamUser, rows: MessageRow[]): Promise<TeamMessage[]> {
+async function toMessages(
+  user: TeamUser,
+  chat: OpenChat,
+  rows: MessageRow[]
+): Promise<TeamMessage[]> {
   const people = await peopleById(
     user.organizationId,
     rows.flatMap((row) => mentionIds(row.mentions))
@@ -72,7 +86,7 @@ async function toMessages(user: TeamUser, rows: MessageRow[]): Promise<TeamMessa
     id: row.id,
     sender: { id: row.senderUserId, name: row.senderName },
     text: row.body,
-    files: readFiles(row.media),
+    files: messageFiles(row, chat.route),
     mentions: mentionIds(row.mentions).flatMap((id) => {
       const person = people.get(id);
       return person ? [{ id, name: person.name }] : [];
@@ -96,6 +110,20 @@ export async function findTeamMessage(user: TeamUser, chatId: string, id: string
   return row;
 }
 
+/** A file somebody sent in this chat. Files of a message that was taken back are gone. */
+export async function openTeamFile(
+  user: TeamUser,
+  chatId: string,
+  messageId: string,
+  index: string
+): Promise<Response> {
+  const message = await prisma.socialTeamMessage.findFirst({
+    where: { organizationId: user.organizationId, chatId, id: messageId, deletedAt: null },
+    select: { media: true },
+  });
+  return chatFileResponse(message, index);
+}
+
 /** Everything before this message, also when two have the same time. */
 export function olderThan(edge: {
   id: string;
@@ -109,18 +137,18 @@ export function olderThan(edge: {
 /** The newest `take` messages that match, oldest first. `more` when there are others. */
 export async function newestMessages(
   user: TeamUser,
-  chatId: string,
+  chat: OpenChat,
   where: Prisma.SocialTeamMessageWhereInput,
   take: number
 ): Promise<{ messages: TeamMessage[]; more: boolean }> {
   const rows = await prisma.socialTeamMessage.findMany({
-    where: { ...where, organizationId: user.organizationId, chatId },
+    where: { ...where, organizationId: user.organizationId, chatId: chat.id },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: take + 1,
     select: messageSelect,
   });
   return {
-    messages: await toMessages(user, rows.slice(0, take).reverse()),
+    messages: await toMessages(user, chat, rows.slice(0, take).reverse()),
     more: rows.length > take,
   };
 }
@@ -128,7 +156,7 @@ export async function newestMessages(
 /** `mentionable`: who may read this chat. Any other id in the message is dropped. */
 export async function createTeamMessage(
   user: TeamUser,
-  chatId: string,
+  chat: OpenChat,
   fileScope: string,
   mentionable: string[],
   body: SendTeamMessageBody
@@ -140,24 +168,24 @@ export async function createTeamMessage(
   const row = await prisma.socialTeamMessage.create({
     data: {
       organizationId: user.organizationId,
-      chatId,
+      chatId: chat.id,
       senderUserId: user.id,
       senderName: user.name.slice(0, 191),
       body: body.text,
-      media: files as unknown as Prisma.InputJsonValue,
+      media: files,
       mentions: [...new Set(body.mentions)].filter((id) => mentionable.includes(id)),
     },
     select: messageSelect,
   });
   await prisma.socialTeamChat.updateMany({
     where: {
-      id: chatId,
+      id: chat.id,
       organizationId: user.organizationId,
       lastMessageAt: { lt: row.createdAt },
     },
     data: { lastMessageAt: row.createdAt },
   });
-  const [message] = await toMessages(user, [row]);
+  const [message] = await toMessages(user, chat, [row]);
   return message!;
 }
 
@@ -263,7 +291,7 @@ export async function lastTeamMessages(organizationId: string, chatIds: string[]
         senderName: row.senderName,
         text: row.deletedAt
           ? 'Message removed'
-          : row.body.slice(0, PREVIEW_LENGTH) || (readFiles(row.media).length ? 'Sent a file' : ''),
+          : row.body.slice(0, PREVIEW_LENGTH) || (hasFiles(row.media) ? 'Sent a file' : ''),
         createdAt: row.createdAt.toISOString(),
       },
     ])

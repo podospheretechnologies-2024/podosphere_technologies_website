@@ -9,6 +9,7 @@ import { assignableMembers } from '../../lib/inbox-access';
 import {
   bulkDoneText,
   errorText,
+  NO_INBOX_FILTERS,
   type InboxFilters,
   type InboxMember,
 } from '../../lib/inbox.client';
@@ -84,6 +85,12 @@ export function ChatList(props: ChatListProps) {
     setBulkError(null);
   }
 
+  function clearFilters() {
+    select(null);
+    props.onFilters(NO_INBOX_FILTERS);
+    props.onSearch('');
+  }
+
   function toggle(id: string) {
     if (bulkBusy) return;
     const next = new Set(chosen);
@@ -152,6 +159,7 @@ export function ChatList(props: ChatListProps) {
               select(null);
               props.onFilters(next);
             }}
+            onClear={clearFilters}
             labels={summary?.labels ?? []}
             members={props.members}
             hideAssignee={view === 'mine'}
@@ -263,6 +271,11 @@ export function ChatList(props: ChatListProps) {
             <p className="text-xs leading-relaxed">
               {narrowed ? 'Try a different search or filter.' : EMPTY_TEXT[view]}
             </p>
+            {narrowed && (
+              <button type="button" onClick={clearFilters} className="font-medium underline">
+                Clear filters
+              </button>
+            )}
           </div>
         )}
         {threads && threads.length > 0 && (

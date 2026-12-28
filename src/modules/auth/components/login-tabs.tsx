@@ -2,6 +2,7 @@
 
 import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
+import { safePortalPath } from '@/modules/social/lib/portal-path';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { AuthForm } from './auth-form';
 import { ClientLoginForm } from './client-login-form';
@@ -12,10 +13,9 @@ export function LoginTabs() {
   const searchParams = useSearchParams();
   const problem = searchParams.get('error');
   const portalOff = problem === 'portal-off';
-  const next = searchParams.get('next');
-  // From a link to the portal, so this is a client.
-  const portalPath = next?.startsWith('/portal/') ? next : undefined;
-  const [tab, setTab] = useState<LoginTab>(portalOff || portalPath ? 'client' : 'workspace');
+  const [tab, setTab] = useState<LoginTab>(
+    portalOff || safePortalPath(searchParams.get('next')) ? 'client' : 'workspace'
+  );
 
   return (
     <div className="space-y-6">
@@ -59,7 +59,7 @@ export function LoginTabs() {
               Log in with the email and password your agency gave you.
             </p>
           </div>
-          <ClientLoginForm next={portalPath} />
+          <ClientLoginForm />
         </>
       )}
     </div>

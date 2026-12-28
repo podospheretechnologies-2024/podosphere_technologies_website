@@ -17,8 +17,8 @@ export interface MonthlyReportPdfData {
     inboxThreads: number;
     socialReach: number;
     socialImpressions: number;
-    /** One amount per currency. */
-    adSpend: MoneyPart[];
+    /** One amount per currency; null when the client may not see what the ads cost. */
+    adSpend: MoneyPart[] | null;
     adImpressions: number;
     adClicks: number;
     adLeads: number;
@@ -130,27 +130,29 @@ function MonthlyClientReportDocument({
             <Text style={styles.metricValue}>{formatNumber(metrics.leads)}</Text>
           </View>
           <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Inbox threads</Text>
+            <Text style={styles.metricLabel}>Chats and comments</Text>
             <Text style={styles.metricValue}>{formatNumber(metrics.inboxThreads)}</Text>
           </View>
           <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Social reach</Text>
+            <Text style={styles.metricLabel}>People reached</Text>
             <Text style={styles.metricValue}>{formatNumber(metrics.socialReach)}</Text>
           </View>
           <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Social impressions</Text>
+            <Text style={styles.metricLabel}>Times shown</Text>
             <Text style={styles.metricValue}>{formatNumber(metrics.socialImpressions)}</Text>
           </View>
+          {metrics.adSpend ? (
+            <View style={styles.metric}>
+              <Text style={styles.metricLabel}>Ad spend</Text>
+              <Text style={styles.metricValue}>{formatMoney(metrics.adSpend)}</Text>
+            </View>
+          ) : null}
           <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Ad spend</Text>
-            <Text style={styles.metricValue}>{formatMoney(metrics.adSpend)}</Text>
-          </View>
-          <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Ad impressions</Text>
+            <Text style={styles.metricLabel}>Ads: times shown</Text>
             <Text style={styles.metricValue}>{formatNumber(metrics.adImpressions)}</Text>
           </View>
           <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Ad clicks / leads</Text>
+            <Text style={styles.metricLabel}>Ads: clicks / leads</Text>
             <Text style={styles.metricValue}>
               {formatNumber(metrics.adClicks)} / {formatNumber(metrics.adLeads)}
             </Text>

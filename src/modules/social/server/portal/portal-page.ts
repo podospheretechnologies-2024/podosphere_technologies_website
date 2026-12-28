@@ -13,6 +13,7 @@ import {
   type PortalTabId,
 } from '../../config/portal-tabs';
 import type { PortalNavItem } from '../../components/shell/portal-shell';
+import { PORTAL_PATH_HEADER, portalLoginHref } from '../../lib/portal-path';
 import { portalTabsService } from './portal-tabs.service';
 
 export type PortalPageContext = {
@@ -30,18 +31,14 @@ export type PortalPageContext = {
   canConnectNew: boolean;
 };
 
-/** `returnTo`: the portal address to open after signing in, for links from an email. */
-export async function requirePortalPage(
-  tabId?: PortalTabId,
-  returnTo?: string
-): Promise<PortalPageContext> {
+export async function requirePortalPage(tabId?: PortalTabId): Promise<PortalPageContext> {
   const session = await getPortalSessionOrNull();
   const headerStore = await headers();
   const hostSlug = headerStore.get('x-podo-org-slug');
   const customDomain = headerStore.get('x-podo-custom-domain');
 
   if (!session) {
-    redirect(returnTo ? `/login?next=${encodeURIComponent(returnTo)}` : '/login');
+    redirect(portalLoginHref(headerStore.get(PORTAL_PATH_HEADER)));
   }
   if (session.mustChangePassword && !session.agencyPreview) {
     redirect('/approver/change-password');
@@ -77,7 +74,7 @@ export async function requirePortalPage(
 
   const nav: PortalNavItem[] = tabs.map((tab) => ({
     id: tab.id,
-    label: tab.label,
+    label: tab.clientLabel ?? tab.label,
     href: tab.href,
   }));
 

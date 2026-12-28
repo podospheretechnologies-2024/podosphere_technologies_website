@@ -5,6 +5,7 @@ import { logAudit } from '@/shared/server/audit.service';
 import { HttpError } from '@/shared/server/http-error';
 import type { PortalDocument, PortalDocumentState } from '../../types/client-document';
 import { assertOwnYes, type PortalSession } from '../approvals/approval.service';
+import { assertClientSession } from '../approvals/client-session';
 import { notificationService } from '../notifications/notification.service';
 import type { DecideDocumentBody } from './document.schema';
 
@@ -126,6 +127,7 @@ export const portalDocumentService = {
   ): Promise<PortalDocument> {
     // "Login as client" is for looking: while the client approves, the answer has to be their own.
     await assertOwnYes(session);
+    if (body.action === 'change') assertClientSession(session, 'Only they can ask for a change.');
     const { title, version } = await this.get(session, id);
     if (version.id !== body.versionId) {
       throw new HttpError(412, 'There is a new version of this document, please look again');

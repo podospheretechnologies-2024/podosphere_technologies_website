@@ -11,6 +11,7 @@ import { orgTimeZone } from '@/shared/server/org-time-zone';
 import type { GrowthClient } from './growth-scope';
 import { dayToDate, daysBetween, localDay, reportDue, roas, shiftDay } from './growth-metrics';
 import { googleAdsService } from '../google-ads/google-ads.service';
+import { roasStartDay } from './roas-start';
 import { shopifyService } from './shopify.service';
 import { moneyParts, oneCurrency } from '../../lib/money-parts';
 
@@ -292,7 +293,7 @@ export async function overview(
   const accounts = includeAds ? await customerAdAccounts(organizationId, customerId) : [];
   const accountIds = accounts.map((a) => a.id);
 
-  const [storeRows, ga4Rows, adByDay, adByCampaign, google] = await Promise.all([
+  const [storeRows, ga4Rows, adByDay, adByCampaign, google, roasStart] = await Promise.all([
     prisma.shopifyDailyMetric.findMany({
       where: { organizationId, customerId, date: { gte: fromDate, lte: toDate } },
     }),
@@ -333,6 +334,7 @@ export async function overview(
     includeAds
       ? googleAdsForDesk(organizationId, customerId, range.from, range.to)
       : Promise.resolve(NO_GOOGLE_ADS),
+    roasStartDay(organizationId, customerId, accountIds),
   ]);
 
   const storeByDay = new Map(storeRows.map((r) => [r.date.toISOString().slice(0, 10), r]));
@@ -372,10 +374,11 @@ export async function overview(
     };
   });
 
-  const sum = (key: keyof DailyRow): number | null => {
+  const sum = (key: keyof DailyRow, from = range.from): number | null => {
     let total = 0;
     let any = false;
     for (const d of days) {
+      if (d.date < from) continue;
       const v = d[key];
       if (typeof v === 'number') {
         total += v;
@@ -442,7 +445,12 @@ export async function overview(
   };
   // Sales in rupees against spend in dollars says nothing.
   const sameMoney = !store.currency || store.currency === adCurrency;
-  const shopifyRoas = hasStore && sameMoney ? roas(totals.sales, totals.spend) : null;
+  // Not with Google Ads: its spend is in the total, and it may have started before Meta.
+  const roasFrom = !hasGoogleAds && roasStart && roasStart > range.from ? roasStart : null;
+  const shopifyRoas =
+    hasStore && sameMoney
+      ? roas(sum('sales', roasFrom ?? undefined), sum('spend', roasFrom ?? undefined))
+      : null;
   const spendParts = moneyParts([
     ...campaigns.map((c) => ({ currency: c.currency, amount: c.spend })),
     ...(google.currency ? [{ currency: google.currency, amount: google.spend }] : []),
@@ -470,6 +478,8 @@ export async function overview(
       /** Shopify sales ÷ spend when store linked; otherwise Meta purchase value ÷ Meta spend. */
       roas: shopifyRoas ?? metaRoas,
       shopifyRoas,
+      /** Set when `shopifyRoas` starts later than the range: the first day with sales and ads. */
+      roasFrom: shopifyRoas == null ? null : roasFrom,
       metaRoas,
       aov: totals.orders ? Math.round(((totals.sales ?? 0) / totals.orders) * 100) / 100 : null,
     },

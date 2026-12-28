@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { PORTAL_PATH_HEADER } from './modules/social/lib/portal-path';
 
 const SESSION_COOKIE = 'podo_session';
 /** Mirrors `CLIENT_SCOPE_COOKIE` in client-scope.ts (proxy cannot import server-only). */
@@ -110,9 +111,11 @@ export function proxy(request: NextRequest) {
     return NextResponse.next({ request: { headers: requestHeaders } });
   }
 
+  // A page cannot read its own address. A client who has to sign in comes back to this one.
+  requestHeaders.set(PORTAL_PATH_HEADER, `${path}${request.nextUrl.search}`);
   return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
 export const config = {
-  matcher: ['/dashboard/:path*', '/approver/:path*'],
+  matcher: ['/dashboard/:path*', '/approver/:path*', '/portal/:path*'],
 };

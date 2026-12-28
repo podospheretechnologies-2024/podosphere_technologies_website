@@ -433,7 +433,7 @@ async function pictureBytes(
   account: WriteAccount,
   mediaId: string
 ): Promise<string> {
-  const media = await mediaRepository.findById(scope, mediaId);
+  const media = await mediaRepository.findUsable(scope, mediaId);
   if (!media || (media.customerId !== null && media.customerId !== account.customerId)) {
     throw new HttpError(404, 'Picture not found in the media library of this client');
   }

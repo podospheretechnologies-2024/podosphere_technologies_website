@@ -10,6 +10,7 @@ export async function PortalContentPanel({
   month,
   showWaiting = false,
   canAct = true,
+  requestsHref,
 }: {
   session: PortalSession;
   month?: string;
@@ -17,6 +18,8 @@ export async function PortalContentPanel({
   showWaiting?: boolean;
   /** False when the agency set this tab to "View only": no approve / note buttons. */
   canAct?: boolean;
+  /** The Requests tab, when the agency has opened it for this client. */
+  requestsHref?: string;
 }) {
   const [initial, documents] = await Promise.all([
     portalContentService.get(session, month, showWaiting),
@@ -36,9 +39,14 @@ export async function PortalContentPanel({
 
       <PortalDocuments documents={documents} timeZone={initial.timeZone} />
 
-      <PortalCalendar initial={initial} canAct={canAct} showWaiting={showWaiting} />
+      <PortalCalendar
+        initial={initial}
+        waitingDocuments={documents.filter(({ state }) => state === 'needs_you').length}
+        canAct={canAct}
+        showWaiting={showWaiting}
+      />
 
-      {canAct ? <PortalRequestPostForm /> : null}
+      {canAct ? <PortalRequestPostForm today={initial.today} requestsHref={requestsHref} /> : null}
     </div>
   );
 }
