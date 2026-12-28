@@ -208,7 +208,7 @@ export function SendToClientSummary({
     ? `${posts(going.length)} went to ${clientName} for approval.`
     : going.length === 0
       ? `No post can go to ${clientName} yet.`
-      : `${posts(going.length)} ${going.length === 1 ? 'goes' : 'go'} to ${clientName} for approval. The client gets one email for all of them.`;
+      : `${posts(going.length)} ${going.length === 1 ? 'goes' : 'go'} to ${clientName} for approval. The client gets one email${going.length === 1 ? '' : ' for all of them'}.`;
   return (
     <div className="space-y-4 text-sm">
       <p role="status" className="font-medium">
