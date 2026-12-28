@@ -29,6 +29,8 @@ export interface TrendReel {
   comments: number;
   /** Against this account's usual; null when there is too little to compare with. */
   multiple: number | null;
+  /** Clearly better than usual, and not by chance with a handful of likes. */
+  isClear: boolean;
   /** "2.4x this account's usual likes and comments on reels and videos" */
   detail: string | null;
   isSensitive: boolean;

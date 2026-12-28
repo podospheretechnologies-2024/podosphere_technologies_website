@@ -9,6 +9,7 @@ vi.mock('next/headers', () => ({
   headers: async () => new Headers(),
 }));
 vi.mock('@/modules/auth/server/session', () => ({ getCurrentUser: vi.fn() }));
+vi.mock('@/shared/server/rate-limit', () => ({ assertRateLimitOf: vi.fn() }));
 vi.mock('@/shared/server/audit.service', () => ({ logAudit: vi.fn() }));
 vi.mock('../ai/ai-settings.service', () => ({ aiSettingsService: { isTextConfigured: vi.fn() } }));
 vi.mock('../ai/claude.client', () => ({ askClaude: vi.fn() }));
@@ -56,6 +57,8 @@ import { GET as listReels } from '@/app/api/social/trends/reels/route';
 import { POST as ownVersion } from '@/app/api/social/trends/reels/version/route';
 import { getCurrentUser } from '@/modules/auth/server/session';
 import { prisma } from '@/shared/lib/prisma';
+import { HttpError } from '@/shared/server/http-error';
+import { assertRateLimitOf } from '@/shared/server/rate-limit';
 import { OWN_VERSION_START } from '../../config/trends';
 import { isOnHold } from '../../config/hold';
 import type { OwnVersion, TrendReelsResponse } from '../../types/trend-reels';
@@ -267,6 +270,26 @@ describe('the reels', () => {
     ]);
   });
 
+  it('of a few likes by chance never stand before one that clearly did better', async () => {
+    const small = {
+      ...RIVAL,
+      id: 'comp-3',
+      snapshots: [
+        {
+          date: NOW,
+          recentMedia: [
+            ...Array.from({ length: 9 }, (_, index) => media(`s${index}`, { likeCount: 2 })),
+            media('chance', { likeCount: 12 }),
+          ],
+        },
+      ],
+    };
+    db.socialCompetitor.findMany.mockResolvedValue([small, RIVAL]);
+    const { reels } = await page();
+    expect(reels[0]).toMatchObject({ id: 'top', multiple: 3.1, isClear: true });
+    expect(reels[1]).toMatchObject({ id: 'chance', multiple: 6, isClear: false });
+  });
+
   it('never show a picture address that is not https', async () => {
     const bad = media('x', { thumbnailUrl: 'javascript:alert(1)' });
     db.socialCompetitor.findMany.mockResolvedValue([
@@ -309,6 +332,14 @@ describe('following an account', () => {
     const answer = await follow(request('/accounts', 'POST', { username: '@newone' }));
     expect(await answer.json()).toMatchObject({ note: expect.stringContaining('tonight') });
     expect(db.socialCompetitor.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('is limited per workspace, so that Meta answers for publishing too', async () => {
+    mocked(assertRateLimitOf).mockRejectedValue(new HttpError(429, 'Later'));
+    expect((await follow(request('/accounts', 'POST', { username: '@newone' }))).status).toBe(429);
+    expect(mocked(assertRateLimitOf).mock.calls[0][0]).toBe('trends:follow:org-a');
+    expect(db.socialCompetitor.create).not.toHaveBeenCalled();
+    expect(readCompetitor).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -386,6 +417,17 @@ describe('make our own version', () => {
       refId: 'comp-1',
       multiple: null,
     });
+  });
+
+  it('keeps the whole text with the reel, so that sensitive news in it is seen later', async () => {
+    const caption = `${'Our new shop is open. '.repeat(9)}Three people died in the fire.`;
+    db.socialCompetitor.findFirst.mockResolvedValue({
+      ...RIVAL,
+      snapshots: [{ date: NOW, recentMedia: [media('top', { caption })] }],
+    });
+    db.socialTrendItem.findUnique.mockResolvedValueOnce(null);
+    await make({ ai: false });
+    expect(db.socialTrendItem.upsert.mock.calls[0][0].create.excerpt).toContain('died in the fire');
   });
 
   it('tells whoever films it, in the note that is never published, to use the format only', async () => {

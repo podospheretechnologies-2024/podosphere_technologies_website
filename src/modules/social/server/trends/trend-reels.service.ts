@@ -5,6 +5,7 @@ import type { CompetitorSnapshot, SocialCompetitor } from '@/generated/prisma/cl
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { assertRateLimitOf } from '@/shared/server/rate-limit';
 import {
   TREND_HIDDEN_DAYS,
   TREND_MAX_ACCOUNTS,
@@ -34,6 +35,8 @@ import { addIdea, loadPlannedTopics } from './trend.service';
 import { cleanLink, dedupeKey, saveTrends } from './trend.store';
 
 const TEXT_LENGTH = 160;
+/** Of one workspace; each reads one account right away. */
+const FOLLOWS_PER_HOUR = 40;
 
 export const addAccountSchema = z.object({
   username: z
@@ -88,6 +91,7 @@ function reelsOf(account: AccountRow, now: Date, days: number): TrendReel[] {
         likes: item.likesHidden ? null : item.likeCount,
         comments: item.commentsCount,
         multiple: score?.multiple ?? null,
+        isClear: score?.isClear ?? false,
         detail: score ? outlierDetail('video', score) : null,
         isSensitive: isSensitive(item.caption),
       },
@@ -111,8 +115,13 @@ function scoresOf(
   return new Map(scorePosts(posts, now, days).scores.map((score) => [score.id, score]));
 }
 
+/** 6 likes where 2 are usual is chance, so it never stands before a reel that clearly did better. */
 function byMultiple(a: TrendReel, b: TrendReel): number {
-  return (b.multiple ?? -1) - (a.multiple ?? -1) || b.date.localeCompare(a.date);
+  return (
+    Number(b.isClear) - Number(a.isClear) ||
+    (b.multiple ?? -1) - (a.multiple ?? -1) ||
+    b.date.localeCompare(a.date)
+  );
 }
 
 /** The item a draft or an idea hangs on. One the daily read made already is used as it is. */
@@ -120,6 +129,7 @@ async function ensureItem(
   { organizationId, customerId }: TrendClient,
   account: AccountRow,
   reel: TrendReel,
+  original: string | null,
   score: PostScore | undefined,
   now: Date
 ) {
@@ -137,6 +147,8 @@ async function ensureItem(
         link: reel.link,
         sourceName: `@${reel.handle}`,
         region: 'UNKNOWN',
+        // The whole text, so that sensitive news further on is seen by the Topics list too.
+        excerpt: original && original.length > TEXT_LENGTH ? original : null,
         date: new Date(reel.date),
         // Under the line it is no item of the "Working for accounts you follow" list.
         multiple: score?.isClear ? score.multiple : null,
@@ -204,6 +216,13 @@ export const trendReelsService = {
         `At most ${TREND_MAX_ACCOUNTS} accounts per client. Remove one first.`
       );
     }
+    // Meta counts the requests of all workspaces together, and publishing needs them too.
+    await assertRateLimitOf(
+      `trends:follow:${organizationId}`,
+      FOLLOWS_PER_HOUR,
+      60 * 60,
+      'Many accounts were added in the last hour. Try again later.'
+    );
     const account = await competitorService.add(organizationId, customerId, {
       name: `@${username}`,
       externalId: username,
@@ -258,7 +277,7 @@ export const trendReelsService = {
       );
     }
     const score = scoresOf(media, now, TREND_HIDDEN_DAYS).get(reel.id);
-    const item = await ensureItem(client, account, reel, score, now);
+    const item = await ensureItem(client, account, reel, original, score, now);
     const version: OwnVersion = {
       item: {
         id: item.id,

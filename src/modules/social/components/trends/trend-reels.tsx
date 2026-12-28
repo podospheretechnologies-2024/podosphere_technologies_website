@@ -351,7 +351,7 @@ function ReelCard({ clientId, reel, canDraft, aiReady, onMade }: ReelCardProps) 
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {reel.multiple !== null && (
-            <Pill tone={reel.multiple >= 2 ? 'good' : 'muted'}>{reel.multiple}x their usual</Pill>
+            <Pill tone={reel.isClear ? 'good' : 'muted'}>{reel.multiple}x their usual</Pill>
           )}
           {reel.isSensitive && <Pill tone="bad">Sensitive news</Pill>}
         </div>
