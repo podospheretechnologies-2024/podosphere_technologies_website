@@ -119,4 +119,11 @@ describe('next run of a repeating post', () => {
     expect(created()[0]!.publishDate.getTime()).toBe(planned.getTime() + 7 * DAY_MS);
     expect(created()[0]!.settings).toEqual({});
   });
+
+  it('keeps the channel options', async () => {
+    const options = { youtube: { title: 'Every week', privacy: 'unlisted' } };
+    finished({ settings: { options, clientNotes: [{ at: 'x', text: 'y' }] } });
+    await recurrenceService.afterGroupFinished('org-a', 'group-1');
+    expect(created()[0]!.settings).toEqual({ options });
+  });
 });

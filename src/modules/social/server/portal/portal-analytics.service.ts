@@ -2,6 +2,7 @@ import 'server-only';
 import { lastDays } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
+import { isMetaChannel } from '../../config/channel-traits';
 import type { PortalSession } from '../approvals/approval.service';
 
 export type PortalAnalyticsChannel = {
@@ -9,8 +10,9 @@ export type PortalAnalyticsChannel = {
   picture: string | null;
   provider: string;
   followers: number | null;
-  reach30: number;
-  impressions30: number;
+  /** null for a channel whose platform gives no such number. */
+  reach30: number | null;
+  impressions30: number | null;
   posts30: number;
 };
 
@@ -122,13 +124,15 @@ export const portalAnalyticsService = {
     }
 
     const channelById = new Map(integrations.map((row) => [row.id, row]));
+    // Meta gives both numbers, so there nothing saved is 0. Elsewhere it is not known.
+    const withoutRows = (row: (typeof integrations)[number]) => (isMetaChannel(row) ? 0 : null);
     const channels: PortalAnalyticsChannel[] = integrations.map((row) => ({
       name: row.name,
       picture: row.picture,
       provider: row.providerIdentifier,
       followers: followersById.get(row.id) ?? null,
-      reach30: reachById.get(row.id) ?? 0,
-      impressions30: impressionsById.get(row.id) ?? 0,
+      reach30: reachById.get(row.id) ?? withoutRows(row),
+      impressions30: impressionsById.get(row.id) ?? withoutRows(row),
       posts30: postsById.get(row.id) ?? 0,
     }));
 
