@@ -26,14 +26,20 @@ import type {
   InboxThreadDetail,
   InboxThreadItem,
 } from '../../types/inbox';
-import { isAutoReplyOn, mayAnswerComment, queueAutoReply, queueEcho } from './inbox-auto.trigger';
+import {
+  commentPostId,
+  isAutoReplyOn,
+  mayAnswerComment,
+  queueAutoReply,
+  queueEcho,
+} from './inbox-auto.trigger';
 import { foundTextIn, showsSearch } from './found-text';
 import { channelFor } from './inbox-channels';
 import { callGraph, graphConfig, resolveChannel } from './meta-channel';
 import { assertInboxAssignee, listInboxMembers } from './inbox-members';
 import { commentNeedsReply } from './inbox-sla';
 import { leadAnswers, leadConsents, leadFormName, leadOrigin } from './lead-answers';
-import { forgetUnsent, metaTime, storeInbound } from './store-inbound';
+import { forgetUnsent, markCommentHidden, metaTime, storeInbound } from './store-inbound';
 import { toVisitorInfo, VISITOR_CHANNEL, websiteReplyOptions } from './website-channel';
 import {
   LEAD_STAGES,
@@ -750,6 +756,11 @@ export const inboxService = {
     await callGraph(() => graphDelete<{ success?: boolean }>(graph, commentId, token));
 
     const now = new Date();
+    // An automatic answer to it may still be waiting for its turn.
+    await prisma.socialInboxMessage.updateMany({
+      where: { threadId: thread.id, externalId: commentId, hiddenAt: null },
+      data: { hiddenAt: now },
+    });
     const updated = await prisma.socialInboxThread.update({
       where: { id: thread.id },
       data: {
@@ -1149,6 +1160,11 @@ export const inboxService = {
           const from = (value.from as { id?: string; name?: string; username?: string } | undefined) ?? {};
           const fromName = from.name ?? from.username;
           const commentId = String(value.comment_id ?? value.id ?? '');
+          const verb = String(value.verb ?? '');
+          if (value.item === 'comment' && commentId && ['remove', 'hide', 'unhide'].includes(verb)) {
+            await markCommentHidden(organizationId, platform, commentId, verb !== 'unhide');
+            continue;
+          }
           if (!message || !commentId) continue;
           // The Page's own comments/replies are not customer messages; counting them made "waiting" wrong.
           if (from.id && from.id === entry.id) continue;
@@ -1160,6 +1176,7 @@ export const inboxService = {
             channelInternalId: entry.id,
             contactExternalId: from.id || commentId,
             messageExternalId: commentId,
+            postExternalId: commentPostId(value),
             body: message,
             sentAt: metaTime(value.created_time ?? entry.time),
             contactName: fromName,
