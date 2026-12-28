@@ -175,6 +175,7 @@ model SocialCustomer {
   opsClients            OpsClient[]
   inboxAutoSettings     SocialInboxAutoSettings?
   inboxAutoRules        SocialInboxAutoRule[]
+  websiteChannels       SocialWebsiteChannel[]
 
   @@unique([organizationId, opsPortalClientId])
   @@index([organizationId])
@@ -1439,6 +1440,7 @@ model SocialInboxThread {
   labels       SocialInboxThreadLabel[]
   notes        SocialInboxNote[]
   autoLogs     SocialInboxAutoLog[]
+  websiteVisitor SocialWebsiteVisitor?
 
   @@unique([organizationId, platform, externalId])
   @@index([organizationId, lastMessageAt])
@@ -1584,6 +1586,55 @@ model SocialInboxAutoLog {
   @@index([organizationId, customerId, createdAt])
   @@index([threadId])
   @@map("social_inbox_auto_logs")
+}
+
+/// A website whose visitors can write to the team. No row = no website chat for that client.
+model SocialWebsiteChannel {
+  id             String    @id @default(uuid())
+  organizationId String
+  customerId     String
+  name           String    @db.VarChar(80)
+  siteUrl        String    @map("site_url") @db.VarChar(255)
+  /// SHA-256 hex of the secret key. The key itself is shown once and never stored.
+  keyHash        String    @unique @map("key_hash") @db.VarChar(64)
+  keyPrefix      String    @map("key_prefix") @db.VarChar(16)
+  active         Boolean   @default(true)
+  createdById    String?   @map("created_by_id")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  organization Organization           @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer         @relation(fields: [customerId], references: [id])
+  visitors     SocialWebsiteVisitor[]
+
+  @@index([organizationId, customerId])
+  @@map("social_website_channels")
+}
+
+/// One website conversation. `id` is the conversation id the visitor holds and the thread's externalId.
+model SocialWebsiteVisitor {
+  id             String    @id @default(uuid())
+  channelId      String
+  threadId       String    @unique
+  /// SHA-256 hex of the visitor's token.
+  tokenHash      String    @unique @map("token_hash") @db.VarChar(64)
+  name           String?   @db.VarChar(80)
+  phone          String?   @db.VarChar(20)
+  pagePath       String?   @map("page_path") @db.VarChar(190)
+  language       String?   @db.VarChar(8)
+  consentVersion String    @map("consent_version") @db.VarChar(16)
+  consentAt      DateTime  @map("consent_at")
+  /// Last time the visitor's browser asked for messages.
+  lastSeenAt     DateTime  @map("last_seen_at")
+  endedAt        DateTime? @map("ended_at")
+  createdAt      DateTime  @default(now())
+
+  channel SocialWebsiteChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  thread  SocialInboxThread    @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([channelId, createdAt])
+  @@map("social_website_visitors")
 }
 
 model SocialLead {
