@@ -79,7 +79,8 @@ export interface UploadTrayProps<R> extends Omit<UploadTrayRules<R>, 'running'> 
   elsewhere?: {
     label: (count: number) => string;
     fits: (file: File) => boolean;
-    onFiles: (files: File[]) => void;
+    /** `nothingElse`: the tray is empty now, and closed. */
+    onFiles: (files: File[], nothingElse: boolean) => void;
   };
   /**
    * Gets what `upload` gave for every file, in order. The tray closes after it, or shows why not.
@@ -300,8 +301,9 @@ export function UploadTray<R>({
                           onClick={() => {
                             const all = movable.map((entry) => entry.file);
                             tray.remove(movable.map((entry) => entry.id));
-                            if (all.length === entries.length) onClose();
-                            elsewhere.onFiles(all);
+                            const nothingElse = all.length === entries.length;
+                            if (nothingElse) onClose();
+                            elsewhere.onFiles(all, nothingElse);
                           }}
                         >
                           {elsewhere.label(movable.length)}

@@ -20,7 +20,7 @@ import type { MediaItem } from '../../../types/media';
 import type { PostMedia } from '../../../types/post';
 import { DropOverlay } from '../../upload/drop-overlay';
 import { MediaThumb } from './media-thumb';
-import { MediaTray } from './media-tray';
+import { MediaTray, type MediaTrayProps } from './media-tray';
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -65,8 +65,9 @@ export function MediaPicker({
           onePictureFor={onePictureFor}
           onPdfs={
             onPdfs &&
-            ((files) => {
-              onClose();
+            ((files, nothingElse) => {
+              // Pictures that were picked or uploaded with the PDFs wait here for "Add to post".
+              if (nothingElse) onClose();
               onPdfs(files);
             })
           }
@@ -90,7 +91,7 @@ function MediaPickerBody({
   onPdfs,
   onClose,
   onInsert,
-}: Omit<MediaPickerProps, 'open'>) {
+}: Omit<MediaPickerProps, 'open' | 'onPdfs'> & Pick<MediaTrayProps, 'onPdfs'>) {
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -310,7 +311,9 @@ function MediaPickerBody({
                 ? `Add ${count + selected.length} files to the post`
                 : 'Add to post'
           }
-          onPdfs={onPdfs}
+          onPdfs={
+            onPdfs && ((pdfs, nothingElse) => onPdfs(pdfs, nothingElse && selected.length === 0))
+          }
           onSend={(uploaded) =>
             onInsert([...selected, ...uploaded].map((item) => toPostMedia(item, chosenFormat)))
           }
