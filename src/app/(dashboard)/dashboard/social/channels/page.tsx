@@ -18,7 +18,7 @@ export default async function ChannelsPage({
     <ChannelsManager
       connected={firstValue(connected)}
       connectError={firstValue(error)}
-      pickPages={Boolean(firstValue(pickPages))}
+      pickPages={firstValue(pickPages)}
     />
   );
 }

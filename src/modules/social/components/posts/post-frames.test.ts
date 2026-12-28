@@ -31,7 +31,7 @@ const MADE_UP =
 describe('ChannelPostFrame for clients', () => {
   const formats: MediaFormat[] = ['post', 'reel', 'story'];
   it.each(
-    ['instagram', 'facebook', 'linkedin', 'pinterest'].flatMap((p) =>
+    ['instagram', 'facebook', 'linkedin', 'linkedin-page', 'pinterest'].flatMap((p) =>
       formats.map((f) => [p, f] as const)
     )
   )('shows nothing made up on %s (%s)', (provider, format) => {
@@ -42,6 +42,7 @@ describe('ChannelPostFrame for clients', () => {
 
   it('keeps the example numbers in the composer', () => {
     expect(html('linkedin', 'post', false)).toContain('2,871 followers');
+    expect(html('linkedin-page', 'post', false)).toContain('2,871 followers');
     expect(html('instagram', 'post', false)).toContain('Be the first to like this');
   });
 });

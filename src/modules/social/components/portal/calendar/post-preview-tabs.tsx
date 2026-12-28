@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { cn } from '@/shared/lib/cn';
+import { baseProvider } from '../../../config/channel-traits';
 import { channelNames, providerLabel } from '../../../lib/portal-calendar';
 import type {
   PortalPostChannel,
@@ -43,7 +44,7 @@ export function PostPreviewTabs({ item }: { item: PortalPostItem }) {
   // Of a post found on the platform we only have a small picture, not what it really looks like.
   const Frame = item.group ? ChannelPostFrame : PlainPostFrame;
   const vertical =
-    ['instagram', 'facebook', 'linkedin'].includes(channel.provider) &&
+    ['instagram', 'facebook', 'linkedin'].includes(baseProvider(channel.provider)) &&
     ['reel', 'story'].includes(channel.media[0]?.format ?? 'post');
   const files = item.group ? [channel, ...channel.comments].flatMap((part) => part.media) : [];
 
@@ -87,6 +88,17 @@ export function PostPreviewTabs({ item }: { item: PortalPostItem }) {
         comments={vertical ? [] : comments}
         plain
       />
+
+      {channel.details && (
+        <dl className="border-border grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-xl border p-3 text-xs">
+          {channel.details.map(({ label, value }) => (
+            <div key={label} className="contents">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="break-words">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
 
       {vertical && (channel.text || comments.length > 0) && (
         <div className="border-border space-y-2 rounded-xl border p-3 text-sm">

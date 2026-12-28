@@ -4,11 +4,13 @@ import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
 
-/** Facebook sent several accounts for this login: the client ticks the ones that belong here. */
+/** The platform sent several accounts for this login: the client ticks the ones that belong here. */
 export function PortalPagePicker({
   pages,
+  provider,
 }: {
   pages: { internalId: string; name: string; username: string | null }[];
+  provider?: string;
 }) {
   const router = useRouter();
   const [picked, setPicked] = useState<string[]>([]);
@@ -23,7 +25,7 @@ export function PortalPagePicker({
       await apiFetch('/api/portal/channels/pages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ internalIds: picked }),
+        body: JSON.stringify({ provider, internalIds: picked }),
       });
       router.replace('/portal/channels?connected=1');
     } catch (err) {
