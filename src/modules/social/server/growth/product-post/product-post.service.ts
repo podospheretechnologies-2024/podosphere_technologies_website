@@ -94,6 +94,12 @@ export async function requireStore(scope: ClientScope): Promise<SocialShopifySto
   return store;
 }
 
+/** One product in the shape of a list; the list is empty when the store does not sell it any more. */
+async function oneProduct(store: SocialShopifyStore, id: string) {
+  const product = await getProduct(store, id);
+  return { products: product ? [product] : [], nextCursor: null };
+}
+
 /** Quiet colours for a client whose brand kit has none; never the agency's. */
 const NEUTRAL = '#0F172A';
 
@@ -530,12 +536,15 @@ async function save(scope: ClientScope, body: SaveProductPostBody): Promise<Save
 export const productPostService = {
   async products(
     scope: ClientScope,
-    query: { q?: string; cursor?: string }
+    query: { q?: string; cursor?: string; id?: string }
   ): Promise<ShopProductsResponse> {
     const store = await findStore(scope);
     if (!store) return { state: 'no-store' };
     if (!canReadProducts(store)) return { state: 'no-permission' };
-    const [page, kit] = await Promise.all([listProducts(store, query), brandKitService.get(scope)]);
+    const [page, kit] = await Promise.all([
+      query.id ? oneProduct(store, query.id) : listProducts(store, query),
+      brandKitService.get(scope),
+    ]);
     return {
       state: 'ok',
       ...page,

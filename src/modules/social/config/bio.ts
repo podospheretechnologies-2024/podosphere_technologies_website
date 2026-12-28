@@ -72,8 +72,10 @@ export const BIO_LIMITS = {
 const MINUTE_MS = 60 * 1000;
 /** A visit reads prices again that are older than this. */
 export const BIO_PRICE_REFRESH_MS = 30 * MINUTE_MS;
+/** How long such a visit may wait for them; after that the page goes out with what is known. */
+export const BIO_PRICE_WAIT_MS = 1500;
 /** A price that was not confirmed for this long is not shown any more. */
-export const BIO_PRICE_MAX_AGE_MS = 6 * 60 * MINUTE_MS;
+export const BIO_PRICE_MAX_AGE_MS = 2 * 60 * MINUTE_MS;
 
 /** Photos of a Shopify store; its image server also makes small copies of them. */
 export const SHOPIFY_IMAGE_HOST = 'cdn.shopify.com';

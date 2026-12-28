@@ -45,10 +45,9 @@ describe('lookVariables', () => {
 });
 
 it('keeps a page classic until it has a look or a product', () => {
-  expect(isClassicPage({ look: null, items: [] })).toBe(true);
-  expect(isClassicPage({ look: look({}), items: [] })).toBe(false);
-  const item = { id: 'i', kind: 'product' as const, title: '', imageUrl: null, price: null };
-  expect(isClassicPage({ look: null, items: [item] })).toBe(false);
+  expect(isClassicPage({ look: null, sells: false })).toBe(true);
+  expect(isClassicPage({ look: look({}), sells: false })).toBe(false);
+  expect(isClassicPage({ look: null, sells: true })).toBe(false);
   expect(lookOf({ look: null, theme: 'dark' }).background).toBe('#0A0A0A');
   expect(lookOf({ look: null, theme: 'gone' })).toEqual(lookOf({ look: null, theme: 'light' }));
 });

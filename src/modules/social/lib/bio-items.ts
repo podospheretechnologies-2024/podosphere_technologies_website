@@ -39,6 +39,12 @@ export function productSnapshot(
   };
 }
 
+type Pictures = Pick<BioShopItem, 'coverUrl' | 'postImageUrl' | 'imageUrl'>;
+
+/** What an item shows: the chosen cover, else the post's own picture, else the product's photo. */
+export const pictureOf = ({ coverUrl, postImageUrl, imageUrl }: Pictures): string | null =>
+  coverUrl ?? postImageUrl ?? imageUrl;
+
 type PriceFacts = Pick<
   BioItemFacts,
   'price' | 'priceFrom' | 'compareAtPrice' | 'currency' | 'available' | 'priceCheckedAt'
@@ -71,7 +77,7 @@ export function publicItems(
       id: item.id,
       kind: item.kind,
       title: item.title,
-      imageUrl: item.imageUrl,
+      imageUrl: pictureOf(item),
       price: item.productId ? shownPrice(item, now) : null,
     }));
 }

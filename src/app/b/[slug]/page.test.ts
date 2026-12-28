@@ -17,9 +17,9 @@ vi.mock('@/modules/social/components/bio/fonts', () => ({ bioJakarta: { variable
 vi.mock('@/modules/social/server/bio-pages/bio-public.service', () => ({
   bioPublicService: { getPage: vi.fn(), recordView: vi.fn() },
 }));
-vi.mock('@/modules/social/server/bio-pages/bio-prices.service', () => ({ refreshPrices: vi.fn() }));
+vi.mock('@/modules/social/server/bio-pages/bio-prices.service', () => ({ awaitPrices: vi.fn() }));
 
-import { refreshPrices } from '@/modules/social/server/bio-pages/bio-prices.service';
+import { awaitPrices } from '@/modules/social/server/bio-pages/bio-prices.service';
 import { bioPublicService } from '@/modules/social/server/bio-pages/bio-public.service';
 import BioPage, { generateMetadata } from './page';
 
@@ -32,12 +32,14 @@ const classic: PublicBioPage = {
   look: null,
   layout: ['shop', 'posts', 'links'],
   noindex: true,
+  sells: false,
   items: [],
 };
 const sells: PublicBioPage = {
   ...classic,
   title: 'Brand',
   noindex: false,
+  sells: true,
   items: [
     {
       id: 'i1',
@@ -84,25 +86,45 @@ it('gives a page that sells its own title, a picture to share, and search when i
   } as const;
   answer({ ...sells, look: { ...look, socials: [] } });
   const { openGraph } = await generateMetadata(props);
-  expect(openGraph?.images).toEqual([`https://social.example.com${coverUrl}`]);
+  expect(openGraph?.images).toEqual([`https://social.example.com${coverUrl}?w=1200`]);
 });
 
-it('answers first and reads old prices after; a shop that is down changes nothing', async () => {
+it('shows prices that were read again in time, and keeps the work alive after the answer', async () => {
   answer(sells, true);
-  vi.mocked(refreshPrices).mockRejectedValue(new Error('Shopify is down'));
+  const priced = { ...sells.items[0], price: { state: 'price', price: '₹799' } as never };
+  vi.mocked(awaitPrices).mockImplementation(async (_, keepAlive) => {
+    keepAlive(Promise.resolve('work'));
+    answer({ ...sells, items: [priced] });
+    return true;
+  });
+  expect(renderToStaticMarkup(await BioPage(props))).toContain('₹799');
+  expect(awaitPrices).toHaveBeenCalledWith('p1', expect.any(Function));
+  await expect(later[0]()).resolves.toBe('work');
+});
+
+it('goes out as it is when there are no new prices, or anything about them fails', async () => {
+  answer(sells, true);
   vi.mocked(bioPublicService.recordView).mockRejectedValue(new Error('database is busy'));
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  vi.mocked(awaitPrices).mockResolvedValue(false);
   expect(renderToStaticMarkup(await BioPage(props))).toContain('See price');
-  expect(refreshPrices).not.toHaveBeenCalled();
+  expect(bioPublicService.getPage).toHaveBeenCalledTimes(1);
   for (const run of later) await expect(run()).resolves.toBeUndefined();
-  expect(refreshPrices).toHaveBeenCalledWith('p1');
-  expect(warn).toHaveBeenCalled();
+
+  vi.mocked(awaitPrices).mockRejectedValue(new Error('odd'));
+  expect(renderToStaticMarkup(await BioPage(props))).toContain('See price');
+  vi.mocked(awaitPrices).mockResolvedValue(true);
+  vi.mocked(bioPublicService.getPage)
+    .mockReset()
+    .mockResolvedValueOnce({ id: 'p1', page: sells, pricesAreOld: true })
+    .mockRejectedValueOnce(new Error('database is busy'));
+  expect(renderToStaticMarkup(await BioPage(props))).toContain('See price');
 });
 
 it('asks for no prices while they are fresh, and is not found without a page', async () => {
   answer(sells);
   await BioPage(props);
   expect(later).toHaveLength(1);
+  expect(awaitPrices).not.toHaveBeenCalled();
   vi.mocked(bioPublicService.getPage).mockResolvedValue(null);
   await expect(BioPage(props)).rejects.toThrow('404');
 });

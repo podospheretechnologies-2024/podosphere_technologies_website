@@ -6,8 +6,11 @@ import { bioJakarta } from '@/modules/social/components/bio/fonts';
 import { BioPageView } from '@/modules/social/components/bio/public/bio-page-view';
 import { imageAtWidth } from '@/modules/social/lib/bio-image';
 import { isClassicPage } from '@/modules/social/lib/bio-look';
-import { refreshPrices } from '@/modules/social/server/bio-pages/bio-prices.service';
-import { bioPublicService } from '@/modules/social/server/bio-pages/bio-public.service';
+import { awaitPrices } from '@/modules/social/server/bio-pages/bio-prices.service';
+import {
+  bioPublicService,
+  type PublicBioResult,
+} from '@/modules/social/server/bio-pages/bio-public.service';
 import type { PublicBioPage } from '@/modules/social/types/bio';
 import { getServerEnv } from '@/shared/lib/env';
 
@@ -18,6 +21,17 @@ export const dynamic = 'force-dynamic';
 
 /** Once per visit, for the head and the body of the page. */
 const loadPage = cache((slug: string) => bioPublicService.getPage(slug));
+
+/** The page with prices that were just read again, when the shop is quick; else as it was. */
+async function withNewPrices(slug: string, result: PublicBioResult): Promise<PublicBioResult> {
+  if (!result.pricesAreOld) return result;
+  try {
+    const isNew = await awaitPrices(result.id, (work) => after(() => work));
+    return (isNew && (await bioPublicService.getPage(slug))) || result;
+  } catch {
+    return result;
+  }
+}
 
 /** The picture of a shared link: the cover, else the first product, else the logo. */
 function shareImage({ look, items }: PublicBioPage): string | null {
@@ -55,7 +69,7 @@ export default async function BioPage({ params }: Params) {
     notFound();
   }
 
-  const { id, page, pricesAreOld } = result;
+  const { id, page } = await withNewPrices(slug, result);
   after(async () => {
     try {
       await bioPublicService.recordView(id);
@@ -63,16 +77,6 @@ export default async function BioPage({ params }: Params) {
       // View counting must never break the page.
     }
   });
-  if (pricesAreOld) {
-    after(async () => {
-      try {
-        await refreshPrices(id);
-      } catch (error) {
-        // The page is out already; a price that nobody confirms is hidden after a few hours.
-        console.warn('[bio-page] could not refresh prices', error);
-      }
-    });
-  }
 
   // `contents` keeps the page a direct child of the body for its height.
   return page.look?.font === 'jakarta' ? (

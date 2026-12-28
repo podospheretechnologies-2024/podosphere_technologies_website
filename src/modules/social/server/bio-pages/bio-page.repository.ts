@@ -43,6 +43,8 @@ export interface ItemInput extends BioItemFacts {
   productId: string | null;
   variantId: string | null;
   postGroup: string | null;
+  postImageUrl: string | null;
+  coverUrl: string | null;
   targetUrl: string;
 }
 

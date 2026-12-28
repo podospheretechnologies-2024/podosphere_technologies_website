@@ -102,6 +102,7 @@ function MediaPickerBody({
   const limit = onePictureFor ? 'Pick one picture' : `A post can have ${POST_MAX_MEDIA} files`;
   const remaining = max - alreadySelected.length;
   const pages = data?.pages ?? 0;
+  const hasWrongKind = Boolean(onePictureFor) && selected.some(({ type }) => type === 'video');
   const isCarousel = alreadySelected.length + selected.length > 1;
   const noVideo = selected.length > 0 && selected[0].type !== 'video';
   const chosenFormat = isCarousel || (format === 'reel' && noVideo) ? DEFAULT_MEDIA_FORMAT : format;
@@ -330,14 +331,16 @@ function MediaPickerBody({
 
       <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
         <p className="text-muted-foreground mr-auto text-sm" aria-live="polite">
-          {alreadySelected.length + selected.length} of {max} {max === 1 ? 'file' : 'files'}
+          {hasWrongKind
+            ? 'Choose a picture, not a video.'
+            : `${alreadySelected.length + selected.length} of ${max} ${max === 1 ? 'file' : 'files'}`}
         </p>
         <Button variant="secondary" onClick={onClose}>
           Cancel
         </Button>
         <Button
           onClick={() => onInsert(selected.map((item) => toPostMedia(item, chosenFormat)))}
-          disabled={selected.length === 0 || progress !== null}
+          disabled={selected.length === 0 || hasWrongKind || progress !== null}
         >
           {onePictureFor
             ? 'Use this picture'

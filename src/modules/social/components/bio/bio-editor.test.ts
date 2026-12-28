@@ -22,6 +22,7 @@ vi.mock('../../hooks/use-client-scope', () => ({
   useClientScopeKey: () => 'c1',
 }));
 
+import { pictureOf } from '../../lib/bio-items';
 import {
   dropIndex,
   hasChanges,
@@ -37,6 +38,7 @@ import {
 } from './editor/bio-draft';
 import { BioPageEditor, type EditorSection } from './editor/bio-page-editor';
 import { lookFromKit } from './editor/look-section';
+import { VariantSelect } from './editor/item-row';
 import { PickPostsBody, postsToPick } from './editor/pick-posts';
 import { PickProductsBody } from './editor/pick-products';
 import { InstagramGridPreview } from './grid/instagram-grid-preview';
@@ -48,6 +50,8 @@ const item: BioShopItem = {
   productId: 'gid://shopify/Product/1',
   variantId: null,
   postGroup: null,
+  postImageUrl: null,
+  coverUrl: null,
   targetUrl: 'https://shop.example/vase',
   clicks: 12,
   title: 'Clay vase',
@@ -106,7 +110,9 @@ const product: ShopProduct = {
     },
   ],
 };
-const post = (group: string, media: object[] = [{ id: 'm', url: '/api/a.jpg', type: 'image' }]) =>
+const POST_PICTURE = '/api/social/media/files/a.jpg';
+const REEL = [{ id: 'v', url: '/api/social/media/files/v.mp4', type: 'video' }];
+const post = (group: string, media: object[] = [{ id: 'm', url: POST_PICTURE, type: 'image' }]) =>
   ({ id: group, group, content: `Post ${group}`, media, channel: { name: 'IG' } }) as PostListItem;
 const noop = () => {};
 const html = (element: ReactElement) => renderToStaticMarkup(element);
@@ -162,14 +168,33 @@ describe('the draft', () => {
     expect(sold).toMatchObject({
       kind: 'post',
       postGroup: 'a',
-      imageUrl: '/api/a.jpg',
+      postImageUrl: POST_PICTURE,
       title: 'Lamp',
     });
+    expect(pictureOf(sold)).toBe(POST_PICTURE);
     expect(withoutProduct(sold)).toMatchObject({
       productId: null,
-      imageUrl: '/api/a.jpg',
+      postImageUrl: POST_PICTURE,
       title: 'Post a',
     });
+  });
+
+  it('shows the photo of the new product when a saved reel gets another one', () => {
+    const reel: BioShopItem = {
+      ...item,
+      kind: 'post',
+      postGroup: 'r',
+      imageUrl: 'https://cdn.shopify.com/vase.jpg',
+    };
+    const [saved] = toDraft({ ...page, items: [reel] }).items;
+    expect(pictureOf(saved)).toMatch(/vase/);
+    expect(pictureOf(withProduct(saved, product, null, NOW))).toMatch(/lamp/);
+    expect(pictureOf(withoutProduct(saved))).toBeNull();
+    const covered = { ...saved, coverUrl: POST_PICTURE };
+    expect(pictureOf(withProduct(covered, product, null, NOW))).toBe(POST_PICTURE);
+    expect(toInput({ ...draft, items: [covered] }).items).toMatchObject([
+      { kind: 'post', id: 'i1', coverUrl: POST_PICTURE },
+    ]);
   });
 
   it('shows the page as visitors will see it, before saving', () => {
@@ -211,6 +236,43 @@ describe('the editor', () => {
     const out = editor('shop', { page: { ...page, items } });
     expect(out).toContain('Hidden: not in the store any more');
     expect(out).toContain('Price not confirmed');
+  });
+
+  it('offers a cover for a reel, and never leaves its tile empty without a word', () => {
+    const tile = (part: Partial<BioShopItem>) => {
+      const reel = { ...item, ...part, kind: 'post' as const, postGroup: 'r' };
+      return editor('posts', { page: { ...page, items: [reel] } });
+    };
+    expect(tile({})).toMatch(/no cover, so the tile is empty.*Choose cover/);
+    expect(tile({ imageUrl: 'https://cdn.shopify.com/vase.jpg' })).toMatch(
+      /the photo of the product is shown.*Choose cover/
+    );
+    const covered = tile({ coverUrl: POST_PICTURE });
+    expect(covered).toMatch(/Change cover.*Remove cover/);
+    expect(covered).toContain(`${POST_PICTURE}?w=360`);
+    expect(covered).not.toContain('This video has no cover');
+    expect(tile({ postImageUrl: POST_PICTURE })).not.toMatch(/>(Choose|Change) cover|video has no/);
+    expect(postItem(post('r', REEL), 'k').postImageUrl).toBeNull();
+    expect(editor('shop')).toContain('No photo');
+  });
+
+  it('lets a saved item have another variant', () => {
+    expect(editor('shop')).toContain('Change variant');
+    const picked = { ...productItem(product, null, NOW, 'k'), id: 'i1', clicks: 12 };
+    const select = html(
+      createElement(VariantSelect, { item: picked, canRead: true, onChange: noop })
+    );
+    expect(select).toMatch(/All variants.*S.*L/);
+    const [variant] = product.variants;
+    expect(
+      toInput({ ...toDraft(page), items: [withProduct(picked, product, variant.id, NOW)] })
+    ).toMatchObject({ items: [{ id: 'i1', productId: product.id, variantId: variant.id }] });
+  });
+
+  it('has buttons for thumbs, and a place that says where a row went', () => {
+    const out = editor('shop');
+    expect(out).toMatch(/<button[^>]*Move Clay vase up[^>]*pointer-coarse:size-11/);
+    expect(out).toMatch(/<\/ul><p aria-live="polite" class="sr-only">/);
   });
 
   it('changes nothing without the right, under all clients, or after switching clients', () => {
@@ -301,6 +363,8 @@ describe('the Instagram grid', () => {
           imageUrl: '/api/a.jpg',
           isCarousel: true,
         },
+        { ...tile, id: '3', group: 'g3', state: 'change', imageUrl: null },
+        { ...tile, id: '4', group: 'g4', state: 'failed', imageUrl: null },
       ]),
     };
     const out = view();
@@ -308,7 +372,8 @@ describe('the Instagram grid', () => {
     expect(out).toMatch(
       /calendar\?post=g1&amp;client=c1.*Planned.*post=g2&amp;client=c1.*Published/
     );
-    expect(out).toContain('1 planned · 0 scheduled · 1');
+    expect(out).toMatch(/post=g3.*Change asked.*post=g4.*Failed/);
+    expect(out).toContain('1 planned · 0 scheduled · 1 published · 1 change asked · 1 failed');
   });
 
   it('has words for no channel, no posts, loading and a failure', () => {

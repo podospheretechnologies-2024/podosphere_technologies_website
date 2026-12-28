@@ -20,6 +20,7 @@ type Sold = BioItemFacts & { targetUrl: string; productId: string; variantId: st
 type PickedPost = Extract<SaveBioItemBody, { kind: 'post' }>;
 
 const NO_PRODUCT = {
+  imageUrl: null,
   productId: null,
   variantId: null,
   price: null,
@@ -101,7 +102,8 @@ async function soldProduct(
 
 /** Title and picture of the picked posts. Only posts that are out, and only of this client. */
 async function loadPosts(scope: ClientScope, groups: readonly string[]) {
-  if (groups.length === 0) return new Map<string, { title: string; imageUrl: string | null }>();
+  const posts = new Map<string, { title: string; postImageUrl: string | null }>();
+  if (groups.length === 0) return posts;
   const rows = await prisma.socialPost.findMany({
     where: {
       ...scopeWhere(scope),
@@ -114,14 +116,13 @@ async function loadPosts(scope: ClientScope, groups: readonly string[]) {
     orderBy: { createdAt: 'asc' },
   });
   const pictures = await postPictures(scope.organizationId, rows, { small: true });
-  const posts = new Map<string, { title: string; imageUrl: string | null }>();
   for (const row of rows) {
     const url = pictures.get(row.id)?.imageUrl ?? null;
-    const imageUrl = url && isBioImage(url) ? url : null;
+    const postImageUrl = url && isBioImage(url) ? url : null;
     // The channels of one post can have different files; the first one with a picture counts.
-    if (posts.get(row.group)?.imageUrl) continue;
+    if (posts.get(row.group)?.postImageUrl) continue;
     const title = firstWords(row.content) ?? 'Post';
-    posts.set(row.group, { title, imageUrl });
+    posts.set(row.group, { title, postImageUrl });
   }
   return posts;
 }
@@ -159,7 +160,8 @@ export async function buildItems(
     const id = before?.id;
     if (item.kind === 'product') {
       const sold = await soldProduct(item, before, read, now);
-      items.push({ ...sold, id, kind: 'PRODUCT', postGroup: null });
+      const noPost = { postGroup: null, postImageUrl: null, coverUrl: null };
+      items.push({ ...sold, ...noPost, id, kind: 'PRODUCT' });
       continue;
     }
     const { postGroup, productId, variantId, url } = item;
@@ -167,13 +169,14 @@ export async function buildItems(
     if (!post) throw new HttpError(404, 'One of the picked posts is not published any more.');
     const sold = productId
       ? await soldProduct({ productId, variantId }, before, read, now)
-      : { ...NO_PRODUCT, title: post.title, imageUrl: null, targetUrl: url! };
+      : { ...NO_PRODUCT, title: post.title, targetUrl: url! };
     items.push({
       ...sold,
       id,
       kind: 'POST',
       postGroup,
-      imageUrl: post.imageUrl ?? sold.imageUrl,
+      postImageUrl: post.postImageUrl,
+      coverUrl: item.coverUrl ?? null,
     });
   }
   return items;

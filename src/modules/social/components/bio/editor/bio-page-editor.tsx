@@ -21,6 +21,7 @@ import { LookSection } from './look-section';
 import { PageSection } from './page-section';
 import { PhonePreview } from './phone-preview';
 import { PostsSection } from './posts-section';
+import type { DraftPatch } from './section';
 import { ShopSection } from './shop-section';
 
 const SECTIONS = [
@@ -99,8 +100,11 @@ export function BioPageEditor({
   const locked = busy !== null || !canEdit || otherClient;
   useLeaveWarning(changed);
 
-  function set(patch: Partial<BioDraft>) {
-    setDraft((current) => ({ ...current, ...patch }));
+  function set(patch: DraftPatch) {
+    setDraft((current) => ({
+      ...current,
+      ...(typeof patch === 'function' ? patch(current) : patch),
+    }));
     // A product that was picked just now is as fresh as this moment.
     setNow(Date.now());
   }

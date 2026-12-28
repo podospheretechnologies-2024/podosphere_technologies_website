@@ -1,3 +1,4 @@
+import { imageAtWidth } from '../../../lib/bio-image';
 import type { PublicBioPage } from '../../../types/bio';
 
 const THEMES: Record<
@@ -42,7 +43,7 @@ export function ClassicBioPage({ page }: { page: PublicBioPage }) {
         {page.avatarUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={page.avatarUrl}
+            src={imageAtWidth(page.avatarUrl, 360)}
             alt=""
             className="h-24 w-24 rounded-full object-cover ring-2 ring-white/20"
           />

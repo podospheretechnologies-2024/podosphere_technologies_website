@@ -1,4 +1,5 @@
 import type { BioBlock, BioItemKind } from '../../../config/bio';
+import { isBioImage } from '../../../lib/bio-image';
 import { blockOrder } from '../../../lib/bio-look';
 import { productSnapshot, publicItems } from '../../../lib/bio-items';
 import { firstWords } from '../../../lib/post-title';
@@ -11,7 +12,7 @@ import type {
   SaveBioPageInput,
 } from '../../../types/bio';
 import type { PostListItem } from '../../../types/post';
-import type { ShopProduct, ShopVariant } from '../../../types/product-post';
+import type { ShopProduct } from '../../../types/product-post';
 
 export interface LinkDraft {
   key: string;
@@ -29,12 +30,14 @@ export interface ItemDraft extends BioItemFacts {
   productId: string | null;
   variantId: string | null;
   postGroup: string | null;
-  /** Picture and first words of the post itself, before a product was chosen for it. */
-  post: { imageUrl: string | null; title: string } | null;
+  /** First words of the post itself, for when it has no product; empty for a product. */
+  postTitle: string;
+  postImageUrl: string | null;
+  coverUrl: string | null;
   /** Where a post without a product goes, as it is typed. */
   url: string;
   clicks: number;
-  /** Known only for a product that was picked just now. */
+  /** Known for a product that was picked just now, and once somebody wants another variant. */
   product: ShopProduct | null;
 }
 
@@ -99,7 +102,7 @@ export function toDraft(page: BioPageItem): BioDraft {
     items: page.items.map(({ targetUrl, ...item }) => ({
       ...item,
       key: item.id,
-      post: item.kind === 'post' ? { imageUrl: item.imageUrl, title: item.title } : null,
+      postTitle: item.kind === 'post' ? item.title : '',
       url: item.kind === 'post' && !item.productId ? targetUrl : '',
       product: null,
     })),
@@ -115,7 +118,7 @@ const filledLook = (look: BioLook): BioLook => ({
 });
 
 function itemInput(item: ItemDraft): SaveBioItemInput {
-  const { id, productId, variantId } = item;
+  const { id, productId, variantId, coverUrl } = item;
   return item.kind === 'product'
     ? { kind: 'product', id, productId: productId!, variantId }
     : {
@@ -125,6 +128,7 @@ function itemInput(item: ItemDraft): SaveBioItemInput {
         productId,
         variantId,
         url: productId ? null : item.url.trim(),
+        coverUrl,
       };
 }
 
@@ -172,6 +176,7 @@ export function toPreview(draft: BioDraft, now: number): PublicBioPage {
     look: draft.ownLook ? draft.look : null,
     layout: draft.layout,
     noindex: draft.noindex,
+    sells: draft.items.length > 0,
     items: publicItems(
       draft.items.map((item) => ({ ...item, id: item.key })),
       now
@@ -192,7 +197,9 @@ export function productItem(
     productId: product.id,
     variantId,
     postGroup: null,
-    post: null,
+    postTitle: '',
+    postImageUrl: null,
+    coverUrl: null,
     url: '',
     clicks: 0,
     product,
@@ -204,18 +211,19 @@ export function postItem(
   key: string
 ): ItemDraft {
   const [first] = media;
-  const post = {
-    imageUrl: first?.type === 'image' ? first.url : null,
-    title: firstWords(content) ?? 'Post',
-  };
+  const title = firstWords(content) ?? 'Post';
   return {
-    ...post,
+    title,
+    postTitle: title,
+    // Only what the server will take as well.
+    postImageUrl: first?.type === 'image' && isBioImage(first.url) ? first.url : null,
+    coverUrl: null,
+    imageUrl: null,
     key,
     kind: 'post',
     productId: null,
     variantId: null,
     postGroup: group,
-    post,
     url: '',
     clicks: 0,
     product: null,
@@ -237,21 +245,16 @@ export function withProduct(
   now: number
 ): ItemDraft {
   const sold = productItem(product, variantId, now, item.key);
-  const { id, clicks, kind, postGroup, post } = item;
-  const imageUrl = post?.imageUrl ?? sold.imageUrl;
-  return { ...sold, id, clicks, kind, postGroup, post, imageUrl };
+  const { id, clicks, kind, postGroup, postTitle, postImageUrl, coverUrl } = item;
+  return { ...sold, id, clicks, kind, postGroup, postTitle, postImageUrl, coverUrl };
 }
 
 /** A post that goes to a link again instead of a product. */
 export function withoutProduct(item: ItemDraft): ItemDraft {
-  const { id, clicks, key, postGroup, post } = item;
+  const { id, clicks, key, postGroup, postTitle, postImageUrl, coverUrl } = item;
   const plain = postItem({ group: postGroup!, content: '', media: [] }, key);
-  return { ...plain, id, clicks, post, imageUrl: post?.imageUrl ?? null, title: post?.title ?? '' };
+  return { ...plain, id, clicks, title: postTitle, postTitle, postImageUrl, coverUrl };
 }
-
-/** What a list of variants offers: more than one, and which of them. */
-export const variantsOf = (item: ItemDraft): readonly ShopVariant[] =>
-  item.product && item.product.variants.length > 1 ? item.product.variants : [];
 
 export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
   if (from < 0 || from >= list.length || to < 0 || to >= list.length) return [...list];

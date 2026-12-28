@@ -16,6 +16,7 @@ const base: PublicBioPage = {
   look: null,
   layout: ['shop', 'posts', 'links'],
   noindex: true,
+  sells: false,
   items: [],
 };
 const look: BioLook = {
@@ -44,7 +45,9 @@ const item = (part: Partial<PublicBioItem> = {}): PublicBioItem => ({
   ...part,
 });
 const html = (part: Partial<PublicBioPage> = {}) =>
-  renderToStaticMarkup(createElement(BioPageView, { page: { ...base, ...part } }));
+  renderToStaticMarkup(
+    createElement(BioPageView, { page: { ...base, sells: Boolean(part.items?.length), ...part } })
+  );
 
 describe('a page from before looks and products', () => {
   // Checked against the page as it was when this was written. A change here changes live pages.
@@ -86,6 +89,23 @@ describe('a page that sells', () => {
     };
     expect(order(['shop', 'posts', 'links'])).toEqual(['/bi/i1', '/bi/i2', '/bl/l1']);
     expect(order(['links', 'posts', 'shop'])).toEqual(['/bl/l1', '/bi/i2', '/bi/i1']);
+  });
+
+  it('keeps its look when the shop sells nothing on it any more', () => {
+    const out = html({ sells: true, items: [] });
+    expect(out).toContain('--bio-bg');
+    expect(out).toContain('href="/bl/l1"');
+    expect(html({ sells: false, items: [] })).not.toContain('--bio-bg');
+  });
+
+  it('loads small copies of pictures from the media library', () => {
+    const own = '/api/social/media/files/2026/12/a.png';
+    const pictures = { ...look, coverUrl: own };
+    const out = html({ look: pictures, avatarUrl: own, items: [item({ imageUrl: own })] });
+    expect(out).toContain(`srcSet="${own}?w=720 720w, ${own}?w=1200 1200w"`);
+    expect(out).toContain(`src="${own}?w=360"`);
+    expect(out).not.toContain(`"${own}"`);
+    expect(html({ look: { ...look, logoUrl: own } })).toContain(`src="${own}?w=720"`);
   });
 
   it('uses the first letter as people see it', () => {

@@ -20,6 +20,8 @@ export function toShopItem(item: SocialBioItem): BioShopItem {
     productId: item.productId,
     variantId: item.variantId,
     postGroup: item.postGroup,
+    postImageUrl: item.postImageUrl,
+    coverUrl: item.coverUrl,
     targetUrl: item.targetUrl,
     clicks: item.clicks,
     title: item.title,

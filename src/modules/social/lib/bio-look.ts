@@ -22,8 +22,8 @@ export function lookOf(page: Pick<PublicBioPage, 'look' | 'theme'>): BioLook {
 }
 
 /** A page from before looks and products: it keeps the markup it always had. */
-export function isClassicPage(page: Pick<PublicBioPage, 'look' | 'items'>): boolean {
-  return page.look === null && page.items.length === 0;
+export function isClassicPage(page: Pick<PublicBioPage, 'look' | 'sells'>): boolean {
+  return page.look === null && !page.sells;
 }
 
 /** Every block once: the stored order first, then what is not in it. */

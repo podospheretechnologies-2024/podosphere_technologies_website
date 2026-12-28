@@ -42,6 +42,16 @@ describe('look', () => {
   });
 });
 
+it('takes a round picture from the media library, and an address from before it', () => {
+  const avatar = (avatarUrl: unknown) => page({ avatarUrl });
+  expect(avatar('/api/social/media/files/2026/12/round.png')).toBe(true);
+  expect(avatar('http://old.example/a.png')).toBe(true);
+  expect(avatar(null)).toBe(true);
+  expect(avatar('/api/social/media/files/.private/a.png')).toBe(false);
+  expect(avatar('/api/social/posts')).toBe(false);
+  expect(avatar('javascript:alert(1)')).toBe(false);
+});
+
 describe('items', () => {
   const post = { kind: 'post', postGroup: 'g1' };
 
@@ -77,6 +87,12 @@ describe('items', () => {
     ['post with a product', [{ ...post, productId }], true],
     ['post with a link', [{ ...post, url: 'https://shop.example' }], true],
     ['post without a target', [post], false],
+    [
+      'post with a cover',
+      [{ ...post, productId, coverUrl: '/api/social/media/files/a.png' }],
+      true,
+    ],
+    ['cover from elsewhere', [{ ...post, productId, coverUrl: 'https://e.example/a.png' }], false],
     ['post over http', [{ ...post, url: 'http://shop.example' }], false],
     ['post to a script', [{ ...post, url: 'javascript:alert(1)' }], false],
     [

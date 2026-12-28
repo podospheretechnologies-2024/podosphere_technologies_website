@@ -1,8 +1,11 @@
 import type { BioDraft } from './bio-draft';
 
+/** What changes; as a function for a change that was waited for, when the draft moved on. */
+export type DraftPatch = Partial<BioDraft> | ((draft: BioDraft) => Partial<BioDraft>);
+
 export interface SectionProps {
   draft: BioDraft;
-  set: (patch: Partial<BioDraft>) => void;
+  set: (patch: DraftPatch) => void;
 }
 
 /** For the parts that pick something of one client. */

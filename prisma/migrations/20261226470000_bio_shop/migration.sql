@@ -18,6 +18,8 @@ CREATE TABLE `social_bio_items` (
     `targetUrl` VARCHAR(2048) NOT NULL,
     `title` VARCHAR(255) NOT NULL,
     `imageUrl` VARCHAR(2048) NULL,
+    `postImageUrl` VARCHAR(2048) NULL,
+    `coverUrl` VARCHAR(2048) NULL,
     `price` DECIMAL(14, 2) NULL,
     `priceFrom` BOOLEAN NOT NULL DEFAULT false,
     `compareAtPrice` DECIMAL(14, 2) NULL,

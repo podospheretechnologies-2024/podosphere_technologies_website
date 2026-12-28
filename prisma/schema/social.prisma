@@ -495,7 +495,12 @@ model SocialBioItem {
   postGroup      String?           @db.VarChar(191)
   targetUrl      String            @db.VarChar(2048)
   title          String            @db.VarChar(255)
+  /// Photo of the product. A post tile shows it only when it has neither of the next two.
   imageUrl       String?           @db.VarChar(2048)
+  /// The post's own picture; null for a video, whose file has no cover.
+  postImageUrl   String?           @db.VarChar(2048)
+  /// Picture from the media library that somebody chose for a post tile.
+  coverUrl       String?           @db.VarChar(2048)
   price          Decimal?          @db.Decimal(14, 2)
   /// Other variants cost more, so the page says "From".
   priceFrom      Boolean           @default(false)

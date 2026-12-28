@@ -1,12 +1,12 @@
 'use client';
 
 import { ArrowDown, ArrowUp, GripVertical, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { dropIndex, moveItem } from './bio-draft';
 
 const iconButton =
-  'text-muted-foreground hover:bg-surface-muted hover:text-foreground flex size-8 items-center justify-center rounded-md transition disabled:opacity-30';
+  'text-muted-foreground hover:bg-surface-muted hover:text-foreground flex size-8 pointer-coarse:size-11 items-center justify-center rounded-md transition disabled:opacity-30';
 
 /** Rows in an order that people change: with the buttons, or by dragging the handle. */
 export function ReorderList<T extends { key: string }>({
@@ -26,6 +26,27 @@ export function ReorderList<T extends { key: string }>({
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const [dragged, setDragged] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+
+  const put = useCallback(
+    (from: number, to: number) => {
+      onChange(moveItem(items, from, to));
+      setAnnouncement(`${nameOf(items[from])} is now ${to + 1} of ${items.length}`);
+    },
+    [items, nameOf, onChange]
+  );
+
+  function press(from: number, to: number) {
+    put(from, to);
+    // The row takes the focus along. At either end only one of its buttons still works.
+    requestAnimationFrame(() => {
+      const row = listRef.current?.children[to];
+      const [up, down] = row?.querySelectorAll<HTMLButtonElement>('button[data-move]') ?? [];
+      if (!up || !down) return;
+      const [wanted, other] = to < from ? [up, down] : [down, up];
+      (wanted.disabled ? other : wanted).focus();
+    });
+  }
 
   // On the window: a row that changes place in the page would lose a captured pointer.
   useEffect(() => {
@@ -38,7 +59,7 @@ export function ReorderList<T extends { key: string }>({
         return top + height / 2;
       });
       const to = dropIndex(middles, event.clientY, from);
-      if (to !== from) onChange(moveItem(items, from, to));
+      if (to !== from) put(from, to);
     }
     const stop = () => setDragged(null);
     window.addEventListener('pointermove', move);
@@ -49,65 +70,72 @@ export function ReorderList<T extends { key: string }>({
       window.removeEventListener('pointerup', stop);
       window.removeEventListener('pointercancel', stop);
     };
-  }, [dragged, items, onChange]);
+  }, [dragged, items, put]);
 
   return (
-    <ul ref={listRef} aria-label={label} className="flex flex-col gap-2">
-      {items.map((item, index) => {
-        const name = nameOf(item);
-        return (
-          <li
-            key={item.key}
-            className={cn(
-              'border-border bg-surface flex items-center gap-1 rounded-lg border py-2 pr-1.5 pl-1',
-              dragged === item.key && 'border-primary relative z-10 shadow-lg'
-            )}
-          >
-            <span
-              aria-hidden
-              onPointerDown={(event) => {
-                if (event.currentTarget.closest('fieldset:disabled')) return;
-                event.preventDefault();
-                setDragged(item.key);
-              }}
-              className="text-muted-foreground flex h-10 w-7 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
+    <>
+      <ul ref={listRef} aria-label={label} className="flex flex-col gap-2">
+        {items.map((item, index) => {
+          const name = nameOf(item);
+          return (
+            <li
+              key={item.key}
+              className={cn(
+                'border-border bg-surface flex flex-wrap items-center gap-1 rounded-lg border py-2 pr-1.5 pl-1 sm:flex-nowrap',
+                dragged === item.key && 'border-primary relative z-10 shadow-lg'
+              )}
             >
-              <GripVertical className="size-4" />
-            </span>
-            <div className="min-w-0 flex-1">{children(item)}</div>
-            <div className="flex shrink-0 flex-col sm:flex-row">
-              <button
-                type="button"
-                aria-label={`Move ${name} up`}
-                disabled={index === 0}
-                onClick={() => onChange(moveItem(items, index, index - 1))}
-                className={iconButton}
+              <span
+                aria-hidden
+                onPointerDown={(event) => {
+                  if (event.currentTarget.closest('fieldset:disabled')) return;
+                  event.preventDefault();
+                  setDragged(item.key);
+                }}
+                className="text-muted-foreground flex h-10 w-7 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
               >
-                <ArrowUp className="size-4" />
-              </button>
-              <button
-                type="button"
-                aria-label={`Move ${name} down`}
-                disabled={index === items.length - 1}
-                onClick={() => onChange(moveItem(items, index, index + 1))}
-                className={iconButton}
-              >
-                <ArrowDown className="size-4" />
-              </button>
-              {canRemove && (
+                <GripVertical className="size-4" />
+              </span>
+              <div className="min-w-0 flex-1 basis-0">{children(item)}</div>
+              <div className="flex w-full shrink-0 justify-end sm:w-auto">
                 <button
                   type="button"
-                  aria-label={`Remove ${name}`}
-                  onClick={() => onChange(items.filter(({ key }) => key !== item.key))}
-                  className={cn(iconButton, 'hover:text-danger')}
+                  aria-label={`Move ${name} up`}
+                  disabled={index === 0}
+                  data-move
+                  onClick={() => press(index, index - 1)}
+                  className={iconButton}
                 >
-                  <X className="size-4" />
+                  <ArrowUp className="size-4" />
                 </button>
-              )}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+                <button
+                  type="button"
+                  aria-label={`Move ${name} down`}
+                  disabled={index === items.length - 1}
+                  data-move
+                  onClick={() => press(index, index + 1)}
+                  className={iconButton}
+                >
+                  <ArrowDown className="size-4" />
+                </button>
+                {canRemove && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${name}`}
+                    onClick={() => onChange(items.filter(({ key }) => key !== item.key))}
+                    className={cn(iconButton, 'hover:text-danger')}
+                  >
+                    <X className="size-4" />
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <p aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
+    </>
   );
 }

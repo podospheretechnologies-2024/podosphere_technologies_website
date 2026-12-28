@@ -27,8 +27,9 @@ function Mark({ page, look }: { page: PublicBioPage; look: BioLook }) {
   }
   const round = 'size-24 rounded-full ring-4 ring-[var(--bio-bg)]';
   if (page.avatarUrl) {
+    const src = imageAtWidth(page.avatarUrl, 360);
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={page.avatarUrl} alt="" className={cn(round, 'object-cover')} />;
+    return <img src={src} alt="" className={cn(round, 'object-cover')} />;
   }
   return (
     <span

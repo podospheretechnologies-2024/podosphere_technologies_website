@@ -7,6 +7,7 @@ import { Button } from '@/shared/components/ui/button';
 import { EmptyState } from '@/shared/components/ui/empty-state';
 import { cn } from '@/shared/lib/cn';
 import { SOCIAL_BASE_PATH } from '../../../config/navigation';
+import { POST_STATUS } from '../../../config/post-status';
 import { useChannels } from '../../../hooks/use-channels';
 import { useClientScope } from '../../../hooks/use-client-scope';
 import { useInstagramGrid } from '../../../hooks/use-instagram-grid';
@@ -20,6 +21,8 @@ const BADGES: Record<GridPostState, { label: string; className: string }> = {
   planned: { label: 'Planned', className: 'bg-white text-neutral-950' },
   scheduled: { label: 'Scheduled', className: 'bg-amber-300 text-neutral-950' },
   published: { label: 'Published', className: 'bg-neutral-950/75 text-white' },
+  change: { label: POST_STATUS.change.label, className: 'bg-red-700 text-white' },
+  failed: { label: POST_STATUS.failed.label, className: 'bg-red-700 text-white' },
 };
 
 function Tile({ post, clientId }: { post: GridPost; clientId: string | null }) {
@@ -81,6 +84,8 @@ export function InstagramGridView({
 }) {
   const { channel, posts } = grid;
   const count = (state: GridPostState) => posts.filter((post) => post.state === state).length;
+  // What will not go out as it is, is not counted as planned.
+  const stuck = (['change', 'failed'] as const).filter((state) => count(state) > 0);
   return (
     <div className="w-full max-w-[29rem] overflow-hidden rounded-2xl border border-neutral-200 bg-white text-neutral-950">
       <div className="flex items-center gap-4 p-4">
@@ -90,6 +95,7 @@ export function InstagramGridView({
           <p className="text-sm text-neutral-600 tabular-nums">
             {count('planned')} planned · {count('scheduled')} scheduled · {count('published')}{' '}
             published
+            {stuck.map((state) => ` · ${count(state)} ${BADGES[state].label.toLowerCase()}`)}
           </p>
         </div>
       </div>

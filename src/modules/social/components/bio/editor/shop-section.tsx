@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { BIO_LIMITS } from '../../../config/bio';
 import type { ShopProduct } from '../../../types/product-post';
-import { productItem, withProduct, type ItemDraft } from './bio-draft';
+import { pictureOf } from '../../../lib/bio-items';
+import { productItem, type ItemDraft } from './bio-draft';
 import { ItemFacts, ItemThumb, VariantSelect } from './item-row';
 import { PickProducts } from './pick-products';
 import { ReorderList } from './reorder-list';
@@ -17,6 +18,10 @@ export function ShopSection({ draft, set, now, oneClient }: PickSectionProps) {
   const products = draft.items.filter(({ kind }) => kind === 'product');
   const others = draft.items.filter(({ kind }) => kind !== 'product');
   const change = (next: ItemDraft[]) => set({ items: [...next, ...others] });
+  const update = (key: string, to: (item: ItemDraft) => ItemDraft) =>
+    set((current) => ({
+      items: current.items.map((item) => (item.key === key ? to(item) : item)),
+    }));
   const room = BIO_LIMITS.products - products.length;
 
   function add(picked: ShopProduct[]) {
@@ -58,21 +63,16 @@ export function ShopSection({ draft, set, now, oneClient }: PickSectionProps) {
         >
           {(item) => (
             <div className="flex items-center gap-3">
-              <ItemThumb url={item.imageUrl} />
+              <ItemThumb url={pictureOf(item)} />
               <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
                 <span className="line-clamp-2 text-sm leading-snug font-medium">{item.title}</span>
                 <ItemFacts item={item} now={now} />
                 <VariantSelect
+                  // Another product in the same row starts anew.
+                  key={item.productId}
                   item={item}
-                  onChange={(variantId) =>
-                    change(
-                      products.map((entry) =>
-                        entry.key === item.key
-                          ? withProduct(entry, entry.product!, variantId, Date.now())
-                          : entry
-                      )
-                    )
-                  }
+                  canRead={oneClient}
+                  onChange={(to) => update(item.key, to)}
                 />
               </div>
             </div>

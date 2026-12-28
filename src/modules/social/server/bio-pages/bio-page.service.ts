@@ -68,8 +68,14 @@ async function assertNewAddresses(
   if (plain) {
     throw new HttpError(400, `The link of “${plain.label}” must start with https://`);
   }
-  const old = [before?.avatarUrl, before?.look?.logoUrl, before?.look?.coverUrl];
-  const pictures = [body.avatarUrl, body.look?.logoUrl, body.look?.coverUrl].filter(
+  const covers = body.items?.map((item) => (item.kind === 'post' ? item.coverUrl : null)) ?? [];
+  const old = [
+    before?.avatarUrl,
+    before?.look?.logoUrl,
+    before?.look?.coverUrl,
+    ...(before?.items.map((item) => item.coverUrl) ?? []),
+  ];
+  const pictures = [body.avatarUrl, body.look?.logoUrl, body.look?.coverUrl, ...covers].filter(
     (url): url is string => Boolean(url) && !old.includes(url)
   );
   if (!pictures.every(isBioImage)) {

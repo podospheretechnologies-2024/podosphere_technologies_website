@@ -140,7 +140,8 @@ import type { ShopProduct } from '../../types/product-post';
 import { getProduct } from '../growth/shopify-products';
 import { saveBioPageSchema } from './bio-page.schema';
 import { bioPageService } from './bio-page.service';
-import { refreshPrices } from './bio-prices.service';
+import { BIO_PRICE_WAIT_MS } from '../../config/bio';
+import { awaitPrices, refreshPrices } from './bio-prices.service';
 import { bioPublicService } from './bio-public.service';
 
 const A: ClientScope = { organizationId: 'org', customerIds: ['client-a'] };
@@ -262,6 +263,21 @@ describe('saving products', () => {
     ).rejects.toMatchObject({ status: 429 });
   });
 
+  it('takes another variant for a saved product, with the same id and clicks', async () => {
+    const [one] = product(VASE).variants;
+    const variantId = 'gid://shopify/ProductVariant/2';
+    const two = { ...one, id: variantId, title: 'Two', price: 1299, compareAtPrice: null };
+    shop.set(`client-a ${VASE}`, product(VASE, { variants: [one, two], maxPrice: 1299 }));
+    const page = await bioPageService.create(A, body({ items: [vase] }));
+    const { id } = page.items[0];
+    db.items[0].clicks = 7;
+    const items = [{ ...vase, id, variantId }];
+    const after = await bioPageService.update(A, page.id, body({ items }));
+    expect(after.items).toMatchObject([
+      { id, clicks: 7, variantId, title: 'Vase, Two', price: 1299 },
+    ]);
+  });
+
   it('leaves look, order and items alone when a request does not name them', async () => {
     const look = {
       background: '#FFFFFF',
@@ -307,6 +323,71 @@ describe('saving products', () => {
   });
 });
 
+describe('pictures of post tiles', () => {
+  const OTHER = 'gid://shopify/Product/3';
+  const own = '/api/social/media/files/client-a.jpg';
+  const tile = { kind: 'post', postGroup: 'out-client-a' };
+  /** The published post becomes a reel, whose file has no cover picture. */
+  const makeReel = () => {
+    const post = db.posts.find(({ id }) => id === 'p-client-a')!;
+    post.media = [{ id: 'v1', url: '/api/social/media/files/v.mp4', type: 'video' }];
+  };
+
+  beforeEach(() => {
+    const photo = 'https://cdn.shopify.com/lamp.jpg';
+    shop.set(`client-a ${OTHER}`, product(OTHER, { title: 'Lamp', photo }));
+  });
+
+  it('takes the photo of the new product when a reel gets another one', async () => {
+    makeReel();
+    const page = await bioPageService.create(A, body({ items: [{ ...tile, productId: VASE }] }));
+    const { id } = page.items[0];
+    expect((await bioPublicService.getPage('page'))?.page.items[0].imageUrl).toMatch(/vase\.jpg/);
+
+    const items = [{ ...tile, id, productId: OTHER }];
+    const after = await bioPageService.update(A, page.id, body({ items }));
+    expect(after.items[0]).toMatchObject({ id, title: 'Lamp', postImageUrl: null });
+    expect((await bioPublicService.getPage('page'))?.page.items[0].imageUrl).toMatch(/lamp\.jpg/);
+
+    // Without a product there is no photo to lend.
+    const plain = [{ ...tile, id, url: 'https://shop.example' }];
+    await bioPageService.update(A, page.id, body({ items: plain }));
+    expect((await bioPublicService.getPage('page'))?.page.items[0].imageUrl).toBeNull();
+  });
+
+  it('keeps the picture of the post whatever product stands behind it', async () => {
+    const page = await bioPageService.create(A, body({ items: [{ ...tile, productId: VASE }] }));
+    const items = [{ ...tile, id: page.items[0].id, productId: OTHER }];
+    const after = await bioPageService.update(A, page.id, body({ items }));
+    expect(after.items[0]).toMatchObject({ title: 'Lamp', postImageUrl: own });
+    expect((await bioPublicService.getPage('page'))?.page.items[0].imageUrl).toBe(own);
+  });
+
+  it('shows a cover that somebody chose, also after the prices were read again', async () => {
+    makeReel();
+    const reel = { ...tile, productId: VASE, coverUrl: own };
+    const page = await bioPageService.create(A, body({ items: [reel] }));
+    const shown = async () => (await bioPublicService.getPage('page'))?.page.items[0].imageUrl;
+    expect(await shown()).toBe(own);
+    db.items[0].priceCheckedAt = minutesAgo(31);
+    await refreshPrices(page.id);
+    expect(await shown()).toBe(own);
+    // The file may leave the library later; what is on the page stays.
+    db.media.length = 0;
+    const items = [{ ...reel, id: page.items[0].id }];
+    await expect(bioPageService.update(A, page.id, body({ items }))).resolves.toBeTruthy();
+    const without = [{ ...items[0], coverUrl: null }];
+    await bioPageService.update(A, page.id, body({ items: without }));
+    expect(await shown()).toMatch(/vase\.jpg/);
+  });
+
+  it('refuses a cover from the library of another client', async () => {
+    const coverUrl = '/api/social/media/files/client-b.jpg';
+    const items = [{ ...tile, productId: VASE, coverUrl }];
+    await expect(bioPageService.create(A, body({ items }))).rejects.toMatchObject({ status: 404 });
+  });
+});
+
 describe('isolation between clients', () => {
   it('finds no product or unpublished post, and no post or picture of another client', async () => {
     const tryItems = (items: object[]) => bioPageService.create(A, body({ items }));
@@ -331,7 +412,7 @@ describe('isolation between clients', () => {
     expect(page.items).toMatchObject([
       {
         title: 'Hello from client-a',
-        imageUrl: '/api/social/media/files/client-a.jpg',
+        postImageUrl: '/api/social/media/files/client-a.jpg',
         productId: null,
       },
     ]);
@@ -370,6 +451,15 @@ describe('isolation between clients', () => {
 });
 
 describe('addresses', () => {
+  it('takes a round picture from the media library of the client only', async () => {
+    const avatar = (client: string) => ({ avatarUrl: `/api/social/media/files/${client}.jpg` });
+    const page = await bioPageService.create(A, body(avatar('client-a')));
+    expect(page.avatarUrl).toBe('/api/social/media/files/client-a.jpg');
+    await expect(bioPageService.create(A, body(avatar('client-b')))).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
   it('takes only https for a new one and keeps an old http one', async () => {
     const link = (url: string) => ({ links: [{ label: 'Shop', url }] });
     await expect(bioPageService.create(A, body(link('http://old.example')))).rejects.toMatchObject({
@@ -410,6 +500,14 @@ describe('the public page', () => {
     db.pages[0].look = { background: 'red;}</style><script>' };
     expect((await bioPublicService.getPage('page'))?.page.look).toBeNull();
   });
+});
+
+it('knows a page that sells also when the shop stopped selling all of it', async () => {
+  await bioPageService.create(A, body({ items: [vase] }));
+  db.items[0].active = false;
+  expect((await bioPublicService.getPage('page'))?.page).toMatchObject({ sells: true, items: [] });
+  db.items.length = 0;
+  expect((await bioPublicService.getPage('page'))?.page.sells).toBe(false);
 });
 
 describe('a tap on an item', () => {
@@ -476,8 +574,11 @@ describe('refreshing prices', () => {
     await refreshPrices(page.id);
     expect(db.items[0]).toMatchObject({
       title: 'Vase',
-      imageUrl: '/api/social/media/files/client-a.jpg',
+      postImageUrl: '/api/social/media/files/client-a.jpg',
     });
+    expect((await bioPublicService.getPage('page'))?.page.items[0].imageUrl).toBe(
+      '/api/social/media/files/client-a.jpg'
+    );
   });
 
   it('keeps the page and stops showing the price when the shop does not answer', async () => {
@@ -490,7 +591,7 @@ describe('refreshing prices', () => {
     expect((await bioPublicService.getPage('page'))?.page.items[0].price).toMatchObject({
       state: 'price',
     });
-    db.items[0].priceCheckedAt = minutesAgo(361);
+    db.items[0].priceCheckedAt = minutesAgo(121);
     expect((await bioPublicService.getPage('page'))?.page.items).toMatchObject([
       { title: 'Vase', price: { state: 'ask' } },
     ]);
@@ -504,6 +605,51 @@ describe('refreshing prices', () => {
     db.stores.find((store) => store.customerId === 'client-a')!.scopes = 'read_orders';
     await refreshPrices(page.id);
     expect(getProduct).not.toHaveBeenCalled();
+  });
+
+  it('makes one visit wait for new prices and no other', async () => {
+    const page = await oldPage();
+    shop.set(`client-a ${VASE}`, product(VASE, { title: 'New name' }));
+    const visit = () => awaitPrices(page.id, () => {});
+    expect(await Promise.all([visit(), visit(), visit()])).toEqual([true, false, false]);
+    expect(db.items[0]).toMatchObject({ title: 'New name' });
+    // The lock is shared, so another server gets a quick no as well.
+    expect(await visit()).toBe(false);
+    expect(getProduct).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits a second and a half at most, and goes on after it', async () => {
+    const page = await oldPage();
+    const slow = Promise.withResolvers<ShopProduct>();
+    vi.mocked(getProduct).mockReturnValue(slow.promise);
+    vi.useFakeTimers();
+    try {
+      let work: Promise<unknown> | undefined;
+      let answer: boolean | undefined;
+      void awaitPrices(page.id, (keep) => (work = keep)).then((value) => (answer = value));
+      await vi.advanceTimersByTimeAsync(BIO_PRICE_WAIT_MS - 1);
+      expect(answer).toBeUndefined();
+      expect(await awaitPrices(page.id, () => {})).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(answer).toBe(true);
+      slow.resolve(product(VASE, { title: 'Late' }));
+      await work;
+      expect(db.items[0]).toMatchObject({ title: 'Late' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets the page go on when the shop or Redis is down', async () => {
+    const page = await oldPage();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    db.redisDown = true;
+    expect(await awaitPrices(page.id, () => {})).toBe(false);
+    db.redisDown = false;
+    vi.mocked(getProduct).mockRejectedValue(new HttpError(502, 'Shopify is down'));
+    expect(await awaitPrices(page.id, () => {})).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
   });
 
   it('reads at most 12 products in one visit', async () => {

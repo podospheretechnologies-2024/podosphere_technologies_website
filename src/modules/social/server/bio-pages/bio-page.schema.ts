@@ -15,6 +15,7 @@ import {
   BIO_FONTS,
   BIO_LIMITS,
   BIO_NETWORKS,
+  OWN_MEDIA_PATTERN,
 } from '../../config/bio';
 import { PRODUCT_ID_PATTERN, VARIANT_ID_PATTERN } from '../../config/product-post';
 import { isBioImage } from '../../lib/bio-image';
@@ -23,19 +24,15 @@ export function isHttpsUrl(value: string): boolean {
   return /^https:\/\//i.test(value) && URL.canParse(value);
 }
 
+const isHttpUrl = (value: string): boolean =>
+  URL.canParse(value) && ['http:', 'https:'].includes(new URL(value).protocol);
+
 const httpUrl = z
   .string()
   .trim()
   .min(1, 'Add a link URL')
   .max(BIO_LINK_URL_MAX_LENGTH, 'Link URL is too long')
-  .refine((value) => {
-    try {
-      const url = new URL(value);
-      return url.protocol === 'http:' || url.protocol === 'https:';
-    } catch {
-      return false;
-    }
-  }, 'Enter a valid http(s) URL');
+  .refine(isHttpUrl, 'Enter a valid http(s) URL');
 
 const bioLinkSchema = z.object({
   id: z.string().optional(),
@@ -65,6 +62,16 @@ const picture = z
   .refine(isBioImage, 'Pick the picture from the media library')
   .nullable();
 
+/** Pages from before the media library have any address here; the service lets only those stay. */
+const avatar = z
+  .string()
+  .trim()
+  .max(BIO_LINK_URL_MAX_LENGTH, 'The address of the picture is too long')
+  .refine(
+    (value) => isBioImage(value) || isHttpUrl(value),
+    'Pick the picture from the media library'
+  );
+
 /** Also reads the stored look, so nothing else can ever reach the public page. */
 export const bioLookSchema = z.object({
   background: colour,
@@ -92,6 +99,11 @@ const bioItemSchema = z.discriminatedUnion('kind', [
       productId: productId.nullish(),
       variantId,
       url: httpsUrl.nullish(),
+      coverUrl: z
+        .string()
+        .max(BIO_LINK_URL_MAX_LENGTH)
+        .regex(OWN_MEDIA_PATTERN, 'Pick the cover from the media library')
+        .nullish(),
     })
     .refine((item) => item.productId || item.url, 'Pick a product or write a link for each post'),
 ]);
@@ -130,7 +142,7 @@ export const saveBioPageSchema = z.object({
     .max(BIO_PAGE_HEADLINE_MAX_LENGTH, 'Headline is too long')
     .nullish()
     .transform((value) => value || null),
-  avatarUrl: httpUrl.nullish().transform((value) => value || null),
+  avatarUrl: avatar.nullish().transform((value) => value || null),
   theme: z.enum(BIO_PAGE_THEMES).default('light'),
   published: z.boolean().default(false),
   links: z.array(bioLinkSchema).max(BIO_PAGE_MAX_LINKS, 'Too many links').default([]),

@@ -54,9 +54,9 @@ it('asks for posts of this Instagram channel and client, the newest first', asyn
       ...mine,
       integrationId: 'ig',
       parentPostId: null,
-      // Failed posts and drafts whose day has passed are not on the profile.
+      // A draft whose day has passed is not planned any more.
       OR: [
-        { state: { in: ['PUBLISHED', 'QUEUE'] } },
+        { state: { in: ['PUBLISHED', 'QUEUE', 'ERROR'] } },
         { state: 'DRAFT', publishDate: { gte: now } },
       ],
     },
@@ -87,6 +87,21 @@ it('shows feed posts and reels in their order, but no stories', async () => {
   expect(vi.mocked(prisma.socialMedia.findMany).mock.calls[0][0]?.where).toMatchObject({
     organizationId: 'org',
   });
+});
+
+it('marks what failed or waits for a change instead of calling it planned', async () => {
+  const draft = (id: string, approvalStep: string | null) => ({
+    ...post(id, 'DRAFT', []),
+    approvalStep,
+  });
+  rows([
+    draft('new', null),
+    draft('waits', 'CLIENT'),
+    draft('refused', 'REJECTED'),
+    post('broken', 'ERROR', []),
+  ]);
+  const { posts } = await instagramGrid(scope, 'ig', now);
+  expect(posts.map(({ state }) => state)).toEqual(['planned', 'planned', 'change', 'failed']);
 });
 
 it('uses the cover of a video and stops after sixty posts', async () => {

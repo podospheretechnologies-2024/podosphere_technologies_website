@@ -11,7 +11,7 @@ import { isHttpsUrl } from './bio-page.schema';
 export interface PublicBioResult {
   id: string;
   page: PublicBioPage;
-  /** A price was not read for a while: `refreshPrices` should run after the answer. */
+  /** A price was not read for a while: see `awaitPrices`. */
   pricesAreOld: boolean;
 }
 
@@ -32,6 +32,7 @@ export const bioPublicService = {
         look: readLook(page.look),
         layout: blockOrder(page.layout),
         noindex: page.noindex,
+        sells: page.items.length > 0,
         items: publicItems(page.items.map(toShopItem), now),
       },
       pricesAreOld: page.items.some(

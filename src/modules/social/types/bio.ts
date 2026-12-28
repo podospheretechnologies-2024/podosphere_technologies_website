@@ -27,6 +27,7 @@ export interface BioLook {
 /** What the shop said about a product at `priceCheckedAt`. */
 export interface BioItemFacts {
   title: string;
+  /** Photo of the product; null for a tile without one. */
   imageUrl: string | null;
   price: number | null;
   /** Other variants cost more: "From ₹799". */
@@ -47,6 +48,10 @@ export interface BioShopItem extends BioItemFacts {
   productId: string | null;
   variantId: string | null;
   postGroup: string | null;
+  /** The post's own picture; null for a video. `pictureOf` says what is shown. */
+  postImageUrl: string | null;
+  /** Picture that somebody chose for a tile. */
+  coverUrl: string | null;
   targetUrl: string;
   clicks: number;
 }
@@ -98,6 +103,8 @@ export type SaveBioItemInput =
       variantId?: string | null;
       /** Where a tile without a product goes. */
       url?: string | null;
+      /** Own picture of the tile, from the media library. */
+      coverUrl?: string | null;
     };
 
 export interface SaveBioPageInput {
@@ -134,10 +141,12 @@ export interface PublicBioPage {
   look: BioLook | null;
   layout: BioBlock[];
   noindex: boolean;
+  /** Has products or posts, also when the shop sells none of them right now. */
+  sells: boolean;
   items: PublicBioItem[];
 }
 
-export type GridPostState = 'published' | 'scheduled' | 'planned';
+export type GridPostState = 'published' | 'scheduled' | 'planned' | 'change' | 'failed';
 
 /** A post as the Instagram profile grid shows it. */
 export interface GridPost {

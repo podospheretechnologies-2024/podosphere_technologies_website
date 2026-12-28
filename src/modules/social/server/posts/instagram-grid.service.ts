@@ -1,5 +1,5 @@
 import 'server-only';
-import type { SocialPostState } from '@/generated/prisma/client';
+import type { SocialPost } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
@@ -13,15 +13,20 @@ const GRID_POSTS = 60;
 /** Stories are only known after reading, so a few more are read than shown. */
 const READ_POSTS = 150;
 
-const GRID_STATES: Partial<Record<SocialPostState, GridPostState>> = {
-  PUBLISHED: 'published',
-  QUEUE: 'scheduled',
-  DRAFT: 'planned',
-};
+function gridState({ state, approvalStep }: Pick<SocialPost, 'state' | 'approvalStep'>) {
+  const states = {
+    PUBLISHED: 'published',
+    QUEUE: 'scheduled',
+    ERROR: 'failed',
+    // Somebody said no to it, so it does not go out as it is.
+    DRAFT: approvalStep === 'REJECTED' ? 'change' : 'planned',
+  } as const satisfies Record<SocialPost['state'], GridPostState>;
+  return states[state];
+}
 
 /**
  * How the profile of one Instagram channel will look: what is out, scheduled and planned, the newest
- * first. Not `postService.listRange`: that reads every channel of the client, 45 days at a time.
+ * first. Posts that failed or wait for a change stand there too, marked. Not `postService.listRange`: that reads every channel of the client, 45 days at a time.
  * Instagram itself is not asked, so posts from outside the app are missing.
  */
 export async function instagramGrid(
@@ -47,12 +52,20 @@ export async function instagramGrid(
       parentPostId: null,
       deletedAt: null,
       OR: [
-        { state: { in: ['PUBLISHED', 'QUEUE'] } },
+        { state: { in: ['PUBLISHED', 'QUEUE', 'ERROR'] } },
         // A draft whose day has passed is not planned any more.
         { state: 'DRAFT', publishDate: { gte: now } },
       ],
     },
-    select: { id: true, group: true, state: true, publishDate: true, content: true, media: true },
+    select: {
+      id: true,
+      group: true,
+      state: true,
+      approvalStep: true,
+      publishDate: true,
+      content: true,
+      media: true,
+    },
     orderBy: [{ publishDate: 'desc' }, { createdAt: 'desc' }],
     take: READ_POSTS,
   });
@@ -69,7 +82,7 @@ export async function instagramGrid(
     posts: onGrid.map(({ row, media }) => ({
       id: row.id,
       group: row.group,
-      state: GRID_STATES[row.state]!,
+      state: gridState(row),
       date: row.publishDate.toISOString(),
       ...pictures.get(row.id)!,
       isReel: media[0]?.format === 'reel',
