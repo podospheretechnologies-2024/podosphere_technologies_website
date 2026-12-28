@@ -100,9 +100,10 @@ function approval(on: boolean) {
 const versionOf = (...rows: ReturnType<typeof row>[]) => postVersion(rows as VersionRow[]);
 /** The agency user may do only this for client-a. */
 const permissions = (...allowed: string[]) =>
-  vi
-    .mocked(requireClient)
-    .mockResolvedValue({ can: (wanted: string) => allowed.includes(wanted) } as never);
+  vi.mocked(requireClient).mockResolvedValue({
+    user: { id: 'user-1' },
+    can: (wanted: string) => allowed.includes(wanted),
+  } as never);
 
 const written = (call = 0) => db.socialPost!.updateMany!.mock.calls[call]?.[0];
 
@@ -320,6 +321,28 @@ describe('client says yes', () => {
 });
 
 describe('client asks for a change', () => {
+  it('keeps which slide a change is about, and refuses a slide that is not there', async () => {
+    const media = [{ id: 'a' }, { id: 'b' }];
+    db.socialPost!.findMany!.mockResolvedValue([row({ approvalStep: 'CLIENT', media })]);
+    const ask = (slide: number) =>
+      approvalService.portalDecide(session, 'group-1', 'reject', 'Other photo', { slide });
+    await expect(ask(3)).rejects.toMatchObject({ status: 400 });
+    expect(db.socialPost!.updateMany).not.toHaveBeenCalled();
+
+    await ask(2);
+    // The reason on the post stays word for word the client's note: that is how it is recognised.
+    expect(written()!.data).toMatchObject({ approvalStep: 'REJECTED', error: 'Other photo' });
+    expect(db.socialPost!.update!.mock.calls[0]![0].data.settings.clientNotes).toMatchObject([
+      { text: 'Other photo', kind: 'change', slide: 2, plannedFor: future.toISOString() },
+    ]);
+    await vi.waitFor(() =>
+      expect(notificationService.clientDecided).toHaveBeenCalledWith(
+        'org-a',
+        expect.objectContaining({ reason: 'Slide 2: Other photo' })
+      )
+    );
+  });
+
   it('keeps the reason as a note that survives edits', async () => {
     db.socialPost!.findMany!.mockResolvedValue([row({ approvalStep: 'CLIENT' })]);
     await approvalService.portalDecide(session, 'group-1', 'reject', 'Other photo');

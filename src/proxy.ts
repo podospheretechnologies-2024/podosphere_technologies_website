@@ -62,7 +62,8 @@ export function proxy(request: NextRequest) {
 
   if (isDashboard && !request.cookies.has(SESSION_COOKIE)) {
     const url = new URL('/login', request.url);
-    url.searchParams.set('next', request.nextUrl.pathname);
+    // With its query, so a link in an email still opens its post after the login.
+    url.searchParams.set('next', `${request.nextUrl.pathname}${request.nextUrl.search}`);
     return NextResponse.redirect(url);
   }
 

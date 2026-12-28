@@ -1,18 +1,20 @@
 'use client';
 
 import dayjs, { type Dayjs } from 'dayjs';
+import { useSearchParams } from 'next/navigation';
 import { ChevronLeft, ChevronRight, FileSpreadsheet, Megaphone, Plus, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { UNASSIGNED_CLIENT_SCOPE } from '@/shared/config/client-scope';
 import { cn } from '@/shared/lib/cn';
 import { CALENDAR_VIEW_LABELS, CALENDAR_VIEWS, type CalendarView } from '../../config/calendar';
+import { POST_STATUS, type PostStatus } from '../../config/post-status';
 import { useCampaignThemes } from '../../hooks/use-campaign-themes';
 import { useChannelFilter } from '../../hooks/use-channel-filter';
 import { useChannels } from '../../hooks/use-channels';
 import { usePostRights } from '../../hooks/use-client-rights';
 import { useClientScope } from '../../hooks/use-client-scope';
-import { useCalendarPosts } from '../../hooks/use-posts';
+import { useCalendarPosts, usePostGroup } from '../../hooks/use-posts';
 import {
   daysInRange,
   formatRangeLabel,
@@ -30,6 +32,7 @@ import {
   fetchPostGroup,
   toDateTimeLocal,
 } from '../../lib/posts.client';
+import { replaceQueryParam } from '../../lib/query-param.client';
 import type { CampaignThemeItem } from '../../types/campaign-theme';
 import type { PostListItem } from '../../types/post';
 import { UpcomingOccasions, type OccasionSeed } from '../ai/upcoming-occasions';
@@ -37,19 +40,17 @@ import { CampaignThemeBar } from '../campaign/campaign-theme-bar';
 import { CampaignThemeDialog } from '../campaign/campaign-theme-dialog';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { ProviderMark } from '../channels/provider-mark';
+import { DocumentsButton } from '../documents/documents-button';
 import { CsvImportDialog } from '../posts/csv-import-dialog';
 import { PostComposer, type ComposerInitialItem } from '../posts/composer/post-composer';
 import { PostsList } from '../posts/posts-list';
 import { SuccessToast } from '../shell/success-toast';
+import { ClientApprovalLine } from './client-approval-line';
 import { MonthView } from './month-view';
+import { PostViewModal } from './post-view-modal';
 import { TimeGridView } from './time-grid-view';
 
-const STATE_LEGEND = [
-  { label: 'Scheduled', className: 'bg-primary' },
-  { label: 'Published', className: 'bg-success' },
-  { label: 'Failed', className: 'bg-danger' },
-  { label: 'Draft', className: 'bg-muted-foreground' },
-];
+const LEGEND: PostStatus[] = ['draft', 'team', 'client', 'change', 'scheduled', 'published'];
 
 type ComposerState =
   | { open: false }
@@ -74,7 +75,47 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   const [campaign, setCampaign] = useState<{ month?: string } | null>(null);
   /** With its client, because another client has other tags. */
   const [tagPick, setTagPick] = useState<{ client: string | null; id: string; name: string }>();
-  const { selectedClientId, clients } = useClientScope();
+  const { selectedClientId, clients, scopeKey, setSelectedClientId } = useClientScope();
+  const client = clients.find((entry) => entry.id === scopeKey) ?? null;
+  /** A post opened to look at, because it cannot be changed. */
+  const [viewed, setViewed] = useState<string | null>(null);
+
+  const [documentsOpen, setDocumentsOpen] = useState(false);
+
+  // `?post=<group>&client=<id>` or `?documents=open&client=<id>`, from a notification or its email:
+  // opens that post, or the client's documents, once the calendar shows that client.
+  const params = useSearchParams();
+  const linkedGroup = params.get('post');
+  const linksDocuments = params.get('documents') === 'open';
+  const linkedClient = linkedGroup || linksDocuments ? params.get('client') : null;
+  const isLinkedClient = !linkedClient || linkedClient === scopeKey;
+  const mustSwitch = !isLinkedClient && clients.some((entry) => entry.id === linkedClient);
+  const { data: linkedPost, error: linkedError } = usePostGroup(
+    isLinkedClient ? linkedGroup : null
+  );
+  const editsLinked =
+    linkedPost && linkedPost.state !== 'published' && canChangePost(rights, linkedPost.state);
+
+  useEffect(() => {
+    if (!mustSwitch) return;
+    setSelectedClientId(linkedClient).catch(() =>
+      setActionError('Could not switch to the client of this link. Pick it at the top.')
+    );
+  }, [mustSwitch, linkedClient, setSelectedClientId]);
+
+  function closeLinked() {
+    if (!linkedGroup) return;
+    if (linkedPost) setCursor(dayjs(linkedPost.publishDate));
+    replaceQueryParam('post', null);
+    replaceQueryParam('client', null);
+  }
+
+  function closeDocuments() {
+    setDocumentsOpen(false);
+    if (!linksDocuments) return;
+    replaceQueryParam('documents', null);
+    replaceQueryParam('client', null);
+  }
   const campaignClient =
     canDraft && selectedClientId !== UNASSIGNED_CLIENT_SCOPE ? selectedClientId : null;
   // Undefined without the permission to make drafts for this client; the button is hidden then.
@@ -189,13 +230,17 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
       return;
     }
     if (!canChangePost(rights, post.state)) {
+      setViewed(post.group);
       return;
     }
     setComposer({ open: true, group: post.group });
   }
 
-  function duplicatePost(post: PostListItem) {
-    setComposer({ open: true, group: null, copyFrom: post.group });
+  /** The composer opens with a copy; saving it makes a new post. */
+  function duplicatePost(group: string) {
+    setViewed(null);
+    closeLinked();
+    setComposer({ open: true, group: null, copyFrom: group });
   }
 
   function createAt(date: Dayjs) {
@@ -267,7 +312,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   const gridProps = {
     posts: visiblePosts,
     onOpen: openPost,
-    onDuplicate: canDraft ? duplicatePost : undefined,
+    onDuplicate: canDraft ? (post: PostListItem) => duplicatePost(post.group) : undefined,
     onDelete: canDraft ? deletePost : undefined,
     onMove: canDraft ? movePost : undefined,
     onCreate: canDraft ? createAt : undefined,
@@ -498,13 +543,22 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
 
         <div className="ml-auto flex flex-wrap items-center gap-4">
           <div className="text-muted-foreground hidden items-center gap-3 text-xs lg:flex">
-            {STATE_LEGEND.map((item) => (
-              <span key={item.label} className="flex items-center gap-1.5">
-                <span className={cn('size-2 rounded-full', item.className)} />
-                {item.label}
+            {LEGEND.map((status) => (
+              <span key={status} className="flex items-center gap-1.5">
+                <span className={cn('size-2 rounded-full', POST_STATUS[status].fill)} />
+                {POST_STATUS[status].label}
               </span>
             ))}
           </div>
+          {client && (
+            <DocumentsButton
+              clientId={client.id}
+              clientName={client.name}
+              open={documentsOpen || (linksDocuments && isLinkedClient)}
+              onOpen={() => setDocumentsOpen(true)}
+              onClose={closeDocuments}
+            />
+          )}
           {canDraft ? (
             <>
               {campaigns && (
@@ -526,6 +580,20 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
           {rightsHint && <p className="text-muted-foreground text-xs">{rightsHint}</p>}
         </div>
       </div>
+
+      {canDraft && client && <ClientApprovalLine clientId={client.id} clientName={client.name} />}
+
+      {linkedGroup && (linkedError || (!isLinkedClient && !mustSwitch)) && (
+        <p role="alert" className="text-danger text-sm">
+          This post cannot be opened. It may have been deleted, or it belongs to a client you do not
+          work for.
+        </p>
+      )}
+      {linksDocuments && !isLinkedClient && !mustSwitch && (
+        <p role="alert" className="text-danger text-sm">
+          These documents cannot be opened. They belong to a client you do not work for.
+        </p>
+      )}
 
       {(actionError || (error && view !== 'list')) && (
         <div
@@ -549,10 +617,12 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
         <div className="min-w-0">
           {view === 'list' ? (
             <PostsList
-              key={channelFilter}
+              key={`${scopeKey}:${channelFilter}`}
+              client={client}
               channel={selectedChannel ?? null}
               onShowAllChannels={() => setChannelFilter('all')}
               onEdit={canDraft ? (group) => setComposer({ open: true, group }) : undefined}
+              onDuplicate={canDraft ? duplicatePost : undefined}
             />
           ) : view === 'month' ? (
             <MonthView
@@ -572,17 +642,30 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
         />
       </div>
 
+      <PostViewModal
+        group={viewed ?? (linkedPost && !editsLinked ? linkedGroup : null)}
+        onDuplicate={canDraft ? duplicatePost : undefined}
+        onClose={() => {
+          setViewed(null);
+          closeLinked();
+        }}
+      />
+
       {canDraft ? (
         <>
           <PostComposer
-            open={composer.open}
-            group={composer.open ? composer.group : null}
+            open={composer.open || Boolean(editsLinked)}
+            group={composer.open ? composer.group : linkedGroup}
             copyFrom={composer.open ? composer.copyFrom : undefined}
             defaultDate={composer.open ? composer.defaultDate : undefined}
             initialItems={composer.open ? composer.initialItems : undefined}
-            onClose={() => setComposer({ open: false })}
+            onClose={() => {
+              setComposer({ open: false });
+              closeLinked();
+            }}
             onSaved={() => {
               setComposer({ open: false });
+              closeLinked();
               setToast('Added successfully');
               void revalidatePosts();
             }}

@@ -21,8 +21,14 @@ export interface PostMedia {
   id: string;
   url: string;
   type: MediaKind;
+  /** How this post shows the file; the library format is only the first suggestion. */
   format?: MediaFormat;
   alt: string | null;
+  /** What the checks before scheduling need. Left out on posts saved before they were kept. */
+  mimeType?: string | null;
+  width?: number | null;
+  height?: number | null;
+  fileSize?: number;
 }
 
 export interface PostChannel {
@@ -60,6 +66,22 @@ export interface PostListPage {
   pages: number;
   total: number;
   results: PostListItem[];
+}
+
+/** What happened, or would happen, to one post of "Send to client" for several posts. */
+export interface SendManyResult {
+  group: string;
+  name: string;
+  ok: boolean;
+  /** Why it cannot go. */
+  error?: string;
+}
+
+export interface SendManyResponse {
+  clientName: string;
+  /** The client's WhatsApp approval alert: one message goes now, or later, or null when it is off. */
+  whatsapp: 'now' | 'later' | null;
+  results: SendManyResult[];
 }
 
 export interface PostThreadItem {
@@ -103,6 +125,12 @@ export interface SavePostInput {
     firstComment?: string;
     /** null clears them; left out, an edited post keeps the ones it has. */
     options?: ChannelOptions | null;
-    values: { content: string; mediaIds: string[]; delay: number }[];
+    values: {
+      content: string;
+      mediaIds: string[];
+      /** Chosen format by media id; left out, the format in the library is used. */
+      mediaFormats?: Record<string, MediaFormat>;
+      delay: number;
+    }[];
   }[];
 }

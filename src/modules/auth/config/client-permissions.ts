@@ -21,6 +21,19 @@ export const CLIENT_PERMISSION_IDS = CLIENT_PERMISSIONS.map((p) => p.id) as [Cli
 /** Ticked by default when a client is given to a member: day-to-day work, no publishing or ad changes. */
 export const DEFAULT_MEMBER_PERMISSIONS: ClientPermissionId[] = ['view', 'draft', 'inbox', 'leads', 'reports', 'ads_view'];
 
+/** One tap for someone who runs the whole content job of a client. An admin still has to save it. */
+export const CONTENT_MANAGER_PERMISSIONS: ClientPermissionId[] = ['view', 'draft', 'publish', 'approve', 'inbox'];
+
+export const CONTENT_MANAGER_HINT =
+  'Content manager: makes and schedules posts, sends them to the client, manages the client’s portal logins and answers the inbox. No leads, reports or ads.';
+
+export function isContentManager(permissions: readonly ClientPermissionId[]): boolean {
+  return (
+    permissions.length === CONTENT_MANAGER_PERMISSIONS.length &&
+    CONTENT_MANAGER_PERMISSIONS.every((permission) => permissions.includes(permission))
+  );
+}
+
 export interface ClientAccessEntry {
   customerId: string;
   permissions: ClientPermissionId[];

@@ -15,7 +15,17 @@ export interface StoredFile {
 export interface StorageProvider {
   save(body: ReadableStream<Uint8Array>, options: SaveFileOptions): Promise<StoredFile>;
   read(key: string): Promise<Buffer>;
+  /** A piece of a file, shorter at its end. For big videos of which only a few bytes matter. */
+  readRange(key: string, start: number, length: number): Promise<Buffer>;
   /** For big files: the content is only read from disk while the blob is used. */
   open(key: string): Promise<Blob>;
   remove(key: string): Promise<void>;
+  /**
+   * For files that only a signed-in person of one client may open. They have no URL: the key goes to
+   * `readPrivate`, from a route that has checked who asks. `save`d files are open to anyone with the
+   * link.
+   */
+  savePrivate(body: ReadableStream<Uint8Array>, options: SaveFileOptions): Promise<{ key: string }>;
+  readPrivate(key: string): Promise<Buffer>;
+  removePrivate(key: string): Promise<void>;
 }
