@@ -2,10 +2,10 @@ import { Input } from '@/shared/components/ui/input';
 import { Button } from '@/shared/components/ui/button';
 import {
   hasLeadFilters,
-  leadSourceLabel,
   NO_LEAD_FILTERS,
   type LeadFilters,
 } from '../../lib/leads.client';
+import { leadSourceLabel } from '../../lib/lead-source';
 import { Select } from './inbox-fields';
 
 interface Option {

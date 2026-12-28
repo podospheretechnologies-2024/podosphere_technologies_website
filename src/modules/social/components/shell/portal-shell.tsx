@@ -106,7 +106,8 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
     setLoggingOut(true);
     await apiFetch('/api/portal/logout', { method: 'POST' }).catch(() => undefined);
     // A full page load: the next login in this tab must not find this client's data in memory.
-    window.location.replace('/login');
+    // `next` opens the client's side of the login.
+    window.location.replace('/login?next=%2Fportal');
   }
 
   function isActive(href: string) {

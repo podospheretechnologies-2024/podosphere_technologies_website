@@ -193,7 +193,7 @@ export async function PortalAdsPanel({
                 Google Ads · {ads.google.accounts.map((a) => a.name).join(', ')}
               </p>
               {ads.google.error ? (
-                <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                <div className="mb-4 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
                   Google did not send its numbers just now. Open this page again in a few minutes.
                 </div>
               ) : null}

@@ -217,7 +217,7 @@ export function PortalInboxPanel({
                         {kindLabel(thread.kind)}
                       </span>
                       {thread.awaitingReply ? (
-                        <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-800">
+                        <span className="rounded-full bg-warning/10 px-2 py-0.5 font-medium text-warning">
                           Waiting for a reply
                           {thread.unreadCount > 1 ? ` · ${thread.unreadCount}` : ''}
                         </span>
@@ -251,7 +251,7 @@ export function PortalInboxPanel({
             ) : loading ? (
               <div className="text-muted-foreground p-8 text-center text-sm">Loading…</div>
             ) : error && !detail ? (
-              <div className="p-8 text-center text-sm text-red-600">{error}</div>
+              <div className="p-8 text-center text-sm text-danger">{error}</div>
             ) : detail ? (
               <div className="flex h-full min-h-[280px] flex-col">
                 <div className="border-border flex items-start justify-between gap-3 border-b px-4 py-3">
@@ -308,7 +308,7 @@ export function PortalInboxPanel({
 
                 {canAct ? (
                   <div className="border-border border-t px-4 py-3">
-                    {error ? <p className="mb-2 text-sm text-red-600">{error}</p> : null}
+                    {error ? <p className="mb-2 text-sm text-danger">{error}</p> : null}
                     <label className="text-muted-foreground block text-xs font-medium">
                       Reply
                       <textarea

@@ -69,7 +69,7 @@ export function PortalRequestPostForm({
     <section className="border-border bg-surface mb-10 rounded-xl border p-5 shadow-sm">
       <h3 className="text-foreground text-lg font-semibold">Request a post</h3>
       <p className="text-muted-foreground mt-1 text-sm">Tell the team what you need.</p>
-      {error ? <p className="mt-3 text-sm text-red-600">{error}</p> : null}
+      {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
       {sent ? <PortalRequestSent requestsHref={requestsHref} /> : null}
       <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
         <label className="text-muted-foreground block text-xs font-medium sm:col-span-2">

@@ -99,7 +99,7 @@ export function PortalRequestsPanel({
         }
       >
         <p className="text-foreground mb-3 text-sm font-medium">New request</p>
-        {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
+        {error ? <p className="mb-3 text-sm text-danger">{error}</p> : null}
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-muted-foreground block text-xs font-medium">
             Type

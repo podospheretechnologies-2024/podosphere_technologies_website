@@ -458,7 +458,7 @@ export function PortalWhatsAppPanel({
       </div>
 
       {error && section === 'overview' ? (
-        <p className="mb-4 text-sm text-red-600">{error}</p>
+        <p className="mb-4 text-sm text-danger">{error}</p>
       ) : null}
 
       {section === 'overview' ? (
@@ -655,7 +655,7 @@ export function PortalWhatsAppPanel({
                         </p>
                         <div className="text-muted-foreground mt-1 flex flex-wrap gap-2 text-xs">
                           {conversation.withinWindow ? (
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">
+                            <span className="rounded-full bg-success/10 px-2 py-0.5 font-medium text-success">
                               You can reply
                             </span>
                           ) : (
@@ -664,7 +664,7 @@ export function PortalWhatsAppPanel({
                             </span>
                           )}
                           {conversation.unreadCount > 0 ? (
-                            <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-800">
+                            <span className="rounded-full bg-warning/10 px-2 py-0.5 font-medium text-warning">
                               {conversation.unreadCount} new
                             </span>
                           ) : null}
@@ -687,7 +687,7 @@ export function PortalWhatsAppPanel({
                 ) : loadingChat ? (
                   <div className="text-muted-foreground p-8 text-center text-sm">Loading…</div>
                 ) : error && !detail ? (
-                  <div className="p-8 text-center text-sm text-red-600">{error}</div>
+                  <div className="p-8 text-center text-sm text-danger">{error}</div>
                 ) : detail ? (
                   <div className="flex h-full min-h-[280px] flex-col">
                     <div className="border-border flex items-start justify-between gap-3 border-b px-4 py-3">
@@ -745,9 +745,9 @@ export function PortalWhatsAppPanel({
 
                     {canAct ? (
                       <div className="border-border border-t px-4 py-3">
-                        {error ? <p className="mb-2 text-sm text-red-600">{error}</p> : null}
+                        {error ? <p className="mb-2 text-sm text-danger">{error}</p> : null}
                         {!detail.conversation.withinWindow ? (
-                          <p className="mb-2 text-xs text-amber-700">
+                          <p className="mb-2 text-xs text-warning">
                             The 24-hour window is closed. Use Templates to message this contact.
                           </p>
                         ) : null}
@@ -872,8 +872,8 @@ export function PortalWhatsAppPanel({
 
                     {canAct ? (
                       <div className="mt-4 space-y-3">
-                        {error ? <p className="text-sm text-red-600">{error}</p> : null}
-                        {notice ? <p className="text-sm text-emerald-700">{notice}</p> : null}
+                        {error ? <p className="text-sm text-danger">{error}</p> : null}
+                        {notice ? <p className="text-sm text-success">{notice}</p> : null}
                         <label className="text-muted-foreground block text-xs font-medium">
                           Recipient phone
                           <input
@@ -977,8 +977,8 @@ export function PortalWhatsAppPanel({
 
                 {canAct ? (
                   <div className="mt-4 space-y-3">
-                    {error ? <p className="text-sm text-red-600">{error}</p> : null}
-                    {notice ? <p className="text-sm text-emerald-700">{notice}</p> : null}
+                    {error ? <p className="text-sm text-danger">{error}</p> : null}
+                    {notice ? <p className="text-sm text-success">{notice}</p> : null}
                     <label className="text-muted-foreground block text-xs font-medium">
                       Campaign name
                       <input
@@ -1103,7 +1103,7 @@ export function PortalWhatsAppPanel({
             </div>
           ) : (
             <div className="space-y-8">
-              {error ? <p className="text-sm text-red-600">{error}</p> : null}
+              {error ? <p className="text-sm text-danger">{error}</p> : null}
               <section>
                 <h3 className="text-foreground mb-3 text-lg font-semibold">Auto-replies</h3>
                 {automation.autoReplies.length === 0 ? (
@@ -1129,7 +1129,7 @@ export function PortalWhatsAppPanel({
                           <span
                             className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
                               rule.active
-                                ? 'bg-emerald-50 text-emerald-800'
+                                ? 'bg-success/10 text-success'
                                 : 'bg-surface-muted text-muted-foreground'
                             }`}
                           >
@@ -1156,7 +1156,7 @@ export function PortalWhatsAppPanel({
                     <span
                       className={`rounded-full px-2 py-0.5 text-xs font-medium ${
                         automation.leadFlow.enabled
-                          ? 'bg-emerald-50 text-emerald-800'
+                          ? 'bg-success/10 text-success'
                           : 'bg-surface-muted text-muted-foreground'
                       }`}
                     >

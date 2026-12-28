@@ -7,7 +7,7 @@ function OnOff({ active }: { active: boolean }) {
   return (
     <span
       className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
-        active ? 'bg-emerald-50 text-emerald-800' : 'bg-surface-muted text-muted-foreground'
+        active ? 'bg-success/10 text-success' : 'bg-surface-muted text-muted-foreground'
       }`}
     >
       {active ? 'On' : 'Off'}
@@ -63,7 +63,7 @@ export function PortalPlugsPanel({ data }: { data: PortalPlugsSummary }) {
   return (
     <>
       <div className="mb-8">
-        <h2 className="text-foreground text-2xl font-bold">Automatic replies</h2>
+        <h2 className="text-foreground text-2xl font-bold">Auto replies</h2>
         <p className="text-muted-foreground mt-1">
           What is answered and posted for you by itself. Ask your team if you want to change
           something.

@@ -171,7 +171,7 @@ export function PortalGrowthDesk({
       </div>
 
       {hero.storeNote ? (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
           {hero.storeNote}
         </p>
       ) : null}
@@ -650,7 +650,7 @@ function ContentPanel() {
                 <span
                   className={cn(
                     'rounded-full px-2 py-0.5 text-xs',
-                    item.late ? 'bg-red-50 text-red-700' : 'bg-surface-muted text-muted-foreground'
+                    item.late ? 'bg-danger/10 text-danger' : 'bg-surface-muted text-muted-foreground'
                   )}
                 >
                   {PORTAL_POST_STATE_LABEL[item.stage]}
@@ -816,7 +816,7 @@ function CampaignsPanel({ canAct, onChanged }: { canAct: boolean; onChanged: () 
 
   return (
     <div className="space-y-4">
-      {error ? <p className="text-sm text-red-600">{error}</p> : null}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
       {!canAct ? <ReadOnly what="approve ads" /> : null}
       {list.length === 0 ? (
         <Empty>No ads to look at yet. Your team puts new ideas here before they run.</Empty>
@@ -896,7 +896,7 @@ function BlogsPanel({ canAct, onChanged }: { canAct: boolean; onChanged: () => v
 
   return (
     <div className="space-y-4">
-      {error ? <p className="text-sm text-red-600">{error}</p> : null}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
       {!canAct ? <ReadOnly what="approve blogs" /> : null}
       {list.length === 0 ? (
         <Empty>No blogs to read yet.</Empty>
@@ -974,7 +974,7 @@ function IdeasPanel({ canAct }: { canAct: boolean }) {
           <p className="text-muted-foreground mb-3 text-xs">
             Your team gets every idea you send here.
           </p>
-          {error && ideas ? <p className="mb-2 text-sm text-red-600">{error}</p> : null}
+          {error && ideas ? <p className="mb-2 text-sm text-danger">{error}</p> : null}
           <textarea
             className="border-border w-full rounded-lg border px-3 py-2 text-sm"
             rows={4}

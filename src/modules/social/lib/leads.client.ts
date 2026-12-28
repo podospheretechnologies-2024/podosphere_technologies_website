@@ -50,12 +50,3 @@ export function mergeLeads<T extends LeadMark>(shown: T[], next: T[]): T[] {
   );
 }
 
-const SOURCE_LABELS: Record<string, string> = {
-  facebook: 'Facebook form',
-  meta_lead_form: 'Facebook form',
-  whatsapp_ad: 'WhatsApp ad',
-  ctwa: 'WhatsApp ad',
-  website: 'Website',
-};
-
-export const leadSourceLabel = (source: string): string => SOURCE_LABELS[source] ?? source;

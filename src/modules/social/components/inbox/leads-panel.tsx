@@ -9,7 +9,6 @@ import { useClientScopeKey } from '../../hooks/use-client-scope';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
 import {
   hasLeadFilters,
-  leadSourceLabel,
   leadsUrl,
   markAfter,
   mergeLeads,
@@ -17,6 +16,7 @@ import {
   type LeadMark,
   type LeadPage,
 } from '../../lib/leads.client';
+import { leadSourceLabel } from '../../lib/lead-source';
 import type { LeadAnswer } from '../../types/lead';
 import type { LeadWhatsAppChat, LeadWhatsAppSendResult } from '../../types/whatsapp-lead-flow';
 import { sendableTemplates, templateKey } from '../whatsapp/lead-flow-card';

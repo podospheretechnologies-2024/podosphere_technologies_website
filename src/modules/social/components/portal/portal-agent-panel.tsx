@@ -291,7 +291,7 @@ export function PortalAgentPanel({
         <p
           className={cn(
             'mt-3 text-sm',
-            keyStatus.startsWith('Saved') ? 'text-muted-foreground' : 'text-red-600'
+            keyStatus.startsWith('Saved') ? 'text-muted-foreground' : 'text-danger'
           )}
         >
           {keyStatus}
@@ -324,7 +324,7 @@ export function PortalAgentPanel({
     return (
       <>
         <div className="mb-8">
-          <h2 className="text-2xl font-bold text-foreground">Agent</h2>
+          <h2 className="text-2xl font-bold text-foreground">Ask AI</h2>
           <p className="mt-1 text-muted-foreground">Ask about your posts, analytics, and leads.</p>
         </div>
         {setupForm}
@@ -336,7 +336,7 @@ export function PortalAgentPanel({
     <>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-foreground">Agent</h2>
+          <h2 className="text-2xl font-bold text-foreground">Ask AI</h2>
           <p className="mt-1 text-muted-foreground">
             Ask the agent about your channels, posts, and leads. Answers stay limited to your
             account.
@@ -474,7 +474,7 @@ export function PortalAgentPanel({
 
           {canAct ? (
             <div className="border-t border-border p-4">
-              {error ? <p className="mb-2 text-sm text-red-600">{error}</p> : null}
+              {error ? <p className="mb-2 text-sm text-danger">{error}</p> : null}
               <textarea
                 value={message}
                 onChange={(event) => setMessage(event.target.value)}
@@ -503,7 +503,7 @@ export function PortalAgentPanel({
           ) : (
             <div className="border-t border-border px-4 py-3 text-sm text-muted-foreground">
               You can read chats here. Ask your team to let you write.
-              {error ? <p className="mt-1 text-red-600">{error}</p> : null}
+              {error ? <p className="mt-1 text-danger">{error}</p> : null}
             </div>
           )}
         </section>
