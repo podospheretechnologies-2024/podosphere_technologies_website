@@ -1,6 +1,7 @@
 const LABELS: Record<string, string> = {
-  facebook: 'Facebook form',
-  meta_lead_form: 'Facebook form',
+  // Instagram leads come through the same Meta form, with the same source.
+  facebook: 'Facebook or Instagram form',
+  meta_lead_form: 'Facebook or Instagram form',
   instagram: 'Instagram form',
   whatsapp: 'WhatsApp',
   whatsapp_ad: 'WhatsApp ad',

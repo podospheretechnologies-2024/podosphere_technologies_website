@@ -244,9 +244,7 @@ export const aiSettingsService = {
       },
       select: { customerId: true, provider: true, model: true, apiKeyEncrypted: true },
     });
-    const own = customerId
-      ? activeConfig(rows.find((row) => row.customerId === customerId))
-      : null;
+    const own = customerId ? activeConfig(rows.find((row) => row.customerId === customerId)) : null;
     if (own) return { apiKey: own.apiKey, source: 'client' };
     const workspace = activeConfig(rows.find((row) => row.customerId === null));
     if (workspace) return { apiKey: workspace.apiKey, source: 'workspace' };
@@ -312,7 +310,11 @@ export const aiSettingsService = {
       keyLast4,
       configuredKeys,
       effective: resolved
-        ? { provider: resolved.config.provider, model: resolved.config.model, source: resolved.source }
+        ? {
+            provider: resolved.config.provider,
+            model: resolved.config.model,
+            source: resolved.source,
+          }
         : null,
     };
   },
@@ -325,10 +327,11 @@ export const aiSettingsService = {
 
     const existing = await prisma.socialAiSettings.findFirst({
       where: { organizationId, customerId },
-      select: { id: true, apiKeyEncrypted: true },
+      select: { id: true, provider: true, apiKeyEncrypted: true },
     });
 
-    if (!existing && !input.apiKey) {
+    // A key works only at the provider it was made for.
+    if (!input.apiKey && existing?.provider !== input.provider) {
       throw new HttpError(400, 'Enter an API key to turn on this provider.');
     }
     const apiKeyEncrypted = input.apiKey
@@ -365,8 +368,7 @@ export const aiSettingsService = {
     input: AiSettingsInput
   ): Promise<{ ok: true; reply: string; model: string } | { ok: false; error: string }> {
     const saved = input.apiKey ? null : (await resolveClientOwned(scope))?.config;
-    const apiKey =
-      input.apiKey ?? (saved?.provider === input.provider ? saved.apiKey : undefined);
+    const apiKey = input.apiKey ?? (saved?.provider === input.provider ? saved.apiKey : undefined);
     if (!apiKey) return { ok: false, error: 'Enter the API key you want to test first.' };
     const cfg: ResolvedAiConfig = {
       provider: input.provider,
@@ -389,7 +391,10 @@ export const aiSettingsService = {
         const parsed = schema.parse(result.outcome.parsed);
         return { ok: true, reply: parsed.reply.trim(), model: result.model };
       }
-      return { ok: false, error: 'The provider accepted the key but did not return a usable answer.' };
+      return {
+        ok: false,
+        error: 'The provider accepted the key but did not return a usable answer.',
+      };
     } catch (error) {
       if (error instanceof HttpError) return { ok: false, error: error.message };
       return { ok: false, error: 'Could not reach the provider with that key.' };

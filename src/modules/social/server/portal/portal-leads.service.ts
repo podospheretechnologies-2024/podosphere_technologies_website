@@ -7,6 +7,7 @@ import type { PortalSession } from '../approvals/approval.service';
 import { LEAD_STAGES, type LeadStage } from '../inbox/inbox.schema';
 import { computeLeadScore, scoreReasonsToJson } from '../inbox/lead-score';
 import { leadSourceLabel } from '../../lib/lead-source';
+import { leadSearchWhere } from '../leads/lead-filter';
 import { leadFormService } from '../leads/lead-form.service';
 import { toWaId } from '../whatsapp/wa-id';
 import type { PortalLeadsQuery } from './portal-leads.schema';
@@ -60,20 +61,6 @@ function mapLead(row: Prisma.SocialLeadGetPayload<{ select: typeof leadSelect }>
   };
 }
 
-/** Name, email or phone. A number is found however it was typed: "+91 98765 43210", "098765...". */
-function searchWhere(search: string): Prisma.SocialLeadWhereInput {
-  const digits = search.replace(/\D/g, '').replace(/^0+/, '');
-  const isNumber = digits.length >= 4 && /^[\d\s()+.-]+$/.test(search);
-  return {
-    OR: [
-      { name: { contains: search } },
-      { email: { contains: search } },
-      { phone: { contains: search } },
-      ...(isNumber ? [{ phone: { contains: digits } }, { waId: { contains: digits } }] : []),
-    ],
-  };
-}
-
 /**
  * Client-portal Leads: session org + customer only.
  * No payload JSON, CRM ids, assignee, or score.
@@ -86,7 +73,7 @@ export const portalLeadsService = {
     const where: Prisma.SocialLeadWhereInput = {
       organizationId: session.organizationId,
       customerId: session.customerId,
-      ...(search ? { AND: [searchWhere(search)] } : {}),
+      ...(search ? { AND: [leadSearchWhere(search)] } : {}),
     };
     // Not a row number: new leads come in, and a changed stage leaves the filter, while they read.
     const [at, id] = after?.split('_') ?? [];

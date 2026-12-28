@@ -64,7 +64,7 @@ describe('deleting a file', () => {
     await expect(mediaService.remove(CLIENT, 'pic')).rejects.toMatchObject({
       status: 409,
       message:
-        'This file is in 2 posts that are not out yet, the first one planned for 5 Jan 2027. Take it out of those posts first.',
+        '2 posts still need this file, the first one is of 5 Jan 2027. Take the file out of those posts or delete them first.',
     });
     expect(db.socialMedia.update).not.toHaveBeenCalled();
     expect(db.socialPost.findMany.mock.calls[0][0]).toMatchObject({

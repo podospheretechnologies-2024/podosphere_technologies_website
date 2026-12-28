@@ -15,6 +15,7 @@ vi.mock('@/shared/lib/prisma', () => {
       socialCustomer: model(),
       adAccount: model(),
       socialGoogleAdsAccount: model(),
+      socialWhatsAppConnection: model(),
       socialShopifyStore: model(),
       socialInsightDaily: model(),
       socialExternalPost: model(),
@@ -155,7 +156,12 @@ describe('portal overview tenant isolation', () => {
       return distinct?.[0] === 'group' ? [{ group: 'g1' }, { group: 'g2' }] : Array(4).fill({});
     });
     db.socialClientDocument.count.mockResolvedValueOnce(1);
-    const live = (integrationId: string, externalId: string, caption: string | null, link = '') => ({
+    const live = (
+      integrationId: string,
+      externalId: string,
+      caption: string | null,
+      link = ''
+    ) => ({
       integrationId,
       externalId,
       caption,

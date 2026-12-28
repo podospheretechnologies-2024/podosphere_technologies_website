@@ -128,7 +128,10 @@ async function enrichImageUpload(
     patch.variantPath = storedVariant.url;
     patch.variantKey = resized.key;
   } catch (error) {
-    console.warn('[media] variant resize soft-fail', error instanceof Error ? error.message : error);
+    console.warn(
+      '[media] variant resize soft-fail',
+      error instanceof Error ? error.message : error
+    );
   }
 
   const vision = await analyzeUploadedImage(scope, buffer);
@@ -409,8 +412,8 @@ export const mediaService = {
       throw new HttpError(
         409,
         waiting.length === 1
-          ? `This file is in a post that is not out yet, planned for ${day}. Take it out of that post first.`
-          : `This file is in ${waiting.length} posts that are not out yet, the first one planned for ${day}. Take it out of those posts first.`
+          ? `A post still needs this file: the one of ${day}. Take the file out of that post or delete the post first.`
+          : `${waiting.length} posts still need this file, the first one is of ${day}. Take the file out of those posts or delete them first.`
       );
     }
     await mediaRepository.softDelete(media.id);

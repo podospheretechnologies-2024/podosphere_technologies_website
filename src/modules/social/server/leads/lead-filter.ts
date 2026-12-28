@@ -12,15 +12,16 @@ export interface LeadFilter {
   formId?: string;
 }
 
-/** A phone number typed with spaces, dashes or brackets is saved without them. */
-function searchWhere(search: string): Prisma.SocialLeadWhereInput {
-  const digits = /^[\d\s()+-]+$/.test(search) ? search.replace(/\D/g, '') : '';
+/** Name, email or phone. A number is found however it was typed: "+91 98765 43210", "098765...". */
+export function leadSearchWhere(search: string): Prisma.SocialLeadWhereInput {
+  const digits = search.replace(/\D/g, '').replace(/^0+/, '');
+  const isNumber = digits.length >= 4 && /^[\d\s()+.-]+$/.test(search);
   return {
     OR: [
       { name: { contains: search } },
       { email: { contains: search } },
       { phone: { contains: search } },
-      ...(digits ? [{ phone: { contains: digits } }, { waId: { contains: digits } }] : []),
+      ...(isNumber ? [{ phone: { contains: digits } }, { waId: { contains: digits } }] : []),
     ],
   };
 }
@@ -40,6 +41,6 @@ export function leadWhere(
     ...(formId
       ? { OR: [{ formId }, { formId: null, payload: { path: '$.form_id', equals: formId } }] }
       : {}),
-    ...(search ? { AND: [searchWhere(search)] } : {}),
+    ...(search ? { AND: [leadSearchWhere(search)] } : {}),
   };
 }

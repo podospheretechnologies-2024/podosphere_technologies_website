@@ -445,7 +445,8 @@ export async function overview(
   };
   // Sales in rupees against spend in dollars says nothing.
   const sameMoney = !store.currency || store.currency === adCurrency;
-  const roasFrom = roasStart && roasStart > range.from ? roasStart : null;
+  // Not with Google Ads: its spend is in the total, and it may have started before Meta.
+  const roasFrom = !hasGoogleAds && roasStart && roasStart > range.from ? roasStart : null;
   const shopifyRoas =
     hasStore && sameMoney
       ? roas(sum('sales', roasFrom ?? undefined), sum('spend', roasFrom ?? undefined))

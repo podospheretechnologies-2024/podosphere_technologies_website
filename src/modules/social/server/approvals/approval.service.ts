@@ -348,19 +348,19 @@ export async function assertOwnYes(session: PortalSession): Promise<void> {
 
 /** Why the client cannot answer this post any more: the agency took it back, or it has its yes. */
 async function noLongerWaiting(session: PortalSession, group: string): Promise<HttpError> {
-  const approved = await prisma.socialPost.findFirst({
+  const post = await prisma.socialPost.findFirst({
     where: {
       organizationId: session.organizationId,
       customerId: session.customerId,
       group,
       deletedAt: null,
-      approvalStep: 'APPROVED',
     },
-    select: { id: true },
+    select: { approvalStep: true },
   });
+  if (!post) return new HttpError(409, 'The team took this post back. You have nothing to do.');
   return new HttpError(
     409,
-    approved
+    post.approvalStep === 'APPROVED'
       ? 'This post is already approved.'
       : 'The team is changing this post. You will see it here again when they send it to you.'
   );

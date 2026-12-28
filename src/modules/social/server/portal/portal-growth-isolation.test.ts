@@ -256,6 +256,17 @@ describe('portal growth campaigns isolation', () => {
 describe('portal growth blogs isolation', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('does not take a yes, or an idea, from the agency in "login as client"', async () => {
+    const preview = { ...sessionA, agencyPreview: true };
+    for (const attempt of [
+      portalGrowthBlogsService.decide(preview, 'blog-a', 'approve'),
+      portalGrowthCampaignsService.decide(preview, 'ad-a', 'approved'),
+      portalGrowthIdeasService.create(preview, { ask: 'Haldi looks' }),
+    ]) {
+      await expect(attempt).rejects.toMatchObject({ status: 403 });
+    }
+  });
+
   it('decide looks up the blog only for session org + client', async () => {
     db.socialBlog.findFirst.mockResolvedValueOnce(null);
     await expect(portalGrowthBlogsService.decide(sessionA, 'blog-b', 'approve')).rejects.toThrow(

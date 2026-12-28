@@ -329,14 +329,19 @@ describe('a post that no longer waits for the client', () => {
   it('says that the team took it back, or that it has a yes already', async () => {
     await expect(answer('reject')).rejects.toMatchObject({
       status: 409,
-      message: expect.stringContaining('The team is changing this post'),
+      message: 'The team took this post back. You have nothing to do.',
     });
     expect(db.socialPost!.findFirst!.mock.calls[0]?.[0].where).toMatchObject({
       organizationId: 'org-a',
       customerId: 'client-a',
       group: 'group-1',
     });
-    db.socialPost!.findFirst!.mockResolvedValue({ id: 'post-1' });
+    db.socialPost!.findFirst!.mockResolvedValueOnce({ approvalStep: 'INTERNAL' });
+    await expect(answer('approve')).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('The team is changing this post'),
+    });
+    db.socialPost!.findFirst!.mockResolvedValue({ approvalStep: 'APPROVED' });
     await expect(answer('approve')).rejects.toMatchObject({
       status: 409,
       message: 'This post is already approved.',
@@ -442,7 +447,7 @@ describe('portalApproveMany', () => {
       at('mine'),
     ]);
     expect(results).toEqual([
-      { group: 'theirs', ok: false, error: expect.stringMatching(/^The team is changing this/) },
+      { group: 'theirs', ok: false, error: expect.stringMatching(/^The team took this post back/) },
       { group: 'mine', ok: true, publishDate: future.toISOString() },
     ]);
     expect(db.socialPost!.updateMany).toHaveBeenCalledTimes(1);

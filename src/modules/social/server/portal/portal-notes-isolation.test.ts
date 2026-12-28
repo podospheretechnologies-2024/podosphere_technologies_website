@@ -56,7 +56,7 @@ describe('portal client notes tenant isolation', () => {
     db.socialPost.findMany.mockResolvedValueOnce([]);
     await expect(
       approvalService.portalAddNote(session, 'group-b', 'Please revise')
-    ).rejects.toThrow(/The team is changing this post/);
+    ).rejects.toThrow(/The team took this post back/);
     expect(whereOf(db.socialPost.findMany)).toEqual({
       organizationId: ORG,
       customerId: CLIENT_A,

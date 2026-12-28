@@ -62,6 +62,13 @@ describe('a stored AI key', () => {
     expect(table.update.mock.calls[0][0].data.apiKeyEncrypted).toBe(`enc:${KEY}`);
   });
 
+  it('is not kept for another provider', async () => {
+    await expect(aiSettingsService.save(scope, { provider: 'openai' })).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(table.update).not.toHaveBeenCalled();
+  });
+
   it('can be tested without typing it again, but only at its own provider', async () => {
     await expect(aiSettingsService.test(scope, { provider: 'gemini' })).resolves.toMatchObject({
       ok: true,

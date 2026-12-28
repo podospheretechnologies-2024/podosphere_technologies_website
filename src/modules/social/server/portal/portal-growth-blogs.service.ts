@@ -1,6 +1,7 @@
 import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
+import { assertClientSession } from '../approvals/client-session';
 import { blogText } from '../../lib/blog-text';
 import { blogsService } from '../growth/records.service';
 import type { PortalSession } from '../approvals/approval.service';
@@ -57,6 +58,7 @@ export const portalGrowthBlogsService = {
     action: 'approve' | 'changes',
     feedback?: string | null
   ): Promise<PortalGrowthBlogItem> {
+    assertClientSession(session, 'Only they can decide about a blog.');
     const existing = await prisma.socialBlog.findFirst({
       where: {
         id,

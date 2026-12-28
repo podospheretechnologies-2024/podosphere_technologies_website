@@ -221,6 +221,14 @@ function LeadsBoard() {
       });
       setSendResult(result);
       setSelected(result.failed.map((item) => item.leadId));
+      // The refresh reads only the newest leads. One further down must not look like it got nothing.
+      setLeads((shown) =>
+        shown.map((lead) =>
+          result.sent.includes(lead.id)
+            ? { ...lead, waStep: Math.max(lead.waStep, 1), waError: null }
+            : lead
+        )
+      );
       await refreshLeads();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send');

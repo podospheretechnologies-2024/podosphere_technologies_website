@@ -1,6 +1,7 @@
 import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
+import { assertClientSession } from '../approvals/client-session';
 import { isPortalAdSpendVisible } from '../../config/portal-tabs';
 import { adPlanService } from '../growth/records.service';
 import type { PortalSession } from '../approvals/approval.service';
@@ -85,6 +86,7 @@ export const portalGrowthCampaignsService = {
     status: 'approved' | 'rejected',
     feedback?: string | null
   ): Promise<PortalGrowthCampaignItem> {
+    assertClientSession(session, 'Only they can decide about an ad.');
     const existing = await prisma.socialAdPlanItem.findFirst({
       where: {
         id,

@@ -159,7 +159,8 @@ export const portalGrowthService = {
         where: { organizationId: org, customerId, status: 'pending' },
       }),
       prisma.socialBlog.count({
-        where: { organizationId: org, customerId, status: { in: ['draft', 'changes'] } },
+        // Not the ones the client sent back, and not a draft that has no text yet.
+        where: { organizationId: org, customerId, status: 'draft', bodyHtml: { not: null } },
       }),
       prisma.shopifyDailyMetric.findMany({
         where: { organizationId: org, customerId, date },

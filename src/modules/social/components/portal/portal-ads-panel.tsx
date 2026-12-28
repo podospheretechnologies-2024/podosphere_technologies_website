@@ -19,7 +19,7 @@ export function CampaignTable({
   if (rows.length === 0) {
     return (
       <div className="border-border bg-surface text-muted-foreground rounded-xl border p-8 text-center">
-        No campaign ran in these dates.
+        No campaign numbers for these dates yet.
       </div>
     );
   }
@@ -193,7 +193,7 @@ export async function PortalAdsPanel({
                 Google Ads · {ads.google.accounts.map((a) => a.name).join(', ')}
               </p>
               {ads.google.error ? (
-                <div className="mb-4 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
+                <div className="border-warning/40 bg-warning/10 text-warning mb-4 rounded-lg border p-3 text-sm">
                   Google did not send its numbers just now. Open this page again in a few minutes.
                 </div>
               ) : null}

@@ -1,7 +1,11 @@
 import 'server-only';
 import type { Prisma, SocialMedia, SocialMediaFormat } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
-import { scopeWhere, singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
+import {
+  scopeWhere,
+  singleAssignedCustomerId,
+  type ClientScope,
+} from '@/shared/server/client-scope';
 import { MEDIA_PAGE_SIZE } from '../../config/media';
 
 interface ListMediaParams {
@@ -49,7 +53,7 @@ export const mediaRepository = {
     return prisma.socialMedia.update({ where: { id }, data });
   },
 
-  /** To change or delete a file. A shared file is only the client's to use: see findUsable. */
+  /** To delete a file. A shared file is only the client's to use: see findUsable. */
   findById(scope: ClientScope, id: string): Promise<SocialMedia | null> {
     return prisma.socialMedia.findFirst({
       where: { id, ...scopeWhere(scope), deletedAt: null },

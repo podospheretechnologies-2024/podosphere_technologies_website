@@ -108,27 +108,29 @@ export const portalOverviewService = {
     const window = lastDays(30, timeZone, now);
     const month = monthToDate(timeZone, now);
 
-    const [integrations, customer, metaAccounts, googleCount, shopify] = await Promise.all([
-      prisma.socialIntegration.findMany({
-        where: { organizationId, customerId, deletedAt: null },
-        select: { id: true, name: true, picture: true },
-      }),
-      prisma.socialCustomer.findFirst({
-        where: { id: customerId, organizationId, deletedAt: null },
-        select: { portalTabs: true, portalGoals: true },
-      }),
-      prisma.adAccount.findMany({
-        where: { organizationId, customerId, isAgencyAccount: false },
-        select: { id: true, currency: true },
-      }),
-      prisma.socialGoogleAdsAccount.count({
-        where: { organizationId, customerId },
-      }),
-      prisma.socialShopifyStore.findFirst({
-        where: { organizationId, customerId },
-        select: { id: true, currency: true },
-      }),
-    ]);
+    const [integrations, customer, metaAccounts, googleCount, shopify, whatsappCount] =
+      await Promise.all([
+        prisma.socialIntegration.findMany({
+          where: { organizationId, customerId, deletedAt: null },
+          select: { id: true, name: true, picture: true },
+        }),
+        prisma.socialCustomer.findFirst({
+          where: { id: customerId, organizationId, deletedAt: null },
+          select: { portalTabs: true, portalGoals: true },
+        }),
+        prisma.adAccount.findMany({
+          where: { organizationId, customerId, isAgencyAccount: false },
+          select: { id: true, currency: true },
+        }),
+        prisma.socialGoogleAdsAccount.count({
+          where: { organizationId, customerId },
+        }),
+        prisma.socialShopifyStore.findFirst({
+          where: { organizationId, customerId },
+          select: { id: true, currency: true },
+        }),
+        prisma.socialWhatsAppConnection.count({ where: { organizationId, customerId } }),
+      ]);
 
     const goalsConfig = parsePortalGoals(customer?.portalGoals);
     const showSpend = isPortalAdSpendVisible({
@@ -422,7 +424,8 @@ export const portalOverviewService = {
       range: { from: window.fromDay, to: window.toDay },
       hasChannels: integrations.length > 0,
       hasAnything:
-        integrations.length + metaAccounts.length + googleCount > 0 || Boolean(shopify),
+        integrations.length + metaAccounts.length + googleCount + whatsappCount > 0 ||
+        Boolean(shopify),
       stats,
       recentPosts,
       thisMonth,
