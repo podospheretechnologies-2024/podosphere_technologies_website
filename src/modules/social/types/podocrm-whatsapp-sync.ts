@@ -1,3 +1,6 @@
+/** `leadScope` when the leads of every client go to PodoCRM. */
+export const ALL_CLIENTS_LEADS = 'all';
+
 export interface PodoCrmWhatsAppSyncStatus {
   linked: boolean;
   phoneNumberId: string | null;
@@ -5,6 +8,8 @@ export interface PodoCrmWhatsAppSyncStatus {
   podocrmBaseUrl: string | null;
   linkedAt: string | null;
   lastPingAt: string | null;
+  /** Whose leads go to PodoCRM: a client's id, `all`, or null while nobody has chosen (none go). */
+  leadScope: string | null;
 }
 
 export interface PodoCrmWhatsAppLinkResult extends PodoCrmWhatsAppSyncStatus {

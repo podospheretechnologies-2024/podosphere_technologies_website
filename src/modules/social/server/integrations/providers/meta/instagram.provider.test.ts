@@ -109,3 +109,54 @@ describe('InstagramProvider.post', () => {
     expect(await publish()).toBeInstanceOf(UnconfirmedPublishError);
   });
 });
+
+describe('InstagramProvider login', () => {
+  const login = (granted: string[]) => {
+    graph({
+      'oauth/access_token': [[200, { access_token: 'user-token' }]],
+      'me/permissions': [
+        [200, { data: granted.map((permission) => ({ permission, status: 'granted' })) }],
+      ],
+      me: [[200, { id: 'user-1' }]],
+      'me/accounts': [
+        [
+          200,
+          {
+            data: [
+              {
+                id: 'page-1',
+                name: 'Shop',
+                access_token: 'page-token',
+                instagram_business_account: { id: 'ig-1', username: 'shop' },
+              },
+            ],
+          },
+        ],
+      ],
+    });
+    return new InstagramProvider().authenticate({
+      code: 'code',
+      redirectUri: 'https://app.test/back',
+      codeVerifier: '',
+    });
+  };
+  const provider = new InstagramProvider();
+
+  beforeEach(() => {
+    process.env.META_APP_ID = 'app';
+  });
+
+  it('asks for ads_read, but connects without it', async () => {
+    const { url } = await provider.generateAuthUrl('https://app.test/back');
+    expect(new URL(url).searchParams.get('scope')?.split(',')).toEqual([
+      ...provider.scopes,
+      'ads_read',
+    ]);
+    expect(await login([...provider.scopes])).toHaveLength(1);
+  });
+
+  it('still needs the insights permission', async () => {
+    const granted = provider.scopes.filter((scope) => scope !== 'instagram_manage_insights');
+    await expect(login([...granted, 'ads_read'])).rejects.toThrow('instagram_manage_insights');
+  });
+});

@@ -2,8 +2,11 @@ import dayjs from 'dayjs';
 import { ExternalLink } from 'lucide-react';
 import { Card } from '@/shared/components/ui/card';
 import type { AnalyticsChannel, AnalyticsPost, AnalyticsPostMetrics } from '../../types/analytics';
+import { dailyStats } from '../../lib/daily-stats';
+import { MoreNumbers, StatGrid } from '../insights/source-section';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { ProviderMark } from '../channels/provider-mark';
+import { PostExtraChips } from './post-extra-chips';
 
 interface ChannelBreakdownProps {
   channels: AnalyticsChannel[];
@@ -25,6 +28,29 @@ const METRIC_LABELS: { key: keyof AnalyticsPostMetrics; label: string }[] = [
 function formatMetric(value: number | null): string {
   if (value === null) return '—';
   return new Intl.NumberFormat('en', { maximumFractionDigits: 0 }).format(value);
+}
+
+const ACCOUNT_NUMBERS_SHOWN = 6;
+
+/** The account's own numbers in the range, not only those of the posts below. */
+function AccountNumbers({ channel }: { channel: AnalyticsChannel }) {
+  const stats = dailyStats(channel.daily);
+  if (!['facebook', 'instagram'].includes(channel.providerIdentifier)) return null;
+  if (stats.length === 0) {
+    return (
+      <p className="text-muted-foreground text-xs">
+        No account numbers saved for these dates. If Meta refused them, the Audience &amp;
+        Competitors tab says why.
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <p className="text-muted-foreground text-xs">Whole account, daily numbers added up</p>
+      <StatGrid items={stats.slice(0, ACCOUNT_NUMBERS_SHOWN)} />
+      <MoreNumbers items={stats.slice(ACCOUNT_NUMBERS_SHOWN)} />
+    </div>
+  );
 }
 
 function MetricsStrip({ metrics }: { metrics: AnalyticsPostMetrics }) {
@@ -98,6 +124,8 @@ export function ChannelBreakdown({ channels, posts }: ChannelBreakdownProps) {
                   </div>
                 </div>
 
+                <AccountNumbers channel={channel} />
+
                 {channelPosts.length > 0 && <MetricsStrip metrics={channel.metrics} />}
 
                 {channelPosts.length > 0 && (
@@ -151,6 +179,7 @@ export function ChannelBreakdown({ channels, posts }: ChannelBreakdownProps) {
                             </span>
                           ))}
                         </div>
+                        <PostExtraChips extra={post.extra} className="mt-2" />
                       </li>
                     ))}
                   </ul>

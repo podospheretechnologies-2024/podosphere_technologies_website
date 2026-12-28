@@ -26,6 +26,9 @@ const serverEnvSchema = z.object({
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().min(1).default('gemini-3-flash-preview'),
   GEMINI_IMAGE_MODEL: z.string().min(1).default('gemini-2.5-flash-image'),
+  // AI voice and AI clips. Prices for them are in config/ai-media.ts: change both together.
+  GEMINI_TTS_MODEL: z.string().min(1).default('gemini-3.8-flash-tts'),
+  GEMINI_VIDEO_MODEL: z.string().min(1).default('gemini-omni-1.2-flash'),
   // F13: vision alt + caption ideas on media upload. Soft-fails when off or when keys fail.
   // unset = on when ANTHROPIC_API_KEY or OPENAI_API_KEY is set.
   MEDIA_VISION_ENABLED: z.enum(['true', 'false']).optional(),
@@ -79,6 +82,10 @@ const serverEnvSchema = z.object({
   // Pinterest (OAuth + /v5/pins). Optional — Connect stays disabled until both are set.
   PINTEREST_CLIENT_ID: z.string().optional(),
   PINTEREST_CLIENT_SECRET: z.string().optional(),
+  // LinkedIn company pages. An OAuth app of their own: LinkedIn does not allow the page permissions
+  // on the app of the personal profile (LINKEDIN_CLIENT_*). Optional, like that one.
+  LINKEDIN_PAGE_CLIENT_ID: z.string().optional(),
+  LINKEDIN_PAGE_CLIENT_SECRET: z.string().optional(),
   // Meta app id for WhatsApp Embedded Signup (client-side FB.login).
   META_APP_ID: z.string().optional(),
   WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID: z.string().optional(),

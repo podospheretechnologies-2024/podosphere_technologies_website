@@ -1,6 +1,8 @@
 import 'server-only';
+import { todayIn } from '@/shared/lib/metric-window';
 import { HttpError } from '@/shared/server/http-error';
 import type { ScopeCustomerIds } from '@/shared/server/client-scope';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { ANALYTICS_MAX_RANGE_DAYS } from '../../config/analytics';
 import type {
   AnalyticsChannel,
@@ -10,11 +12,13 @@ import type {
   BestTimesCell,
   BestTimesResult,
   BestTimesSuggestion,
+  PostExtraMetrics,
 } from '../../types/analytics';
 import type { PostMedia } from '../../types/post';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { analyticsRepository } from './analytics.repository';
 import type { AnalyticsQuery, BestTimesQuery } from './analytics.schema';
+import { sumDailyNumbers } from './daily-numbers';
 
 const BEST_TIMES_LOOKBACK_DAYS = 180;
 const BEST_TIMES_MIN_SAMPLE = 2;
@@ -231,13 +235,22 @@ export const analyticsService = {
       throw new HttpError(400, `Range cannot exceed ${ANALYTICS_MAX_RANGE_DAYS} days`);
     }
 
-    const [outcomes, waiting, channelRows, publishedRows, externalPosts] = await Promise.all([
-      analyticsRepository.listOutcomes(organizationId, start, end, clientIds),
-      analyticsRepository.countWaiting(organizationId, new Date(), clientIds),
-      analyticsRepository.listChannels(organizationId, clientIds),
-      analyticsRepository.listPublishedPosts(organizationId, start, end, clientIds),
-      analyticsRepository.listExternalPosts(organizationId, start, end, clientIds),
-    ]);
+    const [outcomes, waiting, channelRows, publishedRows, externalPosts, timeZone] =
+      await Promise.all([
+        analyticsRepository.listOutcomes(organizationId, start, end, clientIds),
+        analyticsRepository.countWaiting(organizationId, new Date(), clientIds),
+        analyticsRepository.listChannels(organizationId, clientIds),
+        analyticsRepository.listPublishedPosts(organizationId, start, end, clientIds),
+        analyticsRepository.listExternalPosts(organizationId, start, end, clientIds),
+        orgTimeZone(organizationId),
+      ]);
+    const daily = await sumDailyNumbers(
+      channelRows.map((row) => row.id),
+      {
+        gte: new Date(`${todayIn(timeZone, start)}T00:00:00.000Z`),
+        lte: new Date(`${todayIn(timeZone, new Date(end.getTime() - 1))}T00:00:00.000Z`),
+      }
+    );
 
     const channels = new Map<string, AnalyticsChannel>(
       channelRows.map((row) => [
@@ -253,6 +266,7 @@ export const analyticsService = {
           scheduled: 0,
           drafts: 0,
           metrics: emptyMetrics(),
+          daily: daily.get(row.id) ?? {},
         },
       ])
     );
@@ -295,6 +309,7 @@ export const analyticsService = {
         publishDate: post.publishedAt,
         releaseUrl: post.permalink || null,
         thumbnailUrl: post.thumbnailUrl || null,
+        extra: (post.extraMetrics ?? null) as PostExtraMetrics | null,
         seedMetrics: {
           likes: post.likes,
           views: post.videoViews,
@@ -321,6 +336,7 @@ export const analyticsService = {
       providerIdentifier: string;
       accessToken: string;
       seedMetrics: AnalyticsPostMetrics;
+      extra: PostExtraMetrics | null;
     };
 
     const merged = new Map<string, MergedSource>();
@@ -340,6 +356,7 @@ export const analyticsService = {
         providerIdentifier: channel.providerIdentifier,
         accessToken: channel.accessToken,
         seedMetrics: post.seedMetrics,
+        extra: post.extra,
       });
     }
 
@@ -358,6 +375,7 @@ export const analyticsService = {
         providerIdentifier: row.integration.providerIdentifier,
         accessToken: row.integration.accessToken,
         seedMetrics: emptyMetrics(),
+        extra: null,
       });
     }
 
@@ -387,6 +405,7 @@ export const analyticsService = {
           providerName: providerNameOf(row.providerIdentifier),
         },
         metrics: mergedMetrics,
+        extra: row.extra,
         metricsUnavailable: Boolean(extra?.unavailable && !hasAny),
       };
     });

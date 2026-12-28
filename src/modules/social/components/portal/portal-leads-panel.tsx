@@ -48,7 +48,7 @@ export function PortalLeadsPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ stage }),
       });
-      setLeads((rows) => rows.map((row) => (row.id === leadId ? res.lead : row)));
+      setLeads((rows) => rows.map((row) => (row.id === leadId ? { ...row, ...res.lead } : row)));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update lead status.');
     } finally {
@@ -101,6 +101,7 @@ export function PortalLeadsPanel({
                   {[lead.email, lead.phone].filter(Boolean).join(' · ') || 'No contact yet'}
                   {' · '}
                   {lead.source}
+                  {lead.formName ? ` · ${lead.formName}` : ''}
                 </p>
               </div>
               <div className="flex w-full shrink-0 flex-wrap items-center gap-3 text-xs text-muted-foreground sm:w-auto">

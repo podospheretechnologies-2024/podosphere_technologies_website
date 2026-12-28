@@ -105,6 +105,13 @@ describe('PostSheet', () => {
     expect(out).not.toContain('Approved');
   });
 
+  it('shows what the team filled in for the channel', () => {
+    const post = item('Film');
+    post.channels[0]!.details = [{ label: 'Title', value: 'Diwali film' }];
+    expect(sheet(post)).toMatch(/<dt[^>]*>Title<\/dt><dd[^>]*>Diwali film<\/dd>/);
+    expect(sheet(item('Film'))).not.toContain('<dl');
+  });
+
   it('does not promise a past time for an approved post that is not out', () => {
     const out = sheet(item('Not out', { state: 'approved', date: '2026-12-24T05:00:00.000Z' }));
     expect(out).toContain('Planned for Thu 24 Dec, 10:30 am. It is not out yet.');

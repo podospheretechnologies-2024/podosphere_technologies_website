@@ -19,13 +19,18 @@ model SocialShopifyStore {
   currency              String    @default("INR") @db.VarChar(3)
   /// IANA time zone of the store; daily metrics are bucketed in this zone.
   timeZone              String    @default("Asia/Kolkata") @db.VarChar(64)
-  /// "token" = Admin API access token pasted by the agency; "client_credentials" = id + secret.
+  /// "token" = Admin API access token pasted by the agency; "client_credentials" = id + secret;
+  /// "oauth" = approved on Shopify's page.
   authMode              String    @default("token") @db.VarChar(24)
   /// AES-GCM encrypted (see @/shared/lib/crypto).
   accessTokenEncrypted  String?   @db.Text
   clientId              String?   @db.VarChar(255)
   clientSecretEncrypted String?   @db.Text
   tokenExpiresAt        DateTime?
+  /// "oauth" only. Shopify gives every app made since 1 Dec 2026 a one-hour token plus this one,
+  /// which buys the next pair. Null for older approvals, whose token does not expire.
+  refreshTokenEncrypted String?   @db.Text
+  refreshTokenExpiresAt DateTime?
   scopes                String?   @db.Text
   /// "active" | "error"
   status                String    @default("active") @db.VarChar(16)
@@ -34,6 +39,9 @@ model SocialShopifyStore {
   /// Shopify traffic (ShopifyQL) availability: null = not tried, true/false after first try.
   trafficAvailable      Boolean?
   trafficError          String?   @db.VarChar(1024)
+  /// Last 30 days in totals only, no customer data (StoreInsights in growth/shopify-insights.ts).
+  insights              Json?
+  insightsAt            DateTime?
   /// Live order/checkout webhooks registered to /api/webhooks/shopify.
   webhooksEnabled       Boolean   @default(false)
   lastWebhookAt         DateTime?

@@ -1,3 +1,4 @@
+import type { OptionsByChannel } from './channel-options';
 import type { RecurrenceDraft } from './recurrence-picker';
 import type { ThreadItemDraft } from './thread-item-editor';
 
@@ -8,6 +9,7 @@ export interface ComposerContent {
   items: ThreadItemDraft[];
   tagIds: string[];
   firstComment: string;
+  options: OptionsByChannel;
   recurrence: RecurrenceDraft;
   date: string;
 }

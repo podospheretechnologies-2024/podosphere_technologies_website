@@ -7,6 +7,7 @@ const post = (extra: Partial<ComposerContent> = {}): ComposerContent => ({
   items: [item('')],
   tagIds: [],
   firstComment: '',
+  options: {},
   recurrence: null,
   date: '2027-01-08T10:30',
   ...extra,
@@ -21,6 +22,7 @@ describe('composerChanged', () => {
     ['text', { items: [item('Winter sale')] }],
     ['a second post', { items: [item(''), item('')] }],
     ['the first comment', { firstComment: '#winter' }],
+    ['a channel option', { options: { ig: { title: 'Winter' } as never } }],
     ['the channels', { selectedIds: ['ig'] }],
     ['the date', { date: '2027-01-09T10:30' }],
   ])('is true after a change of %s', (_, change) => {

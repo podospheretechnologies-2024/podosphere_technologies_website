@@ -1,3 +1,5 @@
+import type { DailyNumbers } from './analytics';
+
 /** Response of GET /api/social/insights. Numbers are null when nothing is saved, never a stand-in 0. */
 
 export type SourceState = 'ok' | 'no_data' | 'not_connected' | 'error' | 'hidden';
@@ -57,6 +59,8 @@ export interface SocialChannelInsight {
   impressions: number | null;
   profileViews: number | null;
   websiteClicks: number | null;
+  /** The same and all further daily numbers added up, by `SocialInsightDaily.metric`. */
+  daily: DailyNumbers;
 }
 
 export interface SocialInsight extends InsightSource {

@@ -1,8 +1,11 @@
 import 'server-only';
 import { UnrecoverableError } from 'bullmq';
 import { getServerEnv } from '@/shared/lib/env';
+import { optionsForProvider, readChannelOptions } from '../../config/channel-options';
+import { supportsFirstComment } from '../../config/channel-traits';
 import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import type { MediaFormat } from '../../config/media';
+import type { PostMedia } from '../../types/post';
 import { waitsForClientApproval } from '../approvals/client-approval';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import {
@@ -13,13 +16,16 @@ import {
   TransientProviderError,
 } from '../integrations/core/provider.errors';
 import type {
+  PublishItem,
   PublishMedia,
   PublishResult,
+  PublishTarget,
   SocialProvider,
 } from '../integrations/core/social-provider.interface';
 import { integrationRepository } from '../integrations/integration.repository';
 import { integrationService } from '../integrations/integration.service';
 import { mediaRepository } from '../media/media.repository';
+import { thumbnailProblem } from '../media/thumbnail';
 import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { recurrenceService } from '../posts/recurrence.service';
@@ -39,39 +45,57 @@ export type PublishOutcome = 'published' | 'failed' | 'skipped' | 'held';
 
 type PublishablePost = NonNullable<Awaited<ReturnType<typeof publishRepository.findPost>>>;
 
-// Media is referenced by id so files deleted after scheduling are detected.
-async function loadMedia(provider: SocialProvider, post: PublishablePost): Promise<PublishMedia[]> {
+// Media is referenced by id so files deleted after scheduling are detected. Channel options are only
+// part of the item when there are any, so a post without them is sent as it always was.
+async function loadItem(provider: SocialProvider, post: PublishablePost): Promise<PublishItem> {
   const items = readMedia(post.media);
-  if (items.length === 0) {
-    return [];
+  const options = post.parentPostId
+    ? undefined
+    : optionsForProvider(readChannelOptions(post.settings), provider.identifier);
+  const thumbnailId = options?.youtube?.thumbnailMediaId;
+  const ids = [...items.map((item) => item.id), ...(thumbnailId ? [thumbnailId] : [])];
+  if (ids.length === 0) {
+    return { content: post.content, media: [], ...(options ? { options } : {}) };
   }
 
-  const rows = await mediaRepository.findManyByIds(
-    post.organizationId,
-    items.map((item) => item.id)
-  );
+  const rows = await mediaRepository.findManyByIds(post.organizationId, ids);
   const rowById = new Map(rows.map((row) => [row.id, row]));
   const storage = getStorage();
   const appUrl = getServerEnv().APP_URL;
 
-  return items.map((item) => {
-    const row = rowById.get(item.id);
+  function toMedia({ id, type, alt }: Pick<PostMedia, 'id' | 'type' | 'alt'>): PublishMedia {
+    const row = rowById.get(id);
     if (!row) {
       throw new BadBodyError(provider.identifier, 'An attached media file was deleted');
     }
     return {
-      type: item.type,
+      type,
       format: row.format.toLowerCase() as MediaFormat,
       mimeType: row.mimeType ?? 'application/octet-stream',
-      alt: item.alt,
+      alt,
       url: new URL(row.path, appUrl).toString(),
       read: () => storage.read(row.name),
+      open: () => storage.open(row.name),
     };
-  });
-}
+  }
 
-/** Providers whose `comment()` API posts a follow-up under the main post. */
-const FIRST_COMMENT_PROVIDERS = new Set(['facebook', 'instagram', 'linkedin']);
+  const media = items.map(toMedia);
+  if (thumbnailId) {
+    // Checked when it was saved, but the post or the file may belong to someone else by now.
+    const problem = thumbnailProblem(
+      rowById.get(thumbnailId),
+      post.customerId,
+      items.map((item) => rowById.get(item.id)!)
+    );
+    if (problem) throw new BadBodyError(provider.identifier, problem);
+  }
+  return {
+    content: post.content,
+    media,
+    ...(options ? { options } : {}),
+    ...(thumbnailId ? { thumbnail: toMedia({ id: thumbnailId, type: 'image', alt: null }) } : {}),
+  };
+}
 
 function blockedReason(post: PublishablePost, provider: SocialProvider | undefined) {
   const { integration } = post;
@@ -97,7 +121,7 @@ async function publishFirstComment(
   releaseId: string
 ): Promise<void> {
   const message = post.firstComment?.trim();
-  if (!message || post.parentPostId || !FIRST_COMMENT_PROVIDERS.has(provider.identifier)) {
+  if (!message || post.parentPostId || !supportsFirstComment(provider.identifier)) {
     return;
   }
 
@@ -129,30 +153,68 @@ function integrationSettings(additionalSettings: unknown): Record<string, unknow
   return undefined;
 }
 
+interface Published {
+  target: PublishTarget;
+  item: PublishItem;
+  result: PublishResult;
+}
+
 async function publishToProvider(
   provider: SocialProvider,
   post: PublishablePost
-): Promise<PublishResult> {
+): Promise<Published> {
   const target = {
     internalId: post.integration.internalId,
     accessToken: await integrationService.getAccessToken(post.integration),
     settings: integrationSettings(post.integration.additionalSettings),
   };
-  const item = { content: post.content, media: await loadMedia(provider, post) };
+  const item = await loadItem(provider, post);
 
   if (!post.parentPostId) {
-    return provider.post(target, item);
+    return { target, item, result: await provider.post(target, item) };
   }
 
   const root = await publishRepository.findRoot(post);
   if (!root?.releaseId || !post.parentPost?.releaseId) {
     throw new BadBodyError(provider.identifier, 'The first post of this thread was not published');
   }
-  return provider.comment(
-    target,
-    { rootReleaseId: root.releaseId, parentReleaseId: post.parentPost.releaseId },
-    item
-  );
+  const thread = { rootReleaseId: root.releaseId, parentReleaseId: post.parentPost.releaseId };
+  return { target, item, result: await provider.comment(target, thread, item) };
+}
+
+// The post is live, but a part of it did not work.
+function warnTeam(post: PublishablePost, warning: string): void {
+  void notificationService
+    .create({
+      organizationId: post.organizationId,
+      customerId: post.customerId,
+      type: 'alert',
+      content: `${post.integration.name}: ${warning}`,
+      link: '/dashboard/social/calendar',
+    })
+    .catch((err) => console.error('[publish] warning notify failed', err));
+}
+
+// Runs last: the post is saved as published and everything that has to follow is queued, so
+// nothing is lost or sent twice when this fails or the worker stops halfway.
+async function finishPublished(
+  provider: SocialProvider,
+  post: PublishablePost,
+  { target, item, result }: Published
+): Promise<void> {
+  if (post.parentPostId || !provider.afterPublished) {
+    return;
+  }
+  try {
+    const warning = await provider.afterPublished(target, item, result);
+    if (warning) warnTeam(post, warning);
+  } catch (error) {
+    console.error(`[social] last step of post ${post.id} (${provider.identifier}) failed:`, error);
+    warnTeam(
+      post,
+      `The post is live, but a part of it did not work. Check it on ${provider.name}.`
+    );
+  }
 }
 
 // Marks the item (and what follows it) as failed and tells the agency.
@@ -202,10 +264,13 @@ async function holdPost(
 
 // The post is live now. If that cannot be saved, the job must end here: running it again
 // would post it twice. The sweep then marks the post for a person to check.
-async function savePublished(postId: string, result: PublishResult): Promise<void> {
+async function savePublished(
+  postId: string,
+  { releaseId, releaseUrl }: PublishResult
+): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      await publishRepository.markPublished(postId, result);
+      await publishRepository.markPublished(postId, { releaseId, releaseUrl });
       return;
     } catch (error) {
       if (attempt >= SAVE_ATTEMPTS) {
@@ -262,9 +327,9 @@ export const publishService = {
       return failPost(post, post.integration.providerIdentifier, blocked ?? 'Unknown provider');
     }
 
-    let result: PublishResult;
+    let published: Published;
     try {
-      result = await publishToProvider(provider, post);
+      published = await publishToProvider(provider, post);
     } catch (error) {
       if (error instanceof RefreshTokenError || error instanceof DisconnectError) {
         await integrationRepository.markRefreshNeeded(post.integration.id);
@@ -284,7 +349,9 @@ export const publishService = {
           );
     }
 
+    const { result } = published;
     await savePublished(post.id, result);
+    if (result.warning) warnTeam(post, result.warning);
     if (!post.parentPostId) {
       await publishFirstComment(provider, post, result.releaseId);
       await continueRecurrence(post);
@@ -301,6 +368,7 @@ export const publishService = {
         },
       ]);
     }
+    await finishPublished(provider, post, published);
     return 'published';
   },
 

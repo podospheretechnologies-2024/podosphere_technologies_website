@@ -1,12 +1,13 @@
 'use client';
 
 import { dayRangeLabel } from '@/shared/lib/day-label';
+import { MAIN_DAILY_METRICS } from '../../config/daily-metrics';
+import { dailyStats } from '../../lib/daily-stats';
+import { providerLabel } from '../../lib/portal-calendar';
 import type { ClientInsights, InsightsResponse } from '../../types/insights';
 import { count, money, pct, times, useGrowth, type Overview } from '../growth/growth-api';
 import { Empty, ErrorLine } from '../growth/growth-ui';
-import { SourceSection, StatGrid, savedFromText } from './source-section';
-
-const PROVIDER_LABELS: Record<string, string> = { instagram: 'Instagram', facebook: 'Facebook' };
+import { MoreNumbers, SourceSection, StatGrid, savedFromText } from './source-section';
 
 /** Google Ads numbers are not stored, so they are read live, and only when an account is linked. */
 function GoogleAdsNumbers({
@@ -97,29 +98,34 @@ export function ClientInsightsView({
 
       <SourceSection sourceKey="social" source={social} clientId={client.id}>
         <div className="space-y-3">
-          {social.channels.map((c) => (
-            <div key={c.id} className="space-y-1.5">
-              <p className="text-sm font-medium break-words">
-                {c.name}{' '}
-                <span className="text-muted-foreground font-normal">
-                  {PROVIDER_LABELS[c.provider] ?? c.provider}
-                  {c.needsReconnect ? ' · reconnect needed' : ''}
-                  {c.savedFrom && c.savedFrom !== social.savedFrom
-                    ? ` · ${savedFromText(c.savedFrom)}`
-                    : ''}
-                </span>
-              </p>
-              <StatGrid
-                items={[
-                  { label: 'Followers', value: count(c.followers), note: 'Latest saved' },
-                  { label: 'Reach', value: count(c.reach), note: 'Daily reach added up' },
-                  { label: 'Impressions', value: count(c.impressions) },
-                  { label: 'Profile views', value: count(c.profileViews) },
-                  { label: 'Website clicks', value: count(c.websiteClicks) },
-                ]}
-              />
-            </div>
-          ))}
+          {social.channels.map((c) => {
+            const [best, ...more] = dailyStats(c.daily, MAIN_DAILY_METRICS);
+            return (
+              <div key={c.id} className="space-y-1.5">
+                <p className="text-sm font-medium break-words">
+                  {c.name}{' '}
+                  <span className="text-muted-foreground font-normal">
+                    {providerLabel(c.provider)}
+                    {c.needsReconnect ? ' · reconnect needed' : ''}
+                    {c.savedFrom && c.savedFrom !== social.savedFrom
+                      ? ` · ${savedFromText(c.savedFrom)}`
+                      : ''}
+                  </span>
+                </p>
+                <StatGrid
+                  items={[
+                    { label: 'Followers', value: count(c.followers), note: 'Latest saved' },
+                    { label: 'Reach', value: count(c.reach), note: 'Daily reach added up' },
+                    { label: 'Impressions', value: count(c.impressions) },
+                    { label: 'Profile views', value: count(c.profileViews) },
+                    { label: 'Website clicks', value: count(c.websiteClicks) },
+                    ...(best ? [best] : []),
+                  ]}
+                />
+                <MoreNumbers items={more} />
+              </div>
+            );
+          })}
         </div>
       </SourceSection>
 

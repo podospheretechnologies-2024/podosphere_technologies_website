@@ -6,6 +6,8 @@ export const SOCIAL_NOTIFICATION_TYPES = [
   'sla_breached',
   'budget_80',
   'new_lead',
+  /** Mentions, reviews, live comments and ad notices from Meta's webhooks. */
+  'meta_event',
   'plan_ready',
   'sheet_drafts',
   'client_decided',
@@ -30,6 +32,7 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
   sla_breached: 'Reply is late',
   budget_80: 'Budget at 80%',
   new_lead: 'New lead',
+  meta_event: 'Notice from Meta',
   plan_ready: 'Weekly plan ready',
   sheet_drafts: 'Drafts from content sheet',
   client_decided: 'Client decision',

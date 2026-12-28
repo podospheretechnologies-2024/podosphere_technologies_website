@@ -7,6 +7,8 @@ import { Input } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
 import { cn } from '@/shared/lib/cn';
 import { AI_PROMPT_MAX_LENGTH } from '../../../config/ai';
+import { optionsForProvider, type ChannelOptions } from '../../../config/channel-options';
+import { isOtherKind, preferPages, supportsFirstComment } from '../../../config/channel-traits';
 import {
   POST_CONTENT_MAX_LENGTH,
   POST_MAX_THREAD_ITEMS,
@@ -36,6 +38,7 @@ import type { SignatureItem, TemplateItem } from '../../../types/settings';
 import { CaptionTonePicker } from '../../ai/caption-tone-picker';
 import { ProviderMark } from '../../channels/provider-mark';
 import { ClientNotesList } from '../client-notes-list';
+import { ChannelOptionsArea, type OptionsByChannel } from './channel-options';
 import { ChannelSelector, relatedChannels } from './channel-selector';
 import {
   CLOSE_QUESTION,
@@ -44,6 +47,7 @@ import {
   type ComposerContent,
 } from './composer-changes';
 import { HashtagSelect } from './hashtag-select';
+import { PostHelper } from './post-helper';
 import { PostPreview } from './post-preview';
 import {
   RecurrencePicker,
@@ -56,9 +60,6 @@ import { TagPicker } from './tag-picker';
 import { TemplateBar } from './template-bar';
 import { ThreadItemEditor, type ThreadItemDraft } from './thread-item-editor';
 import { UtmShortLink } from './utm-short-link';
-
-/** Providers that post an optional first comment after the main publish. */
-const FIRST_COMMENT_PROVIDERS = new Set(['facebook', 'instagram', 'linkedin']);
 
 function initialFirstComment(posts: PostGroup['posts'] | undefined): string {
   if (!posts?.length) return '';
@@ -201,6 +202,9 @@ function ComposerForm({
   // Optional: if hashtag groups fail to load the composer still works.
   const { data: hashtagGroups } = useHashtagGroups();
   const [firstComment, setFirstComment] = useState(() => initialFirstComment(initial?.posts));
+  const [options, setOptions] = useState<OptionsByChannel>(() =>
+    Object.fromEntries((initial?.posts ?? []).map((post) => [post.channel.id, post.options]))
+  );
   const [recurrence, setRecurrence] = useState<RecurrenceDraft>(() =>
     toRecurrenceDraft(initial?.recurrence)
   );
@@ -218,7 +222,15 @@ function ComposerForm({
   const [tonePresetId, setTonePresetId] = useState<CaptionTonePresetId | null>(null);
   const [generatingAi, setGeneratingAi] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const content: ComposerContent = { selectedIds, items, tagIds, firstComment, recurrence, date };
+  const content: ComposerContent = {
+    selectedIds,
+    items,
+    tagIds,
+    firstComment,
+    options,
+    recurrence,
+    date,
+  };
   const [opened] = useState(content);
   const { data: aiStatus } = useAiStatus();
   const busy = saving !== null || splitting || generatingAi;
@@ -264,8 +276,8 @@ function ComposerForm({
     ];
   });
   const settingsChannel = selectedChannels.length === 1 ? selectedChannels[0] : null;
-  const supportsFirstComment = selectedChannels.some((channel) =>
-    FIRST_COMMENT_PROVIDERS.has(channel.providerIdentifier)
+  const showsFirstComment = selectedChannels.some((channel) =>
+    supportsFirstComment(channel.providerIdentifier)
   );
   const hasInstagram = selectedChannels.some(
     (channel) => channel.providerIdentifier === 'instagram'
@@ -273,7 +285,12 @@ function ComposerForm({
 
   function commentFor(channelId: string): string {
     const channel = channels.find((entry) => entry.id === channelId);
-    return channel && FIRST_COMMENT_PROVIDERS.has(channel.providerIdentifier) ? firstComment : '';
+    return channel && supportsFirstComment(channel.providerIdentifier) ? firstComment : '';
+  }
+
+  function optionsFor(channelId: string): ChannelOptions | undefined {
+    const channel = channels.find((entry) => entry.id === channelId);
+    return channel && optionsForProvider(options[channelId], channel.providerIdentifier);
   }
 
   // The server decides the same way: what is agreed stays agreed until the client would see
@@ -286,6 +303,7 @@ function ComposerForm({
         integrationId: post.channel.id,
         firstComment: post.firstComment,
         values: post.values,
+        options: post.options,
       }))
     ) ===
       contentKey(
@@ -293,6 +311,7 @@ function ComposerForm({
           integrationId,
           firstComment: commentFor(integrationId),
           values: items,
+          options: optionsFor(integrationId),
         }))
       );
   const asksClient = approvingChannel !== undefined && !keepsApproval;
@@ -310,10 +329,16 @@ function ComposerForm({
       }
 
       // Selecting one channel also selects its Instagram / Facebook / LinkedIn / etc.
-      const groupIds = relatedChannels(channels, channel)
-        .filter((entry) => !entry.disabled && !entry.refreshNeeded)
-        .map((entry) => entry.id);
-      return [...new Set([...current, ...groupIds])];
+      // Never a LinkedIn page next to a profile that is picked already, or the other way round;
+      // that takes a click on the other one too.
+      const picked = [channel, ...channels.filter((entry) => current.includes(entry.id))];
+      const related = relatedChannels(channels, channel).filter(
+        (entry) =>
+          !entry.disabled &&
+          !entry.refreshNeeded &&
+          (entry.id === id || !picked.some((other) => isOtherKind(entry, other)))
+      );
+      return [...new Set([...current, ...preferPages(related).map((entry) => entry.id)])];
     });
   }
 
@@ -474,6 +499,7 @@ function ComposerForm({
           posts: selectedIds.map((integrationId) => ({
             integrationId,
             firstComment: commentFor(integrationId),
+            options: optionsFor(integrationId) ?? null,
             values: items.map((item) => ({
               content: item.content,
               mediaIds: item.media.map((media) => media.id),
@@ -638,7 +664,32 @@ function ComposerForm({
               </div>
             )}
 
-            {supportsFirstComment && (
+            <PostHelper
+              group={group}
+              channels={selectedChannels}
+              content={items[0].content}
+              media={items[0].media}
+              firstComment={firstComment}
+              supportsFirstComment={showsFirstComment}
+              disabled={busy}
+              onContent={(content) =>
+                setItems(([first, ...rest]) => [{ ...first, content }, ...rest])
+              }
+              onFirstComment={setFirstComment}
+              onAlt={(mediaId, alt) =>
+                setItems(([first, ...rest]) => [
+                  {
+                    ...first,
+                    media: first.media.map((entry) =>
+                      entry.id === mediaId ? { ...entry, alt } : entry
+                    ),
+                  },
+                  ...rest,
+                ])
+              }
+            />
+
+            {showsFirstComment && (
               <label className="border-border bg-surface block space-y-1.5 rounded-lg border p-3">
                 <span className="text-sm font-medium">
                   First comment{hasInstagram ? ' (Instagram hashtags)' : ''}
@@ -662,6 +713,14 @@ function ComposerForm({
                 </span>
               </label>
             )}
+
+            <ChannelOptionsArea
+              channels={selectedChannels}
+              value={options}
+              onChange={(id, next) => setOptions((current) => ({ ...current, [id]: next }))}
+              media={items[0]?.media ?? []}
+              disabled={busy}
+            />
           </section>
 
           {settingsChannel && (
@@ -687,7 +746,7 @@ function ComposerForm({
                   <p className="text-muted-foreground">
                     Posts publish with this channel&apos;s connected account settings.
                   </p>
-                  {FIRST_COMMENT_PROVIDERS.has(settingsChannel.providerIdentifier) && (
+                  {supportsFirstComment(settingsChannel.providerIdentifier) && (
                     <label className="block space-y-1.5">
                       <span className="text-foreground font-medium">
                         {settingsChannel.providerIdentifier === 'instagram'

@@ -1,8 +1,10 @@
 import 'server-only';
+import { openFile, STREAMED_UPLOAD } from '../../core/media-file';
 import {
   BadBodyError,
   RefreshTokenError,
   TransientProviderError,
+  UnconfirmedPublishError,
 } from '../../core/provider.errors';
 import {
   kindForStatus,
@@ -14,17 +16,33 @@ import type {
   AuthTokenDetails,
   GeneratedAuthUrl,
   PublishItem,
+  PublishMedia,
   PublishResult,
   PublishTarget,
 } from '../../core/social-provider.interface';
+import { YOUTUBE_DESCRIPTION_MAX_LENGTH } from '../../../../config/channel-options';
+import { isYouTubeThumbnailType } from '../../../../config/publish-rules/youtube';
+import { classifyYouTubeError, readYouTubeError, youtubeErrorMessage } from './youtube-errors';
+import {
+  descriptionProblem,
+  readUploadState,
+  youtubeVideo,
+  type UploadedVideo,
+  type UploadState,
+} from './youtube-video';
 
 const AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const UPLOAD_ATTEMPTS = 3;
+const UPLOAD_CHECK_DELAY_MS = 5000;
+const THUMBNAIL_TIMEOUT_MS = 30 * 1000;
 
 interface GoogleTokenResponse {
   access_token?: string;
   refresh_token?: string;
   expires_in?: number;
+  /** What the person allowed, separated by spaces; they can leave boxes empty. */
+  scope?: string;
   error?: string;
   error_description?: string;
 }
@@ -100,7 +118,6 @@ interface YouTubeChannelList {
     id: string;
     snippet?: { title?: string; customUrl?: string; thumbnails?: { default?: { url?: string } } };
   }[];
-  error?: { message?: string };
 }
 
 // We only ask for YouTube scopes, so the Google userinfo endpoint is not
@@ -109,10 +126,15 @@ async function myYouTubeChannel(accessToken: string) {
   const response = await fetch('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true', {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-  const listed = (await response.json().catch(() => ({}))) as YouTubeChannelList;
   if (!response.ok) {
-    throw new BadBodyError('youtube', `YouTube: ${listed.error?.message || 'could not read the channel'}`);
+    const body = await response.text().catch(() => '');
+    throw new BadBodyError(
+      'youtube',
+      youtubeErrorMessage(readYouTubeError(body)) ?? 'YouTube: could not read the channel',
+      body
+    );
   }
+  const listed = (await response.json().catch(() => ({}))) as YouTubeChannelList;
   const channel = listed.items?.[0];
   if (!channel) {
     throw new BadBodyError(
@@ -123,6 +145,21 @@ async function myYouTubeChannel(accessToken: string) {
   return channel;
 }
 
+/** YouTube can decide on its own to keep a video private, e.g. for an app it has not checked yet. */
+function privacyWarning(wanted: string, got: string | undefined): string | null {
+  return got && got !== wanted
+    ? `The post asked for a ${wanted} video, but YouTube made it ${got}. Check it in YouTube Studio.`
+    : null;
+}
+
+/**
+ * There is no `onDisconnect` that revokes the token, on purpose. Google takes back everything this
+ * person ever allowed this Google app, not one token, and the same app (GOOGLE_CLIENT_ID) is behind
+ * other YouTube channels, Google Business, Analytics, Sheets and Google Ads. Which of those belong to
+ * the same person cannot be known: the YouTube scopes do not say whose login it is, and a channel is
+ * stored under its own id. So removing a channel only deletes our copy of the token, with the
+ * channel; the person can take the access back at https://myaccount.google.com/permissions.
+ */
 export class YouTubeProvider extends SocialProviderBase {
   readonly identifier = 'youtube';
   readonly name = 'YouTube';
@@ -131,7 +168,7 @@ export class YouTubeProvider extends SocialProviderBase {
   override readonly refreshWait = true;
 
   maxLength() {
-    return 5000;
+    return YOUTUBE_DESCRIPTION_MAX_LENGTH;
   }
 
   async generateAuthUrl(redirectUri: string): Promise<GeneratedAuthUrl> {
@@ -160,6 +197,7 @@ export class YouTubeProvider extends SocialProviderBase {
       accessToken: token.access_token!,
       refreshToken: token.refresh_token,
       expiresIn: token.expires_in,
+      grantedScopes: token.scope?.split(' ').filter(Boolean),
     };
   }
 
@@ -184,7 +222,11 @@ export class YouTubeProvider extends SocialProviderBase {
     if (!video) {
       throw new BadBodyError(this.identifier, 'YouTube posts need a video file');
     }
-    const buffer = await video.read();
+    const problem = descriptionProblem(item.content);
+    if (problem) throw new BadBodyError(this.identifier, problem);
+
+    const file = await openFile(video);
+    const metadata = youtubeVideo(item.content, item.options?.youtube);
     const init = await this.fetch(
       'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
       {
@@ -194,34 +236,112 @@ export class YouTubeProvider extends SocialProviderBase {
           Authorization: `Bearer ${target.accessToken}`,
           'Content-Type': 'application/json',
           'X-Upload-Content-Type': video.mimeType,
-          'X-Upload-Content-Length': String(buffer.length),
+          'X-Upload-Content-Length': String(file.size),
         },
-        body: JSON.stringify({
-          snippet: {
-            title: item.content.slice(0, 100) || 'Video',
-            description: item.content,
-          },
-          status: { privacyStatus: 'public' },
-        }),
+        body: JSON.stringify(metadata),
       }
     );
     const uploadUrl = init.headers.get('location');
     if (!uploadUrl) {
       throw new BadBodyError(this.identifier, 'YouTube upload could not start');
     }
-    // The video goes live as soon as the last byte arrives.
-    const uploaded = await this.fetch(uploadUrl, {
-      action: 'upload video',
-      commit: true,
-      method: 'PUT',
-      headers: { 'Content-Type': video.mimeType, 'Content-Length': String(buffer.length) },
-      body: new Uint8Array(buffer),
-    });
-    const payload = (await uploaded.json().catch(() => ({}))) as { id?: string };
-    if (!payload.id) {
+    const uploaded = await this.sendVideo(uploadUrl, file, video.mimeType);
+    if (!uploaded.id) {
       throw new BadBodyError(this.identifier, 'YouTube did not return the id of the new video');
     }
-    return { releaseId: payload.id, releaseUrl: `https://www.youtube.com/watch?v=${payload.id}` };
+
+    // The video is on YouTube, so nothing may fail or hold up the post any more.
+    const warning = privacyWarning(metadata.status.privacyStatus, uploaded.status?.privacyStatus);
+    return {
+      releaseId: uploaded.id,
+      releaseUrl: `https://www.youtube.com/watch?v=${uploaded.id}`,
+      ...(warning ? { warning } : {}),
+    };
+  }
+
+  async afterPublished(
+    target: PublishTarget,
+    { thumbnail }: PublishItem,
+    { releaseId }: PublishResult
+  ): Promise<string | null> {
+    return thumbnail ? this.setThumbnail(target, releaseId, thumbnail) : null;
+  }
+
+  /**
+   * The video goes live as soon as the last byte arrives, so an upload without an answer is never
+   * started again. YouTube is asked what it has, and only the rest is sent, to the same address.
+   */
+  private async sendVideo(uploadUrl: string, file: Blob, type: string): Promise<UploadedVideo> {
+    let start = 0;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const response = await this.fetch(uploadUrl, {
+          ...STREAMED_UPLOAD,
+          action: 'upload video',
+          commit: true,
+          method: 'PUT',
+          headers: {
+            'Content-Type': type,
+            ...(start > 0
+              ? { 'Content-Range': `bytes ${start}-${file.size - 1}/${file.size}` }
+              : {}),
+          },
+          body: start > 0 ? file.slice(start) : file,
+        });
+        return (await response.json().catch(() => ({}))) as UploadedVideo;
+      } catch (error) {
+        if (!(error instanceof UnconfirmedPublishError)) throw error;
+        const state = await this.askUploadState(uploadUrl, file.size);
+        if (state.kind === 'done') return state.video;
+        if (state.kind === 'unknown' || attempt >= UPLOAD_ATTEMPTS) throw error;
+        start = state.received;
+      }
+    }
+  }
+
+  /** Asks more than once: YouTube may be away for a moment, or still busy making the video. */
+  private async askUploadState(uploadUrl: string, size: number): Promise<UploadState> {
+    let state: UploadState = { kind: 'unknown' };
+    for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS && state.kind === 'unknown'; attempt++) {
+      await this.wait(UPLOAD_CHECK_DELAY_MS);
+      state = await readUploadState(uploadUrl, size);
+    }
+    return state;
+  }
+
+  /** Never throws: the video is there with or without it. Returns what to tell people, if anything. */
+  private async setThumbnail(
+    target: PublishTarget,
+    videoId: string,
+    thumbnail: PublishMedia
+  ): Promise<string | null> {
+    let reason: string;
+    try {
+      if (!isYouTubeThumbnailType(thumbnail.mimeType)) {
+        throw new BadBodyError(this.identifier, 'It must be a JPG or PNG picture.');
+      }
+      await this.fetch(
+        `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?uploadType=media&videoId=${encodeURIComponent(videoId)}`,
+        {
+          action: 'set thumbnail',
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${target.accessToken}`,
+            'Content-Type': thumbnail.mimeType,
+          },
+          body: await openFile(thumbnail),
+          signal: AbortSignal.timeout(THUMBNAIL_TIMEOUT_MS),
+        }
+      );
+      return null;
+    } catch (error) {
+      const refused =
+        error instanceof BadBodyError && readYouTubeError(error.body ?? '').reason === 'forbidden';
+      if (refused) reason = 'Verify the channel at youtube.com/verify first.';
+      else reason = error instanceof Error ? error.message : String(error);
+    }
+    console.warn(`[youtube] thumbnail of ${videoId} was not set: ${reason}`);
+    return `The video is on YouTube, but without its thumbnail. ${reason}`;
   }
 
   async comment(): Promise<PublishResult> {
@@ -229,7 +349,7 @@ export class YouTubeProvider extends SocialProviderBase {
   }
 
   protected override classifyError(body: string, status: number) {
-    return classifyGoogleError(this.name, body, status);
+    return classifyYouTubeError(body, status);
   }
 }
 

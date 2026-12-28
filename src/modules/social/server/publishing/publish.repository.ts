@@ -48,7 +48,7 @@ export const publishRepository = {
   findGroupTexts(post: Pick<SocialPost, 'organizationId' | 'group'>) {
     return prisma.socialPost.findMany({
       where: { organizationId: post.organizationId, group: post.group, deletedAt: null },
-      select: { state: true, content: true, firstComment: true },
+      select: { state: true, content: true, firstComment: true, settings: true },
     });
   },
 

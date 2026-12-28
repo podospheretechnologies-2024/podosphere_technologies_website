@@ -11,6 +11,9 @@ import dayjs from 'dayjs';
 import { apiFetch, fetcher } from '@/shared/lib/fetcher';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useClientScope } from '../../hooks/use-client-scope';
+import { AudienceDemographics, type AudienceChannel } from './audience-demographics';
+import { MetaAccessNote } from './meta-access-note';
+import { providerLabel } from '../../lib/portal-calendar';
 
 interface CompetitorTopPost {
   id: string;
@@ -79,7 +82,7 @@ export function AudiencePanel() {
     aiSummaryAvailable = false,
     canSyncCompetitors = true,
   } = data as {
-    integrations: { id: string; name: string; providerIdentifier: string; followers?: number }[];
+    integrations: (AudienceChannel & { followers?: number })[];
     competitors: CompetitorRow[];
     totalAudienceSize?: number;
     aiSummaryAvailable?: boolean;
@@ -177,8 +180,23 @@ export function AudiencePanel() {
     }
   };
 
+  // Only what a person can fix; "wait" and "too few followers" are said next to the empty charts.
+  const broken = integrations.filter(
+    ({ access }) => access?.reason === 'permission' || access?.reason === 'token'
+  );
+
   return (
     <div className="space-y-6">
+      {broken.length > 0 && (
+        <div className="space-y-2">
+          {broken.map((channel) => (
+            <MetaAccessNote key={channel.id} channel={channel} onChecked={() => void mutate()} />
+          ))}
+        </div>
+      )}
+
+      <AudienceDemographics channels={integrations} />
+
       <Card className="p-6">
         <h2 className="mb-4 text-lg font-bold">Your Audience Growth</h2>
         <div className="flex gap-12">
@@ -202,8 +220,8 @@ export function AudiencePanel() {
                     className="bg-surface-muted border-border rounded-xl border p-4"
                   >
                     <div className="text-foreground line-clamp-1 font-semibold">{channel.name}</div>
-                    <div className="text-muted-foreground text-xs capitalize">
-                      {channel.providerIdentifier}
+                    <div className="text-muted-foreground text-xs">
+                      {providerLabel(channel.providerIdentifier)}
                     </div>
                     <div className="mt-2 text-2xl font-bold">{Number(count).toLocaleString()}</div>
                   </div>

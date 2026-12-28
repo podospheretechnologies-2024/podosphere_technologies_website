@@ -229,6 +229,34 @@ export const aiSettingsService = {
     );
   },
 
+  /**
+   * Gemini key for AI voice and video, and whose it is (who pays): the client's own, then the
+   * workspace's, then the server's. Null = none.
+   */
+  async resolveGeminiKey(
+    scope: ClientScope
+  ): Promise<{ apiKey: string; source: AiSettingsSource } | null> {
+    const customerId = levelCustomerId(scope);
+    const rows = await prisma.socialAiSettings.findMany({
+      where: {
+        organizationId: scope.organizationId,
+        provider: 'gemini',
+        apiKeyEncrypted: { not: null },
+        OR: [...(customerId ? [{ customerId }] : []), { customerId: null }],
+      },
+      select: { customerId: true, provider: true, model: true, apiKeyEncrypted: true },
+    });
+    const own = customerId
+      ? activeConfig(rows.find((row) => row.customerId === customerId))
+      : null;
+    if (own) return { apiKey: own.apiKey, source: 'client' };
+    const workspace = activeConfig(rows.find((row) => row.customerId === null));
+    if (workspace) return { apiKey: workspace.apiKey, source: 'workspace' };
+    const { GEMINI_API_KEY } = getServerEnv();
+    if (!GEMINI_API_KEY || !(await mayUseServerCredentials(scope.organizationId))) return null;
+    return { apiKey: GEMINI_API_KEY, source: 'env' };
+  },
+
   async listConfiguredKeys(organizationId: string): Promise<AiConfiguredClientKey[]> {
     const rows = await prisma.socialAiSettings.findMany({
       where: {

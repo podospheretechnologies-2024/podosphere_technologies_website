@@ -22,7 +22,9 @@ import {
   Copy,
   CreditCard,
   Folder,
+  FileText,
   Gauge,
+  History,
   LayoutGrid,
   Package,
   Plus,
@@ -47,17 +49,23 @@ import {
   type AdsDatePreset,
   type AdsStatusFilter,
 } from '../../config/ads';
-import { setAdsEntityStatus, useAdAudiences, useAdCatalogs } from '../../hooks/use-ads';
+import { useAdAudiences, useAdCatalogs } from '../../hooks/use-ads';
 import { downloadAdsCsv } from '../../lib/ads-csv';
 import type {
   AdAccountItem,
   AdsAdItem,
   AdsAdSetItem,
   AdsCampaignItem,
+  AdsExtraMetrics,
   AdsOverview,
 } from '../../types/ads';
 import { AD_CREATIVE_API_ROUTE, AdCreativeDrafts } from './ad-creative-drafts';
+import { AdsChangeDialog, type AdsChange, type AdsChangeRunner } from './ads-change-dialog';
+import { AdsChangeLog } from './ads-change-log';
+import { AdsCreateLeadCampaign } from './ads-create-lead-campaign';
 import type { AdsDetailSelection } from './ads-detail-panel';
+import { ADS_EXTRA_COLUMNS, extraColumnText, type AdsExtraColumnId } from './ads-extra-columns';
+import { AdsLeadForms } from './ads-lead-forms';
 import { AdsReportingPanel } from './ads-reporting-panel';
 
 const META_BLUE = '#1877F2';
@@ -71,6 +79,8 @@ type MetaNavKey =
   | 'reporting'
   | 'audiences'
   | 'catalogs'
+  | 'leadforms'
+  | 'changes'
   | 'settings'
   | 'billing'
   | 'events'
@@ -113,6 +123,8 @@ const META_NAV: {
   { key: 'reporting', label: 'Ads Reporting', inApp: true },
   { key: 'audiences', label: 'Audiences', inApp: true },
   { key: 'catalogs', label: 'Catalogs', inApp: true },
+  { key: 'leadforms', label: 'Lead forms', inApp: true },
+  { key: 'changes', label: 'Change log', inApp: true },
   { key: 'settings', label: 'Advertising settings', inApp: false },
   { key: 'billing', label: 'Billing and payments', inApp: false },
   { key: 'events', label: 'Events Manager', inApp: false },
@@ -142,6 +154,7 @@ type ManagerRow = {
   costPerResult: number | null;
   budgetLabel: string | null;
   budgetAmount: number | null;
+  budgetType: 'daily' | 'lifetime' | null;
   spend: number;
   impressions: number | null;
   reach: number | null;
@@ -160,6 +173,7 @@ type ManagerRow = {
   campaignId: string | null;
   adsetId: string | null;
   subtitle: string | null;
+  extra: AdsExtraMetrics | null;
   /** Original entity for detail panel */
   campaign?: AdsCampaignItem;
   adset?: AdsAdSetItem;
@@ -185,7 +199,8 @@ type MetricColumnId =
   | 'linkClicks'
   | 'cpm'
   | 'frequency'
-  | 'landingPageViews';
+  | 'landingPageViews'
+  | AdsExtraColumnId;
 
 const METRIC_COLUMNS: {
   id: MetricColumnId;
@@ -328,8 +343,8 @@ const METRIC_COLUMNS: {
     category: 'Supporting metrics',
     section: 'Traffic',
     defaultVisible: false,
-    levelHint: 'Campaigns only',
   },
+  ...ADS_EXTRA_COLUMNS.map((column) => ({ ...column, defaultVisible: false })),
 ];
 
 type ColumnVisibilityState = Record<string, boolean>;
@@ -358,6 +373,9 @@ const CSV_VALUE: Record<MetricColumnId, (row: ManagerRow) => string | number | n
   cpm: (row) => row.cpm,
   frequency: (row) => row.frequency,
   landingPageViews: (row) => row.landingPageViews,
+  ...(Object.fromEntries(
+    ADS_EXTRA_COLUMNS.map(({ id }) => [id, (row: ManagerRow) => row.extra?.[id] ?? null])
+  ) as Record<AdsExtraColumnId, (row: ManagerRow) => string | number | null>),
 };
 
 /** The Sort menu sets the same sorting as a click on the column header. */
@@ -414,6 +432,8 @@ function campaignToRow(campaign: AdsCampaignItem): ManagerRow {
     costPerResult: campaign.costPerLead,
     budgetLabel: campaign.budgetLabel ?? 'Set on the ad sets',
     budgetAmount: campaign.budgetAmount,
+    budgetType: campaign.budgetType,
+    extra: campaign.extra ?? null,
     spend: campaign.spend,
     impressions: campaign.impressions,
     reach: campaign.reach,
@@ -447,15 +467,17 @@ function adsetToRow(adset: AdsAdSetItem): ManagerRow {
     results: adset.leads,
     resultsLabel: 'Leads',
     costPerResult: adset.costPerLead,
-    budgetLabel: null,
-    budgetAmount: null,
+    budgetLabel: adset.budgetLabel ?? null,
+    budgetAmount: adset.budgetAmount ?? null,
+    budgetType: adset.budgetType ?? null,
+    extra: adset.extra ?? null,
     spend: adset.spend,
     impressions: adset.impressions,
     reach: adset.reach,
     clicks: adset.clicks,
     ctr: adset.ctr,
     cpc: adset.cpc,
-    landingPageViews: null,
+    landingPageViews: adset.extra?.landingPageViews ?? null,
     frequency: adset.frequency,
     cpm: adset.cpm,
     linkClicks: adset.linkClicks,
@@ -484,13 +506,15 @@ function adToRow(ad: AdsAdItem): ManagerRow {
     costPerResult: ad.costPerLead,
     budgetLabel: null,
     budgetAmount: null,
+    budgetType: null,
+    extra: ad.extra ?? null,
     spend: ad.spend,
     impressions: ad.impressions,
     reach: ad.reach,
     clicks: ad.clicks,
     ctr: ad.ctr,
     cpc: ad.cpc,
-    landingPageViews: null,
+    landingPageViews: ad.extra?.landingPageViews ?? null,
     frequency: ad.frequency,
     cpm: ad.cpm,
     linkClicks: ad.linkClicks,
@@ -636,6 +660,31 @@ function ToolbarBtn({
       style={success ? { backgroundColor: META_GREEN } : undefined}
     >
       {children}
+    </button>
+  );
+}
+
+/** A change in the More menu; when it can't be used now it says why. */
+function ChangeMenuItem({
+  label,
+  hint,
+  busy,
+  onClick,
+}: {
+  label: string;
+  hint: string | null;
+  busy: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={busy || hint !== null}
+      className="block w-full px-3 py-2 text-left text-[13px] hover:bg-[#F5F6F7] disabled:text-[#8A8D91] disabled:hover:bg-transparent"
+      onClick={onClick}
+    >
+      {label}
+      {hint && <span className="block text-[11px]">{hint}</span>}
     </button>
   );
 }
@@ -1192,7 +1241,7 @@ export function AdsManager({
   const currency = data.account.currency;
   const [level, setLevel] = useState<ManagerLevel>('campaigns');
   const [shellView, setShellView] = useState<
-    'campaigns' | 'overview' | 'audiences' | 'catalogs' | 'reporting'
+    'campaigns' | 'overview' | 'audiences' | 'catalogs' | 'reporting' | 'leadforms' | 'changes'
   >('campaigns');
   const [statusBusy, setStatusBusy] = useState(false);
   const [search, setSearch] = useState('');
@@ -1215,6 +1264,9 @@ export function AdsManager({
   const [sorting, setSorting] = useState([{ id: 'spend', desc: true }]);
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: ADS_PAGE_SIZE });
   const [creativeBusy, setCreativeBusy] = useState(false);
+  /** The change that waits for a yes. */
+  const [change, setChange] = useState<AdsChange | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
 
   async function runCreativeHelper() {
     if (creativeBusy) return;
@@ -1290,23 +1342,31 @@ export function AdsManager({
         : selectedAdIds;
   }
 
-  async function applyStatus(ids: string[], status: 'ACTIVE' | 'PAUSED') {
-    if (ids.length === 0 || statusBusy) return;
+  /** Pause, turn on, and every other change in Meta: only the dialog that asked calls this. */
+  const runChange: AdsChangeRunner = async (work) => {
+    if (statusBusy) throw new Error('Another change is still running. Wait a moment.');
     setStatusBusy(true);
     try {
-      const result = await setAdsEntityStatus(accountId, entityKind(), ids, status);
-      const failed = result.failed[0]?.error;
-      setViewNotice(
-        failed
-          ? `Updated ${result.updated.length}. ${failed}`
-          : `${status === 'PAUSED' ? 'Paused' : 'Turned on'} ${result.updated.length} item${result.updated.length === 1 ? '' : 's'}.`
-      );
-      onRefresh?.();
+      setViewNotice(await work());
     } catch (error) {
-      setViewNotice(error instanceof Error ? error.message : 'Could not update status');
+      setViewNotice(error instanceof Error ? error.message : 'Could not change this in Meta');
+      throw error;
     } finally {
       setStatusBusy(false);
+      // Also after a failure: a part may be in place, or Meta has another value than this page.
+      onRefresh?.();
+      void mutate(
+        (key) => Array.isArray(key) && String(key[0]).endsWith(`${accountId}/change-log`)
+      );
     }
+  };
+
+  function askStatus(ids: string[], status: 'ACTIVE' | 'PAUSED') {
+    // From all rows, not only the filtered ones: a hidden one can still be selected.
+    const all =
+      level === 'campaigns' ? data.campaigns : level === 'adsets' ? data.adSets : data.ads;
+    const names = ids.map((id) => all.find((item) => item.id === id)?.name ?? id);
+    if (ids.length) setChange({ type: 'status', kind: entityKind(), ids, names, status });
   }
 
   function handleNav(key: MetaNavKey) {
@@ -1328,6 +1388,10 @@ export function AdsManager({
     }
     if (key === 'reporting') {
       goReporting();
+      return;
+    }
+    if (key === 'leadforms' || key === 'changes') {
+      setShellView(key);
       return;
     }
     openMetaTool(key, accountId);
@@ -1456,7 +1520,7 @@ export function AdsManager({
             on={isActiveStatus(row.original.status)}
             disabled={!canChangeStatus || statusBusy}
             onToggle={() =>
-              void applyStatus(
+              askStatus(
                 [row.original.id],
                 isActiveStatus(row.original.status) ? 'PAUSED' : 'ACTIVE'
               )
@@ -1734,6 +1798,18 @@ export function AdsManager({
         },
         sortUndefined: 'last',
       }),
+      ...ADS_EXTRA_COLUMNS.map((item) =>
+        helper.accessor((row) => row.extra?.[item.id] ?? undefined, {
+          id: item.id,
+          header: ({ column }) => <SortHeader label={item.label} sorted={column.getIsSorted()} />,
+          cell: ({ row }) => (
+            <span className="block text-right text-[13px] tabular-nums">
+              {extraColumnText(item, row.original.extra, currency)}
+            </span>
+          ),
+          sortUndefined: 'last' as const,
+        })
+      ),
     ]);
     // openDetail is stable enough via closure; recreate when level/currency change
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1800,6 +1876,9 @@ export function AdsManager({
         ? selectedAdSetIds.length
         : selectedAdIds.length;
   const hasSelection = selectedCount > 0;
+
+  /** The one selected row, for the changes that work on one thing at a time. */
+  const single = selectedCount === 1 ? rows.find((row) => row.id === selectedIds()[0]) : undefined;
 
   function selectedOrFirstRow(): ManagerRow | null {
     const id =
@@ -1907,19 +1986,24 @@ export function AdsManager({
                       ? Users
                       : item.key === 'catalogs'
                         ? Package
-                        : item.key === 'settings'
-                          ? SlidersHorizontal
-                          : item.key === 'billing'
-                            ? CreditCard
-                            : item.key === 'events'
-                              ? Star
-                              : Columns3;
+                        : item.key === 'leadforms'
+                          ? FileText
+                          : item.key === 'changes'
+                            ? History
+                            : item.key === 'settings'
+                              ? SlidersHorizontal
+                              : item.key === 'billing'
+                                ? CreditCard
+                                : item.key === 'events'
+                                  ? Star
+                                  : Columns3;
             const active =
               (item.key === 'campaigns' && shellView === 'campaigns') ||
               (item.key === 'overview' && shellView === 'overview') ||
               (item.key === 'audiences' && shellView === 'audiences') ||
               (item.key === 'catalogs' && shellView === 'catalogs') ||
-              (item.key === 'reporting' && shellView === 'reporting');
+              (item.key === 'reporting' && shellView === 'reporting') ||
+              ((item.key === 'leadforms' || item.key === 'changes') && shellView === item.key);
             return (
               <button
                 key={item.key}
@@ -2218,7 +2302,10 @@ export function AdsManager({
                         }
                         if (saved.extraFilter) setExtraFilter(saved.extraFilter);
                         if (saved.sorting) setSorting(saved.sorting);
-                        if (saved.visibility) setVisibility(saved.visibility);
+                        if (saved.visibility) {
+                          // Columns that are newer than the saved view stay off.
+                          setVisibility({ ...DEFAULT_VISIBILITY, ...saved.visibility });
+                        }
                         setViewNotice('Saved view applied.');
                       } catch {
                         setViewNotice('Could not load saved view.');
@@ -2281,6 +2368,10 @@ export function AdsManager({
               onBack={goCampaigns}
             />
           </div>
+        ) : shellView === 'leadforms' ? (
+          <AdsLeadForms accountId={accountId} onBack={goCampaigns} />
+        ) : shellView === 'changes' ? (
+          <AdsChangeLog accountId={accountId} currency={currency} onBack={goCampaigns} />
         ) : shellView === 'overview' ? (
           <div className="flex-1 overflow-auto bg-[#F0F2F5] p-4">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -2342,8 +2433,8 @@ export function AdsManager({
                 {data.account.currency}
               </p>
               <p className="mt-2">
-                Connected with a per-account Meta token. Pause/resume works in-app. Billing and
-                Events still open in Meta.
+                Connected with a per-account Meta token. Pausing, daily budgets, names and paused
+                copies work here. Billing and Events still open in Meta.
               </p>
             </div>
           </div>
@@ -2457,14 +2548,14 @@ export function AdsManager({
                     <ToolbarBtn
                       title="Pause selected in Podo"
                       disabled={!hasSelection || statusBusy}
-                      onClick={() => void applyStatus(selectedIds(), 'PAUSED')}
+                      onClick={() => askStatus(selectedIds(), 'PAUSED')}
                     >
                       Pause
                     </ToolbarBtn>
                     <ToolbarBtn
                       title="Turn on selected in Podo"
                       disabled={!hasSelection || statusBusy}
-                      onClick={() => void applyStatus(selectedIds(), 'ACTIVE')}
+                      onClick={() => askStatus(selectedIds(), 'ACTIVE')}
                     >
                       Turn on
                     </ToolbarBtn>
@@ -2506,6 +2597,62 @@ export function AdsManager({
                         >
                           Refresh campaign data
                         </button>
+                        {canChangeStatus && (
+                          <>
+                            <ChangeMenuItem
+                              label="Change daily budget"
+                              hint={
+                                !single
+                                  ? 'Select one row first'
+                                  : level === 'ads'
+                                    ? 'Set on the campaign or ad set'
+                                    : single.budgetType !== 'daily'
+                                      ? 'This row has no daily budget'
+                                      : null
+                              }
+                              busy={statusBusy}
+                              onClick={() => {
+                                const kind = entityKind();
+                                if (!single?.budgetAmount || kind === 'ad') return;
+                                setMoreOpen(false);
+                                setChange({
+                                  type: 'budget',
+                                  kind,
+                                  id: single.id,
+                                  name: single.name,
+                                  current: single.budgetAmount,
+                                });
+                              }}
+                            />
+                            {(['rename', 'duplicate'] as const).map((type) => (
+                              <ChangeMenuItem
+                                key={type}
+                                label={type === 'rename' ? 'Rename' : 'Make a paused copy'}
+                                hint={single ? null : 'Select one row first'}
+                                busy={statusBusy}
+                                onClick={() => {
+                                  if (!single) return;
+                                  setMoreOpen(false);
+                                  setChange({
+                                    type,
+                                    kind: entityKind(),
+                                    id: single.id,
+                                    name: single.name,
+                                  });
+                                }}
+                              />
+                            ))}
+                            <ChangeMenuItem
+                              label="New lead campaign"
+                              hint={null}
+                              busy={statusBusy}
+                              onClick={() => {
+                                setMoreOpen(false);
+                                setCreateOpen(true);
+                              }}
+                            />
+                          </>
+                        )}
                         <button
                           type="button"
                           className="block w-full px-3 py-2 text-left text-[13px] hover:bg-[#F5F6F7]"
@@ -2536,6 +2683,19 @@ export function AdsManager({
                         >
                           Ads reporting
                         </button>
+                        {(['leadforms', 'changes'] as const).map((view) => (
+                          <button
+                            key={view}
+                            type="button"
+                            className="block w-full px-3 py-2 text-left text-[13px] hover:bg-[#F5F6F7]"
+                            onClick={() => {
+                              setMoreOpen(false);
+                              setShellView(view);
+                            }}
+                          >
+                            {view === 'leadforms' ? 'Lead forms' : 'Changes made from Podo Social'}
+                          </button>
+                        ))}
                       </div>
                     </>
                   )}
@@ -2813,6 +2973,24 @@ export function AdsManager({
               </span>
             </div>
           </>
+        )}
+
+        {change && (
+          <AdsChangeDialog
+            change={change}
+            accountId={accountId}
+            currency={currency}
+            onRun={runChange}
+            onClose={() => setChange(null)}
+          />
+        )}
+        {createOpen && (
+          <AdsCreateLeadCampaign
+            accountId={accountId}
+            currency={currency}
+            onRun={runChange}
+            onClose={() => setCreateOpen(false)}
+          />
         )}
 
         {columnsOpen && (
