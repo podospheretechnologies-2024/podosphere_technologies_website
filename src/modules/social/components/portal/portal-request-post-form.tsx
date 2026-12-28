@@ -1,9 +1,37 @@
 'use client';
 
+import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
 
-export function PortalRequestPostForm() {
+export function PortalRequestSent({ requestsHref }: { requestsHref?: string }) {
+  return (
+    <p role="status" className="text-success mt-3 text-sm font-medium">
+      We told the team.{' '}
+      {requestsHref ? (
+        <>
+          Their answer comes under{' '}
+          <Link href={requestsHref} className="underline underline-offset-2">
+            Requests
+          </Link>
+          .
+        </>
+      ) : (
+        'They will get back to you.'
+      )}
+    </p>
+  );
+}
+
+export function PortalRequestPostForm({
+  today,
+  requestsHref,
+}: {
+  /** In the workspace's time zone (YYYY-MM-DD): the server takes no day before it. */
+  today: string;
+  /** Missing while the agency keeps the Requests tab closed. */
+  requestsHref?: string;
+}) {
   const [title, setTitle] = useState('');
   const [brief, setBrief] = useState('');
   const [dueDate, setDueDate] = useState('');
@@ -30,7 +58,6 @@ export function PortalRequestPostForm() {
       setBrief('');
       setDueDate('');
       setSent(true);
-      setTimeout(() => setSent(false), 2500);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not send post request.');
     } finally {
@@ -39,18 +66,16 @@ export function PortalRequestPostForm() {
   }
 
   return (
-    <section className="mb-10 rounded-xl border border-border bg-surface p-5 shadow-sm">
-      <h3 className="text-lg font-semibold text-foreground">Request a post</h3>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Tell the agency what you need. It shows up on their Requests list.
-      </p>
+    <section className="border-border bg-surface mb-10 rounded-xl border p-5 shadow-sm">
+      <h3 className="text-foreground text-lg font-semibold">Request a post</h3>
+      <p className="text-muted-foreground mt-1 text-sm">Tell the team what you need.</p>
       {error ? <p className="mt-3 text-sm text-red-600">{error}</p> : null}
-      {sent ? <p className="mt-3 text-sm text-green-700">Request sent.</p> : null}
+      {sent ? <PortalRequestSent requestsHref={requestsHref} /> : null}
       <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
-        <label className="block text-xs font-medium text-muted-foreground sm:col-span-2">
+        <label className="text-muted-foreground block text-xs font-medium sm:col-span-2">
           Title
           <input
-            className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
+            className="border-border mt-1 w-full rounded-lg border px-3 py-2 text-sm"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             placeholder="Instagram reel for Diwali offer"
@@ -59,22 +84,23 @@ export function PortalRequestPostForm() {
             minLength={3}
           />
         </label>
-        <label className="block text-xs font-medium text-muted-foreground sm:col-span-2">
-          Brief (optional)
+        <label className="text-muted-foreground block text-xs font-medium sm:col-span-2">
+          What should it say? (optional)
           <textarea
-            className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
+            className="border-border mt-1 w-full rounded-lg border px-3 py-2 text-sm"
             rows={3}
             value={brief}
             onChange={(event) => setBrief(event.target.value)}
-            placeholder="What should we include, tone, offer, CTA…"
+            placeholder="The offer, the price, the date, and what people should do next"
             maxLength={4000}
           />
         </label>
-        <label className="block text-xs font-medium text-muted-foreground">
-          Due date (optional)
+        <label className="text-muted-foreground block text-xs font-medium">
+          Needed by (optional)
           <input
             type="date"
-            className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
+            min={today}
+            className="border-border mt-1 w-full rounded-lg border px-3 py-2 text-sm"
             value={dueDate}
             onChange={(event) => setDueDate(event.target.value)}
           />
@@ -83,7 +109,7 @@ export function PortalRequestPostForm() {
           <button
             type="submit"
             disabled={saving || title.trim().length < 3}
-            className="min-h-11 w-full rounded-lg bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-90 disabled:opacity-50 sm:w-auto"
+            className="bg-foreground text-background min-h-11 w-full rounded-lg px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50 sm:w-auto"
           >
             {saving ? 'Sending…' : 'Send request'}
           </button>

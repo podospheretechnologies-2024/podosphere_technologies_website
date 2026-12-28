@@ -39,6 +39,7 @@ vi.mock('@/shared/lib/prisma', () => {
     prisma: {
       socialPortalRequest: model(),
       socialCustomer: model(),
+      organization: { findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }) },
     },
   };
 });
@@ -110,7 +111,7 @@ describe('portal requests tenant isolation', () => {
     await portalRequestsService.createPostRequestForPortal(sessionB, {
       title: 'Festival carousel',
       brief: 'Show new SKUs',
-      dueDate: '2026-12-01',
+      dueDate: '2099-12-01',
     });
     expect(db.socialPortalRequest.create.mock.calls[0]?.[0]).toMatchObject({
       data: {
@@ -119,7 +120,7 @@ describe('portal requests tenant isolation', () => {
         approverId: 'apr-b',
         type: 'post',
         title: 'Festival carousel',
-        detail: 'Due: 2026-12-01\n\nShow new SKUs',
+        detail: 'Needed by: 1 Dec 2099\n\nShow new SKUs',
       },
     });
     expect(logAudit).toHaveBeenCalledWith(
@@ -128,10 +129,24 @@ describe('portal requests tenant isolation', () => {
         metadata: expect.objectContaining({
           customerId: CLIENT_B,
           approverId: 'apr-b',
-          dueDate: '2026-12-01',
+          dueDate: '2099-12-01',
         }),
       })
     );
+  });
+
+  it('refuses a day that has passed in the time zone of the workspace, and takes today', async () => {
+    // Still 27 December in London, already the 28th in India.
+    vi.useFakeTimers({ now: new Date('2026-12-27T20:00:00Z') });
+    const ask = (dueDate: string) =>
+      portalRequestsService.createPostRequestForPortal(session, { title: 'Reel', dueDate });
+    try {
+      await expect(ask('2026-12-27')).rejects.toMatchObject({ status: 400 });
+      expect(db.socialPortalRequest.create).not.toHaveBeenCalled();
+      await expect(ask('2026-12-28')).resolves.toMatchObject({ id: 'req-1' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('createPostRequestForPortal never accepts another client id from the caller', async () => {

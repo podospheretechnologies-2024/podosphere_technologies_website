@@ -1,4 +1,6 @@
 import 'server-only';
+import { dayLabel } from '@/shared/lib/day-label';
+import { resolveTimeZone, todayIn } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import { HttpError } from '@/shared/server/http-error';
@@ -129,7 +131,16 @@ export const portalRequestsService = {
   ): Promise<PortalRequestRow> {
     assertClientSession(session, ONLY_THEIR_REQUEST);
     const parts: string[] = [];
-    if (body.dueDate) parts.push(`Due: ${body.dueDate}`);
+    if (body.dueDate) {
+      const organization = await prisma.organization.findUnique({
+        where: { id: session.organizationId },
+        select: { timeZone: true },
+      });
+      if (body.dueDate < todayIn(resolveTimeZone(organization?.timeZone))) {
+        throw new HttpError(400, 'That day has passed. Pick today or a later day.');
+      }
+      parts.push(`Needed by: ${dayLabel(body.dueDate)}`);
+    }
     if (body.brief?.trim()) parts.push(body.brief.trim());
     const detail = parts.length > 0 ? parts.join('\n\n') : null;
 
