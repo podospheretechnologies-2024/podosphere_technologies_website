@@ -589,7 +589,15 @@ function WebsitePanel({ website }: { website: PortalGrowthOverview['hero']['webs
   );
 }
 
-const CONTENT_STATES = ['needs_you', 'changes_asked', 'approved', 'published'] as const;
+const CONTENT_STATES = [
+  'needs_you',
+  'changes_asked',
+  'approved',
+  'planned',
+  'delayed',
+  'checking',
+  'published',
+] as const;
 
 function ContentPanel() {
   const [data, setData] = useState<PortalGrowthContentSummary | null>(null);
@@ -615,14 +623,16 @@ function ContentPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {CONTENT_STATES.map((state) => (
-          <Stat
-            key={state}
-            label={PORTAL_POST_STATE_LABEL[state]}
-            value={count(data.counts[state])}
-          />
-        ))}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {CONTENT_STATES.filter((state) => state !== 'checking' || data.counts.checking > 0).map(
+          (state) => (
+            <Stat
+              key={state}
+              label={PORTAL_POST_STATE_LABEL[state]}
+              value={count(data.counts[state])}
+            />
+          )
+        )}
       </div>
       {data.items.length === 0 ? (
         <Empty>No posts in the schedule window yet.</Empty>

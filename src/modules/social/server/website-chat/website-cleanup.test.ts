@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 const db = vi.hoisted(() => ({
   socialInboxThread: { findMany: vi.fn(), deleteMany: vi.fn(), update: vi.fn() },
+  socialCustomer: { findMany: vi.fn() },
+  organization: { findMany: vi.fn() },
 }));
 vi.mock('@/shared/lib/prisma', () => ({ prisma: db }));
 vi.mock('../notifications/notification.service', () => ({
@@ -47,12 +49,17 @@ describe('the overdue alert', () => {
       organizationId: 'org-1',
       contactName: 'Asha',
       platform: 'instagram',
-      slaDueAt: new Date(),
+      customerId: 'client-1',
+      slaDueAt: new Date('2026-12-27T07:40:02.334Z'),
     };
+    db.socialCustomer.findMany.mockResolvedValue([{ id: 'client-1', name: 'Example Client' }]);
+    db.organization.findMany.mockResolvedValue([{ id: 'org-1', timeZone: 'Asia/Kolkata' }]);
     db.socialInboxThread.findMany.mockResolvedValue([thread, { ...thread, platform: 'website' }]);
     await alertService.evaluateSlaBreaches();
     const texts = vi.mocked(notificationService.slaBreached).mock.calls.map((call) => call[1]);
-    expect(texts[0]).toContain('Asha');
+    expect(texts[0]).toBe(
+      'Example Client: the reply to Asha on Instagram is late. It was due Sun 27 Dec, 1:10 pm.'
+    );
     expect(texts[1]).toBe('A website visitor has waited too long for an answer.');
   });
 });

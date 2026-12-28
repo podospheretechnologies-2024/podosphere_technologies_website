@@ -26,6 +26,8 @@ import {
   reschedulePost,
   revalidatePosts,
   deletePostGroup,
+  deletePostQuestion,
+  fetchPostGroup,
   toDateTimeLocal,
 } from '../../lib/posts.client';
 import type { CampaignThemeItem } from '../../types/campaign-theme';
@@ -54,6 +56,7 @@ type ComposerState =
   | {
       open: true;
       group: string | null;
+      copyFrom?: string;
       defaultDate?: string;
       initialItems?: ComposerInitialItem[];
     };
@@ -191,6 +194,10 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
     setComposer({ open: true, group: post.group });
   }
 
+  function duplicatePost(post: PostListItem) {
+    setComposer({ open: true, group: null, copyFrom: post.group });
+  }
+
   function createAt(date: Dayjs) {
     if (!canDraft) {
       return;
@@ -237,11 +244,12 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
     if (!canChangePost(rights, post.state)) {
       return;
     }
-    if (!window.confirm(`Delete this post for ${post.channel.name}?`)) {
-      return;
-    }
     setActionError(null);
     try {
+      const { posts: all } = await fetchPostGroup(post.group);
+      if (!window.confirm(deletePostQuestion(all.map((entry) => entry.channel)))) {
+        return;
+      }
       await deletePostGroup(post.group);
       await revalidatePosts();
     } catch (deleteError) {
@@ -259,6 +267,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   const gridProps = {
     posts: visiblePosts,
     onOpen: openPost,
+    onDuplicate: canDraft ? duplicatePost : undefined,
     onDelete: canDraft ? deletePost : undefined,
     onMove: canDraft ? movePost : undefined,
     onCreate: canDraft ? createAt : undefined,
@@ -568,6 +577,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
           <PostComposer
             open={composer.open}
             group={composer.open ? composer.group : null}
+            copyFrom={composer.open ? composer.copyFrom : undefined}
             defaultDate={composer.open ? composer.defaultDate : undefined}
             initialItems={composer.open ? composer.initialItems : undefined}
             onClose={() => setComposer({ open: false })}

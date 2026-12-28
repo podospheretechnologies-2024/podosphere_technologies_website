@@ -14,7 +14,9 @@ export function NeedsAttention() {
   const { data, error } = useInsights({ preset: '7d' });
   if (data && data.clients.length === 0) return null;
   const items = data ? attentionItems(data) : [];
-  const more = items.length - SHOWN;
+  const hidden = items.slice(SHOWN);
+  const hiddenPosts = hidden.filter((item) => item.about === 'posts').length;
+  const hiddenSources = hidden.length - hiddenPosts;
 
   return (
     <Panel
@@ -28,9 +30,9 @@ export function NeedsAttention() {
       {error ? (
         <p className="text-danger text-sm">{error.message}</p>
       ) : !data ? (
-        <Empty>Checking your connections…</Empty>
+        <Empty>Checking your posts and connections…</Empty>
       ) : items.length === 0 ? (
-        <Empty>No missing or expired connections found.</Empty>
+        <Empty>No failed posts, and no missing or expired connections.</Empty>
       ) : (
         <ul className="divide-border divide-y">
           {items.slice(0, SHOWN).map((item) => (
@@ -47,7 +49,16 @@ export function NeedsAttention() {
           ))}
         </ul>
       )}
-      {more > 0 && <Empty>And {more} more on the Insights page.</Empty>}
+      {hiddenPosts > 0 && (
+        <Empty>
+          And {hiddenPosts} more client{hiddenPosts === 1 ? '' : 's'} with failed posts in the{' '}
+          <Link href={`${SOCIAL_BASE_PATH}/calendar`} className="underline">
+            Calendar
+          </Link>
+          .
+        </Empty>
+      )}
+      {hiddenSources > 0 && <Empty>And {hiddenSources} more on the Insights page.</Empty>}
     </Panel>
   );
 }

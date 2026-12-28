@@ -1,7 +1,7 @@
 'use client';
 
 import { Calendar, ChevronDown, Clock, Repeat, Sparkles, Tag } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
@@ -23,6 +23,7 @@ import { usePostGroup } from '../../../hooks/use-posts';
 import { useHashtagGroups, useSignatures } from '../../../hooks/use-settings';
 import { generatePosts, splitIntoThread } from '../../../lib/ai.client';
 import { fetchGoogleSheetsContent } from '../../../lib/google-sheets.client';
+import { copyOfPost } from '../../../lib/post-copy';
 import {
   nextPostSlot,
   nextSlotDateTimeLocal,
@@ -39,6 +40,12 @@ import { ProviderMark } from '../../channels/provider-mark';
 import { ClientNotesList } from '../client-notes-list';
 import { ChannelOptionsArea, type OptionsByChannel } from './channel-options';
 import { ChannelSelector, relatedChannels } from './channel-selector';
+import {
+  CLOSE_QUESTION,
+  composerChanged,
+  mayCloseComposer,
+  type ComposerContent,
+} from './composer-changes';
 import { HashtagSelect } from './hashtag-select';
 import { PostHelper } from './post-helper';
 import { PostPreview } from './post-preview';
@@ -70,6 +77,8 @@ interface PostComposerProps {
   open: boolean;
   /** Group id of the post being edited, or null to create a new post. */
   group: string | null;
+  /** Group id of the post a new post is filled with. That post itself stays as it is. */
+  copyFrom?: string;
   /** Pre-filled publish date for new posts (datetime-local value). */
   defaultDate?: string;
   /** Pre-filled thread for new posts, e.g. a variation from the AI Studio. */
@@ -97,38 +106,46 @@ function toggle(ids: string[], id: string): string[] {
 export function PostComposer({
   open,
   group,
+  copyFrom,
   defaultDate,
   initialItems,
   onClose,
   onSaved,
 }: PostComposerProps) {
+  const source = group ?? copyFrom ?? null;
   const { data: channelsData, error: channelsError } = useChannels();
-  const { data: groupData, error: groupError } = usePostGroup(open ? group : null);
+  const { data: groupData, error: groupError } = usePostGroup(open ? source : null);
   // Signatures are optional: if they fail to load the composer still opens.
   const { data: signatures, error: signaturesError } = useSignatures();
   const loadError = channelsError ?? groupError;
+  const formRef = useRef<ComposerHandle>(null);
+  const mayClose = () => formRef.current?.mayClose() ?? true;
+  const title = group ? 'Edit post' : copyFrom ? 'Duplicate post' : 'Create Post';
 
   return (
-    <Modal open={open} size="xl" title={group ? 'Edit post' : 'Create Post'} onClose={onClose}>
+    <Modal open={open} size="xl" title={title} onClose={onClose} mayClose={mayClose}>
       {!open ? null : loadError ? (
         <p className="text-danger text-sm">
           {loadError instanceof Error ? loadError.message : 'Could not load the post'}
         </p>
-      ) : !channelsData || (group && !groupData) || (!signatures && !signaturesError) ? (
+      ) : !channelsData || (source && !groupData) || (!signatures && !signaturesError) ? (
         <p className="text-muted-foreground text-sm">Loading…</p>
       ) : (
         <ComposerForm
+          ref={formRef}
           key={
-            group ?? `new:${defaultDate ?? ''}:${initialItems?.[0]?.content?.slice(0, 64) ?? ''}`
+            source ?? `new:${defaultDate ?? ''}:${initialItems?.[0]?.content?.slice(0, 64) ?? ''}`
           }
           group={group}
-          initial={groupData}
+          initial={groupData && !group ? copyOfPost(groupData) : groupData}
           defaultDate={defaultDate}
           initialItems={initialItems}
           channels={channelsData.channels}
           providers={channelsData.providers}
           signatures={signatures ?? []}
-          onCancel={onClose}
+          onCancel={() => {
+            if (mayClose()) onClose();
+          }}
           onSaved={onSaved}
         />
       )}
@@ -136,7 +153,13 @@ export function PostComposer({
   );
 }
 
+/** Asked by the dialog around the form before it closes. */
+interface ComposerHandle {
+  mayClose: () => boolean;
+}
+
 interface ComposerFormProps {
+  ref: Ref<ComposerHandle>;
   group: string | null;
   initial?: PostGroup;
   defaultDate?: string;
@@ -149,6 +172,7 @@ interface ComposerFormProps {
 }
 
 function ComposerForm({
+  ref,
   group,
   initial,
   defaultDate,
@@ -187,9 +211,10 @@ function ComposerForm({
   const [tagsOpen, setTagsOpen] = useState(false);
   const [recurrenceOpen, setRecurrenceOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [date, setDate] = useState(() =>
-    initial ? toDateTimeLocal(initial.publishDate) : (defaultDate ?? nextPostSlot())
-  );
+  const [date, setDate] = useState(() => {
+    if (!initial) return defaultDate ?? nextPostSlot();
+    return initial.publishDate ? toDateTimeLocal(initial.publishDate) : '';
+  });
   const [saving, setSaving] = useState<PostSaveType | null>(null);
   const [splitting, setSplitting] = useState(false);
   const [aiDraftOpen, setAiDraftOpen] = useState(false);
@@ -197,10 +222,32 @@ function ComposerForm({
   const [tonePresetId, setTonePresetId] = useState<CaptionTonePresetId | null>(null);
   const [generatingAi, setGeneratingAi] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const content: ComposerContent = {
+    selectedIds,
+    items,
+    tagIds,
+    firstComment,
+    options,
+    recurrence,
+    date,
+  };
+  const [opened] = useState(content);
   const { data: aiStatus } = useAiStatus();
   const busy = saving !== null || splitting || generatingAi;
   const lastSheetAutoContentRef = useRef<string | null>(null);
-  const skipSheetAuto = Boolean(group || initialItems?.length);
+  useImperativeHandle(ref, () => ({
+    mayClose: () =>
+      mayCloseComposer(
+        {
+          saving: saving !== null,
+          changed:
+            composerChanged(opened, content, lastSheetAutoContentRef.current) ||
+            Boolean(aiIdea.trim() && aiIdea !== items[0]?.content),
+        },
+        () => window.confirm(CLOSE_QUESTION)
+      ),
+  }));
+  const skipSheetAuto = Boolean(initial || initialItems?.length);
   const bestTimesChannelId = selectedIds[0] ?? null;
   const { data: bestTimes } = useBestTimes(bestTimesChannelId);
   const suggestedSlot = bestTimes?.suggested[0] ?? null;
@@ -301,7 +348,7 @@ function ComposerForm({
 
   // Auto-fill the first post body from Google Sheets when the schedule date changes.
   useEffect(() => {
-    if (skipSheetAuto || !open || !date) return;
+    if (skipSheetAuto || !date) return;
     const day = date.slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
 
@@ -332,7 +379,7 @@ function ComposerForm({
     return () => {
       cancelled = true;
     };
-  }, [date, open, skipSheetAuto]);
+  }, [date, skipSheetAuto]);
 
   function moveItem(from: number, to: number) {
     setItems((current) => {

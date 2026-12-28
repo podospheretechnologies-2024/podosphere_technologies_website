@@ -23,6 +23,7 @@ const labels = (count: number) =>
 beforeEach(() => {
   vi.resetAllMocks();
   db.socialInboxThread.count.mockResolvedValue(2);
+  db.socialInboxThread.findMany.mockResolvedValue([{ customerId: 'client-1' }]);
 });
 
 describe('bulk actions', () => {
@@ -54,7 +55,7 @@ describe('bulk actions', () => {
   });
 
   it('assign to a member of the organization, or to nobody', async () => {
-    db.user.findFirst.mockResolvedValue({ id: 'user-1' });
+    db.user.findFirst.mockResolvedValue({ role: 'ADMIN', clientMemberships: [] });
     await run({ action: 'assign', assigneeId: 'user-1' });
     await run({ action: 'assign', assigneeId: null });
     expect(db.user.findFirst).toHaveBeenCalledTimes(1);
@@ -69,6 +70,26 @@ describe('bulk actions', () => {
     db.user.findFirst.mockResolvedValue(null);
     await expect(run({ action: 'assign', assigneeId: 'stranger' })).rejects.toThrow('not a member');
     expect(db.socialInboxThread.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuse someone who may not open the inbox of every client in the pick', async () => {
+    const member = (...clients: string[]) => ({
+      name: 'Riya',
+      role: 'MEMBER',
+      clientMemberships: clients.map((customerId) => ({ customerId, permissions: ['inbox'] })),
+    });
+    db.socialInboxThread.findMany.mockResolvedValue([
+      { customerId: 'client-1' },
+      { customerId: 'client-2' },
+    ]);
+    db.user.findFirst.mockResolvedValue(member('client-1'));
+    await expect(run({ action: 'assign', assigneeId: 'user-1' })).rejects.toThrow(
+      'Riya may not open this client’s inbox'
+    );
+    expect(db.socialInboxThread.updateMany).not.toHaveBeenCalled();
+    db.user.findFirst.mockResolvedValue(member('client-1', 'client-2'));
+    await run({ action: 'assign', assigneeId: 'user-1' });
+    expect(db.socialInboxThread.updateMany).toHaveBeenCalledOnce();
   });
 
   it('add a label where there is room and it is not there yet', async () => {

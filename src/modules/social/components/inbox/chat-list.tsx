@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 import type { InboxView } from '../../config/inbox';
 import { useNow } from '../../hooks/use-inbox';
+import { assignableMembers } from '../../lib/inbox-access';
 import {
   bulkDoneText,
   errorText,
@@ -74,7 +75,8 @@ export function ChatList(props: ChatListProps) {
   const selectButtonRef = useRef<HTMLButtonElement>(null);
   // Only what is on screen: a chat can leave the list while someone is still ticking.
   const shown = threads?.length ?? 0;
-  const chosen = threads?.filter((thread) => ticked?.has(thread.id)).map(({ id }) => id) ?? [];
+  const chosenThreads = threads?.filter((thread) => ticked?.has(thread.id)) ?? [];
+  const chosen = chosenThreads.map(({ id }) => id);
 
   function select(next: ReadonlySet<string> | null) {
     setTicked(next);
@@ -220,7 +222,10 @@ export function ChatList(props: ChatListProps) {
           {chosen.length > 0 && (
             <BulkBar
               count={chosen.length}
-              members={props.members}
+              members={assignableMembers(
+                props.members,
+                chosenThreads.map((thread) => thread.clientId)
+              )}
               busy={bulkBusy}
               onAction={(input) => void runBulk(input)}
               onCancel={stopSelecting}
