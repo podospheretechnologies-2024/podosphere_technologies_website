@@ -8,12 +8,14 @@ import { ga4Service } from './ga4.service';
 import { contentService } from './records.service';
 import { contentSheetDraftsService } from './content-sheet-drafts.service';
 import { generateInsights } from './growth-ai.service';
+import { periodReportsService } from './period-report.service';
 import { workerScope } from './growth-scope';
 import { localDay } from './growth-metrics';
 
 const SYNC_STORES_EVERY_MS = 3 * 60 * 60 * 1000;
 const CONTENT_TASKS_EVERY_MS = 60 * 60 * 1000;
 const INSIGHTS_CHECK_EVERY_MS = 60 * 60 * 1000;
+const PERIOD_REPORTS_EVERY_MS = 60 * 60 * 1000;
 /** Insights run once per client per day, after this hour in India (data from the night sync is in). */
 const INSIGHTS_AFTER_HOUR_IST = 8;
 /** 07:15 in India, every day. */
@@ -103,6 +105,8 @@ function processJob(job: Job) {
       return dailyInsights();
     case GROWTH_JOB.sheetDrafts:
       return contentSheetDraftsService.runDaily();
+    case GROWTH_JOB.periodReports:
+      return periodReportsService.runDue();
     default:
       throw new Error(`Unknown job "${job.name}"`);
   }
@@ -119,6 +123,7 @@ export async function startGrowthWorker(): Promise<{ close(): Promise<void> }> {
     { pattern: SHEET_DRAFTS_PATTERN, tz: 'Asia/Kolkata' },
     { name: GROWTH_JOB.sheetDrafts }
   );
+  await queue.upsertJobScheduler(GROWTH_JOB.periodReports, { every: PERIOD_REPORTS_EVERY_MS }, { name: GROWTH_JOB.periodReports });
 
   const worker = new Worker(GROWTH_QUEUE_NAME, processJob, {
     connection: createQueueConnection(),
