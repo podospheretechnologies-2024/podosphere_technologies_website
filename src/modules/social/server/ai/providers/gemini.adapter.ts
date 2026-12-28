@@ -15,6 +15,8 @@ interface GeminiResponse {
   usageMetadata?: {
     promptTokenCount?: number;
     candidatesTokenCount?: number;
+    /** Thinking is not in `candidatesTokenCount`, but Google bills it as output. */
+    thoughtsTokenCount?: number;
     cachedContentTokenCount?: number;
   };
   modelVersion?: string;
@@ -153,7 +155,9 @@ export async function geminiStructured(
   const data = (await response.json()) as GeminiResponse;
   const usage = {
     inputTokens: data.usageMetadata?.promptTokenCount ?? 0,
-    outputTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
+    outputTokens:
+      (data.usageMetadata?.candidatesTokenCount ?? 0) +
+      (data.usageMetadata?.thoughtsTokenCount ?? 0),
     cacheReadTokens: data.usageMetadata?.cachedContentTokenCount ?? 0,
     cacheWriteTokens: 0,
   };

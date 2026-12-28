@@ -101,7 +101,7 @@ function pricingFor(model: string): [number, number, number, number] {
   return DEFAULT_PRICING;
 }
 
-function costFromTokenSums(
+export function costFromTokenSums(
   model: string,
   sum: {
     inputTokens: number | null;
@@ -120,7 +120,7 @@ function costFromTokenSums(
   );
 }
 
-function startOfUtcMonth(now = new Date()): Date {
+export function startOfUtcMonth(now = new Date()): Date {
   const start = new Date(now);
   start.setUTCDate(1);
   start.setUTCHours(0, 0, 0, 0);

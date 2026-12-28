@@ -61,7 +61,7 @@ async function fetchLogoDataUri(url: string | null | undefined): Promise<string 
   }
 }
 
-async function resolveBrandVisuals(scope: ClientScope): Promise<BrandVisuals> {
+export async function resolveBrandVisuals(scope: ClientScope): Promise<BrandVisuals> {
   const [kit, org] = await Promise.all([
     resolveBrandKit(scope),
     resolveOrgBranding({ organizationId: scope.organizationId }),

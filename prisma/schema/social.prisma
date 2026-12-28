@@ -149,6 +149,8 @@ model SocialCustomer {
   writingRules          SocialWritingRule[]
   campaignThemes        SocialCampaignTheme[]
   postSuggestions       SocialPostSuggestion[]
+  teamJobs              SocialAiTeamJob[]
+  competitorSites       SocialCompetitorSite[]
   aiMediaJobs           SocialAiMediaJob[]
   aiConsents            SocialAiConsent[]
   trendItems            SocialTrendItem[]
@@ -649,6 +651,79 @@ model SocialPostSuggestion {
   @@unique([customerId, group])
   @@index([organizationId])
   @@map("social_post_suggestions")
+}
+
+enum SocialAiTeamJobKind {
+  RESEARCH
+  MAKE
+  REVIEW
+  MESSAGE
+}
+
+enum SocialAiTeamJobStatus {
+  QUEUED
+  RUNNING
+  /// No AI key: the material is in the next work file.
+  NEEDS_ANSWER
+  READY
+  ACCEPTED
+  FAILED
+}
+
+/// One piece of work of the AI team (server/ai-team). The newest job of a subject is the one on
+/// screen; it has the activeKey. Older ones stay as history.
+model SocialAiTeamJob {
+  id             String                @id @default(uuid())
+  organizationId String
+  customerId     String
+  kind           SocialAiTeamJobKind
+  /// Post group for MAKE and REVIEW, 'research' or 'client' for the others.
+  subject        String
+  status         SocialAiTeamJobStatus @default(QUEUED)
+  activeKey      String?               @unique @db.VarChar(255)
+  /// What the person asked for (types in server/ai-team/team-jobs.ts).
+  request        Json
+  /// Instructions and input as the AI gets them, so that a work file says the same.
+  material       Json?
+  /// MadePost, PostReview, TeamResearch or TeamMessage (types/ai-team.ts).
+  output         Json?
+  note           String?               @db.VarChar(500)
+  /// Hash of the text it was made for.
+  textKey        String?               @db.VarChar(16)
+  /// "ai", "file" or "rules".
+  source         String?               @db.VarChar(8)
+  createdById    String?
+  decidedById    String?
+  decidedAt      DateTime?
+  startedAt      DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([organizationId])
+  @@index([customerId, kind, status])
+  @@map("social_ai_team_jobs")
+}
+
+/// Website of a competitor that the AI team reads. Instagram names are in SocialCompetitor.
+model SocialCompetitorSite {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  name           String
+  url            String   @db.VarChar(500)
+  /// The host, so that a site is there once per client.
+  host           String
+  createdAt      DateTime @default(now())
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@unique([customerId, host])
+  @@index([organizationId])
+  @@map("social_competitor_sites")
 }
 
 enum SocialWritingRuleStatus {

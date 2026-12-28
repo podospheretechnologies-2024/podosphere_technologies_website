@@ -37,6 +37,8 @@ interface UploadMediaInput {
   format?: MediaFormat;
   /** Made with AI voice or video (see server/ai-media). */
   aiGenerated?: boolean;
+  /** Description of an image that is known already, so that no AI has to look at it. */
+  alt?: string;
 }
 
 const formatToDb: Record<MediaFormat, SocialMediaFormat> = {
@@ -97,7 +99,8 @@ async function enrichImageUpload(
   scope: ClientScope,
   media: SocialMedia,
   storedKey: string,
-  format: MediaFormat
+  format: MediaFormat,
+  alt: string | undefined
 ): Promise<SocialMedia> {
   const storage = getStorage();
   let buffer: Buffer;
@@ -129,7 +132,8 @@ async function enrichImageUpload(
     console.warn('[media] variant resize soft-fail', error instanceof Error ? error.message : error);
   }
 
-  const vision = await analyzeUploadedImage(scope, buffer);
+  const vision = alt === undefined ? await analyzeUploadedImage(scope, buffer) : null;
+  if (alt) patch.alt = alt;
   if (vision) {
     patch.alt = vision.alt;
     patch.captionIdeas = vision.captionIdeas;
@@ -165,6 +169,7 @@ export const mediaService = {
     declaredSize,
     format = DEFAULT_MEDIA_FORMAT,
     aiGenerated = false,
+    alt,
   }: UploadMediaInput): Promise<MediaItem> {
     if (!body) {
       throw new HttpError(400, 'No file was uploaded');
@@ -219,7 +224,7 @@ export const mediaService = {
         status: 'READY',
       });
 
-      media = await enrichImageUpload(scope, media, stored.key, format);
+      media = await enrichImageUpload(scope, media, stored.key, format, alt);
       return toMediaItem(media);
     }
 
