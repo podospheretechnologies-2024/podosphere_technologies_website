@@ -26,6 +26,9 @@ const serverEnvSchema = z.object({
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().min(1).default('gemini-3-flash-preview'),
   GEMINI_IMAGE_MODEL: z.string().min(1).default('gemini-2.5-flash-image'),
+  // AI voice and AI clips. Prices for them are in config/ai-media.ts: change both together.
+  GEMINI_TTS_MODEL: z.string().min(1).default('gemini-3.8-flash-tts'),
+  GEMINI_VIDEO_MODEL: z.string().min(1).default('gemini-omni-1.2-flash'),
   // F13: vision alt + caption ideas on media upload. Soft-fails when off or when keys fail.
   // unset = on when ANTHROPIC_API_KEY or OPENAI_API_KEY is set.
   MEDIA_VISION_ENABLED: z.enum(['true', 'false']).optional(),
