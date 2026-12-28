@@ -102,6 +102,8 @@ model SocialCustomer {
   templateBootstrap Json?
   // Optional soft AI spend cap for this client (USD / calendar month). Null = no per-client cap.
   aiMonthlyBudgetUsd Decimal? @db.Decimal(10, 2)
+  /// Most this client may spend on AI voice and video in a calendar month (USD). 0 = switched off.
+  aiMediaMonthlyLimitUsd Decimal @default(0) @map("ai_media_monthly_limit_usd") @db.Decimal(8, 2)
   // Client portal tab visibility + ad spend toggle. Shape: { tabs?: Record<tabId, boolean>, adSpendVisible?: boolean }.
   // Null = use defaults (Overview/Content/Analytics/Reports on; Ads/Sales/Leads when connected).
   portalTabs     Json?
@@ -147,6 +149,8 @@ model SocialCustomer {
   writingRules          SocialWritingRule[]
   campaignThemes        SocialCampaignTheme[]
   postSuggestions       SocialPostSuggestion[]
+  aiMediaJobs           SocialAiMediaJob[]
+  aiConsents            SocialAiConsent[]
   aiSettings            SocialAiSettings[]
   inboxThreads          SocialInboxThread[]
   leads                 SocialLead[]
@@ -293,6 +297,8 @@ model SocialMedia {
   /// One stored platform crop (helper can produce others on demand).
   variantPath        String?           @map("variant_path") @db.VarChar(1024)
   variantKey         String?           @map("variant_key") @db.VarChar(32)
+  /// Made with AI voice, an AI presenter or AI video. The file itself carries a visible label.
+  aiGenerated        Boolean           @default(false) @map("ai_generated")
   status             SocialMediaStatus @default(READY)
   processingError    String?           @db.Text
   createdAt          DateTime          @default(now())
@@ -772,6 +778,86 @@ model SocialAiUsage {
   @@index([organizationId, createdAt])
   @@index([organizationId, customerId, createdAt])
   @@map("social_ai_usages")
+}
+
+enum SocialAiMediaKind {
+  VOICE
+  CLIP
+}
+
+enum SocialAiMediaStatus {
+  QUEUED
+  RUNNING
+  READY
+  FAILED
+}
+
+// One paid run of an AI voice or video service. The row is written, with its cost, before the run
+// starts, so the sum of the month is what the monthly limit is checked against.
+model SocialAiMediaJob {
+  id             String              @id @default(uuid())
+  organizationId String
+  customerId     String
+  kind           SocialAiMediaKind
+  status         SocialAiMediaStatus @default(QUEUED)
+  provider       String              @db.VarChar(16)
+  model          String              @db.VarChar(64)
+  /// Voice: the spoken text. Clip: the description of the scene.
+  prompt         String              @db.Text
+  /// Voice: { voiceId, style }. Clip: { seconds, shape, dialogue, dialogueLanguage, referenceMediaId }.
+  options        Json
+  /// Set when the clip shows a real person; that consent must be approved.
+  consentId      String?
+  /// Highest expected cost until the run is over, then the cost of what was made.
+  costUsd        Decimal             @db.Decimal(10, 4)
+  /// Storage key of the result. Never sent to the browser: the file route checks the client first.
+  fileKey        String?             @db.VarChar(255)
+  seconds        Decimal?            @db.Decimal(7, 2)
+  error          String?             @db.VarChar(500)
+  createdById    String?
+  startedAt      DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  /// Removed from the list. The row stays, because its cost still counts.
+  deletedAt      DateTime?
+
+  organization Organization     @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer   @relation(fields: [customerId], references: [id])
+  consent      SocialAiConsent? @relation(fields: [consentId], references: [id])
+
+  @@index([customerId, createdAt])
+  @@index([organizationId])
+  @@map("social_ai_media_jobs")
+}
+
+enum SocialAiConsentStatus {
+  WAITING
+  APPROVED
+  WITHDRAWN
+}
+
+// A real person's recorded yes to an AI video with their face. An admin listens to it first.
+model SocialAiConsent {
+  id             String                @id @default(uuid())
+  organizationId String
+  customerId     String
+  personName     String                @db.VarChar(120)
+  purpose        String                @db.VarChar(300)
+  recordingKey   String                @db.VarChar(255)
+  status         SocialAiConsentStatus @default(WAITING)
+  createdById    String?
+  reviewedById   String?
+  reviewedAt     DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  organization Organization       @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer     @relation(fields: [customerId], references: [id])
+  jobs         SocialAiMediaJob[]
+
+  @@index([customerId, createdAt])
+  @@index([organizationId])
+  @@map("social_ai_consents")
 }
 
 // Copilot agent conversation (F7). Scope is fixed at create from session ClientScope.

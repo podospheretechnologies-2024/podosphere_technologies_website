@@ -8,6 +8,7 @@ import { startAnalyticsWorker } from '@/modules/social/server/analytics/analytic
 import { startIntegrationWorker } from '@/modules/social/server/integrations/integration.worker';
 import { startAlertWorker } from '@/modules/social/server/alerts/alert.worker';
 import { startReportWorker } from '@/modules/social/server/reports/report.worker';
+import { startAiMediaWorker } from '@/modules/social/server/ai-media/ai-media.worker';
 import { startWeeklyPlanWorker } from '@/modules/social/server/ai/weekly-plan.worker';
 import { startGrowthWorker } from '@/modules/social/server/growth/growth.worker';
 import { startOrderFlowWorker } from '@/modules/social/server/whatsapp/order-flow.worker';
@@ -26,6 +27,7 @@ async function main() {
     await startAlertWorker(), // alerts.evaluate + alerts.slaSweep
     await startReportWorker(),
     await startWeeklyPlanWorker(),
+    await startAiMediaWorker(), // AI voice and AI clips a team member asked for
     await startGrowthWorker(), // Growth Desk: Shopify sync, post tasks, daily insights
     await startOrderFlowWorker(), // WhatsApp order flows: due messages every 5 min
     await startGoogleSheetsWorker(), // Google Sheets sync every 15 min

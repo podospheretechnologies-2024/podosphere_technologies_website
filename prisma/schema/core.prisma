@@ -61,6 +61,8 @@ model Organization {
   socialPostSuggestions SocialPostSuggestion[]
   socialAiSettings    SocialAiSettings[]
   socialAiUsages      SocialAiUsage[]
+  socialAiMediaJobs   SocialAiMediaJob[]
+  socialAiConsents    SocialAiConsent[]
   socialAiThreads     SocialAiThread[]
   socialAiActions     SocialAiAction[]
   whatsappConversations WhatsAppConversation[]
