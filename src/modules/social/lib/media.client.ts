@@ -10,6 +10,7 @@ import {
 } from '../config/media';
 import { MEDIA_API_ROUTE } from '../hooks/use-media-library';
 import type { MediaFormat, MediaItem } from '../types/media';
+import { UNSUPPORTED_FILE_HELP, unsupportedByName } from './unsupported-file';
 
 function isAllowedMimeType(type: string): type is MediaMimeType {
   return (MEDIA_ALLOWED_MIME_TYPES as readonly string[]).includes(type);
@@ -20,8 +21,12 @@ export function validateMediaFile(
   file: File,
   format: MediaFormat = DEFAULT_MEDIA_FORMAT
 ): string | null {
+  const known = unsupportedByName(file);
+  if (known) {
+    return `${file.name}: ${UNSUPPORTED_FILE_HELP[known]}`;
+  }
   if (!isAllowedMimeType(file.type)) {
-    return `${file.name}: unsupported file type`;
+    return `${file.name}: this file type cannot be used. Upload a JPG or PNG picture, or an MP4 video.`;
   }
   if (!getAllowedMimeTypes(format).includes(file.type)) {
     return MEDIA_FORMAT_VIDEO_ONLY[format]
@@ -29,7 +34,8 @@ export function validateMediaFile(
       : `${file.name}: unsupported file type`;
   }
   if (file.size > getMediaMaxSize(file.type)) {
-    return `${file.name}: file is too large`;
+    const limit = formatFileSize(getMediaMaxSize(file.type));
+    return `${file.name}: the file is ${formatFileSize(file.size)}, the limit is ${limit}.`;
   }
   return null;
 }

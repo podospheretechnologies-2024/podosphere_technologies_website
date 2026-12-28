@@ -1,6 +1,6 @@
 import { ApiError, apiFetch } from '@/shared/lib/fetcher';
 import { APPROVE_MANY_MAX } from '../config/portal-post-states';
-import type { PortalPostItem } from '../types/portal-content';
+import type { PortalPostItem, PortalPostMedia } from '../types/portal-content';
 import type { ClientNote } from './client-notes';
 import { formatDayTime } from './portal-calendar';
 
@@ -39,8 +39,8 @@ export function approvePost({ group, version }: PostToApprove): Promise<Decision
   return post(postRoute(group), { action: 'approve', version });
 }
 
-export function askForChange(group: string, reason: string): Promise<Decision> {
-  return post(postRoute(group), { action: 'reject', reason });
+export function askForChange(group: string, reason: string, slide?: number): Promise<Decision> {
+  return post(postRoute(group), { action: 'reject', reason, ...(slide ? { slide } : {}) });
 }
 
 export function leaveNote(group: string, note: string): Promise<{ notes: ClientNote[] }> {
@@ -95,6 +95,43 @@ export async function approveMany(posts: PostToApprove[]): Promise<ApproveResult
     results.push(...(await approveBatch(posts.slice(start, start + APPROVE_MANY_MAX))));
   }
   return results;
+}
+
+/** Every file of a post once, over all channels: slides, videos and files of follow-up posts. */
+export function postFiles({ channels }: Pick<PortalPostItem, 'channels'>): PortalPostMedia[] {
+  const files = channels.flatMap((channel) =>
+    [channel, ...channel.comments].flatMap((part) => part.media)
+  );
+  return [...new Map(files.map((file) => [file.url, file])).values()];
+}
+
+/** Slides of the longest carousel, 0 when no channel has one. */
+export function slideCount({ channels }: Pick<PortalPostItem, 'channels'>): number {
+  const longest = Math.max(0, ...channels.map((channel) => channel.media.length));
+  return longest > 1 ? longest : 0;
+}
+
+/** "5 slides, 1 is a video", "1 video, as a story". Said before a yes, because a list shows only one picture. */
+export function filesText(item: Pick<PortalPostItem, 'channels'>): string {
+  const files = postFiles(item);
+  const videos = files.filter((file) => file.type === 'video').length;
+  const slides = slideCount(item);
+  if (files.length === 0) return 'Text only';
+  // Different files on every channel, or in follow-up posts: count files, not slides.
+  if (slides === files.length) {
+    if (videos === 0) return `${slides} slides`;
+    return videos === slides
+      ? `${slides} slides, all videos`
+      : `${slides} slides, ${videos} ${videos === 1 ? 'is a video' : 'are videos'}`;
+  }
+  const count = (amount: number, one: string) => `${amount} ${amount === 1 ? one : `${one}s`}`;
+  const [{ format }] = files;
+  const shown = format !== 'post' && files.every((file) => file.format === format);
+  const parts = [
+    files.length > videos && count(files.length - videos, 'picture'),
+    videos > 0 && count(videos, 'video'),
+  ].filter(Boolean);
+  return `${parts.join(' and ')}${shown ? `, as a ${format}` : ''}`;
 }
 
 /** What the client reads after a yes. */

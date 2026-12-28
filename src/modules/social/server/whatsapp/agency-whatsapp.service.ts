@@ -413,6 +413,36 @@ export const agencyWhatsAppService = {
   },
 
   /**
+   * What `sendApprovalAlert` would do for this client, to say it before someone presses Send: null
+   * when no WhatsApp message goes, `later` outside the sending hours or within a day of the last one.
+   */
+  async approvalAlertPlan(
+    organizationId: string,
+    customerId: string
+  ): Promise<'now' | 'later' | null> {
+    const client = await prisma.socialCustomer.findFirst({
+      where: { id: customerId, organizationId, deletedAt: null, whatsappApprovalEnabled: true },
+      select: {
+        whatsappPhone: true,
+        whatsappApprovalLastAt: true,
+        approvers: { where: { disabledAt: null }, select: { phone: true } },
+      },
+    });
+    if (!client) return null;
+    const { approvalTemplate, approvalLanguage } = await this.getAgencyNotify(organizationId);
+    const phones = [client.whatsappPhone, ...client.approvers.map((approver) => approver.phone)];
+    if (!approvalTemplate || !approvalLanguage || !phones.some((phone) => toWaId(phone))) {
+      return null;
+    }
+    const now = new Date();
+    const last = client.whatsappApprovalLastAt;
+    const spaced = !last || now.getTime() - last.getTime() >= DAY_MS;
+    if (spaced && insideSendingHours(now)) return 'now';
+    // The hourly run that sends it later only writes to the client's own number.
+    return toWaId(client.whatsappPhone) ? 'later' : null;
+  },
+
+  /**
    * Posts were just sent to the client: WhatsApp them now instead of at the next hourly run.
    * Same switch, hours, spacing and count as the reminders. Never throws.
    */

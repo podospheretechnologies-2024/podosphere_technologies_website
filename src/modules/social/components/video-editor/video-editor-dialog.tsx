@@ -10,10 +10,12 @@ import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { cn } from '@/shared/lib/cn';
 import { fetcher } from '@/shared/lib/fetcher';
 import type { BrandKit } from '../../config/brand-kit';
+import { DEFAULT_MEDIA_FORMAT } from '../../config/media';
 import { findSubtitleStyle, SUBTITLE_ACCENTS } from '../../config/subtitle-styles';
 import { spokenRange } from '../../lib/ai-video/analyze-voice';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
 import { revalidateMediaLibrary, uploadMediaFile } from '../../lib/media.client';
+import { toPostMedia } from '../../lib/post-media';
 import { isHexColour, type SubtitleLook } from '../../lib/video-editor/draw-subtitles';
 import { toHinglish } from '../../lib/video-editor/hinglish';
 import { decodeSound, decodeVideoSound, isSilent } from '../../lib/video-editor/mix-sound';
@@ -386,13 +388,7 @@ function Editor({
         chosenMusic.set(source.id, { name: draft.musicName, sound: music });
       }
       void revalidateMediaLibrary();
-      latestSaved.current({
-        id: item.id,
-        url: item.url,
-        type: 'video',
-        format: media.format,
-        alt: item.alt,
-      });
+      latestSaved.current(toPostMedia(item, media.format ?? DEFAULT_MEDIA_FORMAT));
     });
   }
 

@@ -43,6 +43,7 @@ import {
   PUBLISH_QUEUE_NAME,
 } from '@/modules/social/server/publishing/publish.queue';
 import { getReportQueue, REPORT_QUEUE_NAME } from '@/modules/social/server/reports/report.queue';
+import { getTrendQueue, TREND_QUEUE_NAME } from '@/modules/social/server/trends/trend.queue';
 import {
   getOrderFlowQueue,
   ORDER_FLOW_QUEUE_NAME,
@@ -132,6 +133,7 @@ async function getQueueDepths(): Promise<Record<string, JobCounts>> {
     [INBOX_QUEUE_NAME, getInboxQueue()],
     [META_EVENT_QUEUE_NAME, getMetaEventQueue()],
     [OPS_PORTAL_QUEUE_NAME, getOpsPortalQueue()],
+    [TREND_QUEUE_NAME, getTrendQueue()],
   ] as const;
 
   const counts: Record<string, JobCounts> = {};

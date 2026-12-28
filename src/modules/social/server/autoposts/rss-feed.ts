@@ -10,6 +10,8 @@ export interface FeedItem {
   title: string;
   url: string;
   description: string;
+  /** Null when the feed gives none. */
+  date?: Date | null;
 }
 
 export interface Feed {
@@ -18,14 +20,35 @@ export interface Feed {
   items: FeedItem[];
 }
 
+// Everything here goes through the text once. A lazy regex starts over at every tag that is never
+// closed, and a feed of 5 MB made of those would hold up the whole server.
+
 function unwrapCdata(value: string): string {
-  return value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+  const [first, ...rest] = value.split('<![CDATA[');
+  return first + rest.map((part) => part.replace(']]>', '')).join('');
 }
 
 // Text of the first <tag> in `xml`; namespaced tags like "content:encoded" work too.
 function readTag(xml: string, tag: string): string | null {
-  const match = xml.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i'));
-  return match ? unwrapCdata(match[1]).trim() : null;
+  const open = new RegExp(`<${tag}(?:\\s[^<>]*)?>`, 'i').exec(xml);
+  if (!open) return null;
+  const start = open.index + open[0].length;
+  const length = xml.slice(start).search(new RegExp(`</${tag}>`, 'i'));
+  return length < 0 ? null : unwrapCdata(xml.slice(start, start + length)).trim();
+}
+
+// The <item> (RSS) and <entry> (Atom) blocks.
+function readBlocks(xml: string): string[] {
+  const blocks: string[] = [];
+  const open = /<(item|entry)\b/gi;
+  for (let start = open.exec(xml); start; start = open.exec(xml)) {
+    const close = new RegExp(`</${start[1]}>`, 'gi');
+    close.lastIndex = open.lastIndex;
+    if (!close.test(xml)) break;
+    blocks.push(xml.slice(start.index, close.lastIndex));
+    open.lastIndex = close.lastIndex;
+  }
+  return blocks;
 }
 
 function readAttribute(tag: string, name: string): string | null {
@@ -38,7 +61,7 @@ function readLink(item: string): string | null {
   if (text) {
     return decodeEntities(text);
   }
-  const links = item.match(/<link\b[^>]*>/gi) ?? [];
+  const links = item.match(/<link\b[^<>]*>/gi) ?? [];
   const alternate =
     links.find((link) => (readAttribute(link, 'rel') ?? 'alternate') === 'alternate') ?? links[0];
   const href = alternate ? readAttribute(alternate, 'href') : null;
@@ -47,6 +70,14 @@ function readLink(item: string): string | null {
 
 function toText(value: string | null): string {
   return value ? htmlToText(decodeEntities(value)).replace(/\s+/g, ' ').trim() : '';
+}
+
+function readDate(item: string): Date | null {
+  const text = ['pubDate', 'published', 'updated', 'dc:date']
+    .map((tag) => readTag(item, tag))
+    .find(Boolean);
+  const date = text ? new Date(text) : null;
+  return date && !Number.isNaN(date.getTime()) ? date : null;
 }
 
 function parseItem(item: string, baseUrl: URL): FeedItem | null {
@@ -73,11 +104,12 @@ function parseItem(item: string, baseUrl: URL): FeedItem | null {
     title: toText(readTag(item, 'title')) || url,
     url,
     description: description.slice(0, MAX_DESCRIPTION_LENGTH),
+    date: readDate(item),
   };
 }
 
 export function parseFeed(xml: string, baseUrl: URL): Feed {
-  const blocks = xml.match(/<item\b[\s\S]*?<\/item>|<entry\b[\s\S]*?<\/entry>/gi) ?? [];
+  const blocks = readBlocks(xml);
   if (blocks.length === 0 && !/<(rss|feed|rdf:RDF)\b/i.test(xml)) {
     throw new HttpError(400, 'The link is not an RSS or Atom feed');
   }

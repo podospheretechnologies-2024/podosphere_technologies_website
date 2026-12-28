@@ -48,6 +48,14 @@ export function clientLink(link: string, customerId: string): string {
   return `${link}${link.includes('?') ? '&' : '?'}client=${customerId}`;
 }
 
+/** Opens one post in the calendar. */
+export function postLink(group: string): string {
+  return `/dashboard/social/calendar?post=${group}`;
+}
+
+/** Opens a client's documents in the calendar, together with `clientLink`. */
+export const DOCUMENTS_LINK = '/dashboard/social/calendar?documents=open';
+
 /** Opens the client's chat. Also says which client a `client_message` notification is about. */
 export function clientChatLink(customerId: string): string {
   return `/dashboard/social/client-chat?chat=${customerId}`;

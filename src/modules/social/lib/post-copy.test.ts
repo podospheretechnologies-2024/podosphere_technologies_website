@@ -39,7 +39,9 @@ const original: PostGroup = {
 
 describe('copyOfPost', () => {
   it('takes the channels, texts, media, first comment and tags', () => {
+    const before = structuredClone(original);
     const copy = copyOfPost(original, NOW);
+    expect(original).toEqual(before);
     expect(copy.posts).toEqual(original.posts);
     expect(copy.tags).toEqual(original.tags);
   });
