@@ -1,115 +1,85 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { after } from 'next/server';
-import { bioPageService } from '@/modules/social/server/bio-pages/bio-page.service';
+import { cache } from 'react';
+import { bioJakarta } from '@/modules/social/components/bio/fonts';
+import { BioPageView } from '@/modules/social/components/bio/public/bio-page-view';
+import { imageAtWidth } from '@/modules/social/lib/bio-image';
+import { isClassicPage } from '@/modules/social/lib/bio-look';
+import { refreshPrices } from '@/modules/social/server/bio-pages/bio-prices.service';
+import { bioPublicService } from '@/modules/social/server/bio-pages/bio-public.service';
 import type { PublicBioPage } from '@/modules/social/types/bio';
+import { getServerEnv } from '@/shared/lib/env';
 
 type Params = { params: Promise<{ slug: string }> };
 
 // Public page: always rendered at request time against the database.
 export const dynamic = 'force-dynamic';
 
-const THEMES: Record<string, { page: string; card: string; title: string; sub: string; button: string }> = {
-  light: {
-    page: 'bg-neutral-100 text-neutral-900',
-    card: '',
-    title: 'text-neutral-900',
-    sub: 'text-neutral-500',
-    button: 'bg-white text-neutral-900 shadow-sm ring-1 ring-black/5 hover:bg-neutral-50',
-  },
-  dark: {
-    page: 'bg-neutral-950 text-neutral-50',
-    card: '',
-    title: 'text-neutral-50',
-    sub: 'text-neutral-400',
-    button: 'bg-neutral-800 text-neutral-50 ring-1 ring-white/10 hover:bg-neutral-700',
-  },
-  brand: {
-    page: 'bg-gradient-to-b from-violet-600 to-fuchsia-600 text-white',
-    card: '',
-    title: 'text-white',
-    sub: 'text-white/70',
-    button: 'bg-white/15 text-white ring-1 ring-white/25 backdrop-blur hover:bg-white/25',
-  },
-};
+/** Once per visit, for the head and the body of the page. */
+const loadPage = cache((slug: string) => bioPublicService.getPage(slug));
 
-function theme(name: string) {
-  return THEMES[name] ?? THEMES.light;
+/** The picture of a shared link: the cover, else the first product, else the logo. */
+function shareImage({ look, items }: PublicBioPage): string | null {
+  const picture = look?.coverUrl ?? items.find((item) => item.imageUrl)?.imageUrl ?? look?.logoUrl;
+  return picture ? new URL(imageAtWidth(picture, 1200), getServerEnv().APP_URL).toString() : null;
 }
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug } = await params;
-  const result = await bioPageService.getPublic(slug);
+  const result = await loadPage(slug);
   if (!result) {
     return { title: 'Not found' };
   }
+  const { page } = result;
+  const description = page.headline ?? undefined;
+  const image = shareImage(page);
   return {
-    title: result.page.title,
-    description: result.page.headline ?? undefined,
-    robots: { index: false },
+    // Only the client's name on their own page, not the agency's behind it.
+    title: isClassicPage(page) ? page.title : { absolute: page.title },
+    description,
+    openGraph: {
+      title: page.title,
+      description,
+      type: 'website',
+      ...(image ? { images: [image] } : {}),
+    },
+    robots: { index: !page.noindex },
   };
 }
 
 export default async function BioPage({ params }: Params) {
   const { slug } = await params;
-  const result = await bioPageService.getPublic(slug);
+  const result = await loadPage(slug);
   if (!result) {
     notFound();
   }
 
-  const { id, page } = result;
+  const { id, page, pricesAreOld } = result;
   after(async () => {
     try {
-      await bioPageService.recordView(id);
+      await bioPublicService.recordView(id);
     } catch {
       // View counting must never break the page.
     }
   });
+  if (pricesAreOld) {
+    after(async () => {
+      try {
+        await refreshPrices(id);
+      } catch (error) {
+        // The page is out already; a price that nobody confirms is hidden after a few hours.
+        console.warn('[bio-page] could not refresh prices', error);
+      }
+    });
+  }
 
-  return <BioPageView page={page} />;
-}
-
-function BioPageView({ page }: { page: PublicBioPage }) {
-  const t = theme(page.theme);
-  const initials = page.title.trim().slice(0, 1).toUpperCase() || '•';
-
-  return (
-    <main className={`flex min-h-full flex-1 flex-col items-center px-5 py-14 ${t.page}`}>
-      <div className="flex w-full max-w-md flex-col items-center">
-        {page.avatarUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={page.avatarUrl}
-            alt=""
-            className="h-24 w-24 rounded-full object-cover ring-2 ring-white/20"
-          />
-        ) : (
-          <div className="flex h-24 w-24 items-center justify-center rounded-full bg-white/20 text-3xl font-semibold ring-2 ring-white/20">
-            {initials}
-          </div>
-        )}
-
-        <h1 className={`mt-5 text-center text-xl font-semibold ${t.title}`}>{page.title}</h1>
-        {page.headline && <p className={`mt-1.5 text-center text-sm ${t.sub}`}>{page.headline}</p>}
-
-        <nav className="mt-8 flex w-full flex-col gap-3">
-          {page.links.length === 0 ? (
-            <p className={`text-center text-sm ${t.sub}`}>No links yet.</p>
-          ) : (
-            page.links.map((link) => (
-              <a
-                key={link.id}
-                href={`/bl/${link.id}`}
-                target="_blank"
-                rel="noopener nofollow"
-                className={`block rounded-xl px-5 py-3.5 text-center text-sm font-medium transition ${t.button}`}
-              >
-                {link.label}
-              </a>
-            ))
-          )}
-        </nav>
-      </div>
-    </main>
+  // `contents` keeps the page a direct child of the body for its height.
+  return page.look?.font === 'jakarta' ? (
+    <div className={`contents ${bioJakarta.variable}`}>
+      <BioPageView page={page} />
+    </div>
+  ) : (
+    <BioPageView page={page} />
   );
 }

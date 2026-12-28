@@ -85,7 +85,7 @@ function findStore(scope: ClientScope): Promise<SocialShopifyStore | null> {
   });
 }
 
-async function requireStore(scope: ClientScope): Promise<SocialShopifyStore> {
+export async function requireStore(scope: ClientScope): Promise<SocialShopifyStore> {
   const store = await findStore(scope);
   if (!store) throw new HttpError(400, 'This client has no Shopify store connected.');
   if (!canReadProducts(store)) {

@@ -1,5 +1,5 @@
 import { after, NextResponse } from 'next/server';
-import { bioPageService } from '@/modules/social/server/bio-pages/bio-page.service';
+import { bioPublicService } from '@/modules/social/server/bio-pages/bio-public.service';
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -10,14 +10,14 @@ export async function GET(_request: Request, context: Context) {
     return new NextResponse('Not found', { status: 404 });
   }
 
-  const destination = await bioPageService.resolveRedirect(trimmed);
+  const destination = await bioPublicService.resolveLink(trimmed);
   if (!destination) {
     return new NextResponse('Not found', { status: 404 });
   }
 
   after(async () => {
     try {
-      await bioPageService.recordClick(trimmed);
+      await bioPublicService.recordLinkClick(trimmed);
     } catch {
       // Click logging must never break the redirect.
     }

@@ -1,8 +1,19 @@
 import 'server-only';
 import type { SlideLook } from '../../../config/ai-team';
-import { luminance, parseHexColour } from '../../../lib/colour';
+import {
+  contrast,
+  luminance,
+  mix,
+  NEAR_BLACK,
+  parseHexColour,
+  readableOn,
+  TEXT_CONTRAST,
+  WHITE,
+} from '../../../lib/colour';
 import type { BrandVisuals } from '../../media/template-renderer';
 import type { MarkStyle } from './shape-text';
+
+export { contrast, mix, NEAR_BLACK, readableOn, TEXT_CONTRAST, WHITE };
 
 /**
  * All colours of a slide. Brand colours come from any client (a yellow, a white, a pastel), so every
@@ -24,27 +35,11 @@ export interface SlideTheme {
   shadow: number;
 }
 
-export const WHITE = '#FFFFFF';
-export const NEAR_BLACK = '#0B0B12';
 const WARM_WHITE = '#F7F4EE';
-/** WCAG AA: running text, and the large title. */
-export const TEXT_CONTRAST = 4.5;
+/** WCAG AA for the large title. */
 export const TITLE_CONTRAST = 3;
 
-export function contrast(a: string, b: string): number {
-  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
-  return (light + 0.05) / (dark + 0.05);
-}
-
 const channels = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
-
-export function mix(from: string, to: string, share: number): string {
-  const target = channels(to);
-  return `#${channels(from)
-    .map((value, index) => Math.round(value + (target[index]! - value) * share))
-    .map((value) => value.toString(16).padStart(2, '0'))
-    .join('')}`.toUpperCase();
-}
 
 /** How different two colours look, 0 to about 765. Contrast alone calls yellow and white the same. */
 function difference(a: string, b: string): number {
@@ -54,12 +49,6 @@ function difference(a: string, b: string): number {
   return Math.sqrt(
     (2 + red / 256) * (r1 - r2) ** 2 + 4 * (g1 - g2) ** 2 + (2 + (255 - red) / 256) * (b1 - b2) ** 2
   );
-}
-
-/** White when it is readable, else near black, else black (a middle grey needs it). */
-export function readableOn(background: string): string {
-  if (contrast(WHITE, background) >= TEXT_CONTRAST) return WHITE;
-  return contrast(NEAR_BLACK, background) >= TEXT_CONTRAST ? NEAR_BLACK : '#000000';
 }
 
 /** The colour moved towards another one, in steps, until it passes; null when it never does. */

@@ -2,7 +2,7 @@
 
 import dayjs from 'dayjs';
 import Link from 'next/link';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { ApiError } from '@/shared/lib/fetcher';
 import { AI_PROMPT_MAX_LENGTH } from '../../../config/ai';
@@ -18,6 +18,7 @@ import {
 import { useAiStatus } from '../../../hooks/use-ai-status';
 import { useChannels } from '../../../hooks/use-channels';
 import { usePostRights } from '../../../hooks/use-client-rights';
+import { useDebounced } from '../../../hooks/use-debounced';
 import { generatePosts } from '../../../lib/ai.client';
 import { postRightsHint } from '../../../lib/post-rights';
 import { outdatedParts, sameBasis, type CaptionBasis } from '../../../lib/caption-facts';
@@ -47,15 +48,6 @@ import { draftCount, isUsable, SaveStep, type PickedChannels } from './save-step
 import { useShopProducts } from './use-shop-products';
 
 const SEARCH_WAIT_MS = 400;
-
-function useDebounced(value: string, wait: number): string {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), wait);
-    return () => clearTimeout(timer);
-  }, [value, wait]);
-  return settled;
-}
 
 /** Feed and pin to every channel that can take it; a story only when somebody asks for one. */
 function defaultChannels(channels: readonly ChannelItem[]): PickedChannels {
