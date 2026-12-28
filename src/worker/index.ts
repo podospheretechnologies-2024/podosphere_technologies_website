@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { startAutomationWorker } from '@/modules/social/server/automation/automation.worker';
 import { startInboxWorker } from '@/modules/social/server/inbox/inbox-auto.worker';
+import { startMetaEventWorker } from '@/modules/social/server/meta-events/meta-event.worker';
 import { startOpsPortalWorker } from '@/modules/social/server/ops-portal/portal-events.worker';
 import { startPublishWorker } from '@/modules/social/server/publishing/publish.worker';
 import { startAdsWorker } from '@/modules/social/server/ads/ads.worker';
@@ -33,6 +34,7 @@ async function main() {
     await startGoogleSheetsWorker(), // Google Sheets sync every 15 min
     await startPodoCrmPingWorker(), // PodoCRM link keep-alive ping, daily
     await startInboxWorker(), // auto replies to Instagram and Facebook chats
+    await startMetaEventWorker(), // Meta webhook events every 5 min, missed leads every 6 h
     await startOpsPortalWorker(), // signed webhooks to the Operations portal
   ];
   console.log('[worker] started');

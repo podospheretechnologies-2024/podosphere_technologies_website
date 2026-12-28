@@ -10,10 +10,12 @@ export async function GET(request: NextRequest) {
     const scope = await getClientScope('leads');
     await planService.assertFeature(scope.organizationId, 'leads');
     const stage = request.nextUrl.searchParams.get('stage') ?? undefined;
+    const formId = request.nextUrl.searchParams.get('formId') ?? undefined;
     const assigneeParam = request.nextUrl.searchParams.get('assigneeId');
     const options = {
       withAnswers: true,
       ...(stage ? { stage } : {}),
+      ...(formId ? { formId } : {}),
       ...(assigneeParam === null
         ? {}
         : { assigneeId: assigneeParam === '' || assigneeParam === 'unassigned' ? null : assigneeParam }),

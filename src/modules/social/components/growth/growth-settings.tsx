@@ -562,7 +562,7 @@ function GoalsPanel({ canReview, onChange }: { canReview: boolean; onChange: () 
         <span>
           <span className="text-foreground font-medium">Ad suggestions</span>
           <br />
-          Suggestions only. Podo Social never changes a budget or pauses an ad.
+          Suggestions only. Nothing here changes a budget or pauses an ad by itself.
         </span>
       </label>
       <Field label="Brand facts the AI may use (promise, founder, stores, season). No offers or prices it should invent.">

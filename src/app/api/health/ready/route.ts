@@ -27,6 +27,10 @@ import {
   INTEGRATION_QUEUE_NAME,
 } from '@/modules/social/server/integrations/integration.queue';
 import {
+  getMetaEventQueue,
+  META_EVENT_QUEUE_NAME,
+} from '@/modules/social/server/meta-events/meta-event.queue';
+import {
   getOpsPortalQueue,
   OPS_PORTAL_QUEUE_NAME,
 } from '@/modules/social/server/ops-portal/portal-events.queue';
@@ -126,6 +130,7 @@ async function getQueueDepths(): Promise<Record<string, JobCounts>> {
     [GOOGLE_SHEETS_QUEUE_NAME, getGoogleSheetsQueue()],
     [PODOCRM_PING_QUEUE_NAME, getPodoCrmPingQueue()],
     [INBOX_QUEUE_NAME, getInboxQueue()],
+    [META_EVENT_QUEUE_NAME, getMetaEventQueue()],
     [OPS_PORTAL_QUEUE_NAME, getOpsPortalQueue()],
   ] as const;
 

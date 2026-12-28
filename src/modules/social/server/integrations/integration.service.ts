@@ -14,6 +14,7 @@ import type {
   ConnectUrlResponse,
   PendingPagesResponse,
 } from '../../types/integration';
+import { INSIGHTS_KIND } from '../../config/daily-metrics';
 import { hasAccountPicker } from '../../config/channel-traits';
 import { CHANNEL_MAPPING_SELECT, moveChannelRows } from '../customers/channel-mapping';
 import { integrationRegistry } from './core/integration.registry';
@@ -204,7 +205,18 @@ async function persistConnectedAccounts(
     if (isMetaPagesProvider(identifier)) {
       const meta = details.metadata as { facebookPageId?: string } | undefined;
       const pageId = identifier === 'facebook' ? details.internalId : meta?.facebookPageId;
-      void trySubscribePageAfterConnect(pageId, details.accessTokenPlain);
+      void trySubscribePageAfterConnect(pageId, details.accessTokenPlain, {
+        organizationId,
+        id: saved.id,
+      });
+
+      // The saved reason for missing numbers is about the old connection.
+      await prisma.socialSyncState
+        .updateMany({
+          where: { integrationId: saved.id, kind: INSIGHTS_KIND },
+          data: { lastError: null, failures: 0 },
+        })
+        .catch((error) => console.error('[social] could not reset the insights state', error));
 
       // ~90-day media/insights backfill (analytics worker skips if already done).
       void getAnalyticsQueue()

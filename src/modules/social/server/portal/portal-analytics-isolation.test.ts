@@ -12,6 +12,7 @@ vi.mock('@/shared/lib/prisma', () => {
       socialIntegration: model(),
       socialInsightDaily: model(),
       socialExternalPost: model(),
+      socialAudienceSnapshot: model(),
     },
   };
 });
@@ -76,5 +77,36 @@ describe('portal analytics tenant isolation', () => {
     db.socialIntegration.findMany.mockResolvedValueOnce([]);
     await portalAnalyticsService.get({ organizationId: 'org-a', customerId: 'client-a' });
     expect(db.socialExternalPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it('reads the audience of the scoped channels only', async () => {
+    db.socialIntegration.findMany.mockResolvedValueOnce([
+      { id: 'ig', name: 'Shop', picture: null, providerIdentifier: 'instagram' },
+    ]);
+    db.socialInsightDaily.groupBy.mockResolvedValueOnce([
+      { integrationId: 'ig', metric: 'reach.followers', _sum: { value: 1 } },
+      { integrationId: 'ig', metric: 'reach.non_followers', _sum: { value: 3 } },
+    ]);
+    const cities = ['Jaipur', 'Delhi', 'Mumbai', 'Pune'].map((key) => ({ key, value: 5 }));
+    db.socialAudienceSnapshot.findMany.mockResolvedValueOnce([
+      {
+        integrationId: 'ig',
+        month: new Date('2026-12-01'),
+        kind: 'follower',
+        breakdown: 'city',
+        rows: cities,
+      },
+    ]);
+    const { channels } = await portalAnalyticsService.get({
+      organizationId: 'org-a',
+      customerId: 'client-a',
+    });
+    expect(channels[0]).toMatchObject({
+      followerReachShare: 25,
+      topCities: ['Jaipur', 'Delhi', 'Mumbai'],
+    });
+    for (const read of [db.socialInsightDaily.groupBy, db.socialAudienceSnapshot.findMany]) {
+      expect(whereOf(read)).toMatchObject({ integrationId: { in: ['ig'] } });
+    }
   });
 });
