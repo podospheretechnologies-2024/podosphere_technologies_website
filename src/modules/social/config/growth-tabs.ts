@@ -6,6 +6,7 @@ export const GROWTH_TABS = [
   { id: 'campaigns', label: 'Campaign plan' },
   { id: 'content', label: 'Content' },
   { id: 'blogs', label: 'Blogs' },
+  { id: 'products', label: 'Product posts' },
   { id: 'images', label: 'Images' },
   { id: 'website', label: 'Website' },
   { id: 'ideas', label: 'Ideas' },
