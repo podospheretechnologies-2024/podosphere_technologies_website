@@ -2,12 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { KeyRound, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
+import { Ellipsis, KeyRound, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { apiFetch } from '@/shared/lib/fetcher';
 import { cn } from '@/shared/lib/cn';
 import { portalTabIcons } from '../../config/portal-tab-icons';
-import type { PortalTabId } from '../../config/portal-tabs';
+import { phoneBarTabs, type PortalTabId } from '../../config/portal-tabs';
 import { usePortalChatUnread } from '../../hooks/use-client-chat';
 import { IconRail, iconRailItemClass, RailBadge, type IconRailItem } from './icon-rail';
 
@@ -53,7 +53,7 @@ function ThemeSwitch({
     <div
       role="group"
       aria-label="Color mode"
-      className="border-border bg-surface-muted/60 flex h-7 items-center rounded-md border p-px"
+      className="border-border bg-surface-muted/60 flex h-7 w-fit items-center rounded-md border p-px max-md:h-auto"
     >
       {options.map(({ value, label, icon: Icon }) => (
         <button
@@ -63,7 +63,7 @@ function ThemeSwitch({
           aria-pressed={theme === value}
           title={`${label} mode`}
           className={cn(
-            'inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] leading-none font-medium transition',
+            'inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] leading-none font-medium transition max-md:h-10 max-md:px-4 max-md:text-sm',
             theme === value
               ? 'bg-surface text-foreground shadow-sm'
               : 'text-muted-foreground hover:text-foreground'
@@ -119,6 +119,10 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
     const badge = item.id === 'chat' ? chatUnread : undefined;
     return [{ key: item.id, label: item.label, href: item.href, icon, badge }];
   });
+  const barItems = phoneBarTabs(nav.map((item) => item.id)).flatMap(
+    (id) => railItems.find((item) => item.key === id) ?? []
+  );
+  const inMenuOnly = railItems.filter((item) => !barItems.includes(item));
   const current = nav.find((item) => isActive(item.href));
   const homeHref = nav[0]?.href ?? '/portal';
   const initial = (branding.name || 'P').slice(0, 1).toUpperCase();
@@ -150,7 +154,9 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
             {logo}
           </span>
           <div className="min-w-0 leading-tight">
-            <p className="truncate text-sm font-semibold">{current?.label ?? branding.portalTitle}</p>
+            <p className="truncate text-sm font-semibold">
+              {current?.label ?? branding.portalTitle}
+            </p>
             {clientName ? (
               <p className="text-muted-foreground truncate text-[11px]">{clientName}</p>
             ) : null}
@@ -159,12 +165,12 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
         <button
           type="button"
           aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
-          className="hover:bg-surface-muted relative rounded-lg p-2"
+          className="hover:bg-surface-muted relative -my-1 rounded-lg p-2.5"
           onClick={() => setMobileOpen((open) => !open)}
         >
           {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
           {!mobileOpen && chatUnread > 0 ? (
-            <span className="bg-danger absolute top-1 right-1 size-2 rounded-full" />
+            <span className="bg-danger absolute top-1.5 right-1.5 size-2 rounded-full" />
           ) : null}
         </button>
       </header>
@@ -177,7 +183,7 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
             <button
               type="button"
               aria-label="Close menu"
-              className="hover:bg-surface-muted rounded-lg p-2"
+              className="hover:bg-surface-muted -my-1 rounded-lg p-2.5"
               onClick={() => setMobileOpen(false)}
             >
               <X className="size-5" />
@@ -280,40 +286,55 @@ export function PortalShell({ branding, nav, clientName, children }: Props) {
               onClick={() => void logout()}
               disabled={loggingOut}
               title="Sign out"
-              className="text-muted-foreground hover:bg-surface-muted hover:text-foreground shrink-0 rounded-lg p-2 transition"
+              className="text-muted-foreground hover:bg-surface-muted hover:text-foreground shrink-0 rounded-lg p-3 transition"
             >
               <LogOut className="size-4" />
             </button>
           </header>
 
           <main className="bg-surface min-w-0 flex-1 overflow-x-hidden p-4 pb-24 md:p-5 md:pb-5">
-            <div className="mx-auto w-full min-w-0 max-w-full">{children}</div>
+            <div className="mx-auto w-full max-w-full min-w-0">{children}</div>
           </main>
         </div>
       </div>
 
-      {/* Phone bottom bar — first 5 enabled tabs */}
-      <nav className="border-border bg-surface fixed inset-x-0 bottom-0 z-20 flex border-t md:hidden">
-        {railItems.slice(0, 5).map((item) => {
+      {/* Phone bottom bar: what a client needs most, and the menu for the rest */}
+      <nav
+        aria-label="Main tabs"
+        className="border-border bg-surface fixed inset-x-0 bottom-0 z-20 flex border-t md:hidden"
+      >
+        {barItems.map((item) => {
           const Icon = item.icon;
           return (
-            <Link
-              key={item.key}
-              href={item.href}
-              className={cn(
-                'flex flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[10px] font-semibold',
-                isActive(item.href) ? 'text-foreground' : 'text-muted-foreground'
-              )}
-            >
+            <Link key={item.key} href={item.href} className={barItemClass(isActive(item.href))}>
               <span className="relative">
                 <Icon className="size-5" />
                 <RailBadge count={item.badge} />
               </span>
-              <span className="truncate">{item.label}</span>
+              <span className="max-w-full truncate">{item.label}</span>
             </Link>
           );
         })}
+        <button
+          type="button"
+          aria-expanded={mobileOpen}
+          onClick={() => setMobileOpen(true)}
+          className={barItemClass(inMenuOnly.some((item) => isActive(item.href)))}
+        >
+          <span className="relative">
+            <Ellipsis className="size-5" />
+            <RailBadge count={inMenuOnly.reduce((sum, item) => sum + (item.badge ?? 0), 0)} />
+          </span>
+          More
+        </button>
       </nav>
     </div>
+  );
+}
+
+function barItemClass(active: boolean): string {
+  return cn(
+    'flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[10px] font-semibold',
+    active ? 'text-foreground' : 'text-muted-foreground'
   );
 }

@@ -73,7 +73,7 @@ export async function requirePortalPage(tabId?: PortalTabId): Promise<PortalPage
 
   const nav: PortalNavItem[] = tabs.map((tab) => ({
     id: tab.id,
-    label: tab.label,
+    label: tab.clientLabel ?? tab.label,
     href: tab.href,
   }));
 
