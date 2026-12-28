@@ -42,6 +42,7 @@ import {
   type TrafficDay,
 } from './growth-metrics';
 import { fetchStoreInsights, insightsDue, type StoreInsights } from './shopify-insights';
+import { postSalesRepository } from '../post-sales/post-sales.repository';
 import { fetchStoreCustomers } from './shopify-customers';
 import { resolveStoreToken, withTokenLock } from './shopify-token';
 
@@ -234,9 +235,13 @@ export const shopifyService = {
         // Read again on the first sync: the numbers may belong to another store.
         insights: Prisma.DbNull,
         insightsAt: null,
+        postSalesSyncedAt: null,
+        postSalesState: null,
+        postSalesError: null,
         // Token-only stores cannot verify webhook HMAC — keep live events off.
         ...(usingToken ? { webhooksEnabled: false as const } : {}),
       };
+      await postSalesRepository.dropOtherShops(customerId, shopDomain);
       const store = await prisma.socialShopifyStore.upsert({
         where: { customerId },
         update: data,
@@ -350,7 +355,11 @@ export const shopifyService = {
           // Read again on the first sync: the numbers may belong to another store.
           insights: Prisma.DbNull,
           insightsAt: null,
+          postSalesSyncedAt: null,
+          postSalesState: null,
+          postSalesError: null,
         };
+        await postSalesRepository.dropOtherShops(pending.customerId, pending.shopDomain);
         const store = await prisma.socialShopifyStore.upsert({
           where: { customerId: pending.customerId },
           update: data,
