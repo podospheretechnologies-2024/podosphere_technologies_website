@@ -143,7 +143,7 @@ function TopicPanel({ clientId, topic, list, canDraft, onChanged }: TopicPanelPr
             maxLength={YOUTUBE_TOPIC_MAX_LENGTH}
             aria-label="Topic"
             placeholder="e.g. silk sarees"
-            className="min-w-0 flex-1 sm:max-w-72"
+            className="min-w-48 flex-1 sm:max-w-72"
           />
           <Button
             type="submit"

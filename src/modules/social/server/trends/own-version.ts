@@ -23,7 +23,7 @@ export function ownVersionTask(): string {
 You get the text and the numbers of that reel, not the video. Never say what is seen or heard in it.
 
 - hookType: the kind of opening in a few words, e.g. "question", "number of steps", "before and after", "mistake to avoid".
-- whyItWorked: 1 sentence on what probably made this kind of post do better than usual. Say "probably"; you cannot know it.
+- whyItWorked: 1 sentence on what probably made this kind of post do better than usual. Say "probably"; you cannot know it. When its numbers are not above usual, say that instead.
 - hook: the opening line of the client's own post, at most 160 characters.
 - format: reel, unless another format clearly suits this client better.
 - caption: the full draft of the caption, ready for a person to check, in the voice and the language of the brand kit. Plain text.

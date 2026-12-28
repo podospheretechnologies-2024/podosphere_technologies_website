@@ -46,8 +46,11 @@ export function TrendReels({ clientId, canDraft }: TrendReelsProps) {
     return error ? <ErrorLine error={errorText(error)} /> : <Empty>Loading reels…</Empty>;
   }
 
+  const withReels = data.accounts.filter(({ id }) =>
+    data.reels.some((reel) => reel.accountId === id)
+  );
   // An account that was removed must not leave an empty list behind.
-  const chosen = data.accounts.some((account) => account.id === accountId) ? accountId : ALL;
+  const chosen = withReels.some((account) => account.id === accountId) ? accountId : ALL;
   const reels = data.reels.filter((reel) => chosen === ALL || reel.accountId === chosen);
   const shown = showAll ? reels : reels.slice(0, SHOWN_AT_FIRST);
 
@@ -68,12 +71,12 @@ export function TrendReels({ clientId, canDraft }: TrendReelsProps) {
       {data.accounts.length > 0 && (
         <>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            {data.accounts.length > 1 && (
+            {withReels.length > 1 && (
               <SegmentedControl
                 label="Account"
                 options={[
                   { value: ALL, label: 'All accounts' },
-                  ...data.accounts.map(({ id, handle }) => ({ value: id, label: `@${handle}` })),
+                  ...withReels.map(({ id, handle }) => ({ value: id, label: `@${handle}` })),
                 ]}
                 value={chosen}
                 onChange={setAccountId}
@@ -159,7 +162,7 @@ function VersionNote({ version: { item, idea } }: { version: OwnVersion }) {
       ) : (
         <>
           <p className="font-medium">Format: reel</p>
-          {item.detail && <p>Why this one: {item.detail}</p>}
+          {item.detail && <p>Its numbers: {item.detail}</p>}
           <p>
             Watch how it opens, how long it is and how it ends. Then write your own for this client.
             The draft stays on hold until the [HOLD] part is gone.

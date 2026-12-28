@@ -405,7 +405,7 @@ function toJson(ideas: readonly StoredIdea[]): Prisma.InputJsonValue {
 function formatBrief({ sourceName, detail, link }: SocialTrendItem): string {
   return [
     `Our own version of a post of ${sourceName}, for its format only: ${link}`,
-    ...(detail ? [`Why this one: ${detail}`] : []),
+    ...(detail ? [`Its numbers: ${detail}`] : []),
     'Film it new. Do not use their words, pictures, video or sound edit.',
   ].join('\n');
 }
