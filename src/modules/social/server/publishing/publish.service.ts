@@ -5,6 +5,7 @@ import { optionsForProvider, readChannelOptions } from '../../config/channel-opt
 import { supportsFirstComment } from '../../config/channel-traits';
 import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import type { MediaFormat } from '../../config/media';
+import { readMediaFormat, withPostFormat } from '../../lib/post-media';
 import type { PostMedia } from '../../types/post';
 import { waitsForClientApproval } from '../approvals/client-approval';
 import { integrationRegistry } from '../integrations/core/integration.registry';
@@ -63,14 +64,16 @@ async function loadItem(provider: SocialProvider, post: PublishablePost): Promis
   const storage = getStorage();
   const appUrl = getServerEnv().APP_URL;
 
-  function toMedia({ id, type, alt }: Pick<PostMedia, 'id' | 'type' | 'alt'>): PublishMedia {
+  function toMedia({ id, type, alt, format }: Omit<PostMedia, 'url'>): PublishMedia {
     const row = rowById.get(id);
     if (!row) {
       throw new BadBodyError(provider.identifier, 'An attached media file was deleted');
     }
     return {
       type,
-      format: row.format.toLowerCase() as MediaFormat,
+      // What was picked for this post, and what the client said yes to. Posts from before this was
+      // kept go out in the format of the library.
+      format: readMediaFormat(format) ?? (row.format.toLowerCase() as MediaFormat),
       mimeType: row.mimeType ?? 'application/octet-stream',
       alt,
       url: new URL(row.path, appUrl).toString(),
@@ -79,7 +82,7 @@ async function loadItem(provider: SocialProvider, post: PublishablePost): Promis
     };
   }
 
-  const media = items.map(toMedia);
+  const media = withPostFormat(items.map(toMedia));
   if (thumbnailId) {
     // Checked when it was saved, but the post or the file may belong to someone else by now.
     const problem = thumbnailProblem(
@@ -226,7 +229,14 @@ async function failPost(
 ): Promise<'failed'> {
   await publishRepository.markFailed(post, { platform, message, body });
   void notificationService
-    .postFailed(post.organizationId, post.customerId, platform, message)
+    .postFailed(post.organizationId, {
+      customerId: post.customerId,
+      group: post.group,
+      platform,
+      message,
+      // A comment only runs once the post before it is published.
+      underLivePost: Boolean(post.parentPostId),
+    })
     .catch((err) => console.error('[publish] post_failed notify failed', err));
   void portalEvents.postFailed(post.organizationId, post.id, message);
   await continueRecurrence(post);
@@ -246,7 +256,7 @@ async function holdPost(
     void notificationService
       .publishHeld(post.organizationId, {
         customerId: post.customerId,
-        customerName: post.customer?.name ?? 'a client',
+        customerName: post.customer?.name ?? null,
         group: post.group,
         reason,
       })

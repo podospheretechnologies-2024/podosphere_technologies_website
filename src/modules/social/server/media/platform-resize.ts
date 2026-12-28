@@ -23,12 +23,15 @@ export interface PlatformResizeResult {
   key: PlatformImageSizeKey;
 }
 
-/** Read width/height without mutating pixels. */
+/** Width and height as people see the picture: phones store a turned photo with a note to turn it. */
 export async function readImageDimensions(input: Buffer): Promise<ImageDimensions | null> {
   try {
     const meta = await sharp(input).metadata();
     if (!meta.width || !meta.height) return null;
-    return { width: meta.width, height: meta.height };
+    const turned = (meta.orientation ?? 1) >= 5;
+    return turned
+      ? { width: meta.height, height: meta.width }
+      : { width: meta.width, height: meta.height };
   } catch {
     return null;
   }

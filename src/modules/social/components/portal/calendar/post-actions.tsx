@@ -11,6 +11,7 @@ import {
   decisionError,
   isChanged,
   leaveNote,
+  slideCount,
 } from '../../../lib/portal-content.client';
 import type { PortalPostItem, PortalPostState } from '../../../types/portal-content';
 
@@ -47,6 +48,9 @@ export function PostActions({
 }: PostActionsProps) {
   const [writing, setWriting] = useState<'change' | 'note' | null>(null);
   const [text, setText] = useState('');
+  /** 0 = the whole post. */
+  const [slide, setSlide] = useState(0);
+  const slides = slideCount(item);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(notice ?? null);
   const [noted, setNoted] = useState(false);
@@ -86,7 +90,7 @@ export function PostActions({
     }
     void run(async () => {
       if (writing === 'change') {
-        await askForChange(item.group, value);
+        await askForChange(item.group, value, slide || undefined);
         onDecided({
           state: 'changes_asked',
           text: 'We told the team. The post is on hold while they work on your change.',
@@ -112,6 +116,24 @@ export function PostActions({
     >
       {writing ? (
         <form onSubmit={send} className="space-y-3">
+          {writing === 'change' && slides > 0 && (
+            <label className="block text-sm font-medium">
+              What is it about?
+              <select
+                value={slide}
+                disabled={busy}
+                onChange={(event) => setSlide(Number(event.target.value))}
+                className="border-border bg-surface focus-visible:outline-primary mt-1.5 h-11 w-full rounded-lg border px-3 text-sm font-normal focus-visible:outline-2"
+              >
+                <option value={0}>The whole post</option>
+                {Array.from({ length: slides }, (_, index) => (
+                  <option key={index} value={index + 1}>
+                    Slide {index + 1}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="block text-sm font-medium">
             {writing === 'change' ? 'What should change?' : 'Your note'}
             <textarea

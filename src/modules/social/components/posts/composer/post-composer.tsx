@@ -1,7 +1,7 @@
 'use client';
 
 import { Calendar, ChevronDown, Clock, Repeat, Sparkles, Tag } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
@@ -23,12 +23,14 @@ import { usePostGroup } from '../../../hooks/use-posts';
 import { useHashtagGroups, useSignatures } from '../../../hooks/use-settings';
 import { generatePosts, splitIntoThread } from '../../../lib/ai.client';
 import { fetchGoogleSheetsContent } from '../../../lib/google-sheets.client';
+import { copyOfPost } from '../../../lib/post-copy';
 import {
   nextPostSlot,
   nextSlotDateTimeLocal,
   savePost,
   toDateTimeLocal,
 } from '../../../lib/posts.client';
+import { mediaInput, withPostFormat } from '../../../lib/post-media';
 import type { CaptionTonePresetId } from '../../../server/ai/presets';
 import { contentKey } from '../../../server/posts/draft-approval';
 import type { AvailableProvider, ChannelItem } from '../../../types/integration';
@@ -37,10 +39,19 @@ import type { SignatureItem, TemplateItem } from '../../../types/settings';
 import { CaptionTonePicker } from '../../ai/caption-tone-picker';
 import { ProviderMark } from '../../channels/provider-mark';
 import { ClientNotesList } from '../client-notes-list';
+import { PostChanges } from '../post-changes';
 import { ChannelOptionsArea, type OptionsByChannel } from './channel-options';
 import { ChannelSelector, relatedChannels } from './channel-selector';
+import {
+  CLOSE_QUESTION,
+  composerChanged,
+  mayCloseComposer,
+  type ComposerContent,
+} from './composer-changes';
 import { HashtagSelect } from './hashtag-select';
+import { PostHelper } from './post-helper';
 import { PostPreview } from './post-preview';
+import { firstProblem, PublishChecks } from './publish-checks';
 import {
   RecurrencePicker,
   recurrenceDraftToPayload,
@@ -69,6 +80,8 @@ interface PostComposerProps {
   open: boolean;
   /** Group id of the post being edited, or null to create a new post. */
   group: string | null;
+  /** Group id of the post a new post is filled with. That post itself stays as it is. */
+  copyFrom?: string;
   /** Pre-filled publish date for new posts (datetime-local value). */
   defaultDate?: string;
   /** Pre-filled thread for new posts, e.g. a variation from the AI Studio. */
@@ -96,38 +109,46 @@ function toggle(ids: string[], id: string): string[] {
 export function PostComposer({
   open,
   group,
+  copyFrom,
   defaultDate,
   initialItems,
   onClose,
   onSaved,
 }: PostComposerProps) {
+  const source = group ?? copyFrom ?? null;
   const { data: channelsData, error: channelsError } = useChannels();
-  const { data: groupData, error: groupError } = usePostGroup(open ? group : null);
+  const { data: groupData, error: groupError } = usePostGroup(open ? source : null);
   // Signatures are optional: if they fail to load the composer still opens.
   const { data: signatures, error: signaturesError } = useSignatures();
   const loadError = channelsError ?? groupError;
+  const formRef = useRef<ComposerHandle>(null);
+  const mayClose = () => formRef.current?.mayClose() ?? true;
+  const title = group ? 'Edit post' : copyFrom ? 'Duplicate post' : 'Create Post';
 
   return (
-    <Modal open={open} size="xl" title={group ? 'Edit post' : 'Create Post'} onClose={onClose}>
+    <Modal open={open} size="xl" title={title} onClose={onClose} mayClose={mayClose}>
       {!open ? null : loadError ? (
         <p className="text-danger text-sm">
           {loadError instanceof Error ? loadError.message : 'Could not load the post'}
         </p>
-      ) : !channelsData || (group && !groupData) || (!signatures && !signaturesError) ? (
+      ) : !channelsData || (source && !groupData) || (!signatures && !signaturesError) ? (
         <p className="text-muted-foreground text-sm">Loading…</p>
       ) : (
         <ComposerForm
+          ref={formRef}
           key={
-            group ?? `new:${defaultDate ?? ''}:${initialItems?.[0]?.content?.slice(0, 64) ?? ''}`
+            source ?? `new:${defaultDate ?? ''}:${initialItems?.[0]?.content?.slice(0, 64) ?? ''}`
           }
           group={group}
-          initial={groupData}
+          initial={groupData && !group ? copyOfPost(groupData) : groupData}
           defaultDate={defaultDate}
           initialItems={initialItems}
           channels={channelsData.channels}
           providers={channelsData.providers}
           signatures={signatures ?? []}
-          onCancel={onClose}
+          onCancel={() => {
+            if (mayClose()) onClose();
+          }}
           onSaved={onSaved}
         />
       )}
@@ -135,7 +156,13 @@ export function PostComposer({
   );
 }
 
+/** Asked by the dialog around the form before it closes. */
+interface ComposerHandle {
+  mayClose: () => boolean;
+}
+
 interface ComposerFormProps {
+  ref: Ref<ComposerHandle>;
   group: string | null;
   initial?: PostGroup;
   defaultDate?: string;
@@ -148,6 +175,7 @@ interface ComposerFormProps {
 }
 
 function ComposerForm({
+  ref,
   group,
   initial,
   defaultDate,
@@ -186,9 +214,10 @@ function ComposerForm({
   const [tagsOpen, setTagsOpen] = useState(false);
   const [recurrenceOpen, setRecurrenceOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [date, setDate] = useState(() =>
-    initial ? toDateTimeLocal(initial.publishDate) : (defaultDate ?? nextPostSlot())
-  );
+  const [date, setDate] = useState(() => {
+    if (!initial) return defaultDate ?? nextPostSlot();
+    return initial.publishDate ? toDateTimeLocal(initial.publishDate) : '';
+  });
   const [saving, setSaving] = useState<PostSaveType | null>(null);
   const [splitting, setSplitting] = useState(false);
   const [aiDraftOpen, setAiDraftOpen] = useState(false);
@@ -196,10 +225,33 @@ function ComposerForm({
   const [tonePresetId, setTonePresetId] = useState<CaptionTonePresetId | null>(null);
   const [generatingAi, setGeneratingAi] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [videoLengths, setVideoLengths] = useState<Record<string, number>>({});
+  const content: ComposerContent = {
+    selectedIds,
+    items,
+    tagIds,
+    firstComment,
+    options,
+    recurrence,
+    date,
+  };
+  const [opened] = useState(content);
   const { data: aiStatus } = useAiStatus();
   const busy = saving !== null || splitting || generatingAi;
   const lastSheetAutoContentRef = useRef<string | null>(null);
-  const skipSheetAuto = Boolean(group || initialItems?.length);
+  useImperativeHandle(ref, () => ({
+    mayClose: () =>
+      mayCloseComposer(
+        {
+          saving: saving !== null,
+          changed:
+            composerChanged(opened, content, lastSheetAutoContentRef.current) ||
+            Boolean(aiIdea.trim() && aiIdea !== items[0]?.content),
+        },
+        () => window.confirm(CLOSE_QUESTION)
+      ),
+  }));
+  const skipSheetAuto = Boolean(initial || initialItems?.length);
   const bestTimesChannelId = selectedIds[0] ?? null;
   const { data: bestTimes } = useBestTimes(bestTimesChannelId);
   const suggestedSlot = bestTimes?.suggested[0] ?? null;
@@ -244,6 +296,22 @@ function ComposerForm({
     const channel = channels.find((entry) => entry.id === channelId);
     return channel && optionsForProvider(options[channelId], channel.providerIdentifier);
   }
+
+  // The same rules the server checks, plus the length of a video, which only the browser knows.
+  const checkedItems = items.map((item) => ({
+    content: item.content,
+    media: withPostFormat(item.media).map((media) => ({
+      ...media,
+      durationSeconds: videoLengths[media.id],
+    })),
+  }));
+  const checkedChannels = selectedChannels.map((channel) => ({
+    ...channel,
+    options: optionsFor(channel.id),
+  }));
+  const problem = firstProblem(checkedChannels, checkedItems);
+  const clientIds = new Set(selectedChannels.map((channel) => channel.customer?.id ?? null));
+  const postClientId = clientIds.size === 1 ? [...clientIds][0] : null;
 
   // The server decides the same way: what is agreed stays agreed until the client would see
   // something else, so not when only the date changes.
@@ -300,7 +368,7 @@ function ComposerForm({
 
   // Auto-fill the first post body from Google Sheets when the schedule date changes.
   useEffect(() => {
-    if (skipSheetAuto || !open || !date) return;
+    if (skipSheetAuto || !date) return;
     const day = date.slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
 
@@ -331,7 +399,7 @@ function ComposerForm({
     return () => {
       cancelled = true;
     };
-  }, [date, open, skipSheetAuto]);
+  }, [date, skipSheetAuto]);
 
   function moveItem(from: number, to: number) {
     setItems((current) => {
@@ -438,6 +506,10 @@ function ComposerForm({
       setError('Pick a date and time');
       return;
     }
+    if (type !== 'draft' && problem) {
+      setError(problem);
+      return;
+    }
 
     setError(null);
     setSaving(type);
@@ -454,7 +526,7 @@ function ComposerForm({
             options: optionsFor(integrationId) ?? null,
             values: items.map((item) => ({
               content: item.content,
-              mediaIds: item.media.map((media) => media.id),
+              ...mediaInput(item.media),
               delay: item.delay,
             })),
           })),
@@ -485,13 +557,14 @@ function ComposerForm({
           tagIds,
           values: items.map((item) => ({
             content: item.content,
-            mediaIds: item.media.map((media) => media.id),
+            ...mediaInput(item.media),
           })),
         }}
         onApply={applyTemplate}
       />
 
       <ClientNotesList notes={initial?.clientNotes ?? []} />
+      {group && initial?.clientNotes.some((note) => note.kind) && <PostChanges group={group} />}
 
       <div className="grid min-h-0 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
         <div className="space-y-4">
@@ -520,9 +593,13 @@ function ComposerForm({
                       maxLength={maxLength}
                       channelLimits={channelLimits}
                       postDate={date}
+                      clientId={postClientId}
                       canMoveUp={index > 0}
                       canMoveDown={index < items.length - 1}
                       onChange={updateItem}
+                      onVideoLength={(mediaId, seconds) =>
+                        setVideoLengths((current) => ({ ...current, [mediaId]: seconds }))
+                      }
                       onMoveUp={() => moveItem(index, index - 1)}
                       onMoveDown={() => moveItem(index, index + 1)}
                       onRemove={
@@ -616,6 +693,31 @@ function ComposerForm({
               </div>
             )}
 
+            <PostHelper
+              group={group}
+              channels={selectedChannels}
+              content={items[0].content}
+              media={items[0].media}
+              firstComment={firstComment}
+              supportsFirstComment={showsFirstComment}
+              disabled={busy}
+              onContent={(content) =>
+                setItems(([first, ...rest]) => [{ ...first, content }, ...rest])
+              }
+              onFirstComment={setFirstComment}
+              onAlt={(mediaId, alt) =>
+                setItems(([first, ...rest]) => [
+                  {
+                    ...first,
+                    media: first.media.map((entry) =>
+                      entry.id === mediaId ? { ...entry, alt } : entry
+                    ),
+                  },
+                  ...rest,
+                ])
+              }
+            />
+
             {showsFirstComment && (
               <label className="border-border bg-surface block space-y-1.5 rounded-lg border p-3">
                 <span className="text-sm font-medium">
@@ -704,6 +806,8 @@ function ComposerForm({
           onSelectedIdsChange={setSelectedIds}
         />
       </div>
+
+      <PublishChecks channels={checkedChannels} items={checkedItems} />
 
       {error && (
         <div

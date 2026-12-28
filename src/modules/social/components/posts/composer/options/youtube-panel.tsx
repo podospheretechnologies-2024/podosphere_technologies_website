@@ -13,7 +13,6 @@ import {
   youtubeTagsLength,
   type YouTubePrivacy,
 } from '../../../../config/channel-options';
-import { POST_MAX_MEDIA } from '../../../../config/posts';
 import { countVideos } from '../../../../config/publish-rules/types';
 import type { PostMedia } from '../../../../types/post';
 import { TagInput } from '../../../inbox/tag-input';
@@ -271,7 +270,8 @@ function ThumbnailField({
       )}
       <MediaPicker
         open={open}
-        alreadySelected={POST_MAX_MEDIA - 1}
+        alreadySelected={[]}
+        onePictureFor="the YouTube thumbnail"
         onClose={() => setOpen(false)}
         onInsert={pick}
       />

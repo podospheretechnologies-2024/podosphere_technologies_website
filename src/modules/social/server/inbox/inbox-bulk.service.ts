@@ -3,7 +3,6 @@ import { z } from 'zod';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
-import { HttpError } from '@/shared/server/http-error';
 import { INBOX_LABEL_MAX, INBOX_LABELS_PER_THREAD } from '../../config/inbox';
 import {
   INBOX_BULK_ACTIONS,
@@ -11,6 +10,7 @@ import {
   type InboxBulkInput,
   type InboxBulkResult,
 } from '../../types/inbox-tools';
+import { assertInboxAssignee } from './inbox-members';
 
 export const inboxBulkSchema = z
   .object({
@@ -40,14 +40,6 @@ const CHANGES: Record<
   read: { unread: false },
   unread: { unread: true },
 };
-
-async function assertMember(organizationId: string, id: string) {
-  const member = await prisma.user.findFirst({
-    where: { id, organizationId, deletedAt: null },
-    select: { id: true },
-  });
-  if (!member) throw new HttpError(400, 'Assignee is not a member of this organization');
-}
 
 /** Adds the label where there is room. Returns how many chats hold it now. */
 async function addLabel(where: Prisma.SocialInboxThreadWhereInput, label: string): Promise<number> {
@@ -82,7 +74,18 @@ export async function updateInboxThreads(
     return { updated, skipped: wanted.length - updated };
   }
 
-  if (action === 'assign' && assigneeId) await assertMember(scope.organizationId, assigneeId);
+  if (action === 'assign' && assigneeId) {
+    const clients = await prisma.socialInboxThread.findMany({
+      where,
+      distinct: ['customerId'],
+      select: { customerId: true },
+    });
+    await assertInboxAssignee(
+      scope.organizationId,
+      assigneeId,
+      clients.map((thread) => thread.customerId)
+    );
+  }
   // Counted first: the database may not count chats that already were as asked.
   const updated = await prisma.socialInboxThread.count({ where });
   await prisma.socialInboxThread.updateMany({

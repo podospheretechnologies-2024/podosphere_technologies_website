@@ -3,7 +3,10 @@
 import { useMemo, useState } from 'react';
 import {
   CLIENT_PERMISSIONS,
+  CONTENT_MANAGER_HINT,
+  CONTENT_MANAGER_PERMISSIONS,
   DEFAULT_MEMBER_PERMISSIONS,
+  isContentManager,
   type ClientAccessEntry,
   type ClientPermissionId,
 } from '../config/client-permissions';
@@ -50,6 +53,14 @@ export function ClientAccessEditor({
     );
   }
 
+  function makeContentManager(id: string) {
+    onChange(
+      value.map((entry) =>
+        entry.customerId === id ? { ...entry, permissions: [...CONTENT_MANAGER_PERMISSIONS] } : entry
+      )
+    );
+  }
+
   if (clients.length === 0) {
     return <p className="text-sm text-gray-500">No clients yet. Create clients on the Clients page first.</p>;
   }
@@ -73,6 +84,7 @@ export function ClientAccessEditor({
           None
         </button>
       </div>
+      {value.length > 0 && <p className="text-xs text-gray-500">{CONTENT_MANAGER_HINT}</p>}
       <ul className="max-h-72 divide-y divide-gray-100 overflow-y-auto rounded-md border border-gray-200">
         {visible.map((client) => {
           const entry = byId.get(client.id);
@@ -83,7 +95,16 @@ export function ClientAccessEditor({
                 {client.name}
               </label>
               {entry && (
-                <div className="mt-1.5 flex flex-wrap gap-1 pl-6">
+                <div className="mt-1.5 flex flex-wrap items-center gap-1 pl-6">
+                  <button
+                    type="button"
+                    aria-pressed={isContentManager(entry.permissions)}
+                    title={CONTENT_MANAGER_HINT}
+                    onClick={() => makeContentManager(client.id)}
+                    className={`mr-1 rounded-md border px-2 py-0.5 text-xs font-medium ${isContentManager(entry.permissions) ? 'border-green-700 bg-green-700 text-white' : 'border-gray-400 text-gray-900 hover:border-gray-900'}`}
+                  >
+                    Content manager
+                  </button>
                   {CLIENT_PERMISSIONS.map((permission) => {
                     const on = entry.permissions.includes(permission.id);
                     return (

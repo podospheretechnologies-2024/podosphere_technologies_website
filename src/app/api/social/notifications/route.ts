@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
     const limit = limitParam ? Number.parseInt(limitParam, 10) : undefined;
 
     return Response.json(
-      await notificationService.list(access.organization.id, bellClients(access), {
+      await notificationService.list(access.organization.id, bellClients(access), access.user, {
         unreadOnly,
         limit: Number.isFinite(limit) ? limit : undefined,
       })
@@ -22,12 +22,16 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/** Mark all unread notifications as read for the current organization. */
+/** Mark all unread notifications as read, for the signed-in user only. */
 export async function PATCH() {
   try {
     const access = await getAccess();
     return Response.json(
-      await notificationService.markAllRead(access.organization.id, bellClients(access))
+      await notificationService.markAllRead(
+        access.organization.id,
+        bellClients(access),
+        access.user
+      )
     );
   } catch (error) {
     return errorResponse(error);

@@ -14,6 +14,7 @@ import { listAutoChannels, listAutoPosts } from './inbox-auto.posts';
 import { inboxAutoRepository, toAutoRule, toAutoSettings } from './inbox-auto.repository';
 import type { SaveInboxAutoRuleBody, SaveInboxAutoSettingsBody } from './inbox-auto.schema';
 import { inboxAutoService } from './inbox-auto.service';
+import { assertInboxAssignee } from './inbox-members';
 
 export interface AutoOwner {
   organizationId: string;
@@ -102,12 +103,9 @@ export const inboxAutoAdminService = {
       const rules = await inboxAutoRepository.listRules(organizationId, customerId, true);
       if (rules.length === 0) throw new HttpError(400, 'Add a rule before switching on');
     }
-    if (body.assigneeId) {
-      const member = await prisma.user.findFirst({
-        where: { id: body.assigneeId, organizationId, deletedAt: null },
-        select: { id: true },
-      });
-      if (!member) throw new HttpError(400, 'Assignee is not a member of this organization');
+    // Every save sends the person along. Someone who lost access must not stop a switch-off.
+    if (body.assigneeId && body.assigneeId !== before?.assigneeId) {
+      await assertInboxAssignee(organizationId, body.assigneeId, [customerId]);
     }
     const row = await inboxAutoRepository.saveSettings(organizationId, customerId, {
       ...body,

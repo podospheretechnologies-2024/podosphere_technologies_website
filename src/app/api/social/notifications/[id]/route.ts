@@ -5,7 +5,7 @@ import { errorResponse, HttpError } from '@/shared/server/http-error';
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-/** Mark a single notification as read. */
+/** Mark a single notification as read, for the signed-in user only. */
 export async function PATCH(_request: Request, context: RouteContext) {
   try {
     const access = await getAccess();
@@ -13,6 +13,7 @@ export async function PATCH(_request: Request, context: RouteContext) {
     const updated = await notificationService.markRead(
       access.organization.id,
       bellClients(access),
+      access.user,
       id
     );
     if (!updated) {

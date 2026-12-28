@@ -1,5 +1,9 @@
+import { dayLabel } from '@/shared/lib/day-label';
 import { SOCIAL_BASE_PATH } from '../config/navigation';
 import type { ClientInsights, InsightSourceKey, InsightsResponse } from '../types/insights';
+import { providerLabel } from './portal-calendar';
+
+type FailedPosts = NonNullable<ClientInsights['failedPosts']>;
 
 /** Shown in place of ad numbers to a member without the right on the client. */
 export const ADS_HIDDEN = 'Ad numbers need the “View ads” right on this client. Ask an admin.';
@@ -74,6 +78,8 @@ export function isSourceExpected(client: Pick<ClientInsights, 'clientType'>, key
 
 export interface AttentionItem {
   id: string;
+  /** The Insights page shows sources only; failed posts are in the calendar. */
+  about: 'posts' | 'source';
   tone: 'bad' | 'warn';
   title: string;
   detail: string;
@@ -82,21 +88,56 @@ export interface AttentionItem {
   link: SourceLink;
 }
 
+/** Names the channels: on the others the post is live. */
+function failedDetail({ count, lastDay, lastChannels }: FailedPosts): string {
+  const names = (mayBeLive: boolean) =>
+    lastChannels
+      .filter((channel) => channel.mayBeLive === mayBeLive)
+      .map(({ provider, name }) => `${providerLabel(provider)} (${name})`)
+      .join(', ');
+  const [failed, unsure] = [names(false), names(true)];
+  const day = `planned for ${dayLabel(lastDay)}`;
+  const it = count === 1 ? 'It' : 'The newest one';
+  if (!failed) {
+    return `${it} may already be live on ${unsure}, ${day}. Check there before you post it again.`;
+  }
+  const start = count === 1 ? 'Not published' : 'The newest one was not published';
+  return `${start} on ${failed}, ${day}. ${
+    unsure
+      ? `It may already be live on ${unsure}, so check there before you post it again.`
+      : 'The calendar shows why.'
+  }`;
+}
+
 /**
- * Home's "Needs attention": every broken source first, then one line per client for what is not
+ * Home's "Needs attention": failed posts first, then every broken source, then one line per client for what is not
  * connected yet. A Google Ads login missing for the whole workspace is said once, not per client.
  */
 export function attentionItems(data: Pick<InsightsResponse, 'clients' | 'googleAdsConnected'>): AttentionItem[] {
+  const failed: AttentionItem[] = [];
   const broken: AttentionItem[] = [];
   const missing: AttentionItem[] = [];
 
   for (const client of data.clients) {
+    if (client.failedPosts) {
+      const { count, lastDay } = client.failedPosts;
+      failed.push({
+        id: `${client.id}:failed-posts`,
+        about: 'posts',
+        tone: 'bad',
+        title: `${client.name}: ${count} post${count === 1 ? '' : 's'} failed`,
+        detail: failedDetail(client.failedPosts),
+        clientId: client.id,
+        link: { label: 'Open Calendar', href: `${SOCIAL_BASE_PATH}/calendar?day=${lastDay}` },
+      });
+    }
     const gaps: InsightSourceKey[] = [];
     for (const { key, label } of INSIGHT_SOURCES) {
       const source = client[key];
       if (source.state === 'error') {
         broken.push({
           id: `${client.id}:${key}`,
+          about: 'source',
           tone: 'bad',
           title: `${client.name}: ${label}`,
           detail: source.reason ?? 'The last sync failed.',
@@ -114,6 +155,7 @@ export function attentionItems(data: Pick<InsightsResponse, 'clients' | 'googleA
     if (gaps.length > 0) {
       missing.push({
         id: `${client.id}:missing`,
+        about: 'source',
         tone: 'warn',
         title: client.name,
         detail: `Not connected yet: ${gaps.map(sourceLabel).join(', ')}.`,
@@ -126,6 +168,7 @@ export function attentionItems(data: Pick<InsightsResponse, 'clients' | 'googleA
   if (data.googleAdsConnected === false && data.clients.length > 0) {
     missing.unshift({
       id: 'google-ads',
+      about: 'source',
       tone: 'warn',
       title: 'Google Ads',
       detail: 'Not connected yet, so no client shows Google Ads numbers.',
@@ -134,5 +177,5 @@ export function attentionItems(data: Pick<InsightsResponse, 'clients' | 'googleA
     });
   }
 
-  return [...broken, ...missing];
+  return [...failed, ...broken, ...missing];
 }
