@@ -51,6 +51,8 @@ export class InstagramProvider extends MetaProviderBase {
     // Required for POST /{page-id}/subscribed_apps when a Page is connected via IG login.
     'pages_manage_metadata',
   ] as const;
+  // Meta refuses Instagram insights without it when the Page role comes from a Business Manager.
+  override readonly optionalScopes = ['ads_read'] as const;
   protected readonly noAccountsMessage =
     'No Instagram account was found. Link an Instagram Business or Creator account to a Facebook Page, then reconnect and select that Page.';
 

@@ -87,4 +87,22 @@ describe('ads structure sync: learning state', () => {
     await syncStructure();
     expect(saved('s1').update).toMatchObject({ learningStatus: 'SUCCESS', learningSince: null });
   });
+
+  it('goes on with the other accounts when one is over its own limit, and stops for the app limit', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const account = { accessTokenEncrypted: 'x', refreshNeeded: false };
+    (prisma.adAccount.findMany as unknown as Mock).mockResolvedValue([
+      { ...account, id: 'a', externalId: 'act_1' },
+      { ...account, id: 'b', externalId: 'act_2' },
+    ]);
+    let code = 80004;
+    graph.mockImplementation(async (_config: unknown, path: string) => {
+      if (path.startsWith('act_1')) throw new GraphApiError('too many calls', 400, code);
+      return path.endsWith('/campaigns') ? [{ id: 'c2', name: 'Camp', effective_status: 'ACTIVE' }] : [];
+    });
+    await syncStructure();
+    expect(saved('c2')).toBeTruthy();
+    code = 4;
+    await expect(syncStructure()).rejects.toMatchObject({ code: 4 });
+  });
 });

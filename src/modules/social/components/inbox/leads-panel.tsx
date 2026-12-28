@@ -40,8 +40,41 @@ interface Lead {
   waError: string | null;
   /** Only in the list; other answers of the API leave it out. */
   answers?: LeadAnswer[];
+  formId: string | null;
+  /** Only in the list, like the answers. */
+  formName?: string | null;
+  organic: boolean | null;
+  fromInstagram: boolean;
+  recovered: boolean;
   createdAt: string;
 }
+
+interface FormOption {
+  id: string;
+  name: string;
+}
+
+/** The lead forms these leads came from, by name. */
+function formsOf(leads: Lead[]): FormOption[] {
+  const names = new Map<string, string>();
+  for (const { formId, formName } of leads) {
+    if (formId) names.set(formId, formName ?? names.get(formId) ?? `Form ${formId}`);
+  }
+  return [...names]
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function badgesOf(lead: Lead): string[] {
+  return [
+    ...(lead.organic ? ['Organic'] : []),
+    ...(lead.fromInstagram ? ['Instagram'] : []),
+    ...(lead.recovered ? ['Recovered'] : []),
+  ];
+}
+
+const leadsUrl = (formId: string) =>
+  `/api/social/leads${formId ? `?${new URLSearchParams({ formId })}` : ''}`;
 
 const shortDateTime = (iso: string) =>
   new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
@@ -59,6 +92,11 @@ function whatsAppStatus(lead: Lead): { text: string; bad: boolean } | null {
 export function LeadsPanel() {
   const scopeKey = useClientScopeKey();
   const [leads, setLeads] = useState<Lead[]>([]);
+  /** Every form in the unfiltered list, for the filter; '' as the choice shows all leads. */
+  const [forms, setForms] = useState<FormOption[]>([]);
+  const [filter, setFilter] = useState({ scopeKey, formId: '' });
+  // A form belongs to one client, so another client on screen starts with all leads again.
+  const formId = filter.scopeKey === scopeKey ? filter.formId : '';
   const [error, setError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -73,20 +111,28 @@ export function LeadsPanel() {
   const [chatError, setChatError] = useState<string | null>(null);
 
   function loadLeads() {
-    return apiFetch<Lead[]>('/api/social/leads')
+    return apiFetch<Lead[]>(leadsUrl(formId))
       .then(setLeads)
       .catch((err: Error) => setError(err.message));
   }
 
   useEffect(() => {
-    void apiFetch<Lead[]>('/api/social/leads')
+    let current = true;
+    void apiFetch<Lead[]>(leadsUrl(formId))
       .then((rows) => {
+        if (!current) return;
         setLeads(rows);
+        if (!formId) setForms(formsOf(rows));
         setSelected([]);
         setSendResult(null);
       })
-      .catch((err: Error) => setError(err.message));
-  }, [scopeKey]);
+      .catch((err: Error) => {
+        if (current) setError(err.message);
+      });
+    return () => {
+      current = false;
+    };
+  }, [scopeKey, formId]);
 
   function toggle(leadId: string) {
     setSelected((prev) =>
@@ -197,6 +243,23 @@ export function LeadsPanel() {
   return (
     <div className="space-y-3">
       {error && <p className="text-danger text-sm">{error}</p>}
+      {forms.length > 0 && (
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          Lead form
+          <select
+            className="border-border bg-background h-8 max-w-full min-w-0 rounded-lg border px-2 text-sm"
+            value={formId}
+            onChange={(event) => setFilter({ scopeKey, formId: event.target.value })}
+          >
+            <option value="">All leads</option>
+            {forms.map((form) => (
+              <option key={form.id} value={form.id}>
+                {form.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {templates.length > 0 && leads.length > 0 && (
         <div className="border-border bg-surface flex flex-wrap items-center gap-2 rounded-xl border p-3">
           <span className="text-sm font-medium">
@@ -276,6 +339,28 @@ export function LeadsPanel() {
                       {lead.source === 'whatsapp_ad' ? 'WhatsApp ad' : lead.source}
                       {lead.adName ? ` · ${lead.adName}` : ''}
                     </p>
+                    {lead.formName && (
+                      <p className="text-muted-foreground truncate text-xs" title={lead.formName}>
+                        Form: {lead.formName}
+                      </p>
+                    )}
+                    {badgesOf(lead).length > 0 && (
+                      <p className="mt-1 flex flex-wrap gap-1">
+                        {badgesOf(lead).map((badge) => (
+                          <span
+                            key={badge}
+                            className="bg-surface-muted text-muted-foreground rounded-md px-1.5 py-0.5 text-[10px]"
+                            title={
+                              badge === 'Recovered'
+                                ? 'Found later on Meta. No WhatsApp or CRM message was sent by itself.'
+                                : undefined
+                            }
+                          >
+                            {badge}
+                          </span>
+                        ))}
+                      </p>
+                    )}
                     <p className="text-muted-foreground truncate text-xs">{lead.phone || lead.email || '—'}</p>
                     {lead.phone && lead.email && (
                       <p className="text-muted-foreground truncate text-xs">{lead.email}</p>
@@ -304,7 +389,7 @@ export function LeadsPanel() {
                     )}
                     {lead.crmSyncedAt && (
                       <p className="text-muted-foreground mt-1 text-[10px]">
-                        CRM {new Date(lead.crmSyncedAt).toLocaleDateString()}
+                        Sent to CRM {new Date(lead.crmSyncedAt).toLocaleDateString()}
                       </p>
                     )}
                     <label className="mt-2 block">
@@ -367,7 +452,9 @@ export function LeadsPanel() {
         })}
       </div>
       {leads.length === 0 && !error && (
-        <p className="text-muted-foreground text-sm">Lead-form webhooks will show up here.</p>
+        <p className="text-muted-foreground text-sm">
+          {formId ? 'No leads from this form.' : 'Lead-form webhooks will show up here.'}
+        </p>
       )}
       <Modal
         open={chatLead !== null}

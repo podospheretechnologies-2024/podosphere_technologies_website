@@ -32,4 +32,62 @@ describe('AudiencePanel', () => {
     await expect(load(key)).rejects.toThrow('Broken');
     vi.unstubAllGlobals();
   });
+
+  const instagram = (channel: object) => {
+    const data = { integrations: [channel], competitors: [] };
+    swr.mockReturnValue({ data, error: undefined, mutate: vi.fn() });
+    return page();
+  };
+  const shop = { id: 'ig', name: 'Shop', providerIdentifier: 'instagram' };
+
+  it('tells what to do when the insights permission is missing', () => {
+    const html = instagram({
+      ...shop,
+      demographics: null,
+      access: {
+        tokenValid: true,
+        missing: ['instagram_manage_insights'],
+        lastInsightError: '(#10) No permission',
+        lastInsightSuccessAt: null,
+        reason: 'permission',
+      },
+    });
+    expect(html).toContain(
+      'Instagram insights permission is missing. Reconnect this account and approve every permission.'
+    );
+    expect(html).toContain('Not approved: instagram_manage_insights');
+    // Only admins can reconnect a channel.
+    expect(html).not.toContain('Check again');
+  });
+
+  it('writes the numbers of the audience next to the bars', () => {
+    const html = instagram({
+      ...shop,
+      access: null,
+      demographics: {
+        follower: {
+          month: '2026-12-01',
+          age: [],
+          gender: [],
+          ageGender: [
+            { key: '25-34|F', value: 300 },
+            { key: '25-34|M', value: 100 },
+          ],
+          city: [{ key: 'Jaipur, Rajasthan', value: 90 }],
+          country: [{ key: 'IN', value: 380 }],
+        },
+        engaged: null,
+        last30Days: { 'reach.followers': 25, 'reach.non_followers': 75 },
+      },
+    });
+    for (const text of [
+      'December 2026',
+      'Women 300 · Men 100',
+      'Jaipur, Rajasthan',
+      'India',
+      'Non-followers',
+      '75%',
+    ])
+      expect(html).toContain(text);
+  });
 });

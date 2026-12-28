@@ -5,6 +5,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { type ClientScope, scopeWhere } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { BRAND_KIT_FIELDS } from '../../config/brand-kit';
+import { MAIN_DAILY_METRICS } from '../../config/daily-metrics';
 import { preferPages } from '../../config/channel-traits';
 import { isOnHold } from '../../config/hold';
 import { publishProblem, type PublishRuleMedia } from '../../config/publish-rules';
@@ -414,7 +415,8 @@ async function loadContext(organizationId: string, customerId: string, timeZone:
       by: ['metric'],
       where: {
         integrationId: { in: integrationIds },
-        metric: { not: 'followers' },
+        // The numbers a plan needs; the many finer ones would only make the prompt longer.
+        metric: { in: [...MAIN_DAILY_METRICS] },
         date: { gte: since },
       },
       _sum: { value: true },
