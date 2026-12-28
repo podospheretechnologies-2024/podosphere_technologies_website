@@ -565,7 +565,12 @@ export const shopifyService = {
       const token = await resolveStoreToken(store);
       const today = localDay(new Date(), store.timeZone);
       const since = shiftDay(today, -(ORDER_LOOKBACK_DAYS - 1));
-      const orders = await fetchOrdersSince(store.shopDomain, token, `${since}T00:00:00Z`);
+      const orders = await fetchOrdersSince(
+        store.shopDomain,
+        token,
+        // East of London the store's day starts before midnight UTC.
+        `${shiftDay(since, -1)}T00:00:00Z`
+      );
       const buckets = bucketOrders(orders, store.timeZone);
 
       const { traffic, trafficError } = await fetchDailyTraffic(store.shopDomain, token);

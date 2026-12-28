@@ -72,12 +72,12 @@ export function PeriodReports({ kind, dirty, onDirty }: PeriodReportsProps) {
 
   const mayLeave = () => !dirty || window.confirm(LOSE_CHANGES);
 
-  const make = (chosen: string | null, replace: boolean) =>
+  const make = (chosen: string | null, version: string | null) =>
     run(async () => {
       const { id, made } = await growthCall<{ id: string; made: boolean }>(API, 'POST', {
         kind,
         day: chosen,
-        replace,
+        version,
       });
       setMadeId(id);
       setOpenId(id);
@@ -101,7 +101,7 @@ export function PeriodReports({ kind, dirty, onDirty }: PeriodReportsProps) {
           <Button
             size="sm"
             disabled={busy || !data}
-            onClick={() => mayLeave() && void make(day || null, false)}
+            onClick={() => mayLeave() && void make(day || null, null)}
           >
             {busy ? 'Working…' : day ? `Make for this ${word}` : `Make for the last ${word}`}
           </Button>
@@ -162,12 +162,14 @@ export function PeriodReports({ kind, dirty, onDirty }: PeriodReportsProps) {
       )}
       {shown && data && (
         <ReportView
-          key={`${shown.id}:${shown.madeAt}`}
+          key={shown.id}
           report={shown}
           clientName={data.clientName}
           canApprove={data.canApprove}
           busy={busy}
           onDirty={onDirty}
+          // A newer report that comes in must not take the place of the one someone is editing.
+          onEdit={() => setOpenId(shown.id)}
           onSave={(input) => run(() => growthCall(`${API}/${shown.id}`, 'PATCH', input), 'Saved.')}
           onApprove={(approved) =>
             run(
@@ -179,7 +181,7 @@ export function PeriodReports({ kind, dirty, onDirty }: PeriodReportsProps) {
               approved ? 'Approved. Nothing was sent.' : 'Open again for changes.'
             )
           }
-          onRemake={() => make(shown.periodEnd, true)}
+          onRemake={() => make(shown.periodEnd, shown.version)}
         />
       )}
     </Panel>
@@ -192,13 +194,14 @@ interface ReportViewProps {
   canApprove: boolean;
   busy: boolean;
   onDirty: (dirty: boolean) => void;
+  onEdit: () => void;
   onSave: (input: { version: string; headline: string; lines: ReportLines }) => Promise<boolean>;
   onApprove: (approved: boolean) => Promise<boolean>;
   onRemake: () => Promise<boolean>;
 }
 
 function ReportView(props: ReportViewProps) {
-  const { report, clientName, canApprove, busy, onApprove, onRemake } = props;
+  const { report, clientName, canApprove, busy, onEdit, onApprove, onRemake } = props;
   const [editing, setEditing] = useState(false);
   const { kind, facts, lines } = report;
   const approved = report.status === 'approved';
@@ -260,7 +263,11 @@ function ReportView(props: ReportViewProps) {
           <Pill tone="warn">To check</Pill>
         )}
         {!approved && (
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(true)}>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => {
+              onEdit();
+              setEditing(true);
+            }}
+          >
             Edit
           </Button>
         )}

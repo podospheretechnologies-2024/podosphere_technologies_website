@@ -23,8 +23,8 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const { gc } = await growthRequest('reports', { ads: true });
-    const { kind, day, replace } = periodReportMakeSchema.parse(await request.json());
-    const res = await periodReportsService.make(gc, kind, day ?? null, replace);
+    const { kind, day, version } = periodReportMakeSchema.parse(await request.json());
+    const res = await periodReportsService.make(gc, kind, day ?? null, version ?? null);
     return Response.json(res, { status: res.made ? 201 : 200 });
   } catch (error) {
     return errorResponse(error);

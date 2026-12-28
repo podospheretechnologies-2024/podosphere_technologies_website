@@ -12,8 +12,8 @@ const day = z
 export const periodReportMakeSchema = z.object({
   kind: z.enum(['daily', 'weekly']),
   day: day.nullish(),
-  /** Read the numbers again over a draft that is already there. */
-  replace: z.boolean().optional(),
+  /** The version of the draft that was read, to make it again with new numbers. */
+  version: z.iso.datetime().nullish(),
 });
 
 const section = z.array(z.string().trim().min(1).max(500)).max(20);

@@ -29,7 +29,7 @@ import {
   renderReportEmail,
   type ReportEmailBrand,
 } from './report-email';
-import { adsCoverage, allSince } from '../ads/ads-coverage';
+import { adsCoverage, allSince, isRunningAccount } from '../ads/ads-coverage';
 import type { PreviousMonth } from './report-pdf';
 import { getReportQueue, REPORT_JOB, type MonthlyReportJobData } from './report.queue';
 
@@ -344,66 +344,114 @@ async function monthMetrics({
   };
 }
 
-/** From which day on the saved numbers are complete; null = never. */
-export interface SavedSince {
-  /** The day the client was added: posts and leads of before are not here. */
-  client: string;
-  ads: string | null;
-  /** By metric name: the day from which every channel that has it was saved. */
-  social: Map<string, string>;
+/** Which numbers were saved for all of both months, so that one can be held against the other. */
+export interface Comparable {
+  /** Posts and leads: the client was already here on the first day. */
+  own: boolean;
+  ads: boolean;
+  /** Names of the daily metrics that every channel has for nearly every day. */
+  social: Set<string>;
 }
 
-async function savedSince(
+/** Channels are read once a day and never for days that are over: a few may be missing. */
+const DAYS_MAY_MISS = 2;
+const dayOf = (date: Date) => date.toISOString().slice(0, 10);
+
+/** A metric counts when each channel that has it at all has it for nearly all days of both months. */
+export function fullMetrics(
+  months: { days: number; rows: { integrationId: string; metric: string; days: number }[] }[]
+): Set<string> {
+  const pairs = new Set(
+    months.flatMap(({ rows }) => rows.map((row) => `${row.metric}|${row.integrationId}`))
+  );
+  const names = new Set([...pairs].map((pair) => pair.split('|')[0]));
+  const isFull = (pair: string) =>
+    months.every(({ days, rows }) => {
+      const row = rows.find((one) => `${one.metric}|${one.integrationId}` === pair);
+      return (row?.days ?? 0) >= Math.max(1, days - DAYS_MAY_MISS);
+    });
+  return new Set(
+    [...names].filter((name) =>
+      [...pairs].every((pair) => !pair.startsWith(`${name}|`) || isFull(pair))
+    )
+  );
+}
+
+async function comparable(
   client: Date,
   integrationIds: string[],
   adAccounts: { id: string; status: number; timezoneName: string }[],
+  { period, before }: { period: ReportPeriod; before: ReportPeriod },
   timeZone: string
-): Promise<SavedSince> {
-  const [coverage, rows] = await Promise.all([
-    adsCoverage(adAccounts),
-    integrationIds.length === 0
-      ? Promise.resolve([])
-      : prisma.socialInsightDaily.groupBy({
+): Promise<Comparable> {
+  const today = todayIn(timeZone);
+  const last = dayOf(period.periodEnd) < today ? dayOf(period.periodEnd) : today;
+  const daysIn = (from: Date, to: string) =>
+    Math.round((Date.parse(to) - Date.parse(dayOf(from))) / 86400000) + 1;
+  const savedDays = async (month: ReportPeriod, to: string) => ({
+    days: daysIn(month.periodStart, to),
+    rows: (integrationIds.length === 0
+      ? []
+      : await prisma.socialInsightDaily.groupBy({
           by: ['integrationId', 'metric'],
           where: {
             integrationId: { in: integrationIds },
             metric: { in: [...REACH_METRICS, ...IMPRESSION_METRICS] },
+            date: { gte: month.periodStart, lte: month.periodEnd },
           },
-          _min: { date: true },
-        }),
-  ]);
-  const social = new Map<string, string>();
-  for (const row of rows) {
-    const day = row._min.date?.toISOString().slice(0, 10) ?? '';
-    const metric = row.metric.toLowerCase();
-    if (day > (social.get(metric) ?? '')) social.set(metric, day);
-  }
-  // An account that Meta closed before it was ever read has nothing that could be missing.
-  const ads = adAccounts.flatMap(({ id, status }) => {
-    const read = coverage.get(id);
-    return read && (status === 1 || read.since) ? [read] : [];
+          _count: { date: true },
+        })
+    ).map((row) => ({
+      integrationId: row.integrationId,
+      metric: row.metric.toLowerCase(),
+      days: row._count.date,
+    })),
   });
-  return { client: todayIn(timeZone, client), ads: allSince(ads), social };
+  const [coverage, spent, ...months] = await Promise.all([
+    adsCoverage(adAccounts),
+    prisma.adInsightDaily.groupBy({
+      by: ['adAccountId'],
+      where: {
+        adAccountId: { in: adAccounts.map(({ id }) => id) },
+        level: 'campaign',
+        date: { gte: before.periodStart, lte: period.periodEnd },
+      },
+    }),
+    savedDays(period, last),
+    savedDays(before, dayOf(before.periodEnd)),
+  ]);
+  const first = dayOf(before.periodStart);
+  // An account that Meta closed and that spent nothing has nothing that could be missing.
+  const inUse = adAccounts.filter(
+    (account) => isRunningAccount(account) || spent.some((row) => row.adAccountId === account.id)
+  );
+  const since = allSince(inUse.flatMap(({ id }) => coverage.get(id) ?? []));
+  const readToTheEnd = inUse.every(({ id, timezoneName }) => {
+    const end = zonedDayRange(last, last, timezoneName || timeZone).lt.getTime();
+    // While the month is running its numbers may be a few hours old.
+    const needed = Math.min(end, Date.now() - 24 * 60 * 60 * 1000);
+    return (coverage.get(id)?.readAt?.getTime() ?? 0) >= needed;
+  });
+  return {
+    own: todayIn(timeZone, client) <= first,
+    ads: since !== null && since <= first && readToTheEnd,
+    social: fullMetrics(months),
+  };
 }
 
 /**
- * The month before for the comparison. Null when nothing at all was saved, and null for a number
- * that was not saved from its first day on: a missing or half number must not read as a low month.
+ * The month before for the comparison. Null when nothing at all can be compared, and null for a
+ * number that was not saved for all of both months: a hole must not read as a fall or a rise.
  */
 export function previousMetrics(
   { metrics, reachMetric, impressionsMetric, hasAds }: Awaited<ReturnType<typeof monthMetrics>>,
   label: string,
-  from: string,
-  since: SavedSince
+  full: Comparable
 ): PreviousMonth | null {
-  const full = (metric: string | undefined) => {
-    const day = metric && since.social.get(metric);
-    return Boolean(day && day <= from);
-  };
-  const reach = full(reachMetric);
-  const impressions = full(impressionsMetric);
-  const ads = hasAds && since.ads !== null && since.ads <= from;
-  const client = since.client <= from;
+  const reach = reachMetric !== undefined && full.social.has(reachMetric);
+  const impressions = impressionsMetric !== undefined && full.social.has(impressionsMetric);
+  const ads = hasAds && full.ads;
+  const client = full.own;
   const hasOwn = client && (metrics.publishedPosts > 0 || metrics.leads > 0);
   if (!hasOwn && !reach && !impressions && !ads) return null;
   return {
@@ -828,16 +876,15 @@ export const reportService = {
     const metricsOf = (month: ReportPeriod) =>
       monthMetrics({ where, integrationIds, adAccounts, period: month, timeZone });
     const before = monthBefore(period, todayIn(timeZone));
-    const [{ metrics }, earlier, since] = await Promise.all([
+    const [{ metrics }, earlier, full] = await Promise.all([
       metricsOf(period),
       metricsOf(before),
-      savedSince(customer.createdAt, integrationIds, adAccounts, timeZone),
+      comparable(customer.createdAt, integrationIds, adAccounts, { period, before }, timeZone),
     ]);
     const previous = previousMetrics(
       earlier,
       daysLabel(before),
-      before.periodStart.toISOString().slice(0, 10),
-      since
+      full
     );
 
     // "Rs": this text goes into the PDF, whose font has no rupee sign.

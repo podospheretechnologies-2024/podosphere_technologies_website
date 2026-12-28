@@ -2,7 +2,7 @@ import 'server-only';
 import { zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientInsights } from '../../types/insights';
-import { adsCoverage, allSince } from '../ads/ads-coverage';
+import { adsCoverage, allSince, isRunningAccount } from '../ads/ads-coverage';
 import { dayToDate } from './growth-metrics';
 import type { GrowthClient } from './growth-scope';
 
@@ -43,6 +43,10 @@ export interface ReportSources {
   broken: { name: SourceName; reason: string }[];
   /** False when Shopify does not give store visits; Google's count is not shown under its name. */
   storeVisits: boolean;
+  /** False with several Google Ads accounts: only the first one is read. */
+  allGoogleAds: boolean;
+  /** True while Google Analytics can still add visits to the last day. */
+  visitsStillCounting: boolean;
   /** True when this source is complete from day `from` on. */
   covers: (name: SourceName, from: string) => boolean;
 }
@@ -51,7 +55,7 @@ export async function readSources(
   gc: GrowthClient,
   { from, to }: { from: string; to: string },
   timeZone: string,
-  insights: Pick<ClientInsights, 'shopify' | 'website'>
+  insights: Pick<ClientInsights, 'shopify' | 'website' | 'googleAds'>
 ): Promise<ReportSources> {
   const { organizationId, customerId } = gc;
   const own = { organizationId, customerId };
@@ -119,7 +123,7 @@ export async function readSources(
 
   const spent = new Set(spending.map((row) => row.adAccountId));
   // Meta closed these and they spent nothing, so they are not read any more and nothing is missing.
-  const inUse = accounts.filter((account) => account.status === 1 || spent.has(account.id));
+  const inUse = accounts.filter((account) => isRunningAccount(account) || spent.has(account.id));
   for (const account of inUse) {
     readings.push({
       name: 'Meta ads',
@@ -140,6 +144,11 @@ export async function readSources(
     late,
     broken,
     storeVisits: hasStore && store?.trafficAvailable === true,
+    allGoogleAds: insights.googleAds.accounts <= 1,
+    visitsStillCounting:
+      !hasStore &&
+      Boolean(property) &&
+      Date.now() - endOf(property?.timeZone ?? null).getTime() < 48 * 3600000,
     covers: (name, day) => {
       const first = firstDays[name];
       return !missing.has(name) && first !== null && day >= first;

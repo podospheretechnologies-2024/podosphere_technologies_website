@@ -287,6 +287,15 @@ export async function overview(
     params.to,
     await orgTimeZone(organizationId)
   );
+  // Rows of a store that was linked before stay saved; they are not this store's sales.
+  const storeId = store.connected
+    ? (
+        await prisma.socialShopifyStore.findFirst({
+          where: { organizationId, customerId },
+          select: { id: true },
+        })
+      )?.id
+    : undefined;
   const fromDate = dayToDate(range.from);
   const toDate = dayToDate(range.to);
   const accounts = includeAds ? await customerAdAccounts(organizationId, customerId) : [];
@@ -294,7 +303,12 @@ export async function overview(
 
   const [storeRows, ga4Rows, adByDay, adByCampaign, google] = await Promise.all([
     prisma.shopifyDailyMetric.findMany({
-      where: { organizationId, customerId, date: { gte: fromDate, lte: toDate } },
+      where: {
+        organizationId,
+        customerId,
+        ...(storeId ? { storeId } : {}),
+        date: { gte: fromDate, lte: toDate },
+      },
     }),
     prisma.ga4DailyMetric.findMany({
       where: { organizationId, customerId, date: { gte: fromDate, lte: toDate } },

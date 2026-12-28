@@ -19,7 +19,7 @@ import type {
 import type { StoreInsights } from '../../types/store-insights';
 import { insightsSummary } from '../insights/insights.service';
 import { linkFromRow, readClientSheet } from './content-sheet.service';
-import { draftText, FORMAT_HINTS, isClosed, pickValue } from './content-sheet-rows';
+import { draftText, FORMAT_HINTS, isClosed, pickValue, STATUS_HINTS } from './content-sheet-rows';
 import { dayToDate, daysBetween, shiftDay } from './growth-metrics';
 import { workerScope, type GrowthClient } from './growth-scope';
 import { overview } from './growth.service';
@@ -68,7 +68,9 @@ export function numbersOf(data: Overview, sources: ReportSources): PeriodNumbers
   const meta = data.hasMetaAds && covers('Meta ads');
   // With one of the two missing, the other alone would look like all of it.
   const allAds =
-    data.hasAds && (meta || !data.hasMetaAds) && !(data.hasGoogleAds && data.googleError);
+    data.hasAds &&
+    (meta || !data.hasMetaAds) &&
+    !(data.hasGoogleAds && (data.googleError || !sources.allGoogleAds));
   return {
     sales: shop ? t.sales : null,
     orders: shop ? t.orders : null,
@@ -170,6 +172,12 @@ async function sheetRowsOf(gc: GrowthClient) {
   }
 }
 
+/** A row of the sheet without a status, or with one that says the post is settled. */
+const isAgreed = (status: string | null) =>
+  !status ||
+  (/\b(approved|scheduled|final|ready|planned)\b/i.test(status) &&
+    !/\b(not|un|to be|pending|waiting|review|approval)\b/i.test(status));
+
 /** What is coming: scheduled posts, then rows of the content sheet for days without a post. */
 export async function plannedOf(gc: GrowthClient, from: string, to: string, timeZone: string) {
   const [posts, sheet] = await Promise.all([
@@ -208,9 +216,14 @@ export async function plannedOf(gc: GrowthClient, from: string, to: string, time
   const booked = new Set(groups.map((post) => dayIn(timeZone, post.publishDate)));
   let held = groups.filter((post) => hasHold([{ content: post.content }])).length;
   let withoutCaption = 0;
+  let notAgreed = 0;
   for (const { dateValue, values } of sheet.rows) {
     if (!dateValue || dateValue < from || dateValue > to || booked.has(dateValue)) continue;
     if (isClosed(values)) continue;
+    if (!isAgreed(pickValue(values, STATUS_HINTS))) {
+      notAgreed += 1;
+      continue;
+    }
     // Only the caption: topics, scripts and notes in the sheet are the team's own words.
     const draft = draftText(values);
     if (!('text' in draft)) withoutCaption += 1;
@@ -229,9 +242,10 @@ export async function plannedOf(gc: GrowthClient, from: string, to: string, time
     planned,
     held,
     withoutCaption,
-    inReview: groups.filter((post) =>
-      ['draft', 'internal_review', 'rejected'].includes(contentStage(post))
-    ).length,
+    inReview:
+      notAgreed +
+      groups.filter((post) => ['draft', 'internal_review', 'rejected'].includes(contentStage(post)))
+        .length,
     sheetError: sheet.error,
   };
 }
@@ -404,6 +418,16 @@ async function load(
       `Google Ads could not be read for all dates, so ad spend is left out there: ${googleError}`
     );
   }
+  if (now.hasGoogleAds && !sources.allGoogleAds) {
+    teamNotes.push(
+      'This client has more than one Google Ads account and only the first is read, so ad spend and leads are left out.'
+    );
+  }
+  if (sources.visitsStillCounting && sources.covers('Google Analytics', from)) {
+    teamNotes.push(
+      'Google Analytics can still add visits to the last day for up to two days. Make the report again later for the final number.'
+    );
+  }
   if (now.store.connected && !sources.storeVisits) {
     teamNotes.push('Shopify does not give the store visits, so they are left out.');
   }
@@ -470,6 +494,7 @@ async function load(
       hasAds: now.hasAds,
       hasMetaAds: now.hasMetaAds && sources.covers('Meta ads', from),
       hasGoogleAds: now.hasGoogleAds,
+      visitsStillCounting: sources.visitsStillCounting,
       periods: [now, before, ...(other ? [other] : [])].map((data) => numbersOf(data, sources)),
       month:
         month && monthNow && monthBefore
@@ -543,13 +568,13 @@ const keyOf = (gc: GrowthClient, kind: PeriodReportKind, from: string) => ({
 });
 
 /**
- * Writes the report. With `replace` an open draft gets the new numbers; an approved report is
- * never written over, and without `replace` nothing that is there is.
+ * Writes the report. With `version` the open draft that was read gets the new numbers. A report
+ * that is approved, or that someone changed since, is never written over.
  */
 async function store(
   gc: GrowthClient,
   { input }: Loaded,
-  replace: boolean
+  version: string | null
 ): Promise<{ id: string; made: boolean }> {
   const built = buildPeriodReport(input);
   const data = {
@@ -560,15 +585,13 @@ async function store(
     madeAt: new Date(),
   };
   const key = keyOf(gc, input.kind, input.from);
-  if (replace) {
+  if (version) {
     const { count } = await prisma.socialPeriodReport.updateMany({
-      where: { ...key, status: 'draft' },
+      where: { ...key, status: 'draft', updatedAt: new Date(version) },
       data,
     });
     const known = await prisma.socialPeriodReport.findFirst({ where: key, select: { id: true } });
-    if (known && count === 0) {
-      throw new HttpError(409, 'This report is approved. Open it again first, then make it again.');
-    }
+    if (known && count === 0) await periodReportsService.refuse(gc, known.id, 'draft');
     if (known) return { id: known.id, made: true };
   }
   try {
@@ -632,9 +655,15 @@ export const periodReportsService = {
 
   /**
    * Makes the report for a day, or for the week that holds it. Default: the last one that is over.
-   * A report that is there is only made again with `replace`, so nobody's changes get lost.
+   * A report that is there is only made again with the `version` that was read, so nobody's changes
+   * get lost.
    */
-  async make(gc: GrowthClient, kind: PeriodReportKind, chosen: string | null, replace = false) {
+  async make(
+    gc: GrowthClient,
+    kind: PeriodReportKind,
+    chosen: string | null,
+    version: string | null = null
+  ) {
     const today = todayIn(await orgTimeZone(gc.organizationId));
     const { from, to } = chosen ? reportRange(kind, chosen) : lastFinished(kind, today);
     if (to >= today) {
@@ -646,14 +675,14 @@ export const periodReportsService = {
     if (daysBetween(to, today).length > MAX_AGE_DAYS) {
       throw new HttpError(400, `Pick one of the last ${MAX_AGE_DAYS} days.`);
     }
-    if (!replace) {
+    if (!version) {
       const known = await prisma.socialPeriodReport.findFirst({
         where: keyOf(gc, kind, from),
         select: { id: true },
       });
       if (known) return { id: known.id, made: false };
     }
-    return store(gc, await load(gc, kind, from, to), replace);
+    return store(gc, await load(gc, kind, from, to), version);
   },
 
   /** Changes the wording of a draft. The numbers stay as they were read. */
@@ -782,7 +811,7 @@ export const periodReportsService = {
           const loaded = await load(gc, kind, from, to);
           if (loaded.sources.late.length > 0 && hour < AUTO_WAIT_UNTIL_HOUR) continue;
           // Never over a report that a person made while the numbers were read.
-          if ((await store(gc, loaded, false)).made) made += 1;
+          if ((await store(gc, loaded, null)).made) made += 1;
         } catch (error) {
           console.error(`[growth-worker] ${kind} report failed for ${customerId}`, error);
         }

@@ -18,7 +18,7 @@ vi.mock('../integrations/providers/meta/graph-client', async (original) => ({
 
 import { prisma } from '@/shared/lib/prisma';
 import { GraphApiError, graphGetAll } from '../integrations/providers/meta/graph-client';
-import { syncStructure } from './ads.worker';
+import { insightsLookback, syncStructure } from './ads.worker';
 
 type Mock = ReturnType<typeof vi.fn>;
 const graph = graphGetAll as unknown as Mock;
@@ -104,5 +104,23 @@ describe('ads structure sync: learning state', () => {
     expect(saved('c2')).toBeTruthy();
     code = 4;
     await expect(syncStructure()).rejects.toMatchObject({ code: 4 });
+  });
+});
+
+describe('ads numbers: how far back a read goes', () => {
+  const now = new Date('2026-12-27T06:00:00.000Z');
+  const full = new Date('2026-10-01T00:00:00.000Z');
+  const days = (lastSuccessAt: string | null, backfillDoneAt: Date | null = full) =>
+    insightsLookback({ lastSuccessAt: lastSuccessAt ? new Date(lastSuccessAt) : null, backfillDoneAt }, now);
+
+  it('reads everything once, then the last 14 days', () => {
+    expect(insightsLookback(null, now)).toBe(90);
+    expect(days('2026-12-27T05:00:00.000Z', null)).toBe(90);
+    expect(days('2026-12-27T05:00:00.000Z')).toBe(14);
+  });
+
+  it('closes the hole after a login that was broken for weeks', () => {
+    expect(days('2026-12-01T05:00:00.000Z')).toBe(28);
+    expect(days('2026-06-01T05:00:00.000Z')).toBe(90);
   });
 });

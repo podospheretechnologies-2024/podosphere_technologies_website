@@ -44,6 +44,7 @@ const input = (over: Partial<ReportInput>): ReportInput => ({
   hasAds: true,
   hasMetaAds: true,
   hasGoogleAds: false,
+  visitsStillCounting: false,
   periods: [
     numbers({
       sales: 9000,

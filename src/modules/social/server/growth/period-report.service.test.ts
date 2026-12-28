@@ -97,9 +97,10 @@ describe('numbers of one period', () => {
       },
       ...over,
     }) as unknown as Parameters<typeof numbersOf>[0];
-  const sources = (covered: string[], storeVisits = true) =>
+  const sources = (covered: string[], storeVisits = true, allGoogleAds = true) =>
     ({
       storeVisits,
+      allGoogleAds,
       covers: (name: string, from: string) => covered.includes(name) && from >= '2026-11-05',
     }) as unknown as ReportSources;
   const all = ['Shopify', 'Meta ads', 'Google Analytics'];
@@ -123,6 +124,8 @@ describe('numbers of one period', () => {
     expect(numbersOf(data(google), sources(all)).leads).toBe(7);
     const failed = numbersOf(data({ ...google, googleError: 'No answer' }), sources(all));
     expect(failed).toMatchObject({ leads: null, spend: null, adPurchases: 2 });
+    const several = numbersOf(data(google), sources(all, true, false));
+    expect(several).toMatchObject({ leads: null, spend: null, adPurchases: 2 });
   });
 
   it('counts for a client that only has Google Ads', () => {
@@ -170,6 +173,8 @@ describe('the plan', () => {
         row('2026-11-19', { Caption: '[HOLD: price?] Sale', Topic: 'x' }),
         row('2026-11-20', { Caption: 'No good', Status: 'Rejected' }),
         row('2026-11-21', { Caption: '', Topic: 'Only an idea' }),
+        row('2026-11-22', { Caption: 'Maybe', Status: 'Not approved' }),
+        row('2026-11-22', { Caption: 'Agreed', Status: 'Approved' }),
         row('2026-11-30', { Caption: 'Later' }),
       ],
     });
@@ -177,8 +182,9 @@ describe('the plan', () => {
     expect(found.planned.map(({ day, text, format }) => [day, text, format])).toEqual([
       ['2026-11-17', 'Booked day', null],
       ['2026-11-18', 'New shoes', 'Reel'],
+      ['2026-11-22', 'Agreed', null],
     ]);
-    expect(found).toMatchObject({ held: 1, withoutCaption: 1 });
+    expect(found).toMatchObject({ held: 1, withoutCaption: 1, inReview: 1 });
   });
 
   it('keeps a post that is already out, and leaves out one the client has not approved', async () => {

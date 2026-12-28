@@ -379,9 +379,20 @@ async function upsertInsightDaily(input: {
   });
 }
 
-/** Notes that all numbers of an account were read. `at` is before the read: later numbers are not in it. */
-async function markInsightsRead(account: { id: string; organizationId: string }, at: Date) {
-  const done = { lastRunAt: at, lastSuccessAt: at };
+/**
+ * Notes that all numbers of an account were read. `at` is before the read: later numbers are not
+ * in it. `fromStart`: the read went back the full 90 days, so there is no hole from there on.
+ */
+async function markInsightsRead(
+  account: { id: string; organizationId: string },
+  at: Date,
+  fromStart: boolean
+) {
+  const done = {
+    lastRunAt: at,
+    lastSuccessAt: at,
+    ...(fromStart ? { backfillDoneAt: at } : {}),
+  };
   await prisma.socialSyncState.upsert({
     where: { adAccountId_kind: { adAccountId: account.id, kind: INSIGHTS_SYNC_KIND } },
     update: done,
@@ -392,6 +403,16 @@ async function markInsightsRead(account: { id: string; organizationId: string },
       ...done,
     },
   });
+}
+
+/** Days to read again: the usual 14, or back to the last read when a login was broken for longer. */
+export function insightsLookback(
+  read: { lastSuccessAt: Date | null; backfillDoneAt: Date | null } | null,
+  now: Date
+): number {
+  if (!read?.backfillDoneAt || !read.lastSuccessAt) return ECOMMERCE_BACKFILL_DAYS;
+  const missed = Math.ceil((now.getTime() - read.lastSuccessAt.getTime()) / 86400000) + 1;
+  return Math.min(Math.max(INSIGHT_LOOKBACK_DAYS, missed), ECOMMERCE_BACKFILL_DAYS);
 }
 
 async function syncInsights() {
@@ -422,7 +443,13 @@ async function syncInsights() {
         where: { adAccountId_kind: { adAccountId: account.id, kind: ECOMMERCE_BACKFILL_KIND } },
         select: { backfillDoneAt: true },
       });
-      const lookbackDays = backfill?.backfillDoneAt ? INSIGHT_LOOKBACK_DAYS : ECOMMERCE_BACKFILL_DAYS;
+      const lastRead = await prisma.socialSyncState.findUnique({
+        where: { adAccountId_kind: { adAccountId: account.id, kind: INSIGHTS_SYNC_KIND } },
+        select: { lastSuccessAt: true, backfillDoneAt: true },
+      });
+      const lookbackDays = backfill?.backfillDoneAt
+        ? insightsLookback(lastRead, startedAt)
+        : ECOMMERCE_BACKFILL_DAYS;
       since.setUTCDate(since.getUTCDate() - (lookbackDays - 1));
       const timeRange = JSON.stringify({ since: ymd(since), until: ymd(until) });
 
@@ -488,7 +515,7 @@ async function syncInsights() {
         });
       }
 
-      await markInsightsRead(account, startedAt);
+      await markInsightsRead(account, startedAt, lookbackDays === ECOMMERCE_BACKFILL_DAYS);
 
       if (account.refreshNeeded) {
         await prisma.adAccount.update({

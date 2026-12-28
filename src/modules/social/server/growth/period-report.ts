@@ -67,6 +67,8 @@ export interface ReportInput {
   /** Which ad sources `spend` and `leads` come from. Campaigns are only known for Meta. */
   hasMetaAds: boolean;
   hasGoogleAds: boolean;
+  /** Google Analytics can still add visits to the last day. */
+  visitsStillCounting: boolean;
   /** daily: the day, the day before, the same weekday a week earlier. weekly: this week, last week. */
   periods: PeriodNumbers[];
   /** This month up to `to`, and the same days of the month before. */
@@ -421,7 +423,7 @@ function sourceLine(input: ReportInput, mode: Mode): string {
     parts.push(`${mode === 'leads' ? 'Leads and ad spend' : 'Ad spend'}: ${ads}.`);
   }
   if (mode !== 'sales' && input.periods[0].sessions !== null) {
-    parts.push('Visits: Google Analytics.');
+    parts.push(`Visits: Google Analytics${input.visitsStillCounting ? ', still counting' : ''}.`);
   }
   return parts.join(' ');
 }

@@ -2,11 +2,7 @@ import 'server-only';
 import { DEFAULT_ORG_TIMEZONE } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { localDay, shiftDay } from '../growth/growth-metrics';
-import {
-  ECOMMERCE_BACKFILL_DAYS,
-  ECOMMERCE_BACKFILL_KIND,
-  INSIGHTS_SYNC_KIND,
-} from './ads-sync-kinds';
+import { ECOMMERCE_BACKFILL_DAYS, INSIGHTS_SYNC_KIND } from './ads-sync-kinds';
 
 export interface AdsCoverage {
   /** When Meta was last asked for the account's numbers; null = never. */
@@ -15,49 +11,36 @@ export interface AdsCoverage {
   since: string | null;
 }
 
+/** Meta still spends in these: active, and active with an unpaid bill. */
+export const isRunningAccount = ({ status }: { status: number }) => status === 1 || status === 9;
+
 /**
- * How far the saved numbers of each ad account reach. A day without ads has no row, so the first
- * read says more than the first row.
+ * How far the saved numbers of each ad account reach. It goes by the reads, not by the rows: a day
+ * without ads has no row, and a login that was broken leaves a hole that no row tells about.
  */
 export async function adsCoverage(
   accounts: { id: string; timezoneName: string }[]
 ): Promise<Map<string, AdsCoverage>> {
-  const ids = accounts.map((account) => account.id);
-  if (ids.length === 0) return new Map();
-  const [syncs, firstDays] = await Promise.all([
-    prisma.socialSyncState.findMany({
-      where: {
-        adAccountId: { in: ids },
-        kind: { in: [ECOMMERCE_BACKFILL_KIND, INSIGHTS_SYNC_KIND] },
-      },
-      select: { adAccountId: true, kind: true, lastSuccessAt: true, backfillDoneAt: true },
-    }),
-    prisma.adInsightDaily.groupBy({
-      by: ['adAccountId'],
-      where: { adAccountId: { in: ids }, level: 'campaign' },
-      _min: { date: true },
-    }),
-  ]);
+  if (accounts.length === 0) return new Map();
+  const reads = await prisma.socialSyncState.findMany({
+    where: { adAccountId: { in: accounts.map(({ id }) => id) }, kind: INSIGHTS_SYNC_KIND },
+    select: { adAccountId: true, lastSuccessAt: true, backfillDoneAt: true },
+  });
   return new Map(
     accounts.map(({ id, timezoneName }) => {
-      const sync = (kind: string) =>
-        syncs.find((row) => row.adAccountId === id && row.kind === kind);
-      const firstRow = firstDays.find((row) => row.adAccountId === id)?._min.date;
-      const backfill = sync(ECOMMERCE_BACKFILL_KIND)?.backfillDoneAt;
-      const days = [
-        ...(firstRow ? [firstRow.toISOString().slice(0, 10)] : []),
-        ...(backfill
-          ? [
-              shiftDay(
-                localDay(backfill, timezoneName || DEFAULT_ORG_TIMEZONE),
-                1 - ECOMMERCE_BACKFILL_DAYS
-              ),
-            ]
-          : []),
-      ].sort();
+      const read = reads.find((row) => row.adAccountId === id);
+      const full = read?.backfillDoneAt;
       return [
         id,
-        { readAt: sync(INSIGHTS_SYNC_KIND)?.lastSuccessAt ?? null, since: days[0] ?? null },
+        {
+          readAt: read?.lastSuccessAt ?? null,
+          since: full
+            ? shiftDay(
+                localDay(full, timezoneName || DEFAULT_ORG_TIMEZONE),
+                1 - ECOMMERCE_BACKFILL_DAYS
+              )
+            : null,
+        },
       ];
     })
   );
