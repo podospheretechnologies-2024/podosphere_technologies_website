@@ -61,17 +61,18 @@ export function draftCount(
   );
 }
 
-function ChannelRow({
+export function ChannelRow({
   format,
   channels,
   picked,
-  products,
+  hint,
   onToggle,
 }: {
   format: PictureFormat;
   channels: readonly ChannelItem[];
   picked: readonly string[];
-  products: number;
+  /** What a post of this format will be, shown once a channel is picked. */
+  hint: string;
   onToggle: (id: string) => void;
 }) {
   const fitting = channels.filter((channel) => takesFormat(channel.providerIdentifier, format));
@@ -109,9 +110,7 @@ function ChannelRow({
           })}
         </div>
       )}
-      {picked.length > 0 && (
-        <p className="text-muted-foreground mt-2 text-xs">{FORMAT_HINTS[format](products)}</p>
-      )}
+      {picked.length > 0 && <p className="text-muted-foreground mt-2 text-xs">{hint}</p>}
     </fieldset>
   );
 }
@@ -268,7 +267,7 @@ export function SaveStep({
               format={format}
               channels={channels}
               picked={picked[format]}
-              products={products}
+              hint={FORMAT_HINTS[format](products)}
               onToggle={(id) =>
                 onPicked({
                   ...picked,

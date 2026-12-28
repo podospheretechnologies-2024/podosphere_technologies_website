@@ -35,6 +35,13 @@ async function processDataDeletion(integrationId: string) {
               object: channel.providerIdentifier === 'instagram' ? 'instagram' : 'page',
             },
           }),
+          // Reviews picked from this channel's comments and messages.
+          prisma.socialReviewCard.deleteMany({
+            where: {
+              organizationId: channel.organizationId,
+              inboxMessage: { thread: { channelInternalId: channel.internalId } },
+            },
+          }),
         ]
       : []),
     prisma.socialWebhookIntegration.deleteMany({ where: { integrationId } }),

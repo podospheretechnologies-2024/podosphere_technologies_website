@@ -29,6 +29,7 @@ import type { ShopProduct } from '../../../types/product-post';
 import { selectClass } from '../growth-ui';
 import { PicturePreview } from './picture-preview';
 import { ProductThumb } from './product-picker';
+import type { PreviewRequest } from './use-picture-preview';
 
 export interface Design {
   layout: ProductLayout;
@@ -45,7 +46,7 @@ export function couponOf(typed: string): string | null {
 }
 
 /** Buttons of which one is on. */
-function Choices<T extends string>({
+export function Choices<T extends string>({
   label,
   options,
   labels,
@@ -309,16 +310,18 @@ export function DesignStep({
                 <PicturePreview
                   format={format}
                   name={shown.title}
-                  request={{
-                    productId: shown.id,
-                    variantId,
-                    pictureName: pictureName.trim() || null,
-                    shown: productFactsOf(shown, variantId),
-                    layout: design.layout,
-                    look: design.look,
-                    language: design.language,
-                    coupon,
-                  }}
+                  request={
+                    {
+                      productId: shown.id,
+                      variantId,
+                      pictureName: pictureName.trim() || null,
+                      shown: productFactsOf(shown, variantId),
+                      layout: design.layout,
+                      look: design.look,
+                      language: design.language,
+                      coupon,
+                    } satisfies PreviewRequest
+                  }
                 />
               </div>
             ))}

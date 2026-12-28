@@ -233,6 +233,8 @@ model SocialGrowthSettings {
   insightsEnabled Boolean  @default(true)
   /// Show "Ad suggestions" on the Growth desk and Meta Ads page. Suggestions only, agency side only.
   adAdviceEnabled Boolean  @default(false)
+  /// Where customers write a Google review (checked by lib/review-link.ts). Shown as a QR code.
+  googleReviewUrl String?  @db.VarChar(512)
   lastInsightsAt  DateTime?
   updatedAt       DateTime @updatedAt
   createdAt       DateTime @default(now())
@@ -472,4 +474,38 @@ model SocialGrowthReport {
 
   @@index([organizationId, customerId, createdAt])
   @@map("social_growth_reports")
+}
+
+// A customer's review that became draft posts, kept as proof that the customer agreed to it.
+model SocialReviewCard {
+  id             String    @id @default(uuid())
+  organizationId String
+  customerId     String
+  /// The words on the picture: the customer's own, at most shortened with "…".
+  text           String    @db.Text
+  /// First name only; empty when it is not known.
+  firstName      String    @db.VarChar(40)
+  /// google | shopify | instagram | facebook | whatsapp | other
+  source         String    @db.VarChar(16)
+  /// 1 to 5 as the customer gave it. Null = none was given, and no stars are drawn.
+  rating         Int?      @db.TinyInt
+  /// User who ticked that the customer agreed. No relation, so removing a user keeps the proof.
+  consentBy      String
+  consentAt      DateTime
+  /// How and when the customer agreed, in the user's own words.
+  consentNote    String?   @db.VarChar(255)
+  /// The comment or message it was picked from. Null = pasted, or that message is gone.
+  inboxMessageId String?
+  /// Post groups of the drafts it was saved as.
+  postGroups     Json
+  createdAt      DateTime  @default(now())
+
+  organization Organization        @relation(fields: [organizationId], references: [id])
+  /// Cascade: these are words of the client's customers, so they go with the client.
+  customer     SocialCustomer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  inboxMessage SocialInboxMessage? @relation(fields: [inboxMessageId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, customerId, createdAt])
+  @@index([inboxMessageId])
+  @@map("social_review_cards")
 }

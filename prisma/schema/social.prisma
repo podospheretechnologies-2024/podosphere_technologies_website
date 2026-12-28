@@ -147,6 +147,7 @@ model SocialCustomer {
   media                 SocialMedia[]
   brandKits             SocialBrandKit[]
   writingRules          SocialWritingRule[]
+  reviewCards           SocialReviewCard[]
   campaignThemes        SocialCampaignTheme[]
   postSuggestions       SocialPostSuggestion[]
   aiMediaJobs           SocialAiMediaJob[]
@@ -1747,7 +1748,8 @@ model SocialInboxMessage {
   senderName String?   @map("sender_name") @db.VarChar(120)
   createdAt  DateTime  @default(now())
 
-  thread SocialInboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  thread      SocialInboxThread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  reviewCards SocialReviewCard[]
 
   @@index([threadId, createdAt])
   @@map("social_inbox_messages")

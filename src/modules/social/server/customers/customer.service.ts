@@ -439,6 +439,8 @@ export const customerService = {
         where: { organizationId, customerId, disabledAt: null },
         data: { disabledAt: now, tokenVersion: { increment: 1 } },
       });
+      // Words and first names of the client's own customers: nobody needs them after this.
+      await tx.socialReviewCard.deleteMany({ where: { organizationId, customerId } });
       await tx.socialCustomer.update({
         where: { id: customerId },
         // Free the portal id so the Operations portal can link another client to it.
