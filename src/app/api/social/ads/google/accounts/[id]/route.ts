@@ -11,7 +11,7 @@ import { getClientScope } from '@/shared/server/client-scope';
 import { getCurrentOrganization } from '@/shared/server/current-organization';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 
-// Totals, daily spend, campaigns, ad groups and ads for one Google Ads account (read-only).
+// Totals, daily spend, campaigns, ad groups and ads for one Google Ads account.
 export async function GET(request: NextRequest, ctx: RouteContext<'/api/social/ads/google/accounts/[id]'>) {
   try {
     const scope = await getClientScope('ads_view');

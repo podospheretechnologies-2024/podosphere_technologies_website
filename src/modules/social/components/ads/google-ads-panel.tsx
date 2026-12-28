@@ -2,6 +2,7 @@
 
 import { RefreshCw } from 'lucide-react';
 import { useContext, useEffect, useState } from 'react';
+import { useSWRConfig } from 'swr';
 import { Button } from '@/shared/components/ui/button';
 import { Card } from '@/shared/components/ui/card';
 import {
@@ -13,9 +14,12 @@ import {
 import { downloadAdsCsv } from '../../lib/ads-csv';
 import { ClientScopeContext } from '../../hooks/use-client-scope';
 import type { AdsAdItem, AdsAdSetItem, AdsCampaignItem } from '../../types/ads';
+import type { AdsWriteKind } from '../../hooks/use-ads';
 import {
   assignGoogleAdsAccount,
   disconnectGoogleAds,
+  GOOGLE_ADS_ACCOUNTS_API_ROUTE,
+  isGoogleAdsReportOf,
   startGoogleAdsConnect,
   syncGoogleAdsAccounts,
   useGoogleAdsOverview,
@@ -24,8 +28,10 @@ import {
 import type { AdsTotals } from '../../types/ads';
 import type { GoogleAdsOverview } from '../../types/google-ads';
 import { useWorkspaceRole } from '../shell/workspace-role-context';
-
-const TABLE_PREVIEW = 10;
+import { AdsChangeDialog, type AdsChange, type AdsChangeRunner } from './ads-change-dialog';
+import { AdsChangeLog } from './ads-change-log';
+import { GOOGLE_ADS_TABS, GoogleAdsReportTab, type GoogleAdsTab } from './google-ads-reports';
+import { count, GoogleAdsTable, money, NameCell, StatusPill } from './google-ads-table';
 
 function GoogleMark({ className }: { className?: string }) {
   return (
@@ -49,16 +55,6 @@ function GoogleMark({ className }: { className?: string }) {
     </svg>
   );
 }
-
-function money(value: number, currency: string) {
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency,
-    maximumFractionDigits: 2,
-  }).format(value);
-}
-
-const count = (value: number) => new Intl.NumberFormat('en-IN').format(Math.round(value));
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -111,98 +107,92 @@ interface TableRow {
   leads: number;
   costPerLead: number | null;
   clicks?: number;
+  /** The daily budget when this campaign has one of its own: only that one can be changed here. */
+  ownBudget?: number | null;
 }
 
+const LEVELS = {
+  campaign: 'Campaigns',
+  adset: 'Ad groups',
+  ad: 'Ads',
+};
+
 function EntityTable({
-  title,
+  kind,
   rows,
   currency,
   onSelect,
+  onChange,
 }: {
-  title: string;
+  kind: AdsWriteKind;
   rows: TableRow[];
   currency: string;
-  onSelect?: (id: string) => void;
+  onSelect: (id: string) => void;
+  /** Only for admins. */
+  onChange?: (change: AdsChange) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const visible = expanded ? rows : rows.slice(0, TABLE_PREVIEW);
-  return (
-    <Card className="space-y-3 overflow-hidden">
-      <h3 className="text-foreground text-sm font-semibold">
-        {title} <span className="text-muted-foreground font-normal">({rows.length})</span>
-      </h3>
-      {rows.length === 0 ? (
-        <p className="text-muted-foreground text-sm">Nothing in this date range.</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-left text-sm">
-            <thead className="text-muted-foreground text-xs">
-              <tr>
-                <th className="py-1.5 pr-3 font-medium">Name</th>
-                <th className="py-1.5 pr-3 font-medium">Status</th>
-                <th className="py-1.5 pr-3 text-right font-medium">Spend</th>
-                <th className="py-1.5 pr-3 text-right font-medium">Clicks</th>
-                <th className="py-1.5 pr-3 text-right font-medium">Conv.</th>
-                <th className="py-1.5 text-right font-medium">Cost / conv.</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.map((row) => (
-                <tr key={row.id} className="border-border border-t">
-                  <td className="max-w-[280px] py-2 pr-3">
-                    <p className="text-foreground truncate font-medium">
-                      {onSelect ? (
-                        <button
-                          type="button"
-                          className="text-left text-[#1877F2] hover:underline"
-                          onClick={() => onSelect(row.id)}
-                        >
-                          {row.name}
-                        </button>
-                      ) : (
-                        row.name
-                      )}
-                    </p>
-                    {row.sub ? (
-                      <p className="text-muted-foreground truncate text-xs">{row.sub}</p>
-                    ) : null}
-                  </td>
-                  <td className="py-2 pr-3">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                        row.status === 'ACTIVE'
-                          ? 'bg-[#E6F4EA] text-[#137333]'
-                          : 'bg-[#F1F3F4] text-[#5F6368]'
-                      }`}
-                    >
-                      {row.status === 'ACTIVE' ? 'Active' : row.status.toLowerCase()}
-                    </span>
-                  </td>
-                  <td className="py-2 pr-3 text-right">{money(row.spend, currency)}</td>
-                  <td className="py-2 pr-3 text-right">
-                    {row.clicks === undefined ? '–' : count(row.clicks)}
-                  </td>
-                  <td className="py-2 pr-3 text-right">{row.leads.toFixed(1)}</td>
-                  <td className="py-2 text-right">
-                    {row.costPerLead === null ? '–' : money(row.costPerLead, currency)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {rows.length > TABLE_PREVIEW && (
+  const actions = (row: TableRow) => (
+    <span className="inline-flex gap-1">
+      {(row.status === 'ACTIVE' || row.status === 'PAUSED') && (
         <Button
           size="sm"
           variant="secondary"
-          className="w-full"
-          onClick={() => setExpanded((value) => !value)}
+          onClick={() =>
+            onChange?.({
+              type: 'status',
+              kind,
+              ids: [row.id],
+              names: [row.name],
+              status: row.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE',
+            })
+          }
         >
-          {expanded ? 'Show less' : `Show all ${rows.length}`}
+          {row.status === 'ACTIVE' ? 'Pause' : 'Turn on'}
         </Button>
       )}
-    </Card>
+      {row.ownBudget ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() =>
+            onChange?.({
+              type: 'budget',
+              kind: 'campaign',
+              id: row.id,
+              name: row.name,
+              current: row.ownBudget!,
+            })
+          }
+        >
+          Budget
+        </Button>
+      ) : null}
+    </span>
+  );
+  return (
+    <GoogleAdsTable
+      title={LEVELS[kind]}
+      rows={rows}
+      rowKey={(row) => row.id}
+      columns={[
+        {
+          label: 'Name',
+          text: true,
+          cell: (row) => (
+            <NameCell name={row.name} sub={row.sub} onClick={() => onSelect(row.id)} />
+          ),
+        },
+        { label: 'Status', text: true, cell: (row) => <StatusPill status={row.status} /> },
+        { label: 'Spend', cell: (row) => money(row.spend, currency) },
+        { label: 'Clicks', cell: (row) => (row.clicks === undefined ? '–' : count(row.clicks)) },
+        { label: 'Conv.', cell: (row) => row.leads.toFixed(1) },
+        {
+          label: 'Cost / conv.',
+          cell: (row) => (row.costPerLead === null ? '–' : money(row.costPerLead, currency)),
+        },
+        ...(onChange ? [{ label: 'Action', cell: actions }] : []),
+      ]}
+    />
   );
 }
 
@@ -211,18 +201,21 @@ function GoogleOverviewBody({
   onSelectCampaign,
   onSelectAdGroup,
   onSelectAd,
+  onChange,
 }: {
   data: GoogleAdsOverview;
   onSelectCampaign: (campaign: AdsCampaignItem) => void;
   onSelectAdGroup: (adset: AdsAdSetItem) => void;
   onSelectAd: (ad: AdsAdItem) => void;
+  onChange?: (change: AdsChange) => void;
 }) {
   return (
     <>
       <Totals totals={data.totals} currency={data.account.currency} />
       <DailySpend daily={data.daily} currency={data.account.currency} />
       <EntityTable
-        title="Campaigns"
+        kind="campaign"
+        onChange={onChange}
         currency={data.account.currency}
         onSelect={(id) => {
           const campaign = data.campaigns.find((item) => item.id === id);
@@ -231,7 +224,14 @@ function GoogleOverviewBody({
         rows={data.campaigns.map((campaign) => ({
           id: campaign.id,
           name: campaign.name,
-          sub: [campaign.objective, campaign.budgetLabel].filter(Boolean).join(' · '),
+          sub: [
+            campaign.objective,
+            campaign.budgetLabel,
+            campaign.sharedBudget ? 'shared budget' : null,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          ownBudget: campaign.sharedBudget === false ? campaign.budgetAmount : null,
           status: campaign.status,
           spend: campaign.spend,
           clicks: campaign.clicks,
@@ -240,7 +240,8 @@ function GoogleOverviewBody({
         }))}
       />
       <EntityTable
-        title="Ad groups"
+        kind="adset"
+        onChange={onChange}
         currency={data.account.currency}
         onSelect={(id) => {
           const adset = data.adGroups.find((item) => item.id === id);
@@ -257,7 +258,8 @@ function GoogleOverviewBody({
         }))}
       />
       <EntityTable
-        title="Ads"
+        kind="ad"
+        onChange={onChange}
         currency={data.account.currency}
         onSelect={(id) => {
           const ad = data.ads.find((item) => item.id === id);
@@ -293,6 +295,10 @@ export function GoogleAdsPanel() {
   >(null);
   // Members with "View ads" only look: connecting, syncing and assigning stay with admins.
   const { canManageCampaigns: isAdmin } = useWorkspaceRole();
+  const [tab, setTab] = useState<'overview' | 'log' | GoogleAdsTab>('overview');
+  const [change, setChange] = useState<AdsChange | null>(null);
+  const [changing, setChanging] = useState(false);
+  const { mutate } = useSWRConfig();
   const [busy, setBusy] = useState<'connect' | 'sync' | 'disconnect' | null>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
 
@@ -332,6 +338,33 @@ export function GoogleAdsPanel() {
       setBusy(null);
     }
   }
+
+  /** One change at a time; its result stays on the page when the dialog is closed meanwhile. */
+  const runChange: AdsChangeRunner = async (work) => {
+    if (changing) throw new Error('Another change is still running. Wait a moment.');
+    setChanging(true);
+    setMessage(null);
+    try {
+      setMessage({ kind: 'ok', text: await work() });
+    } catch (failure) {
+      setMessage({
+        kind: 'error',
+        text: failure instanceof Error ? failure.message : 'Could not make this change',
+      });
+      throw failure;
+    } finally {
+      setChanging(false);
+      // Also after a failure: it may be in place, or Google has another value than this page.
+      void overview.mutate();
+      void mutate(
+        (key) =>
+          Array.isArray(key) &&
+          key[0] === `${GOOGLE_ADS_ACCOUNTS_API_ROUTE}/${accountId}/change-log`
+      );
+      // The extra tables are only read again when they are empty: the open one now, others later.
+      if (accountId) void mutate(isGoogleAdsReportOf(accountId), undefined);
+    }
+  };
 
   const sync = () =>
     run('sync', async () => {
@@ -378,11 +411,13 @@ export function GoogleAdsPanel() {
             <div className="min-w-0">
               <h2 className="text-foreground text-base font-semibold tracking-tight">Google Ads</h2>
               <p className="text-muted-foreground mt-0.5 text-sm">
-                {!isAdmin
-                  ? 'Spend, campaigns and conversions of this client (read-only).'
-                  : connection?.connected
-                    ? `Connected as ${connection.email} (read-only).`
-                    : 'Connect your Google Ads login to see spend, campaigns and conversions here (read-only).'}
+                {!connection?.connected
+                  ? isAdmin
+                    ? 'Google Ads is not connected yet. Connect your Google Ads login to see spend, campaigns and conversions here.'
+                    : 'Google Ads is not connected yet. A workspace admin can connect it.'
+                  : !isAdmin
+                    ? 'Spend, campaigns and conversions of this client (read-only).'
+                    : `Connected as ${connection.email}. Every change here changes the real account and asks you first.`}
               </p>
             </div>
           </div>
@@ -450,7 +485,7 @@ export function GoogleAdsPanel() {
         )}
       </Card>
 
-      {(connection?.connected || !isAdmin) && accounts.length === 0 && !connection?.lastError && (
+      {connection?.connected && accounts.length === 0 && !connection?.lastError && (
         <p className="text-muted-foreground border-border rounded-xl border border-dashed px-3 py-6 text-center text-sm">
           {isAdmin
             ? 'No Google Ads accounts are visible for this client scope. Use “Sync accounts”, or assign an account to this client.'
@@ -579,26 +614,84 @@ export function GoogleAdsPanel() {
             </p>
           )}
 
-          {overview.error && (
+          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Google Ads tables">
+            {[
+              { id: 'overview' as const, label: 'Overview' },
+              ...GOOGLE_ADS_TABS,
+              { id: 'log' as const, label: 'Changes' },
+            ].map((item) => (
+              <Button
+                key={item.id}
+                size="sm"
+                role="tab"
+                aria-selected={tab === item.id}
+                variant={tab === item.id ? 'primary' : 'ghost'}
+                onClick={() => setTab(item.id)}
+              >
+                {item.label}
+              </Button>
+            ))}
+          </div>
+
+          {tab === 'log' && accountId && current && (
+            <AdsChangeLog
+              platform="google"
+              accountId={accountId}
+              currency={current.currency}
+              onBack={() => setTab('overview')}
+            />
+          )}
+          {tab !== 'log' && tab !== 'overview' && accountId && current && (
+            <GoogleAdsReportTab
+              key={`${accountId}:${tab}`}
+              tab={tab}
+              accountId={accountId}
+              date={dateQuery}
+              currency={current.currency}
+              campaigns={overview.data?.campaigns ?? []}
+              onChange={isAdmin ? setChange : undefined}
+            />
+          )}
+
+          {tab === 'overview' && overview.error && (
             <p
               role="alert"
               className="border-danger/40 bg-danger/10 text-danger rounded-xl border px-3 py-2.5 text-sm"
             >
-              {overview.error.message}
+              {overview.error.message}{' '}
+              <button
+                type="button"
+                className="underline"
+                disabled={overview.isValidating}
+                onClick={() => void overview.mutate()}
+              >
+                {overview.isValidating ? 'Loading…' : 'Try again'}
+              </button>
             </p>
           )}
-          {!overview.data && !overview.error && (
+          {tab === 'overview' && !overview.data && !overview.error && (
             <p className="text-muted-foreground text-sm">Loading live data from Google Ads…</p>
           )}
-          {overview.data && (
+          {tab === 'overview' && overview.data && (
             <GoogleOverviewBody
               data={overview.data}
               onSelectCampaign={(campaign) => setDetail({ kind: 'campaign', campaign })}
               onSelectAdGroup={(adset) => setDetail({ kind: 'adset', adset })}
               onSelectAd={(ad) => setDetail({ kind: 'ad', ad })}
+              onChange={isAdmin ? setChange : undefined}
             />
           )}
         </>
+      )}
+      {change && accountId && current && (
+        <AdsChangeDialog
+          platform="google"
+          change={change}
+          accountId={accountId}
+          currency={current.currency}
+          onRun={runChange}
+          onClose={() => setChange(null)}
+        />
       )}
       {detail && overview.data && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/40 p-4">

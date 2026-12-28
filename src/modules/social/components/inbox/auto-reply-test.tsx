@@ -4,8 +4,8 @@ import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Card } from '@/shared/components/ui/card';
 import type { InboxKind, InboxPlatform } from '../../config/inbox';
-import { errorText, testInboxAutoReply } from '../../lib/inbox.client';
-import type { InboxAutoTestInput, InboxAutoTestResult } from '../../types/inbox';
+import { autoPostLabel, errorText, testInboxAutoReply } from '../../lib/inbox.client';
+import type { InboxAutoPost, InboxAutoTestInput, InboxAutoTestResult } from '../../types/inbox';
 import { CountedTextarea, ErrorLine, Field, Select } from './inbox-fields';
 
 const TEST_TEXT_MAX = 2000;
@@ -17,12 +17,13 @@ const OUTCOMES: Record<InboxAutoTestResult['outcome'], string> = {
   none: 'No automatic reply',
 };
 
-export function AutoReplyTest({ clientId }: { clientId: string }) {
+export function AutoReplyTest({ clientId, posts }: { clientId: string; posts: InboxAutoPost[] }) {
   const [input, setInput] = useState<InboxAutoTestInput>({
     text: '',
     kind: 'dm',
     platform: 'instagram',
     firstMessage: true,
+    postExternalId: null,
   });
   const [result, setResult] = useState<InboxAutoTestResult | null>(null);
   const [testing, setTesting] = useState(false);
@@ -44,6 +45,7 @@ export function AutoReplyTest({ clientId }: { clientId: string }) {
           ...input,
           text: input.text.trim(),
           firstMessage: input.kind === 'dm' && input.firstMessage,
+          postExternalId: input.kind === 'comment' ? input.postExternalId : null,
         })
       );
     } catch (err) {
@@ -88,13 +90,32 @@ export function AutoReplyTest({ clientId }: { clientId: string }) {
             <Field label="On">
               <Select
                 value={input.platform}
-                onChange={(event) => patch({ platform: event.target.value as InboxPlatform })}
+                onChange={(event) =>
+                  patch({ platform: event.target.value as InboxPlatform, postExternalId: null })
+                }
               >
                 <option value="instagram">Instagram</option>
                 <option value="facebook">Facebook</option>
               </Select>
             </Field>
           </div>
+          {input.kind === 'comment' && (
+            <Field label="Under">
+              <Select
+                value={input.postExternalId ?? ''}
+                onChange={(event) => patch({ postExternalId: event.target.value || null })}
+              >
+                <option value="">A post without its own rule</option>
+                {posts
+                  .filter((post) => post.platform === input.platform)
+                  .map((post) => (
+                    <option key={post.externalId} value={post.externalId}>
+                      {autoPostLabel(post)}
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+          )}
           {input.kind === 'dm' && (
             <label className="flex items-center gap-2 text-sm">
               <input
