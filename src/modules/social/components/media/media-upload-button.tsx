@@ -4,6 +4,7 @@ import { Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { getAllowedMimeTypes, MEDIA_FILES_AT_ONCE, MEDIA_FORMAT_OPTIONS } from '../../config/media';
+import { useUploadClientId } from '../../hooks/use-client-scope';
 import { useFileDrop } from '../../hooks/use-file-drop';
 import { uploadMediaFile, validateMediaFile } from '../../lib/media.client';
 import type { MediaFormat, MediaItem } from '../../types/media';
@@ -22,6 +23,7 @@ export function MediaUploadButton({ format, clientId, onUploaded }: MediaUploadB
   const area = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const uploaded = useRef(0);
+  const uploadFor = useUploadClientId(clientId);
   const [files, setFiles] = useState<File[] | null>(null);
   const dropping = useFileDrop({ area, enabled: !files, onFiles: open });
   const accept = getAllowedMimeTypes(format).join(',');
@@ -64,7 +66,7 @@ export function MediaUploadButton({ format, clientId, onUploaded }: MediaUploadB
           max={MEDIA_FILES_AT_ONCE}
           problem={(file) => validateMediaFile(file, format)}
           upload={async (file, options) => {
-            const media = await uploadMediaFile(file, format, clientId, options);
+            const media = await uploadMediaFile(file, format, uploadFor, options);
             uploaded.current += 1;
             return media;
           }}

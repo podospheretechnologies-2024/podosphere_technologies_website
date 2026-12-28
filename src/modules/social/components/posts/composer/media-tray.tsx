@@ -5,6 +5,7 @@ import {
   MEDIA_ALLOWED_MIME_TYPES,
   POST_FILE_INPUT_TYPES,
 } from '../../../config/media';
+import { useUploadClientId } from '../../../hooks/use-client-scope';
 import {
   revalidateMediaLibrary,
   uploadMediaFile,
@@ -14,7 +15,7 @@ import { unsupportedByName } from '../../../lib/unsupported-file';
 import type { MediaItem } from '../../../types/media';
 import { UploadTray, type TrayCaption } from '../../upload/upload-tray';
 
-interface MediaTrayProps {
+export interface MediaTrayProps {
   files: File[];
   /** How many more files the post can have. */
   max: number;
@@ -24,7 +25,7 @@ interface MediaTrayProps {
   caption?: TrayCaption;
   sendLabel: (count: number) => string;
   /** Where PDFs can go instead. */
-  onPdfs?: (files: File[]) => void;
+  onPdfs?: (files: File[], nothingElse: boolean) => void;
   onSend: (media: MediaItem[]) => void;
   onClose: () => void;
 }
@@ -41,6 +42,7 @@ export function MediaTray({
   onSend,
   onClose,
 }: MediaTrayProps) {
+  const uploadFor = useUploadClientId(clientId);
   return (
     <UploadTray<MediaItem>
       title={onlyPictures ? 'Upload a picture' : 'Add pictures or videos'}
@@ -57,7 +59,7 @@ export function MediaTray({
           ? 'Only a picture can be used here.'
           : null)
       }
-      upload={(file, options) => uploadMediaFile(file, DEFAULT_MEDIA_FORMAT, clientId, options)}
+      upload={(file, options) => uploadMediaFile(file, DEFAULT_MEDIA_FORMAT, uploadFor, options)}
       sendLabel={sendLabel}
       caption={caption}
       elsewhere={
