@@ -7,9 +7,13 @@ import { Input } from '@/shared/components/ui/input';
 import { count, errorText, growthCall, useGrowth } from './growth-api';
 import { Empty, ErrorLine, Panel, Pill, statusTone } from './growth-ui';
 import { ContentSheetSection } from './growth-content-sheet';
+import { PostSalesSection, usePostSales, type PostSalesDays } from './growth-post-sales';
+import { formatMoneyParts } from '../../lib/money-parts';
 
 interface TrackerPost {
   id: string;
+  group: string;
+  integrationId: string;
   title: string;
   stage: string;
   late: boolean;
@@ -49,11 +53,21 @@ function engagement(m: TrackerPost['metrics']): number | null {
 
 export function ContentTab({ canReview }: { canReview: boolean }) {
   const { data, error, mutate } = useGrowth<{ posts: TrackerPost[]; contentSheetUrl: string | null }>('/content');
+  const [salesDays, setSalesDays] = useState<PostSalesDays>('30');
+  // The same request as the "Sales from posts" panel makes.
+  const { data: postSales } = usePostSales(salesDays);
   const [busy, setBusy] = useState(false);
   const [ideaError, setIdeaError] = useState<string | null>(null);
   const [ideaNote, setIdeaNote] = useState<string | null>(null);
   const posts = data?.posts ?? [];
   const posted = posts.filter((p) => p.metrics?.reach).sort((a, b) => (engagement(b.metrics) ?? 0) - (engagement(a.metrics) ?? 0));
+
+  // Coupon orders of a post on several channels belong to no single row here.
+  const showSales = Boolean(postSales?.sync.state);
+  const salesOf = (p: TrackerPost) =>
+    postSales?.summary?.posts
+      .find((row) => row.postGroup === p.group)
+      ?.channels.find((c) => c.integrationId === p.integrationId)?.own;
 
   const formats = new Map<string, { n: number; reach: number; er: number }>();
   for (const p of posted) {
@@ -121,16 +135,22 @@ export function ContentTab({ canReview }: { canReview: boolean }) {
 
       <ContentSheetSection canReview={canReview} onDrafts={() => void mutate()} />
 
+      <PostSalesSection days={salesDays} onDays={setSalesDays} />
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Results of posted content">
-          <p className="text-muted-foreground text-xs">Pulled automatically from Instagram/Facebook. Engagement = (likes + comments + shares + saves) ÷ reach.</p>
+          <p className="text-muted-foreground text-xs">
+            Pulled automatically from Instagram/Facebook. Engagement = (likes + comments + shares + saves) ÷ reach.
+            {showSales &&
+              ` Orders and Sales count coupon codes and last clicks of the last ${salesDays} days. Coupon orders of a post on several channels are only in "Sales from posts".`}
+          </p>
           {!posted.length && <Empty>No results yet.</Empty>}
           {posted.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full text-xs tabular-nums">
                 <thead className="text-muted-foreground">
                   <tr className="border-border border-b">
-                    {['Post', 'Type', 'Reach', 'Plays', 'Likes', 'Comments', 'Shares', 'Saves', 'Engagement', 'Boost'].map((h) => (
+                    {['Post', 'Type', 'Reach', 'Plays', 'Likes', 'Comments', 'Shares', 'Saves', 'Engagement', 'Boost', ...(showSales ? ['Orders', 'Sales'] : [])].map((h) => (
                       <th key={h} className="px-2 py-1.5 text-left font-medium">
                         {h}
                       </th>
@@ -158,6 +178,12 @@ export function ContentTab({ canReview }: { canReview: boolean }) {
                       <td className="px-2 py-1.5">{count(p.metrics!.saves)}</td>
                       <td className="px-2 py-1.5 font-semibold">{((engagement(p.metrics) ?? 0) * 100).toFixed(1)}%</td>
                       <td className="px-2 py-1.5">{p.boost?.spend != null ? count(p.boost.spend) : '–'}</td>
+                      {showSales && (
+                        <>
+                          <td className="px-2 py-1.5">{count(salesOf(p)?.orders)}</td>
+                          <td className="px-2 py-1.5 whitespace-nowrap">{salesOf(p)?.orders ? formatMoneyParts(salesOf(p)!.sales) : '–'}</td>
+                        </>
+                      )}
                     </tr>
                   ))}
                 </tbody>
