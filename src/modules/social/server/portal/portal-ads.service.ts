@@ -84,14 +84,7 @@ export const portalAdsService = {
     const showSpend =
       opts?.showSpend !== undefined
         ? opts.showSpend
-        : isPortalAdSpendVisible({
-            hasChannels: true,
-            hasAds: metaAccounts.length > 0 || googleAccounts.length > 0,
-            hasShopify: false,
-            hasLeadSources: true,
-            hasWhatsApp: false,
-            portalTabs: parsePortalTabsConfig(customer?.portalTabs),
-          });
+        : isPortalAdSpendVisible({ portalTabs: parsePortalTabsConfig(customer?.portalTabs) });
 
     const accountIds = metaAccounts.map((row) => row.id);
     let spend: number | null = showSpend ? 0 : null;
