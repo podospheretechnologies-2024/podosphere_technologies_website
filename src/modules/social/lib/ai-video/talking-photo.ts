@@ -15,14 +15,9 @@ interface EngineOptions {
 }
 
 interface Engine {
-  status: EngineOptions['onStatus'];
-  download: EngineOptions['onDownload'];
   init(): Promise<void>;
   register(photo: Blob): Promise<void>;
-  speak(
-    audio: Blob,
-    options: { onFrame: (frame: number, frames: number) => void }
-  ): Promise<Blob>;
+  speak(audio: Blob, options: { onFrame: (frame: number, frames: number) => void }): Promise<Blob>;
 }
 
 interface EngineModule {
@@ -57,10 +52,12 @@ function loadScript(url: string): Promise<void> {
 
 let engine: Promise<Engine> | null = null;
 let registered: Blob | null = null;
+/** Where the first download is shown: also the video that waits for one that was stopped. */
+let showProgress: (progress: TalkingPhotoProgress) => void = () => undefined;
 /** The engine draws one video at a time. */
 let queue: Promise<unknown> = Promise.resolve();
 
-async function startEngine(options: EngineOptions): Promise<Engine> {
+async function startEngine(): Promise<Engine> {
   if (!('gpu' in navigator)) throw new Error(NEEDS_CHROME);
   if (!('ort' in window)) await loadScript(ONNX_RUNTIME_URL);
   const url = new URL(ENGINE_URL, window.location.href).href;
@@ -69,7 +66,16 @@ async function startEngine(options: EngineOptions): Promise<Engine> {
   )) as EngineModule;
   const gpu = navigator.gpu as { requestAdapter(): Promise<object | null> };
   if (checkBrowser().length > 0 || !(await gpu.requestAdapter())) throw new Error(NEEDS_CHROME);
-  const started = new Engine(options);
+  const started = new Engine({
+    onStatus: () => undefined,
+    onDownload: (done, total, cached) => {
+      if (cached || total === 0) return;
+      showProgress({
+        share: (done / total) * READY_SHARE,
+        text: `Getting the presenter, only the first time: ${Math.round(done / 1e6)} of ${Math.round(total / 1e6)} MB`,
+      });
+    },
+  });
   await started.init();
   return started;
 }
@@ -86,18 +92,8 @@ async function speak(
   signal: AbortSignal
 ): Promise<Blob> {
   signal.throwIfAborted();
-  const options: EngineOptions = {
-    onStatus: () => undefined,
-    onDownload: (done, total, cached) => {
-      if (cached || total === 0) return;
-      onProgress({
-        share: (done / total) * READY_SHARE,
-        text: `Getting the presenter, only the first time: ${Math.round(done / 1e6)} of ${Math.round(total / 1e6)} MB`,
-      });
-    },
-  };
   onProgress({ share: 0, text: 'Getting the presenter ready' });
-  engine ??= startEngine(options);
+  engine ??= startEngine();
   let talker: Engine;
   try {
     talker = await engine;
@@ -138,7 +134,17 @@ export function makeTalkingPhoto(
   onProgress: (progress: TalkingPhotoProgress) => void,
   signal: AbortSignal
 ): Promise<Blob> {
-  const work = queue.then(() => speak(input, onProgress, signal));
+  showProgress = onProgress;
+  const work = queue
+    .then(() => speak(input, onProgress, signal))
+    .catch((error: unknown) => {
+      // After a fault on the graphics card the old engine is of no use; a new one starts next time.
+      if (!signal.aborted) {
+        engine = null;
+        registered = null;
+      }
+      throw error;
+    });
   queue = work.catch(() => undefined);
   return work;
 }

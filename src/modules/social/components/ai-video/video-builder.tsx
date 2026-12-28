@@ -16,7 +16,7 @@ import {
 import { aiMediaUrl, saveAiVideo } from '../../lib/ai-media.client';
 import { spokenRange } from '../../lib/ai-video/analyze-voice';
 import { buildCaptions } from '../../lib/ai-video/captions';
-import { DEVANAGARI_FONTS, type VideoShape } from '../../lib/ai-video/draw-frame';
+import { CLOSING_SECONDS, DEVANAGARI_FONTS, type VideoShape } from '../../lib/ai-video/draw-frame';
 import {
   planSeconds,
   renderVideo,
@@ -41,8 +41,11 @@ const HEADLINE_MAX_LENGTH = 90;
 const CLOSING_MAX_LENGTH = 40;
 /** Share of the bar for the speaking presenter; putting the video together takes seconds. */
 const PRESENTER_SHARE = 0.94;
-const PRESENTER_OPTIONS = [
-  ...AI_PHOTO_PRESENTERS.map(({ id, name }) => ({ value: id as string, label: name })),
+const PHOTO_OPTIONS = AI_PHOTO_PRESENTERS.map(({ id, name }) => ({
+  value: id as string,
+  label: name as string,
+}));
+const DRAWN_OPTIONS = [
   ...AI_PRESENTERS.map(({ id, name }) => ({ value: id as string, label: `${name} (drawn)` })),
   { value: NO_PRESENTER, label: 'No presenter' },
 ];
@@ -64,7 +67,7 @@ async function loadPicture(url: string): Promise<{ blob: Blob; bitmap: ImageBitm
 }
 
 /** The presenter speaking is minutes of work, so a new headline or colour uses it again. */
-type Speaking = { photo: Blob; voice: AudioBuffer; seconds: number; clip: Blob };
+type Speaking = { photo: Blob; voice: AudioBuffer; clip: Blob };
 type Progress = { share: number; text: string };
 type Finished = { blob: Blob; url: string; plan: VideoPlan; jobIds: string[] };
 
@@ -109,7 +112,9 @@ export function VideoBuilder({
     loadPicture(url)
   );
   // The AI clip fills the frame itself, so only a drawn presenter fits in front of it.
-  const photoPresenter = clipJob ? undefined : findPhotoPresenter(presenterId);
+  const shownPresenterId =
+    clipJob && findPhotoPresenter(presenterId) ? AI_PRESENTERS[0].id : presenterId;
+  const photoPresenter = findPhotoPresenter(shownPresenterId);
   const photo = useSWRImmutable(
     photoPresenter ? ['ai-presenter', photoPresenter.photo] : null,
     ([, url]) => loadPicture(url)
@@ -149,7 +154,7 @@ export function VideoBuilder({
         headline: headline.trim(),
         closing: closing.trim(),
         // Without a voice a presenter would stand there with a shut mouth.
-        presenter: sound || !hasClip ? (findPresenter(presenterId) ?? null) : null,
+        presenter: sound || !hasClip ? (findPresenter(shownPresenterId) ?? null) : null,
         font: `${typeof document === 'undefined' ? '' : `${getComputedStyle(document.body).fontFamily}, `}${DEVANAGARI_FONTS}`,
       },
       voice: sound,
@@ -172,7 +177,7 @@ export function VideoBuilder({
     brandName,
     headline,
     closing,
-    presenterId,
+    shownPresenterId,
     showCaptions,
     script,
     hasClip,
@@ -201,13 +206,13 @@ export function VideoBuilder({
     setSaved(null);
     try {
       const { person, voice: sound } = plan;
-      const seconds = planSeconds(plan);
+      // Always long enough for a last line, so adding one later does not take minutes again.
+      const seconds = planSeconds(plan) + (plan.look.closing ? 0 : CLOSING_SECONDS);
       const before = person && sound ? PRESENTER_SHARE : 0;
       let ready = plan;
       if (person && sound) {
         const last = speaking.current;
-        const same =
-          last?.photo === person.photo && last.voice === sound && last.seconds === seconds;
+        const same = last?.photo === person.photo && last.voice === sound;
         const clip = same
           ? last.clip
           : await makeTalkingPhoto(
@@ -215,7 +220,7 @@ export function VideoBuilder({
               ({ share, text }) => show({ share: share * before, text }),
               controller.signal
             );
-        speaking.current = { photo: person.photo, voice: sound, seconds, clip };
+        speaking.current = { photo: person.photo, voice: sound, clip };
         ready = { ...plan, person: { ...person, clip } };
       }
       const blob = await renderVideo(
@@ -327,8 +332,8 @@ export function VideoBuilder({
         <p className="mb-1 text-xs font-medium">Presenter</p>
         <SegmentedControl
           label="Presenter"
-          options={PRESENTER_OPTIONS}
-          value={presenterId}
+          options={clipJob ? DRAWN_OPTIONS : [...PHOTO_OPTIONS, ...DRAWN_OPTIONS]}
+          value={shownPresenterId}
           onChange={setPresenterId}
         />
       </div>

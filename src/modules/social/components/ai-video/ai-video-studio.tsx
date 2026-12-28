@@ -14,6 +14,7 @@ import { LimitCard } from './limit-card';
 import { RunsList } from './runs-list';
 import { VideoBuilder } from './video-builder';
 import { VoiceForm } from './voice-form';
+import { VoicesCard } from './voices-card';
 
 type Tab = 'voice' | 'clip';
 
@@ -104,6 +105,9 @@ function ClientStudio({ clientId }: { clientId: string }) {
                 clientId={clientId}
                 canMake={data.payer !== null}
                 leftUsd={leftUsd}
+                copiedVoices={data.consents.filter(
+                  (consent) => consent.kind === 'voice' && consent.status === 'approved'
+                )}
                 onStarted={startedVoice}
               />
             </div>
@@ -112,7 +116,9 @@ function ClientStudio({ clientId }: { clientId: string }) {
                 clientId={clientId}
                 canMake={data.payer !== null}
                 leftUsd={leftUsd}
-                consents={data.consents.filter((consent) => consent.status === 'approved')}
+                consents={data.consents.filter(
+                  (consent) => consent.kind === 'photo' && consent.status === 'approved'
+                )}
                 onStarted={startedClip}
               />
             </div>
@@ -137,13 +143,21 @@ function ClientStudio({ clientId }: { clientId: string }) {
         />
       </div>
 
-      <ConsentsCard
-        clientId={clientId}
-        clientName={data.clientName}
-        consents={data.consents}
-        canApprove={data.canManage}
-        onChanged={refresh}
-      />
+      <div className="grid gap-5 xl:grid-cols-2">
+        <VoicesCard
+          clientId={clientId}
+          voices={data.consents.filter((consent) => consent.kind === 'voice')}
+          canApprove={data.canManage}
+          onChanged={refresh}
+        />
+        <ConsentsCard
+          clientId={clientId}
+          clientName={data.clientName}
+          consents={data.consents.filter((consent) => consent.kind === 'photo')}
+          canApprove={data.canManage}
+          onChanged={refresh}
+        />
+      </div>
     </div>
   );
 }

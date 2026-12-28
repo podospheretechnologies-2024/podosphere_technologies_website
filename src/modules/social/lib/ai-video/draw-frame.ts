@@ -202,7 +202,7 @@ function drawHeadline(
   box: { x: number; y: number; width: number; fromBottom?: boolean; hook?: boolean }
 ) {
   const { look, time } = input;
-  const onPicture = input.backdrop !== null || (input.person !== null && box.hook === true);
+  const onPicture = input.person ? box.hook === true : input.backdrop !== null;
   if (box.hook && time > HOOK_SECONDS) return;
   const words = parseHeadline(look.headline);
   if (words.length === 0) return;
@@ -260,7 +260,9 @@ function drawHeadline(
 function drawCaption(ctx: Ctx, input: VideoFrameInput, centre: number, y: number, maxWidth: number) {
   const { look, captions, time } = input;
   // Next to a presenter in a wide video the words stand on the light brand background.
-  const onLight = look.shape === 'landscape' && (look.presenter !== null || input.person !== null);
+  const onLight =
+    look.shape === 'landscape' &&
+    (input.person !== null || (look.presenter !== null && input.backdrop === null));
   const cue = captions.find((entry) => time >= entry.start && time < entry.end);
   if (!cue) return;
   const words = cue.text.split(' ').map((text) => ({ text, highlight: false }));
@@ -348,8 +350,8 @@ function drawClosing(ctx: Ctx, input: VideoFrameInput, width: number, height: nu
 
 function drawTopRow(ctx: Ctx, input: VideoFrameInput, x: number, y: number, right: number) {
   const { look, backdrop, person } = input;
-  // A white wall is behind the name when the presenter fills the frame.
-  const nameColour = backdrop && !person ? '#FFFFFF' : look.dark;
+  // Next to a presenter in a wide video the name stands on the light brand background.
+  const onPicture = person ? look.shape === 'portrait' : backdrop !== null;
   ctx.textBaseline = 'middle';
   ctx.font = `700 34px ${look.font}`;
   ctx.textAlign = 'left';
@@ -359,12 +361,19 @@ function drawTopRow(ctx: Ctx, input: VideoFrameInput, x: number, y: number, righ
   ctx.fillText(AI_LABEL, x + 28, y + 35);
   if (look.brandName) {
     ctx.textAlign = 'right';
-    ctx.fillStyle = nameColour;
+    ctx.fillStyle = onPicture ? '#FFFFFF' : look.dark;
     let size = 38;
     ctx.font = `800 ${size}px ${look.font}`;
     while (size > 22 && ctx.measureText(look.brandName).width > right - x - label - 96) {
       size -= 2;
       ctx.font = `800 ${size}px ${look.font}`;
+    }
+    if (person && onPicture) {
+      // The wall behind a presenter is light, a picture shown in between can be dark.
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = look.dark;
+      ctx.lineWidth = size * 0.22;
+      ctx.strokeText(look.brandName, right, y + 35);
     }
     ctx.fillText(look.brandName, right, y + 35);
   }
