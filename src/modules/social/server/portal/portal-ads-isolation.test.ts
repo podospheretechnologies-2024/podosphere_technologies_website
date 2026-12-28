@@ -96,4 +96,21 @@ describe('portal ads tenant isolation', () => {
     ]);
     expect(meta.campaigns.map((c) => c.currency)).toEqual(['INR', 'USD']);
   });
+
+  it('tells the purchases of a campaign apart from its leads', async () => {
+    db.adAccount.findMany.mockResolvedValueOnce([{ id: 'acc-a', name: 'A', currency: 'INR' }]);
+    db.adInsightDaily.groupBy.mockResolvedValue([
+      { adAccountId: 'acc-a', entityId: 'c1', _sum: { spend: 9, leads: 0, purchases: 60 } },
+    ]);
+    const { meta } = await portalAdsService.summary({ organizationId: ORG, customerId: CLIENT_A });
+    expect(meta.campaigns[0]).toMatchObject({ leads: 0, purchases: 60 });
+  });
+
+  it('has no number, not zero, when Google does not answer', async () => {
+    db.socialGoogleAdsAccount.findMany.mockResolvedValueOnce([
+      { name: 'G', currency: 'INR', googleCustomerId: '1' },
+    ]);
+    const { google } = await portalAdsService.summary({ organizationId: ORG, customerId: CLIENT_A });
+    expect(google).toMatchObject({ spend: null, impressions: null, clicks: null, conversions: null });
+  });
 });

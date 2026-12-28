@@ -15,6 +15,7 @@ import {
 import { POST_MAX_MEDIA } from '../../../config/posts';
 import { useMediaLibrary } from '../../../hooks/use-media-library';
 import { useMediaUpload } from '../../../hooks/use-media-upload';
+import { toPostMedia } from '../../../lib/post-media';
 import type { MediaItem } from '../../../types/media';
 import type { PostMedia } from '../../../types/post';
 import { MediaThumb } from './media-thumb';
@@ -38,20 +39,6 @@ interface MediaPickerProps {
   onePictureFor?: string;
   onClose: () => void;
   onInsert: (media: PostMedia[]) => void;
-}
-
-function toPostMedia(media: MediaItem, format: MediaFormat): PostMedia {
-  return {
-    id: media.id,
-    url: media.url,
-    type: media.type,
-    format,
-    alt: media.alt,
-    mimeType: media.mimeType,
-    width: media.width,
-    height: media.height,
-    fileSize: media.fileSize,
-  };
 }
 
 export function MediaPicker({
@@ -285,6 +272,7 @@ function MediaPickerBody({
           {data?.results.map((media) => {
             const order = selected.findIndex((item) => item.id === media.id) + 1;
             const attached = attachedIds.has(media.id);
+            const name = media.customerId ? media.name : `${media.name}, shared by the agency`;
             return (
               <button
                 key={media.id}
@@ -292,14 +280,19 @@ function MediaPickerBody({
                 onClick={() => toggle(media)}
                 disabled={attached || (order === 0 && selected.length >= remaining)}
                 aria-pressed={order > 0}
-                aria-label={attached ? `${media.name}, already in the post` : media.name}
-                title={attached ? 'Already in the post' : media.name}
+                aria-label={attached ? `${name}, already in the post` : name}
+                title={attached ? 'Already in the post' : name}
                 className={cn(
                   'bg-surface-muted relative aspect-square overflow-hidden rounded-lg border-2 transition disabled:cursor-not-allowed disabled:opacity-40',
                   order > 0 ? 'border-primary' : 'hover:border-border border-transparent'
                 )}
               >
                 <MediaThumb media={media} sizes="160px" />
+                {!media.customerId && (
+                  <span className="absolute top-1 left-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                    Shared
+                  </span>
+                )}
                 {order > 0 && (
                   <span className="bg-primary text-primary-foreground absolute right-1.5 bottom-1.5 flex size-6 items-center justify-center rounded-full text-xs font-semibold">
                     {alreadySelected.length + order}

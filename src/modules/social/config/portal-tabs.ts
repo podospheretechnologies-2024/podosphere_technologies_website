@@ -77,6 +77,8 @@ export type PortalClientFlags = {
 export type PortalTabDefinition = {
   id: PortalTabId;
   label: string;
+  /** Plainer name in the client's own menu; the agency's Portal control keeps `label`. */
+  clientLabel?: string;
   href: string;
   /** Whether this tab shows for the client (override → connection default). */
   enabled: (client: PortalClientFlags) => boolean;
@@ -137,6 +139,7 @@ export const portalTabs: PortalTabDefinition[] = [
   {
     id: 'agent',
     label: 'Agent',
+    clientLabel: 'Ask AI',
     href: `${PORTAL_BASE_PATH}/agent`,
     enabled: (client) => isPortalTabEnabled('agent', client),
     actions: 'Chat with AI about this client only',
@@ -158,6 +161,7 @@ export const portalTabs: PortalTabDefinition[] = [
   {
     id: 'plugs',
     label: 'Plugs',
+    clientLabel: 'Auto replies',
     href: `${PORTAL_BASE_PATH}/plugs`,
     enabled: (client) => isPortalTabEnabled('plugs', client),
     defaultHint: 'Off by default — view auto-reply rules for own channels',
@@ -165,6 +169,7 @@ export const portalTabs: PortalTabDefinition[] = [
   {
     id: 'channels',
     label: 'Integrations',
+    clientLabel: 'Connected accounts',
     href: `${PORTAL_BASE_PATH}/channels`,
     enabled: (client) => isPortalTabEnabled('channels', client),
     actions: 'Reconnect their own accounts, and connect new ones when switched on below',
@@ -263,7 +268,7 @@ export function canPortalConnectNew(client: PortalClientFlags): boolean {
   return canPortalAct('channels', client) && client.portalTabs?.connectNewChannels === true;
 }
 
-export function isPortalAdSpendVisible(client: PortalClientFlags): boolean {
+export function isPortalAdSpendVisible(client: Pick<PortalClientFlags, 'portalTabs'>): boolean {
   const value = client.portalTabs?.adSpendVisible;
   return typeof value === 'boolean' ? value : true;
 }
@@ -312,6 +317,24 @@ export function enabledPortalTabs(client: PortalClientFlags): PortalTabDefinitio
   return orderedPortalTabs(client.portalTabs?.order).filter((tab) => tab.enabled(client));
 }
 
+/** What a client looks for most, for the bottom bar of a phone. */
+const PHONE_BAR_FIRST: PortalTabId[] = [
+  'overview',
+  'content',
+  'chat',
+  'leads',
+  'requests',
+  'inbox',
+];
+/** "More" is the fifth button. */
+const PHONE_BAR_TABS = 4;
+
+/** The tabs of the phone's bottom bar, from the ones that are on. Gaps are filled in menu order. */
+export function phoneBarTabs(enabled: PortalTabId[]): PortalTabId[] {
+  const first = PHONE_BAR_FIRST.filter((id) => enabled.includes(id));
+  return [...new Set([...first, ...enabled])].slice(0, PHONE_BAR_TABS);
+}
+
 function isTabId(value: unknown): value is PortalTabId {
   return typeof value === 'string' && (PORTAL_TAB_IDS as readonly string[]).includes(value);
 }
@@ -330,9 +353,7 @@ export function parsePortalTabsConfig(value: unknown): PortalTabsConfig | null {
       else if (entry === 'off' || entry === 'view' || entry === 'act') tabs[id] = entry;
     }
   }
-  const order = Array.isArray(raw.order)
-    ? [...new Set(raw.order.filter(isTabId))]
-    : [];
+  const order = Array.isArray(raw.order) ? [...new Set(raw.order.filter(isTabId))] : [];
   const adSpendVisible = typeof raw.adSpendVisible === 'boolean' ? raw.adSpendVisible : undefined;
   const connectNewChannels = raw.connectNewChannels === true ? true : undefined;
   const whatsappDailyCap =

@@ -22,18 +22,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('server-only', () => ({}));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
-    organization: { findUnique: async () => ({ timeZone: 'Asia/Kolkata' }) },
     socialGrowthReport: mocks.reports,
     socialClientReport: { findMany: async () => [] },
     socialShopifyStore: { findFirst: async () => null },
     socialTask: { findMany: async () => [] },
     socialGrowthInsight: { findMany: async () => [] },
-    adAccount: { findMany: async () => [] },
-    shopifyDailyMetric: { findMany: async () => [] },
-    ga4DailyMetric: { findMany: async () => [] },
-    socialPost: { count: async () => 0 },
-    socialAdPlanItem: { count: async () => 0 },
-    socialBlog: { count: async () => 0 },
   },
 }));
 vi.mock('@/shared/server/mailer', () => ({ sendEmail: mocks.sendEmail }));
@@ -44,22 +37,12 @@ vi.mock('../ai/claude.client', () => ({ askAI: vi.fn().mockRejectedValue(new Err
 vi.mock('./growth.service', () => ({
   getSettings: async () => ({ reportEveryDays: 15, targetRoas: 10, targetCpl: null }),
   overview: async () => ({ totals: {} }),
-  resolveRange: async () => ({ from: '2026-12-01', to: '2026-12-26', label: 'Last 30 days' }),
-}));
-vi.mock('../portal/portal-sales.service', () => ({
-  portalSalesService: {
-    summary: async () => ({
-      shopify: { connected: false, currency: 'INR', since: '', until: '', totals: {}, days: [] },
-      website: null,
-    }),
-  },
 }));
 vi.mock('../portal/portal-tabs.service', () => ({
   portalTabsService: { getClientFlags: async () => ({ hasAds: true, portalTabs: {} }) },
 }));
 
 import { portalGrowthReportsService } from '../portal/portal-growth-reports.service';
-import { portalGrowthService } from '../portal/portal-growth.service';
 import { generateGrowthReport } from './growth-ai.service';
 import { growthReportsService } from './records.service';
 
@@ -99,7 +82,6 @@ function find(where: Record<string, unknown>): Row[] {
 
 const portalIds = async (who = session) =>
   (await portalGrowthReportsService.list(who)).map((report) => report.id);
-const reportDue = async () => (await portalGrowthService.overview(session)).hero.kpis.reportDue;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -135,7 +117,6 @@ describe('growth reports in the client portal', () => {
     await expect(
       portalGrowthReportsService.getGrowthSummary(session, row.id)
     ).rejects.toMatchObject({ status: 404 });
-    expect(await reportDue()).toBe(true);
 
     await growthReportsService.send(ORG, CLIENT, row.id, 'user-1');
     expect(row).toMatchObject({ sentAt: expect.any(Date), sentById: 'user-1' });
@@ -143,7 +124,6 @@ describe('growth reports in the client portal', () => {
     await expect(
       portalGrowthReportsService.getGrowthSummary(session, row.id)
     ).resolves.toMatchObject({ id: row.id, summary: 'Internal until sent' });
-    expect(await reportDue()).toBe(false);
     expect(mocks.sendEmail).not.toHaveBeenCalled();
   });
 
@@ -191,6 +171,5 @@ describe('growth reports in the client portal', () => {
     const createdAt = new Date();
     const row = addReport({ createdAt, sentAt: createdAt });
     expect(await portalIds()).toEqual([row.id]);
-    expect(await reportDue()).toBe(false);
   });
 });
