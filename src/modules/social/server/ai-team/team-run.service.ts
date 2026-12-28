@@ -21,6 +21,7 @@ import { prepareImageForVision } from '../media/platform-resize';
 import { getStorage } from '../storage/storage.factory';
 import { trendService } from '../trends/trend.service';
 import {
+  asksForExample,
   cleanMade,
   makeInput,
   makeTask,
@@ -355,7 +356,10 @@ async function resultOf(
         format === 'reel'
           ? { kind: 'reel', ...MakeReelFormat.parse(answer) }
           : { kind: 'slides', ...MakeSlidesFormat.parse(answer) };
-      const checks = await loadChecks(job, [post.content, post.brief, wish]);
+      const checks = {
+        ...(await loadChecks(job, [post.content, post.brief, wish])),
+        exampleAsked: asksForExample(`${post.brief ?? ''} ${wish ?? ''}`),
+      };
       const made = cleanMade(parsed, format, post, checks);
       if (!made) throw new HttpError(422, 'Nothing in the answer passed the checks. Try again.');
       return { output: made, textKey: textKey(post.content) };
@@ -395,14 +399,21 @@ async function resultOf(
 /** Without `answer` only the fixed rules look. */
 async function reviewResult(job: SocialAiTeamJob, answer: unknown | null) {
   const { post, subject } = await reviewContext(job);
-  const [checks, otherPosts] = await Promise.all([
+  const [known, otherPosts] = await Promise.all([
     // The person's own text and notes are facts; what the maker added is not.
     loadChecks(job, [post.content, post.brief]),
     otherTexts(job, post),
   ]);
+  const checks = { ...known, exampleAsked: asksForExample(post.brief) };
   const review: PostReview = {
     findings: [
-      ...ruleFindings(subject, { checks, maxLength: post.maxLength, otherPosts, slideProblems }),
+      ...ruleFindings(subject, {
+        checks,
+        maxLength: post.maxLength,
+        otherPosts,
+        slideProblems,
+        brief: post.brief,
+      }),
       ...(answer === null
         ? []
         : cleanReview(

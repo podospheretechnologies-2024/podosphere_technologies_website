@@ -7,7 +7,7 @@ import { MADE_LIMITS } from '../../config/ai-team';
 import type { MadePost, ReviewFinding } from '../../types/ai-team';
 import { isSameTopic } from '../ai/campaign-theme.prompt';
 import { quote, shorten } from '../ai/weekly-plan.learning';
-import { slideTexts, textProblem, type TextChecks } from './make.prompt';
+import { isExampleSlide, slideTexts, textProblem, type TextChecks } from './make.prompt';
 
 const MAX_AI_FINDINGS = 8;
 const PROBLEM_LENGTH = 220;
@@ -79,6 +79,9 @@ export function reviewInput(
 
 const CLOSE_FIELDS = 3;
 
+const asksForPictures = (brief: string | null) =>
+  /\b(?:screens?|screenshots?|photos?|illustrat\w+|drawings?|icons?)\b/i.test(brief ?? '');
+
 /** What fixed rules find: facts nobody gave, words to avoid, texts that do not fit, repeats. */
 export function ruleFindings(
   subject: ReviewSubject,
@@ -87,8 +90,11 @@ export function ruleFindings(
     maxLength,
     otherPosts,
     slideProblems,
+    brief,
   }: {
     checks: TextChecks;
+    /** Notes on the picture from the plan. */
+    brief: string | null;
     maxLength: number | null;
     /** Texts of the client's other posts around this date. */
     otherPosts: readonly string[];
@@ -132,12 +138,40 @@ export function ruleFindings(
     );
   }
 
+  for (const note of made?.leftOut ?? []) {
+    const number = Number(note.match(/^Slide (\d+), /)?.[1] ?? 0);
+    const isCaption = note.startsWith('Caption:');
+    add(
+      number,
+      isCaption ? 'look' : 'must',
+      `The checks took a part out. ${note}`,
+      isCaption ? 'Read the caption once more.' : 'Write this part, or ask the maker for a change.'
+    );
+  }
+  if (made?.slides.length && asksForPictures(brief)) {
+    add(
+      0,
+      'look',
+      'The plan asks for photos, screens or a drawing; these slides have words only.',
+      'Fine as it is, or add your own picture to the post.'
+    );
+  }
+
   const titles = new Map<string, number>();
   made?.slides.forEach((slide, index) => {
     const number = index + 1;
+    const example = isExampleSlide(slide, checks);
+    if (example) {
+      add(
+        number,
+        'look',
+        'The figures on this slide are a made-up example.',
+        'Check that they add up.'
+      );
+    }
     const seen = new Set<string>();
     for (const text of slideTexts(slide)) {
-      const problem = textProblem(text, checks);
+      const problem = textProblem(text, checks, { example });
       if (problem && !seen.has(problem) && seen.size < CLOSE_FIELDS) {
         seen.add(problem);
         add(

@@ -321,6 +321,8 @@ export function describeTeam(input: {
   themeTitle: string | null;
   message: AiTeamOverview['message'];
   clientWaits: boolean;
+  /** False: no AI key, so the reviewer had only its fixed rules. */
+  aiReady: boolean;
 }): { roles: AiTeamRoleState[]; waiting: AiTeamWaiting[] } {
   const { posts, research, message, isPlanning, clientWaits } = input;
   const month = monthLabel(input.month);
@@ -394,11 +396,15 @@ export function describeTeam(input: {
       text: `${plural(wrong, 'post has', 'posts have')} something to fix before the client sees ${wrong === 1 ? 'it' : 'them'}.`,
     });
   }
+  const rulesOnly = input.aiReady ? '' : ' by the fixed rules only';
   const reviewer = ((): Omit<AiTeamRoleState, 'role'> => {
     if (checking) return { state: 'working', line: `Checking ${plural(checking, 'post')}` };
     if (wrong) return { state: 'waits', line: `${plural(wrong, 'post')} with something to fix` };
     if (checked)
-      return { state: 'done', line: `${plural(checked, 'post')} checked, nothing to fix` };
+      return {
+        state: 'done',
+        line: `${plural(checked, 'post')} checked${rulesOnly}, nothing to fix`,
+      };
     return { state: 'idle', line: 'Checks each post after the maker' };
   })();
 
@@ -545,6 +551,7 @@ export const teamService = {
         themeTitle: theme?.title ?? null,
         message,
         clientWaits,
+        aiReady,
       }),
       competitors,
       research,
@@ -719,6 +726,8 @@ export const teamService = {
           ].filter((tag) => tag.length > 1)
         : made.hashtags,
       altTexts: slides.map((slide) => altBySlide.get(JSON.stringify(slide)) || slideAlt(slide)),
+      // A person went over the words, so the gaps the checks left are theirs now.
+      leftOut: body.slides || body.reel ? [] : made.leftOut,
     };
     // Changed after it was put in the post: it has to be put there again.
     if (!(await saveJob(job, { output: asJson(next), status: 'READY' }))) {
