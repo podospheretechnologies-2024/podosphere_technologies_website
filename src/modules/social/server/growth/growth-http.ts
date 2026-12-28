@@ -15,6 +15,8 @@ export interface GrowthRequest {
   isAdmin: boolean;
   /** May see ad spend, ROAS and ad suggestions: owner, admin, or the "View ads" right. */
   canViewAds: boolean;
+  /** May see the names of the client's customers: owner, admin, or the "Leads" right. */
+  canSeeCustomers: boolean;
 }
 
 /**
@@ -38,5 +40,6 @@ export async function growthRequest(
     canReview: access.can('approve', gc.customerId),
     isAdmin: access.role === 'OWNER' || access.role === 'ADMIN',
     canViewAds,
+    canSeeCustomers: access.can('leads', gc.customerId),
   };
 }

@@ -60,6 +60,8 @@ model Organization {
   socialCampaignThemes SocialCampaignTheme[]
   socialAiSettings    SocialAiSettings[]
   socialAiUsages      SocialAiUsage[]
+  socialAiMediaJobs   SocialAiMediaJob[]
+  socialAiConsents    SocialAiConsent[]
   socialAiThreads     SocialAiThread[]
   socialAiActions     SocialAiAction[]
   whatsappConversations WhatsAppConversation[]
