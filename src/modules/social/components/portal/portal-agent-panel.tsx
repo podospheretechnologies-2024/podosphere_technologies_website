@@ -41,6 +41,10 @@ type ProviderDisplay = {
   keyLast4: string | null;
 };
 
+function providerLabel(provider: AiProvider | null): string {
+  return AI_PROVIDER_OPTIONS.find((option) => option.value === provider)?.label ?? 'AI';
+}
+
 export function PortalAgentPanel({
   configured,
   provider: initialProvider,
@@ -54,7 +58,7 @@ export function PortalAgentPanel({
   canAct?: boolean;
 }) {
   const [threads, setThreads] = useState(initialThreads);
-  const [activeId, setActiveId] = useState<string | null>(initialThreads[0]?.id ?? null);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -111,7 +115,7 @@ export function PortalAgentPanel({
   async function saveProvider() {
     if (savingKey) return;
     if (!providerInfo.configured && !apiKey.trim()) {
-      setKeyStatus('Enter your API key — each client must add their own.');
+      setKeyStatus('Enter an API key first.');
       return;
     }
     setSavingKey(true);
@@ -201,10 +205,12 @@ export function PortalAgentPanel({
   const setupForm = (
     <div className="rounded-xl border border-border bg-surface p-6 shadow-sm">
       <p className="text-base font-medium text-foreground">
-        {aiReady ? 'Update your AI API key' : 'Add your AI API key to use Agent'}
+        {aiReady ? 'Change the AI key' : 'The assistant is not switched on yet'}
       </p>
       <p className="mt-2 text-sm text-muted-foreground">
-        Every client must connect their own key. Your agency’s key is never used for your chat.
+        {aiReady ? null : 'Ask your team to switch it on, or add an AI key of your own here. '}
+        One key is saved for your brand. Your chat uses it, and so do your team’s AI tools when they
+        work for you.
       </p>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -230,7 +236,7 @@ export function PortalAgentPanel({
         </label>
 
         <label className="block text-sm">
-          <span className="mb-1.5 block font-medium text-foreground">Model (optional)</span>
+          <span className="mb-1.5 block font-medium text-foreground">Version (optional)</span>
           {provider === 'gemini' ? (
             <select
               value={model || 'gemini-3-flash-preview'}
@@ -285,7 +291,7 @@ export function PortalAgentPanel({
         <p
           className={cn(
             'mt-3 text-sm',
-            keyStatus.startsWith('Saved') ? 'text-muted-foreground' : 'text-red-600'
+            keyStatus.startsWith('Saved') ? 'text-muted-foreground' : 'text-danger'
           )}
         >
           {keyStatus}
@@ -318,7 +324,7 @@ export function PortalAgentPanel({
     return (
       <>
         <div className="mb-8">
-          <h2 className="text-2xl font-bold text-foreground">Agent</h2>
+          <h2 className="text-2xl font-bold text-foreground">Ask AI</h2>
           <p className="mt-1 text-muted-foreground">Ask about your posts, analytics, and leads.</p>
         </div>
         {setupForm}
@@ -330,14 +336,15 @@ export function PortalAgentPanel({
     <>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-foreground">Agent</h2>
+          <h2 className="text-2xl font-bold text-foreground">Ask AI</h2>
           <p className="mt-1 text-muted-foreground">
             Ask the agent about your channels, posts, and leads. Answers stay limited to your
             account.
           </p>
           {providerInfo.keyLast4 ? (
             <p className="mt-1 text-xs text-muted-foreground">
-              Using your {providerInfo.provider ?? 'AI'} key ending in …{providerInfo.keyLast4}.{' '}
+              Using the {providerLabel(providerInfo.provider)} key saved for your brand, ending in …
+              {providerInfo.keyLast4}.{' '}
               <button
                 type="button"
                 onClick={() => setShowSettings(true)}
@@ -438,7 +445,7 @@ export function PortalAgentPanel({
                 <p>
                   {canAct
                     ? 'Try: “How did our Instagram posts perform this month?” or “What posts are scheduled next week?”'
-                    : 'No messages in this chat yet. Ask your agency for chat access to send one.'}
+                    : 'You can read earlier chats here. Ask your team if you want to write.'}
                 </p>
               </div>
             ) : (
@@ -467,7 +474,7 @@ export function PortalAgentPanel({
 
           {canAct ? (
             <div className="border-t border-border p-4">
-              {error ? <p className="mb-2 text-sm text-red-600">{error}</p> : null}
+              {error ? <p className="mb-2 text-sm text-danger">{error}</p> : null}
               <textarea
                 value={message}
                 onChange={(event) => setMessage(event.target.value)}
@@ -495,8 +502,8 @@ export function PortalAgentPanel({
             </div>
           ) : (
             <div className="border-t border-border px-4 py-3 text-sm text-muted-foreground">
-              View only — ask your agency to set Agent to &quot;Can act&quot; if you need to chat.
-              {error ? <p className="mt-1 text-red-600">{error}</p> : null}
+              You can read chats here. Ask your team to let you write.
+              {error ? <p className="mt-1 text-danger">{error}</p> : null}
             </div>
           )}
         </section>

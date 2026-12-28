@@ -132,7 +132,7 @@ describe('portalDecide', () => {
       })
     ).rejects.toMatchObject({
       status: 409,
-      message: expect.stringContaining('Finish the [HOLD] part first'),
+      message: expect.stringContaining('The team still has to finish this post'),
     });
     expect(db.socialPost.updateMany).not.toHaveBeenCalled();
     expect(publishQueue.schedule).not.toHaveBeenCalled();

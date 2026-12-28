@@ -74,6 +74,23 @@ export const triageResultSchema = z.object({
   draftReply: z.string(),
 });
 
+/** Query of the leads board. `before` and `beforeId` name the last lead that is already shown. */
+export const leadBoardQuerySchema = z.object({
+  stage: z.enum(LEAD_STAGES).optional(),
+  source: z.string().trim().max(64).optional(),
+  search: z.string().trim().max(120).optional(),
+  formId: z.string().trim().max(64).optional(),
+  /** Empty or "unassigned": leads of nobody. */
+  assigneeId: z
+    .string()
+    .trim()
+    .transform((id) => (id === '' || id === 'unassigned' ? null : id))
+    .optional(),
+  before: z.iso.datetime().optional(),
+  beforeId: z.string().max(64).optional(),
+});
+export type LeadBoardQuery = z.infer<typeof leadBoardQuerySchema>;
+
 export const updateLeadStageSchema = z.object({
   stage: z.enum(LEAD_STAGES),
 });

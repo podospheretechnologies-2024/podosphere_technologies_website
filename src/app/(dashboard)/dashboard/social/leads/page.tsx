@@ -7,7 +7,10 @@ export const metadata: Metadata = { title: 'Leads' };
 export default function LeadsPage() {
   return (
     <div className="space-y-5">
-      <PageHeader title="Leads" description="Lead-form submissions captured from the Page webhook." />
+      <PageHeader
+        title="Leads"
+        description="People who filled in a lead form or wrote from an ad."
+      />
       <LeadsPanel />
     </div>
   );

@@ -378,8 +378,11 @@ export const agencyWhatsAppService = {
     periodLabel: string;
     pdfUrl: string | null;
     leads: number;
-    /** One amount per currency; `costPerLead` is empty when there is none. */
-    spend: MoneyPart[];
+    /**
+     * One amount per currency, null when the client may not see it; `costPerLead` is empty when
+     * there is none.
+     */
+    spend: MoneyPart[] | null;
     costPerLead: MoneyPart[];
   }): Promise<string | null> {
     try {
@@ -389,7 +392,7 @@ export const agencyWhatsAppService = {
       const pool = [
         opts.clientName,
         String(opts.leads),
-        formatMoneyParts(opts.spend) || '₹0',
+        opts.spend ? formatMoneyParts(opts.spend) || '₹0' : '-',
         formatMoneyParts(opts.costPerLead) || '-',
       ];
       const { template, send } = await templateSender(

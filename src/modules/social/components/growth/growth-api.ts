@@ -146,6 +146,8 @@ export interface Overview {
     googleConversions: number | null;
     /** Shopify ROAS when store linked, else Meta ROAS — works for every client with ads. */
     roas: number | null;
+    /** Set when it starts later than the range: the first day with sales and ads. */
+    roasFrom?: string | null;
     shopifyRoas: number | null;
     metaRoas: number | null;
     aov: number | null;

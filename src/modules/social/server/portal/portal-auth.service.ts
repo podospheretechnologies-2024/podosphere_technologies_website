@@ -16,6 +16,7 @@ import {
   type PortalSession,
   type PortalSessionTtl,
 } from '../approvals/approval.service';
+import { assertClientSession } from '../approvals/client-session';
 import type {
   CreatePortalApproverBody,
   PortalChangePasswordBody,
@@ -336,7 +337,17 @@ export const portalAuthService = {
     };
   },
 
+  /** False for a client who has only used links from the agency so far. */
+  async hasPassword({ approverId, organizationId, customerId }: PortalSession): Promise<boolean> {
+    const approver = await prisma.clientApprover.findFirst({
+      where: { id: approverId, organizationId, customerId },
+      select: { passwordHash: true },
+    });
+    return Boolean(approver?.passwordHash);
+  },
+
   async changePassword(session: PortalSession, body: PortalChangePasswordBody): Promise<void> {
+    assertClientSession(session, 'Only they can change their password.');
     const approver = await prisma.clientApprover.findFirst({
       where: {
         id: session.approverId,

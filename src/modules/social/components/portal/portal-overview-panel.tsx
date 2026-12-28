@@ -50,6 +50,12 @@ export async function PortalOverviewPanel({
         </p>
       </div>
 
+      {data.hasAnything ? null : (
+        <p className="border-border bg-surface mb-4 rounded-xl border px-4 py-3 text-sm">
+          Next, your team connects your accounts. After that your posts and numbers show here.
+        </p>
+      )}
+
       <div className="mb-10 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {tilesOfOpenTabs(data.stats, nav).map((stat) => {
           const Icon = TILE_ICONS[stat.id];
@@ -168,7 +174,7 @@ export async function PortalOverviewPanel({
                     <div className="text-muted-foreground flex gap-4 text-xs">
                       <span>♥ {nf.format(post.likes)}</span>
                       <span>💬 {nf.format(post.comments)}</span>
-                      {post.reach != null ? <span>Reach {nf.format(post.reach)}</span> : null}
+                      {post.reach != null ? <span>{nf.format(post.reach)} people reached</span> : null}
                     </div>
                   </>
                 );

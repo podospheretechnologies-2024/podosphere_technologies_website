@@ -8,6 +8,7 @@ import { askClaude, isClaudeConfigured } from '../ai/claude.client';
 import { integrationService } from '../integrations/integration.service';
 import { graphDelete, graphGet, graphPost } from '../integrations/providers/meta/graph-client';
 import { leadFormService } from '../leads/lead-form.service';
+import { leadWhere, type LeadFilter } from '../leads/lead-filter';
 import { ingestLead } from '../leads/lead-ingest';
 import { podoCrmLeadSyncService } from '../podocrm/podocrm-lead-sync.service';
 import {
@@ -17,6 +18,7 @@ import {
   type InboxStatus,
   type InboxView,
 } from '../../config/inbox';
+import { LEADS_PAGE_SIZE } from '../../config/leads';
 import { WEBSITE_PLATFORM } from '../../config/website-chat';
 import type {
   InboxNoteItem,
@@ -830,37 +832,36 @@ export const inboxService = {
 
   async listLeads(
     scope: ClientScope,
-    options?: {
-      stage?: string;
-      assigneeId?: string | null;
-      /** Meta's id of a lead form. */
-      formId?: string;
+    options: LeadFilter & {
+      /** Only leads that come after this one in the list. */
+      before?: { createdAt: Date; id: string };
       withAnswers?: boolean;
-    }
+    } = {}
   ) {
+    const { before, withAnswers, ...filter } = options;
+    const where = leadWhere(scope, filter);
     const rows = await prisma.socialLead.findMany({
-      where: {
-        ...scopeWhere(scope),
-        ...(options?.stage ? { stage: options.stage } : {}),
-        ...(options?.assigneeId !== undefined ? { assigneeId: options.assigneeId } : {}),
-        // Leads from before we kept the form id in its own column have it in the payload.
-        ...(options?.formId
-          ? {
-              OR: [
-                { formId: options.formId },
-                { formId: null, payload: { path: '$.form_id', equals: options.formId } },
-              ],
-            }
-          : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
+      where: before
+        ? {
+            AND: [
+              where,
+              {
+                OR: [
+                  { createdAt: { lt: before.createdAt } },
+                  { createdAt: before.createdAt, id: { lt: before.id } },
+                ],
+              },
+            ],
+          }
+        : where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: LEADS_PAGE_SIZE,
       include: { assignee: { select: { id: true, name: true } } },
     });
     const leads = rows.map((row) => ({
       ...mapLead(row),
       formName: leadFormName(row.payload),
-      ...(options?.withAnswers
+      ...(withAnswers
         ? { answers: [...leadAnswers(row.payload), ...leadConsents(row.payload)] }
         : {}),
     }));
