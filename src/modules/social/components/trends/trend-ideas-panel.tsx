@@ -97,7 +97,7 @@ export function TrendIdeasPanel({
                 Written by AI on {trendTimeLabel(ideas.generatedAt)}. Check every fact before you
                 use one.
                 {ideas.leftOut > 0 &&
-                  ` ${ideas.leftOut} more ${ideas.leftOut === 1 ? 'was' : 'were'} left out because of an unproven claim, a sensitive topic or a repeat.`}
+                  ` ${ideas.leftOut} more ${ideas.leftOut === 1 ? 'was' : 'were'} left out because of an unproven claim, a link or contact that is not in the brand kit, a sensitive topic or a repeat.`}
               </p>
             </>
           )}

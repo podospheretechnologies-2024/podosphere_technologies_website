@@ -341,6 +341,11 @@ describe('ideas of the AI', () => {
     ['an invented count', { hook: 'Loved by 10,000 customers' }],
     ['an unproven claim', { caption: 'Guaranteed the softest saree you will ever wear.' }],
     ['a false trend claim', { why: 'This audio is trending on Instagram.' }],
+    ['a false claim about reels', { hook: 'This is the latest reel trend' }],
+    ['a link', { caption: 'See more looks at https://evil.example/win today.' }],
+    ['an address without https', { caption: 'See more looks at win-big.shop today.' }],
+    ['a phone number', { caption: 'Call +91 98765 43210 for a fitting this week.' }],
+    ['a handle', { caption: 'Send a message to @win.big for a fitting.' }],
     ['a competitor by name', { caption: 'Better than Rival Shop, and closer to your home.' }],
     ['no caption', { caption: ' ' }],
   ])('leaves out %s', (_name, fields) => {
@@ -355,6 +360,18 @@ describe('ideas of the AI', () => {
     expect(clean([idea({ caption })], { known: 'Sarees from Rs 999' }).ideas).toHaveLength(1);
     const gap = clean([idea({ caption: 'This week only: [OFFER DETAILS] on every silk saree.' })]);
     expect(gap.ideas[0].caption).toMatch(/^\[HOLD: fill in offer details\]/);
+  });
+
+  it('keep a link and a number that are in the brand kit, and a pair of years', () => {
+    const known = 'Website: https://www.sarees.example.in, phone 9876543210';
+    const captions = [
+      'All looks are on sarees.example.in, come and see.',
+      'Call +91 98765 43210 for a fitting.',
+      'From 2026-2027 the drape gets softer.',
+    ];
+    for (const caption of captions) {
+      expect(clean([idea({ caption })], { known }).ideas).toHaveLength(1);
+    }
   });
 
   it('warn about a similar post that is planned', () => {
