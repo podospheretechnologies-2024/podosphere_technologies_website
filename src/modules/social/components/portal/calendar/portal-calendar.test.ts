@@ -68,6 +68,18 @@ describe('PortalCalendar', () => {
     expect(out).toContain('Needs you, Fri 1 Jan, 12:10 am, Instagram, Facebook, New year');
   });
 
+  it('counts the documents that wait', () => {
+    const withDocuments = (posts: PortalPostItem[], waitingDocuments: number) =>
+      renderToStaticMarkup(
+        createElement(PortalCalendar, { initial: page(posts), waitingDocuments, canAct: true })
+      );
+    const alone = withDocuments([], 1);
+    expect(alone).toContain('1 document needs you');
+    expect(alone).toContain('Open the document in the list above.');
+    expect(alone).not.toContain('Nothing needs you');
+    expect(withDocuments([item('One')], 2)).toContain('1 post and 2 documents need you');
+  });
+
   it('offers no approval to a client who may only look', () => {
     const posts = [item('One'), item('Two')];
     expect(calendar(posts, false)).not.toContain('Approve all');

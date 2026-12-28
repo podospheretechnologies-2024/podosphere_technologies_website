@@ -39,9 +39,12 @@ type Dialog =
 /** The client's own calendar. Months and weeks on wide screens, a list of days on phones. */
 export function PortalCalendar({
   initial,
+  waitingDocuments = 0,
   canAct,
 }: {
   initial: PortalContentDto;
+  /** Documents that wait for the client's answer. The page lists them above the calendar. */
+  waitingDocuments?: number;
   canAct: boolean;
 }) {
   const [view, setView] = useState<View>('month');
@@ -109,6 +112,7 @@ export function PortalCalendar({
     <div className="space-y-6">
       <NeedsYouStrip
         items={data.needsYou}
+        documents={waitingDocuments}
         now={now}
         timeZone={timeZone}
         canAct={canAct}

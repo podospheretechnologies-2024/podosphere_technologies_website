@@ -33,7 +33,11 @@ export async function PortalContentPanel({
 
       <PortalDocuments documents={documents} timeZone={initial.timeZone} />
 
-      <PortalCalendar initial={initial} canAct={canAct} />
+      <PortalCalendar
+        initial={initial}
+        waitingDocuments={documents.filter(({ state }) => state === 'needs_you').length}
+        canAct={canAct}
+      />
 
       {canAct ? <PortalRequestPostForm /> : null}
     </div>
