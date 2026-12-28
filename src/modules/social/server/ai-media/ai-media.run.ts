@@ -49,7 +49,7 @@ async function runVoice(
 }
 
 async function loadReference(job: SocialAiMediaJob, mediaId: string) {
-  const media = await mediaRepository.findById(scopeOf(job), mediaId);
+  const media = await mediaRepository.findUsable(scopeOf(job), mediaId);
   if (!media || media.type !== 'IMAGE') {
     throw new AiMediaError('The reference picture is no longer in the library.', false);
   }

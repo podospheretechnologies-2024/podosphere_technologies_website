@@ -10,6 +10,9 @@ import { HttpError } from './http-error';
 
 export const APPROVER_SESSION_COOKIE = 'approver_session';
 
+/** Marked, so the portal can offer the login. A 401 also has other causes, like a wrong password. */
+const signedOut = (message: string) => new HttpError(401, message, { signedOut: true });
+
 /**
  * One place to read and verify the client portal's session cookie (see PODO_SOCIAL_CLIENT_PLAN.md,
  * section 8.2, problem C8 — every `/api/approver/*` route and the portal page used to duplicate
@@ -20,9 +23,13 @@ export async function getPortalSession(): Promise<PortalSession> {
   const cookieStore = await cookies();
   const token = cookieStore.get(APPROVER_SESSION_COOKIE)?.value;
   if (!token) {
-    throw new HttpError(401, 'Please log in to the client portal');
+    throw signedOut('Please sign in again.');
   }
-  return approvalService.verifyPortalSession(token);
+  try {
+    return await approvalService.verifyPortalSession(token);
+  } catch (error) {
+    throw error instanceof HttpError && error.status === 401 ? signedOut(error.message) : error;
+  }
 }
 
 /** Same as `getPortalSession`, but returns null instead of throwing — for pages that render their own "please sign in" state. */

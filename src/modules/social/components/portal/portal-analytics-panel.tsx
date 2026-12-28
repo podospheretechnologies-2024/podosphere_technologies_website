@@ -17,13 +17,13 @@ export async function PortalAnalyticsPanel({
       <div className="mb-8">
         <h2 className="text-2xl font-bold">Analytics</h2>
         <p className="mt-1 text-muted-foreground">
-          Per-channel growth and best posts ({dayRangeLabel(data.since, data.until)}).
+          How each of your accounts did, and your best posts ({dayRangeLabel(data.since, data.until)}).
         </p>
       </div>
 
       {data.channels.length === 0 ? (
         <div className="rounded-xl border border-border bg-surface p-12 text-center text-muted-foreground">
-          Connect a channel to see analytics here.
+          No account is connected yet. Your team connects them; your numbers show here after that.
         </div>
       ) : (
         <>
@@ -59,13 +59,13 @@ export async function PortalAnalyticsPanel({
                     <div className="font-semibold">{nf.format(channel.posts30)}</div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">Reach (30d)</div>
+                    <div className="text-muted-foreground">People reached (30d)</div>
                     <div className="font-semibold">
                       {channel.reach30 != null ? nf.format(channel.reach30) : '—'}
                     </div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">Impressions (30d)</div>
+                    <div className="text-muted-foreground">Times shown (30d)</div>
                     <div className="font-semibold">
                       {channel.impressions30 != null ? nf.format(channel.impressions30) : '—'}
                     </div>

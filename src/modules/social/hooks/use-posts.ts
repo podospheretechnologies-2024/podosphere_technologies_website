@@ -7,10 +7,16 @@ import { useClientScopeKey } from './use-client-scope';
 
 export const POSTS_API_ROUTE = '/api/social/posts';
 
-export function usePostsList(page: number, state: PostListFilter, channelId?: string) {
+export function usePostsList(
+  page: number,
+  state: PostListFilter,
+  channelId?: string,
+  tagId?: string | null
+) {
   const scopeKey = useClientScopeKey();
   const params = new URLSearchParams({ page: String(page), state });
   if (channelId) params.set('channel', channelId);
+  if (tagId) params.set('tag', tagId);
   const url = `${POSTS_API_ROUTE}?${params}`;
   return useSWR<PostListPage>([url, scopeKey], ([path]) => fetcher(path), {});
 }

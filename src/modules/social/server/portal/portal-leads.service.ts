@@ -1,95 +1,113 @@
 import 'server-only';
+import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import { HttpError } from '@/shared/server/http-error';
 import type { PortalSession } from '../approvals/approval.service';
 import { LEAD_STAGES, type LeadStage } from '../inbox/inbox.schema';
 import { computeLeadScore, scoreReasonsToJson } from '../inbox/lead-score';
+import { leadSourceLabel } from '../../lib/lead-source';
+import { leadSearchWhere } from '../leads/lead-filter';
 import { leadFormService } from '../leads/lead-form.service';
+import { toWaId } from '../whatsapp/wa-id';
+import type { PortalLeadsQuery } from './portal-leads.schema';
+
+const PAGE_SIZE = 50;
 
 export type PortalLeadRow = {
   id: string;
+  /** In words, e.g. "WhatsApp ad". */
   source: string;
   name: string | null;
   email: string | null;
   phone: string | null;
+  /** The number with country code, digits only: for a call or a WhatsApp chat. */
+  dial: string | null;
   stage: string;
-  score: number | null;
   /** Lead form it came from; only in the list. */
   formName?: string | null;
   createdAt: string;
 };
 
-export type PortalLeadsSummary = {
+export type PortalLeadsPage = {
+  /** All leads that match the search, not only those on this page or in the chosen stage. */
   totals: { all: number; byStage: Record<string, number> };
   leads: PortalLeadRow[];
+  /** Pass it as `after` for the next page; null on the last one. */
+  next: string | null;
 };
 
-function mapLead(row: {
-  id: string;
-  source: string;
-  name: string | null;
-  email: string | null;
-  phone: string | null;
-  stage: string;
-  score: number | null;
-  createdAt: Date;
-}): PortalLeadRow {
+const leadSelect = {
+  id: true,
+  source: true,
+  name: true,
+  email: true,
+  phone: true,
+  waId: true,
+  stage: true,
+  createdAt: true,
+} satisfies Prisma.SocialLeadSelect;
+
+function mapLead(row: Prisma.SocialLeadGetPayload<{ select: typeof leadSelect }>): PortalLeadRow {
   return {
     id: row.id,
-    source: row.source,
+    source: leadSourceLabel(row.source),
     name: row.name,
     email: row.email,
     phone: row.phone,
+    dial: row.waId ?? toWaId(row.phone),
     stage: row.stage,
-    score: row.score,
     createdAt: row.createdAt.toISOString(),
   };
 }
 
 /**
  * Client-portal Leads: session org + customer only.
- * No payload JSON, CRM ids, assignee, or score reasons.
+ * No payload JSON, CRM ids, assignee, or score.
  */
 export const portalLeadsService = {
   async list(
-    session: Pick<PortalSession, 'organizationId' | 'customerId'>
-  ): Promise<PortalLeadsSummary> {
-    const rows = await prisma.socialLead.findMany({
-      where: {
-        organizationId: session.organizationId,
-        customerId: session.customerId,
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-      select: {
-        id: true,
-        source: true,
-        name: true,
-        email: true,
-        phone: true,
-        stage: true,
-        score: true,
-        formId: true,
-        createdAt: true,
-      },
-    });
+    session: Pick<PortalSession, 'organizationId' | 'customerId'>,
+    { stage, search, after }: PortalLeadsQuery = {}
+  ): Promise<PortalLeadsPage> {
+    const where: Prisma.SocialLeadWhereInput = {
+      organizationId: session.organizationId,
+      customerId: session.customerId,
+      ...(search ? { AND: [leadSearchWhere(search)] } : {}),
+    };
+    // Not a row number: new leads come in, and a changed stage leaves the filter, while they read.
+    const [at, id] = after?.split('_') ?? [];
+    const beyond: Prisma.SocialLeadWhereInput =
+      at && id
+        ? { OR: [{ createdAt: { lt: new Date(at) } }, { createdAt: new Date(at), id: { lt: id } }] }
+        : {};
+
+    const [stages, found] = await Promise.all([
+      prisma.socialLead.groupBy({ by: ['stage'], where, _count: { _all: true } }),
+      prisma.socialLead.findMany({
+        where: { ...where, ...(stage ? { stage } : {}), ...beyond },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: PAGE_SIZE + 1,
+        select: { ...leadSelect, formId: true },
+      }),
+    ]);
+    const rows = found.slice(0, PAGE_SIZE);
+    const last = found.length > PAGE_SIZE ? rows.at(-1) : undefined;
     const formNames = await leadFormService.namesByFormId(
       session.organizationId,
       rows.flatMap((row) => row.formId ?? [])
     );
 
-    const byStage: Record<string, number> = {};
-    for (const row of rows) {
-      byStage[row.stage] = (byStage[row.stage] ?? 0) + 1;
-    }
-
     return {
-      totals: { all: rows.length, byStage },
+      totals: {
+        all: stages.reduce((sum, row) => sum + row._count._all, 0),
+        byStage: Object.fromEntries(stages.map((row) => [row.stage, row._count._all])),
+      },
       leads: rows.map((row) => ({
         ...mapLead(row),
         formName: formNames.get(row.formId ?? '') ?? null,
       })),
+      next: last ? `${last.createdAt.toISOString()}_${last.id}` : null,
     };
   },
 
@@ -139,16 +157,7 @@ export const portalLeadsService = {
         scoreReasons: scoreReasonsToJson(reasons),
         scoredAt: new Date(),
       },
-      select: {
-        id: true,
-        source: true,
-        name: true,
-        email: true,
-        phone: true,
-        stage: true,
-        score: true,
-        createdAt: true,
-      },
+      select: leadSelect,
     });
 
     await logAudit({

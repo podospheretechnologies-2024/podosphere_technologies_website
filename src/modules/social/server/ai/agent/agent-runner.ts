@@ -7,7 +7,7 @@ import { HttpError } from '@/shared/server/http-error';
 import { z } from 'zod';
 import { mayUseServerCredentials } from '../../operator-credentials';
 import { askAI, isClaudeConfigured, prepareClaudeSession, recordClaudeUsage } from '../claude.client';
-import { aiSettingsService } from '../ai-settings.service';
+import { aiSettingsService, PORTAL_AI_KEY_NEEDED } from '../ai-settings.service';
 import type { HistoryTurn } from '../providers/types';
 import { buildAgentTools, gatherClientAgentContext } from './tools';
 
@@ -150,11 +150,10 @@ export async function runAgentTurn(input: {
   const feature = input.feature ?? 'copilot-agent';
   const portalReadOnly = feature === PORTAL_AGENT_FEATURE;
 
-  // Client portal: each client must add their own key. Agency keys are never used.
+  // Client portal: only a key saved for this client, never the workspace's or the server's.
   if (portalReadOnly) {
     if (!(await aiSettingsService.isClientOwnedTextConfigured(input.scope))) {
-      const replyText =
-        'Add your own AI API key to use Agent. Your agency’s key is not used for client chat.';
+      const replyText = PORTAL_AI_KEY_NEEDED;
       return {
         configured: false,
         replyText,

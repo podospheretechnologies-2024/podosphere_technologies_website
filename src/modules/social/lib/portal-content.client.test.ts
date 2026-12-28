@@ -5,6 +5,7 @@ import {
   approvePost,
   decisionError,
   isChanged,
+  isGone,
 } from './portal-content.client';
 
 type Answer = { status?: number; body: unknown };
@@ -43,6 +44,18 @@ describe('approvePost', () => {
     const error = await approvePost({ group: 'a', version: 'v-a' }).catch((caught) => caught);
     expect(isChanged(error)).toBe(true);
     expect(decisionError(error)).toBe('This post was changed, please look again');
+  });
+});
+
+describe('an answer to a post that no longer waits', () => {
+  it('is told in the words of the server, and there is nothing left to press', async () => {
+    const words = 'The team is changing this post.';
+    server((_, body) => ({ status: body.version === 'v-a' ? 409 : 403, body: { error: words } }));
+    const refusal = (group: string) =>
+      approvePost({ group, version: `v-${group}` }).catch((caught) => caught);
+    expect(isGone(await refusal('a'))).toBe(true);
+    expect(decisionError(await refusal('a'))).toBe(words);
+    expect(isGone(await refusal('b'))).toBe(false);
   });
 });
 

@@ -9,11 +9,9 @@ import {
   portalTabLevel,
   type PortalAccessLevel,
 } from '../../config/portal-tabs';
-import { isSafeFileUrl } from '../../lib/safe-url';
 import type {
   AgencyChatListItem,
   AgencyChatPage,
-  ChatFile,
   ChatMessage,
   ChatPage,
   ChatSide,
@@ -21,7 +19,13 @@ import type {
 import type { PortalSession } from '../approvals/approval.service';
 import { clientView } from '../portal/portal-post-visibility';
 import { clientChatAlertService } from './client-chat-alert.service';
-import { chatFileService, type ChatUpload } from './chat-file.service';
+import {
+  chatFileResponse,
+  chatFileService,
+  hasFiles,
+  messageFiles,
+  type ChatUpload,
+} from './chat-file.service';
 import type { SendChatBody } from './client-chat.schema';
 
 /** One client of one organization. Every query below filters on both. */
@@ -49,14 +53,13 @@ function tenantOf({ organizationId, customerId }: ChatTenant): ChatTenant {
   return { organizationId, customerId };
 }
 
-export function readFiles(value: Prisma.JsonValue): ChatFile[] {
-  if (!Array.isArray(value)) return [];
-  return (value as unknown as ChatFile[]).filter((file) => isSafeFileUrl(file?.url));
-}
+/** Each side opens files through its own routes, so its own rights are checked. */
+const chatRoute = (tenant: ChatTenant, viewer: ChatSide) =>
+  viewer === 'CLIENT' ? '/api/portal/chat' : `/api/social/client-chat/${tenant.customerId}`;
 
-/** The Chat tab's default does not depend on what the client has connected. */
-export function chatTabLevel(portalTabs: unknown): PortalAccessLevel {
-  return portalTabLevel('chat', {
+/** Level of a tab whose default does not depend on what the client has connected. */
+export function fixedTabLevel(tab: 'chat' | 'content', portalTabs: unknown): PortalAccessLevel {
+  return portalTabLevel(tab, {
     hasChannels: false,
     hasAds: false,
     hasShopify: false,
@@ -64,6 +67,10 @@ export function chatTabLevel(portalTabs: unknown): PortalAccessLevel {
     hasWhatsApp: false,
     portalTabs: parsePortalTabsConfig(portalTabs),
   });
+}
+
+export function chatTabLevel(portalTabs: unknown): PortalAccessLevel {
+  return fixedTabLevel('chat', portalTabs);
 }
 
 /**
@@ -124,7 +131,7 @@ async function toMessages(
     from: row.senderType,
     senderName: row.senderName,
     text: row.body,
-    files: readFiles(row.media),
+    files: messageFiles(row, chatRoute(tenant, viewer)),
     about: row.postGroup
       ? { kind: 'post', label: short(labels.post.get(row.postGroup) ?? 'Deleted post') }
       : row.requestId
@@ -141,6 +148,15 @@ async function findMessage(tenant: ChatTenant, id: string) {
   });
   if (!row) throw new HttpError(404, 'Message not found');
   return row;
+}
+
+/** A file somebody sent in this chat. The message must be of this client. */
+async function openFile(tenant: ChatTenant, messageId: string, index: string): Promise<Response> {
+  const message = await prisma.socialClientMessage.findFirst({
+    where: { ...tenantOf(tenant), id: messageId },
+    select: { media: true },
+  });
+  return chatFileResponse(message, index);
 }
 
 /** The newest page, or the page before the message `before`. */
@@ -207,7 +223,7 @@ async function createMessage(sender: ChatSender, body: SendChatBody): Promise<Ch
         : { approverId: sender.senderId }),
       senderName: sender.senderName.slice(0, 191),
       body: body.text,
-      media: files as unknown as Prisma.InputJsonValue,
+      media: files,
       postGroup: body.postGroup ?? null,
       requestId: body.requestId ?? null,
     },
@@ -315,8 +331,7 @@ async function lastMessages(organizationId: string, clientIds: string[]) {
       {
         from: row.senderType,
         senderName: row.senderName,
-        text:
-          row.body.slice(0, PREVIEW_LENGTH) || (readFiles(row.media).length ? 'Sent a file' : ''),
+        text: row.body.slice(0, PREVIEW_LENGTH) || (hasFiles(row.media) ? 'Sent a file' : ''),
         createdAt: row.createdAt.toISOString(),
       },
     ])
@@ -366,6 +381,10 @@ export const clientChatService = {
       .alertAgency(tenant, client.name)
       .catch((error) => console.error('[client-chat] agency alert failed', error));
     return message;
+  },
+
+  fileForPortal(session: PortalSession, messageId: string, index: string): Promise<Response> {
+    return openFile(portalTenant(session), messageId, index);
   },
 
   async markReadForPortal(session: PortalSession, messageId: string): Promise<void> {
@@ -468,9 +487,24 @@ export const clientChatService = {
     return message;
   },
 
+  /**
+   * A line the app writes by itself, shown on the agency's side under its own sender name. It is
+   * not a new message from a person, so nobody is emailed about it.
+   */
+  async postAutomatic(tenant: ChatTenant, senderName: string, text: string): Promise<void> {
+    await prisma.socialClientMessage.create({
+      data: { ...tenantOf(tenant), senderType: 'AGENCY', senderName, body: text, media: [] },
+    });
+  },
+
   async uploadForAgency(tenant: ChatTenant, input: ChatUpload) {
     await requireChatClient(tenant);
     return chatFileService.upload(tenant, input);
+  },
+
+  async fileForAgency(tenant: ChatTenant, messageId: string, index: string): Promise<Response> {
+    await requireChatClient(tenant);
+    return openFile(tenant, messageId, index);
   },
 
   uploadForPortal(session: PortalSession, input: ChatUpload) {

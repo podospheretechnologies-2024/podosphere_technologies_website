@@ -11,15 +11,16 @@ export interface MediaUploadResult {
 }
 
 /**
- * Upload files into the media library. Server may attach vision alt/captionIdeas
- * and one platform variant (soft-fail when vision is off).
+ * Upload files into the media library, one after another. The server may add an alt text and
+ * caption ideas to pictures. `clientId` tags the files to a client, for when "All clients" is open.
  */
 export function useMediaUpload() {
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
 
   async function uploadFiles(
     files: File[],
-    format: MediaFormat = DEFAULT_MEDIA_FORMAT
+    format: MediaFormat = DEFAULT_MEDIA_FORMAT,
+    clientId?: string | null
   ): Promise<MediaUploadResult> {
     const uploaded: MediaItem[] = [];
     const errors: string[] = [];
@@ -34,7 +35,7 @@ export function useMediaUpload() {
       }
 
       try {
-        uploaded.push(await uploadMediaFile(file, format));
+        uploaded.push(await uploadMediaFile(file, format, clientId));
       } catch (error) {
         errors.push(`${file.name}: ${error instanceof Error ? error.message : 'upload failed'}`);
       }
