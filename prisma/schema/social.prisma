@@ -155,6 +155,7 @@ model SocialCustomer {
   trendSources          SocialTrendSource[]
   trendMarks            SocialTrendMark[]
   trendIdeaSets         SocialTrendIdeaSet[]
+  youtubeTopic        SocialYouTubeTopic?
   aiSettings            SocialAiSettings[]
   inboxThreads          SocialInboxThread[]
   leads                 SocialLead[]
@@ -889,6 +890,48 @@ model SocialTrendIdeaSet {
   @@map("social_trend_idea_sets")
 }
 
+// Public videos read from YouTube for the Trends page, shared by all clients. YouTube's rules: public
+// numbers may be kept for 30 days at most, so a row is read again daily and deleted after a week.
+model SocialYouTubeList {
+  id      String    @id @default(uuid())
+  /// 'chart:IN' or 'topic:<topic in lower case>'.
+  listKey String    @unique @db.VarChar(100)
+  /// YouTubeVideoItem[] (types/youtube-trend.ts), as YouTube gave them and in its order.
+  videos  Json
+  /// Last good read; null = none yet.
+  readAt  DateTime?
+  /// Last try, also a failed one.
+  triedAt DateTime
+  /// Why the last try failed.
+  note    String?   @db.VarChar(300)
+
+  @@index([triedAt])
+  @@map("social_youtube_lists")
+}
+
+// The topic a client's team follows on YouTube.
+model SocialYouTubeTopic {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String   @unique
+  topic          String   @db.VarChar(60)
+  updatedAt      DateTime @updatedAt
+
+  customer SocialCustomer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("social_youtube_topics")
+}
+
+// Searches done on YouTube per day. Google allows 100 a day for the whole app.
+model SocialYouTubeUsage {
+  /// 'YYYY-MM-DD' in US Pacific time, when Google's day starts.
+  day      String @id @db.VarChar(10)
+  searches Int    @default(0)
+
+  @@map("social_youtube_usage")
+}
+
 // Per-client (or workspace default when customerId is null) AI provider + encrypted key.
 // Resolution order is client row -> workspace row -> .env; see ai-settings.service.ts.
 model SocialAiSettings {
@@ -1607,6 +1650,8 @@ model SocialCompetitor {
   name           String
   platform       String // "instagram" or "facebook"
   externalId     String // The public ID or Username of the competitor
+  /// Why the last read gave nothing, e.g. a personal account. Null after a good read.
+  lastReadError  String?  @db.VarChar(300)
   createdAt      DateTime @default(now())
 
   snapshots CompetitorSnapshot[]
