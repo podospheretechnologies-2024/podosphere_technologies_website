@@ -1,3 +1,4 @@
+import { readChannelOptions } from '../../config/channel-options';
 import { threadPublishProblem, type PublishRuleMedia } from '../../config/publish-rules';
 import { withPostFormat } from '../../lib/post-media';
 import type { PostMedia } from '../../types/post';
@@ -8,6 +9,8 @@ export interface PublishableRow {
   content: string;
   /** `SocialPost.media` as stored (JSON). */
   media: unknown;
+  /** `SocialPost.settings` as stored (JSON). */
+  settings?: unknown;
   integration: { providerIdentifier: string; name: string };
 }
 
@@ -28,14 +31,20 @@ export function groupPublishProblem(
     ];
     const problem = threadPublishProblem(
       root.integration.providerIdentifier,
-      thread.map((row) => ({
-        content: row.content,
-        media: withPostFormat(storedMedia(row.media)).map((item) => ({
-          ...fileById.get(item.id),
-          type: item.type,
-          format: item.format,
-        })),
-      }))
+      thread.map((row) => {
+        const options = row === root ? readChannelOptions(row.settings) : undefined;
+        const thumbnailId = options?.youtube?.thumbnailMediaId;
+        return {
+          content: row.content,
+          options,
+          ...(thumbnailId ? { thumbnail: fileById.get(thumbnailId) } : {}),
+          media: withPostFormat(storedMedia(row.media)).map((item) => ({
+            ...fileById.get(item.id),
+            type: item.type,
+            format: item.format,
+          })),
+        };
+      })
     );
     if (problem) return `${root.integration.name}: ${problem}`;
   }

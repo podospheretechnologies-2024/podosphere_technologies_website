@@ -8,6 +8,7 @@ import { requireClient } from '@/shared/server/access';
 import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
+import { channelOptionMediaIds, readChannelOptions } from '../../config/channel-options';
 import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import {
   lastChangeRequest,
@@ -211,7 +212,12 @@ async function assertPublishable(
 ) {
   if (hasHold(rows)) throw new HttpError(400, `${refusal} ${HOLD_MESSAGE}.`);
   const mediaIds = [
-    ...new Set(rows.flatMap((row) => storedMedia(row.media).map((item) => item.id))),
+    ...new Set(
+      rows.flatMap((row) => [
+        ...storedMedia(row.media).map((item) => item.id),
+        ...channelOptionMediaIds(readChannelOptions(row.settings)),
+      ])
+    ),
   ];
   const media = mediaIds.length
     ? await prisma.socialMedia.findMany({

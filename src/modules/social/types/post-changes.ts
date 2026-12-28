@@ -1,3 +1,4 @@
+import type { OptionLine } from '../config/channel-options';
 import type { MediaFormat } from '../config/media';
 import type { PortalPostMedia } from './portal-content';
 
@@ -21,6 +22,8 @@ export interface PostChannelChange {
   format?: BeforeNow<MediaFormat>;
   /** Slides, in order. */
   media?: BeforeNow<ChangedMedia[]>;
+  /** The channel's extra fields, e.g. the title of a YouTube video. */
+  details?: BeforeNow<OptionLine[]>;
   /** First comment and follow-up posts. */
   comments?: BeforeNow<string[]>;
 }

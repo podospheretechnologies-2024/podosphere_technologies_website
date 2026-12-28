@@ -3,6 +3,7 @@
 import { Globe, Heart, MessageCircle, Repeat2, Send, ThumbsUp } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cn } from '@/shared/lib/cn';
+import { baseProvider } from '../../config/channel-traits';
 import type { MediaFormat } from '../../config/media';
 import { withPostFormat } from '../../lib/post-media';
 import type { MediaItem } from '../../types/media';
@@ -45,12 +46,12 @@ const FRAMES: Record<string, (props: PostFrameProps) => ReactNode> = {
 };
 
 export function hasPostFrame(provider: string): boolean {
-  return provider in FRAMES;
+  return baseProvider(provider) in FRAMES;
 }
 
 /** The post as it looks on its channel; other channels get a simple frame. */
 export function ChannelPostFrame(props: PostFrameProps) {
-  const Frame = FRAMES[props.channel.providerIdentifier] ?? PlainPostFrame;
+  const Frame = FRAMES[baseProvider(props.channel.providerIdentifier)] ?? PlainPostFrame;
   return <Frame {...props} />;
 }
 

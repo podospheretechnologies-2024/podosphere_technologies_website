@@ -123,3 +123,45 @@ describe('threadPublishProblem', () => {
     );
   });
 });
+
+describe('a LinkedIn page', () => {
+  it('has the rules of LinkedIn', () => {
+    const videos = { content: '', media: [video, video] };
+    expect(publishProblem('linkedin-page', videos)).toBe(publishProblem('linkedin', videos));
+    expect(publishProblem('linkedin-page', text)).toBeNull();
+    expect(threadPublishProblem('linkedin-page', [text, text])).toBeNull();
+  });
+});
+
+describe('YouTube, Pinterest and LinkedIn', () => {
+  it('are not held to the sizes, shapes and formats of Instagram', () => {
+    const long: PublishRuleMedia = {
+      ...video,
+      format: 'reel',
+      width: 1920,
+      height: 1080,
+      fileSize: 900 * 1024 * 1024,
+      durationSeconds: 40 * 60,
+    };
+    const tall: PublishRuleMedia = {
+      ...image,
+      format: 'story',
+      width: 1000,
+      height: 3000,
+      fileSize: 9 * 1024 * 1024,
+    };
+    const allowed: [string, PublishRuleMedia[]][] = [
+      ['youtube', [long]],
+      ['youtube', [tall, long]],
+      ['pinterest', [tall]],
+      ['pinterest', [tall, long]],
+      ['pinterest', Array<PublishRuleMedia>(12).fill(tall)],
+      ['linkedin', [long]],
+      ['linkedin-page', Array<PublishRuleMedia>(20).fill(tall)],
+    ];
+    for (const [provider, media] of allowed) {
+      expect(publishProblem(provider, { content: 'Hello', media })).toBeNull();
+      expect(publishNotes(provider, { content: 'Hello', media })).toEqual([]);
+    }
+  });
+});

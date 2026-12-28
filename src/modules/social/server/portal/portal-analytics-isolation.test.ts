@@ -26,6 +26,40 @@ function whereOf(fn: ReturnType<typeof vi.fn>) {
   return (fn.mock.calls[0]?.[0] as { where: Record<string, unknown> }).where;
 }
 
+describe('reach and impressions of a channel', () => {
+  it('are empty, not 0, where the platform gives none', async () => {
+    const channel = (id: string, providerIdentifier: string) => ({
+      id,
+      name: id,
+      picture: null,
+      providerIdentifier,
+    });
+    db.socialIntegration.findMany.mockResolvedValueOnce([
+      channel('ig', 'instagram'),
+      channel('fb', 'facebook'),
+      channel('yt', 'youtube'),
+      channel('pin', 'pinterest'),
+    ]);
+    // Followers, then reach and impressions.
+    db.socialInsightDaily.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { integrationId: 'ig', metric: 'reach', value: 0 },
+      { integrationId: 'ig', metric: 'impressions', value: 5 },
+      { integrationId: 'yt', metric: 'impressions', value: 60 },
+    ]);
+    const { channels } = await portalAnalyticsService.get({
+      organizationId: 'org-a',
+      customerId: 'client-a',
+    });
+    const numbers = channels.map((row) => [row.name, row.reach30, row.impressions30]);
+    expect(numbers).toEqual([
+      ['ig', 0, 5],
+      ['fb', 0, 0],
+      ['yt', null, 60],
+      ['pin', null, null],
+    ]);
+  });
+});
+
 describe('portal analytics tenant isolation', () => {
   beforeEach(() => vi.clearAllMocks());
 

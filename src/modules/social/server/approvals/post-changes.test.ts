@@ -212,6 +212,45 @@ describe('what changed since the client saw it', () => {
     expect(await forClient()).toMatchObject({ date: { before: '2027-01-08T05:00:00.000Z' } });
   });
 
+  it('shows a file that goes out another way, and slides in another order', async () => {
+    const story = (format: string) => [{ ...picture('one'), format }];
+    const version = (media: object[], extra: Row = {}) =>
+      post('Same', { approvalStep: 'CLIENT', media, ...extra });
+    const old = { deletedAt: at('21T10:00') };
+    store.socialPost = [version(story('post'), old), version(story('story'))];
+    expect((await forClient())?.channels).toEqual([
+      { channels: 'Instagram', format: { before: 'post', now: 'story' } },
+    ]);
+
+    store.socialPost = [
+      version([picture('one'), picture('two')], old),
+      version([picture('two'), picture('one')]),
+    ];
+    const media = (await forClient())?.channels[0]?.media;
+    expect(media?.before.map((file) => file.mark)).toEqual([undefined, undefined]);
+    expect(media?.now.map((file) => file.mark)).toEqual(['moved', 'moved']);
+  });
+
+  it('shows another title of a YouTube video', async () => {
+    const video = (title: string, extra: Row = {}) =>
+      post('Same', {
+        approvalStep: 'CLIENT',
+        integration: { name: 'Aroma', providerIdentifier: 'youtube' },
+        settings: { options: { youtube: { title } } },
+        ...extra,
+      });
+    store.socialPost = [video('Old title', { deletedAt: at('21T10:00') }), video('New title')];
+    expect((await forClient())?.channels).toEqual([
+      {
+        channels: 'YouTube',
+        details: {
+          before: [{ label: 'Title', value: 'Old title' }],
+          now: [{ label: 'Title', value: 'New title' }],
+        },
+      },
+    ]);
+  });
+
   it('has nothing to show the team while the change is still open', async () => {
     store.socialPost = [
       post('Old text', { approvalStep: 'REJECTED', error: 'Shorter', settings: asked('Shorter') }),

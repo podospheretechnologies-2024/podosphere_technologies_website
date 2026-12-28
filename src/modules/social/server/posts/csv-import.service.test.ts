@@ -106,6 +106,24 @@ describe('CSV preview', () => {
     expect(result.rows[0]).toMatchObject({ valid: true, warnings: ['Page must be reconnected'] });
   });
 
+  it('knows a LinkedIn page and a LinkedIn profile apart', async () => {
+    const page = { ...LI, id: 'li-page', name: 'Brand', username: 'brand' };
+    const PAGE = { ...page, providerIdentifier: 'linkedin-page' };
+    const channelsOf = async (name: string) =>
+      (await preview(noMedia.replace('instagram', name))).rows[0];
+    mocked(integrationRepository.list).mockResolvedValue([IG, LI, PAGE]);
+    for (const name of ['LinkedIn Page', 'linkedin-page', 'linkedin_page']) {
+      expect(await channelsOf(name)).toMatchObject({ channelIds: ['li-page'], errors: [] });
+    }
+    expect((await channelsOf('LinkedIn'))?.channelIds).toEqual(['li']);
+    mocked(integrationRepository.list).mockResolvedValue([IG, PAGE]);
+    expect((await channelsOf('LinkedIn'))?.channelIds).toEqual(['li-page']);
+    mocked(integrationRepository.list).mockResolvedValue([IG, LI]);
+    expect((await channelsOf('LinkedIn Page'))?.errors).toEqual([
+      'Unknown channel "LinkedIn Page"',
+    ]);
+  });
+
   it('refuses a past date in both modes', async () => {
     const past = noMedia.replace(FUTURE, '2020-01-05').replace('instagram', 'linkedin');
     expect((await preview(past, 'draft')).rows[0]?.errors).toEqual(['Date must be in the future']);

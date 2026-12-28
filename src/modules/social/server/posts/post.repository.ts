@@ -8,6 +8,7 @@ import type {
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { customerIdFilter, scopeWhere } from '@/shared/server/client-scope';
+import type { ChannelOptions } from '../../config/channel-options';
 import { POSTS_PAGE_SIZE, type PostListFilter } from '../../config/posts';
 import type { PostMedia } from '../../types/post';
 
@@ -33,6 +34,8 @@ export interface CreateThreadData {
   /** Stored on the root post only; published after the main post succeeds. */
   firstComment: string | null;
   values: { content: string; media: PostMedia[]; delay: number }[];
+  /** Cleaned options of the channel, stored in the settings of the root post. */
+  options?: ChannelOptions;
 }
 
 export interface CreateGroupData {
@@ -52,6 +55,8 @@ export interface CreateGroupData {
   createdAt?: Date[];
   /** Client notes to keep when a post is edited, by the client who wrote them. */
   clientNotes?: Map<string, Prisma.InputJsonValue[]>;
+  /** Other settings to keep when a post is edited, by channel; they stay on its first post. */
+  keptSettings?: Map<string, Record<string, Prisma.InputJsonValue>>;
   /** Notes for the picture or video, on the first post of every channel. Never published. */
   description?: string | null;
   threads: CreateThreadData[];
@@ -103,6 +108,11 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
     for (const value of thread.values) {
       const isRoot = parentPostId === null;
       const notes = customerId ? clientNotes.get(customerId) : undefined;
+      const settings = {
+        ...(isRoot ? data.keptSettings?.get(thread.integrationId) : undefined),
+        ...(isRoot && thread.options ? { options: thread.options } : {}),
+        ...(notes ? { clientNotes: notes } : {}),
+      };
       const created: { id: string } = await tx.socialPost.create({
         data: {
           organizationId: data.organizationId,
@@ -119,7 +129,9 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
           delay: value.delay,
           creationMethod: data.creationMethod,
           createdAt: createdAt.shift(),
-          ...(notes ? { settings: { clientNotes: notes } } : {}),
+          ...(Object.keys(settings).length > 0
+            ? { settings: settings as Prisma.InputJsonValue }
+            : {}),
           parentPostId,
           tags:
             isRoot && data.tagIds.length > 0

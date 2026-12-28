@@ -126,6 +126,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   instagram: 'Instagram',
   facebook: 'Facebook',
   linkedin: 'LinkedIn',
+  'linkedin-page': 'LinkedIn Page',
   youtube: 'YouTube',
   pinterest: 'Pinterest',
   threads: 'Threads',

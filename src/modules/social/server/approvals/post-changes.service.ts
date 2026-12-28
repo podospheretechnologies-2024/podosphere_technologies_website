@@ -3,6 +3,11 @@ import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import {
+  describeChannelOptions,
+  optionsForProvider,
+  readChannelOptions,
+} from '../../config/channel-options';
 import { lastChangeRequest, readClientNotes, type ClientNote } from '../../lib/client-notes';
 import { comparePostVersions, hasChanges, type PostVersionView } from '../../lib/post-changes';
 import { readPostMedia } from '../../lib/post-media';
@@ -57,7 +62,7 @@ function contentOf({ content, media }: Row): PortalPostContent {
   return { text: content.trim(), media: readPostMedia(media) };
 }
 
-/** Text, files, comments, channels and time. Nothing else of a row may leave this file. */
+/** Text, files, comments, channels, their extra fields and time. Nothing else of a row may leave this file. */
 function toView(rows: readonly Row[], date?: string): PostVersionView {
   const nextOf = new Map(
     rows.flatMap((row) => (row.parentPostId ? [[row.parentPostId, row] as const] : []))
@@ -77,6 +82,9 @@ function toView(rows: readonly Row[], date?: string): PostVersionView {
         provider: root.integration.providerIdentifier,
         name: root.integration.name,
         comments,
+        details: describeChannelOptions(
+          optionsForProvider(readChannelOptions(root.settings), root.integration.providerIdentifier)
+        ),
       };
     }),
   };

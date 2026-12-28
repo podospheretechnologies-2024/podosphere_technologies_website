@@ -17,6 +17,8 @@ export interface StorageProvider {
   read(key: string): Promise<Buffer>;
   /** A piece of a file, shorter at its end. For big videos of which only a few bytes matter. */
   readRange(key: string, start: number, length: number): Promise<Buffer>;
+  /** For big files: the content is only read from disk while the blob is used. */
+  open(key: string): Promise<Blob>;
   remove(key: string): Promise<void>;
   /**
    * For files that only a signed-in person of one client may open. They have no URL: the key goes to

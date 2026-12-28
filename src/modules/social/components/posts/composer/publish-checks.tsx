@@ -6,7 +6,20 @@ import {
 } from '../../../config/publish-rules';
 import type { ChannelItem } from '../../../types/integration';
 
-type CheckedChannel = Pick<ChannelItem, 'id' | 'name' | 'providerIdentifier'>;
+type CheckedChannel = Pick<ChannelItem, 'id' | 'name' | 'providerIdentifier'> & {
+  /** The post's extra fields for this channel, e.g. the title of a YouTube video. */
+  options?: PublishRuleItem['options'];
+};
+
+function problemOf(
+  { providerIdentifier, options }: CheckedChannel,
+  items: readonly PublishRuleItem[]
+): string | null {
+  return threadPublishProblem(
+    providerIdentifier,
+    items.map((item, index) => (index === 0 ? { ...item, options } : item))
+  );
+}
 
 /** First reason a channel would refuse the post, worded like the server says it. */
 export function firstProblem(
@@ -14,7 +27,7 @@ export function firstProblem(
   items: readonly PublishRuleItem[]
 ): string | null {
   for (const channel of channels) {
-    const problem = threadPublishProblem(channel.providerIdentifier, items);
+    const problem = problemOf(channel, items);
     if (problem) return `${channel.name}: ${problem}`;
   }
   return null;
@@ -32,7 +45,7 @@ export function PublishChecks({
   if (!items[0]?.media.length) return null;
 
   const problems = channels.flatMap((channel) => {
-    const text = threadPublishProblem(channel.providerIdentifier, items);
+    const text = problemOf(channel, items);
     return text ? [{ key: channel.id, text: `${channel.name}: ${text}` }] : [];
   });
   const notes = [

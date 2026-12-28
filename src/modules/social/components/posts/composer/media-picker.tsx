@@ -34,6 +34,8 @@ interface MediaPickerProps {
   alreadySelected: readonly PostMedia[];
   /** The client the post is for, so that uploads belong to them. */
   clientId?: string | null;
+  /** One picture for something else than the files of the post, e.g. "the YouTube thumbnail". */
+  onePictureFor?: string;
   onClose: () => void;
   onInsert: (media: PostMedia[]) => void;
 }
@@ -56,6 +58,7 @@ export function MediaPicker({
   open,
   alreadySelected,
   clientId,
+  onePictureFor,
   onClose,
   onInsert,
 }: MediaPickerProps) {
@@ -63,14 +66,19 @@ export function MediaPicker({
     <Modal
       open={open}
       size="lg"
-      title="Add pictures or videos"
-      description={`Upload new files or pick them from the media library. A post can have ${POST_MAX_MEDIA}.`}
+      title={onePictureFor ? 'Choose a picture' : 'Add pictures or videos'}
+      description={
+        onePictureFor
+          ? `Upload a picture or pick one from the media library for ${onePictureFor}.`
+          : `Upload new files or pick them from the media library. A post can have ${POST_MAX_MEDIA}.`
+      }
       onClose={onClose}
     >
       {open && (
         <MediaPickerBody
           alreadySelected={alreadySelected}
           clientId={clientId}
+          onePictureFor={onePictureFor}
           onClose={onClose}
           onInsert={(media) => {
             onInsert(media);
@@ -87,6 +95,7 @@ export function MediaPicker({
 function MediaPickerBody({
   alreadySelected,
   clientId,
+  onePictureFor,
   onClose,
   onInsert,
 }: Omit<MediaPickerProps, 'open'>) {
@@ -102,7 +111,9 @@ function MediaPickerBody({
   const { uploadFiles, progress } = useMediaUpload();
 
   const attachedIds = new Set(alreadySelected.map((item) => item.id));
-  const remaining = POST_MAX_MEDIA - alreadySelected.length;
+  const max = onePictureFor ? 1 : POST_MAX_MEDIA;
+  const limit = onePictureFor ? 'Pick one picture' : `A post can have ${POST_MAX_MEDIA} files`;
+  const remaining = max - alreadySelected.length;
   const pages = data?.pages ?? 0;
   const isCarousel = alreadySelected.length + selected.length > 1;
   const noVideo = selected.length > 0 && selected[0].type !== 'video';
@@ -130,7 +141,7 @@ function MediaPickerBody({
     if (files.length === 0 || progress) return;
     const room = remaining - selected.length;
     if (room <= 0) {
-      setErrors([`A post can have ${POST_MAX_MEDIA} files. Take one out first.`]);
+      setErrors([`${limit}. Take one out first.`]);
       return;
     }
     // More files than fit are not uploaded at all, so nobody wonders where they went.
@@ -139,9 +150,7 @@ function MediaPickerBody({
     const result = await uploadFiles(files.slice(0, room), DEFAULT_MEDIA_FORMAT, clientId);
     setErrors([
       ...result.errors,
-      ...(skipped.length > 0
-        ? [`Not uploaded, a post can have ${POST_MAX_MEDIA} files: ${skipped.join(', ')}`]
-        : []),
+      ...(skipped.length > 0 ? [`${limit}. Not uploaded: ${skipped.join(', ')}`] : []),
     ]);
     if (result.uploaded.length > 0) {
       setSelected((current) => [...current, ...result.uploaded].slice(0, remaining));
@@ -177,7 +186,7 @@ function MediaPickerBody({
         <input
           ref={inputRef}
           type="file"
-          multiple
+          multiple={!onePictureFor}
           accept={FILE_INPUT_TYPES}
           className="hidden"
           aria-hidden
@@ -213,7 +222,7 @@ function MediaPickerBody({
       )}
 
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
+        <div className={cn(onePictureFor && 'hidden')}>
           <p className="text-muted-foreground mb-2 text-xs font-medium">Publish as</p>
           <div
             role="radiogroup"
@@ -328,7 +337,7 @@ function MediaPickerBody({
 
       <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
         <p className="text-muted-foreground mr-auto text-sm" aria-live="polite">
-          {alreadySelected.length + selected.length} of {POST_MAX_MEDIA} files
+          {alreadySelected.length + selected.length} of {max} {max === 1 ? 'file' : 'files'}
         </p>
         <Button variant="secondary" onClick={onClose}>
           Cancel
@@ -337,7 +346,11 @@ function MediaPickerBody({
           onClick={() => onInsert(selected.map((item) => toPostMedia(item, chosenFormat)))}
           disabled={selected.length === 0 || progress !== null}
         >
-          {selected.length > 1 ? `Add ${selected.length} files` : 'Add to post'}
+          {onePictureFor
+            ? 'Use this picture'
+            : selected.length > 1
+              ? `Add ${selected.length} files`
+              : 'Add to post'}
         </Button>
       </div>
     </div>

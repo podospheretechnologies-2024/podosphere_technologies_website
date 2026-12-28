@@ -61,6 +61,17 @@ export function PostChangesPanel({ changes, viewer, formatDate }: PostChangesPan
                 show={(text) => text.trim() || <None>No text</None>}
               />
             )}
+            {change.details && (
+              <Difference
+                title={`Details${on}`}
+                value={change.details}
+                show={(lines) =>
+                  lines.map(({ label, value }) => `${label}: ${value}`).join('\n') || (
+                    <None>None</None>
+                  )
+                }
+              />
+            )}
             {change.comments && (
               <Difference
                 title={`Comments${on}`}

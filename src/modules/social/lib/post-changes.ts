@@ -1,3 +1,4 @@
+import type { OptionLine } from '../config/channel-options';
 import type { PortalPostContent, PortalPostMedia } from '../types/portal-content';
 import type { ChangedMedia, PostChannelChange, PostChanges } from '../types/post-changes';
 import type { ClientNote } from './client-notes';
@@ -12,6 +13,8 @@ export interface PostVersionView {
     provider: string;
     name: string;
     comments: PortalPostContent[];
+    /** The channel's extra fields, in words. */
+    details: OptionLine[];
   })[];
 }
 
@@ -61,6 +64,9 @@ function changeOf(before: Channel, now: Channel): Omit<PostChannelChange, 'chann
       : {}),
     ...(format ? { format } : {}),
     ...(media ? { media } : {}),
+    ...(JSON.stringify(before.details) !== JSON.stringify(now.details)
+      ? { details: { before: before.details, now: now.details } }
+      : {}),
     ...(commentsKey(before) !== commentsKey(now)
       ? { comments: { before: commentLines(before), now: commentLines(now) } }
       : {}),

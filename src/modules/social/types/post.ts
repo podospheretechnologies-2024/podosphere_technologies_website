@@ -1,3 +1,4 @@
+import type { ChannelOptions } from '../config/channel-options';
 import type { PostSaveType, RecurrenceRule } from '../config/posts';
 import type { ClientNote } from '../lib/client-notes';
 import type { MediaFormat, MediaKind } from './media';
@@ -99,7 +100,12 @@ export interface PostGroup {
   tags: TagItem[];
   recurrence: PostRecurrence | null;
   clientNotes: ClientNote[];
-  posts: { channel: PostChannel; firstComment: string | null; values: PostThreadItem[] }[];
+  posts: {
+    channel: PostChannel;
+    firstComment: string | null;
+    values: PostThreadItem[];
+    options?: ChannelOptions;
+  }[];
 }
 
 /** Request body for creating or updating a post group. */
@@ -117,6 +123,8 @@ export interface SavePostInput {
   posts: {
     integrationId: string;
     firstComment?: string;
+    /** null clears them; left out, an edited post keeps the ones it has. */
+    options?: ChannelOptions | null;
     values: {
       content: string;
       mediaIds: string[];

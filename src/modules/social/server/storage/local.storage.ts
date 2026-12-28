@@ -1,6 +1,6 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, openAsBlob } from 'node:fs';
 import { mkdir, open, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -55,6 +55,14 @@ export class LocalStorage implements StorageProvider {
     } finally {
       await file.close();
     }
+  }
+
+  async open(key: string): Promise<Blob> {
+    const filePath = resolveLocalFilePath(this.uploadDirectory, key);
+    if (!filePath) {
+      throw new Error(`Invalid storage key: ${key}`);
+    }
+    return openAsBlob(/* turbopackIgnore: true */ filePath);
   }
 
   async remove(key: string): Promise<void> {
