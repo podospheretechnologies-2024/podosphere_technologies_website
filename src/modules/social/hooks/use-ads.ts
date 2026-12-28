@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import useSWR from 'swr';
-import { fetcher } from '@/shared/lib/fetcher';
-import type { AdsDatePreset } from '../config/ads';
+import { apiFetch, fetcher } from '@/shared/lib/fetcher';
+import type { AdsDatePreset, AdsLeadButton } from '../config/ads';
 import type {
   AdAccountItem,
   AdsAudienceItem,
   AdsCatalogsResult,
+  AdsChangeLogItem,
   AdsEntityHistory,
+  AdsLeadFormPage,
   AdsOverview,
   AdsReportBreakdown,
   AdsReportLevel,
@@ -166,12 +168,13 @@ export async function setAdsEntityStatus(
   accountId: string,
   kind: 'ad' | 'campaign' | 'adset',
   ids: string[],
-  status: 'ACTIVE' | 'PAUSED'
+  status: 'ACTIVE' | 'PAUSED',
+  confirm: true
 ) {
   const res = await fetch(`${ADS_ACCOUNTS_API_ROUTE}/${accountId}/status`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind, ids, status }),
+    body: JSON.stringify({ kind, ids, status, confirm }),
   });
   const json = (await res.json().catch(() => ({}))) as {
     error?: string;
@@ -182,6 +185,76 @@ export async function setAdsEntityStatus(
     throw new Error(json.error ?? 'Could not update ad status');
   }
   return { updated: json.updated ?? [], failed: json.failed ?? [] };
+}
+
+type AdsWriteKind = 'ad' | 'campaign' | 'adset';
+
+/** Set it only behind a button that says what will change: the server refuses a call without it. */
+type Confirmed = { confirm: true };
+
+function postAdsChange<T>(accountId: string, action: string, body: unknown): Promise<T> {
+  return apiFetch<T>(`${ADS_ACCOUNTS_API_ROUTE}/${accountId}/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export const changeAdsBudget = (
+  accountId: string,
+  body: {
+    kind: 'campaign' | 'adset';
+    id: string;
+    amount: number;
+    expectedCurrent: number;
+  } & Confirmed
+) => postAdsChange<{ id: string; dailyBudget: number }>(accountId, 'budget', body);
+
+export const renameAdsEntity = (
+  accountId: string,
+  body: { kind: AdsWriteKind; id: string; name: string } & Confirmed
+) => postAdsChange<{ id: string; name: string }>(accountId, 'rename', body);
+
+/** Send the same `requestId` again on a retry: Meta then makes one copy only. */
+export const duplicateAdsEntity = (
+  accountId: string,
+  body: { kind: AdsWriteKind; id: string; requestId: string } & Confirmed
+) => postAdsChange<{ id: string; note: string | null }>(accountId, 'duplicate', body);
+
+export interface AdsLeadCampaignInput extends Confirmed {
+  requestId: string;
+  pageId: string;
+  formId: string;
+  name: string;
+  dailyBudget: number;
+  countries: string[];
+  ageMin: number;
+  ageMax: number;
+  message: string;
+  headline: string;
+  mediaId: string;
+  button: AdsLeadButton;
+  notSpecialCategory: true;
+}
+
+export const createAdsLeadCampaign = (accountId: string, body: AdsLeadCampaignInput) =>
+  postAdsChange<{ campaignId: string }>(accountId, 'lead-campaign', body);
+
+export function useAdsChangeLog(accountId: string) {
+  const scopeKey = useClientScopeKey();
+  return useSWR<{ changes: AdsChangeLogItem[] }>(
+    [`${ADS_ACCOUNTS_API_ROUTE}/${accountId}/change-log`, scopeKey],
+    ([path]) => fetcher(path)
+  );
+}
+
+export function useAdsLeadForms(accountId: string) {
+  const scopeKey = useClientScopeKey();
+  return useSWR<{ pages: AdsLeadFormPage[] }>(
+    [`${ADS_ACCOUNTS_API_ROUTE}/${accountId}/lead-forms`, scopeKey],
+    ([path]) => fetcher(path),
+    { revalidateOnFocus: false }
+  );
 }
 
 export function useAdsEntityHistory(

@@ -28,7 +28,7 @@ export function AdAdviceCard({ className }: { className?: string }) {
     <Panel
       title="Ad suggestions"
       className={className}
-      action={<span className="text-muted-foreground text-xs">Suggestions only. Podo Social never changes a budget or pauses an ad.</span>}
+      action={<span className="text-muted-foreground text-xs">Suggestions only. Nothing here changes a budget or pauses an ad by itself.</span>}
     >
       <ErrorLine error={error?.message ?? null} />
       {data && !data.accounts.length && <Empty>Is client ka koi active Meta campaign nahi mila.</Empty>}

@@ -25,6 +25,13 @@ export function syncPodoCrmWhatsAppHistory() {
   });
 }
 
+export function setPodoCrmLeadScope(leadScope: string) {
+  return apiFetch<PodoCrmWhatsAppSyncStatus>(PODOCRM_WHATSAPP_SYNC_ROUTE, {
+    method: 'PATCH',
+    body: JSON.stringify({ leadScope }),
+  });
+}
+
 export function unlinkPodoCrmWhatsApp() {
   return apiFetch<void>(PODOCRM_WHATSAPP_SYNC_ROUTE, { method: 'DELETE' });
 }

@@ -173,7 +173,7 @@ describe('weekly plan', () => {
     await weeklyPlanService.generateForClient(JOB);
 
     expect(db.socialInsightDaily.groupBy.mock.calls[0][0].where.metric).toEqual({
-      not: 'followers',
+      in: ['reach', 'impressions', 'profile_views', 'website_clicks'],
     });
     expect(db.socialInsightDaily.findMany.mock.calls[0][0]).toMatchObject({
       orderBy: { date: 'desc' },

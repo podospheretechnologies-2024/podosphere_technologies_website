@@ -8,7 +8,8 @@ vi.mock('@/shared/lib/env', () => ({
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialIntegration: { findFirst: vi.fn() },
-    socialLead: { findFirst: vi.fn(), upsert: vi.fn() },
+    socialLead: { create: vi.fn() },
+    socialLeadForm: { findUnique: vi.fn() },
     user: { findFirst: vi.fn() },
   },
 }));
@@ -29,7 +30,7 @@ vi.mock('../whatsapp/lead-whatsapp.service', () => ({
   leadWhatsAppService: { onNewLead: vi.fn() },
 }));
 vi.mock('../podocrm/podocrm-lead-sync.service', () => ({
-  podoCrmLeadSyncService: { isLinked: async () => false },
+  podoCrmLeadSyncService: { mayAutoPush: async () => false },
 }));
 
 import { prisma } from '@/shared/lib/prisma';
@@ -51,8 +52,7 @@ describe('reading a lead form when the Page token cannot', () => {
     vi.clearAllMocks();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     graphGet.mockRejectedValue(new Error('permission'));
-    db.socialLead.findFirst.mockResolvedValue({ id: 'lead-1' });
-    db.socialLead.upsert.mockResolvedValue({ id: 'lead-1' });
+    db.socialLead.create.mockResolvedValue({ id: 'lead-1', createdAt: new Date() });
     db.user.findFirst.mockImplementation(
       async ({ where }: { where: { organizationId?: string } }) =>
         (where.organizationId ?? 'org-operator') === 'org-operator' ? { id: 'admin' } : null
@@ -67,6 +67,6 @@ describe('reading a lead form when the Page token cannot', () => {
   it('stays with the Page token in any other workspace, and still saves the lead', async () => {
     expect(await receiveLead('org-other')).toEqual({ stored: 1 });
     expect(tokensUsed()).toEqual(['page-token']);
-    expect(db.socialLead.upsert).toHaveBeenCalledTimes(1);
+    expect(db.socialLead.create).toHaveBeenCalledTimes(1);
   });
 });

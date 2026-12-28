@@ -19,6 +19,7 @@ import { AdminsOnlyNotice } from '../shell/admins-only-notice';
 import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { AddChannelDialog } from './add-channel-dialog';
 import { ChannelCard, type ChannelAction } from './channel-card';
+import { MetaWebhooksButton } from './meta-webhooks-button';
 import { PendingPagesPicker } from './pending-pages-picker';
 import { PodoCrmWhatsAppLinkCard } from './podocrm-whatsapp-link-card';
 import { ProviderMark } from './provider-mark';
@@ -126,6 +127,9 @@ export function ChannelsManager({ connected, connectError, pickPages }: Channels
       className: 'text-danger',
     },
   ];
+  const hasMeta = channels.some((channel) =>
+    ['facebook', 'instagram'].includes(channel.providerIdentifier)
+  );
   const addButton = canManageCampaigns ? (
     <Button onClick={() => setDialogOpen(true)} disabled={!data}>
       <Plus className="size-4" />
@@ -218,6 +222,8 @@ export function ChannelsManager({ connected, connectError, pickPages }: Channels
           ))}
         </div>
       )}
+
+      {canManageCampaigns && hasMeta ? <MetaWebhooksButton /> : null}
 
       {canManageCampaigns && pickerOpen && pickPages ? (
         <PendingPagesPicker provider={pickPages} onDone={closePicker} />

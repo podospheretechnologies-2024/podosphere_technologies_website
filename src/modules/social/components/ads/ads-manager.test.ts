@@ -99,6 +99,12 @@ describe('AdsManager', () => {
     expect(html).not.toMatch(/Duplicate<|A\/B test<|Grouping/);
   });
 
+  it('keeps the columns of today: the new ones are off until someone ticks them', () => {
+    const html = page();
+    expect(html).toContain('Amount spent');
+    expect(html).not.toMatch(/ROAS|ThruPlays|Quality ranking|Results by goal/);
+  });
+
   it('divides the whole spend by all results in the footer, like the overview card', () => {
     const footer = page().split('<tfoot')[1];
     expect(footer).toContain('₹400.00');
