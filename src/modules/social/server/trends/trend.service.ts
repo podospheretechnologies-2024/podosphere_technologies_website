@@ -451,9 +451,18 @@ export const trendService = {
     const key = dedupeKey(owner, 'MANUAL', null, cleanLink(body.link) ?? body.link);
     const existing = await prisma.socialTrendItem.findUnique({
       where: { dedupeKey: key },
-      select: { id: true, marks: { where: { customerId }, select: { dismissedAt: true } } },
+      select: {
+        id: true,
+        itemDate: true,
+        marks: { where: { customerId }, select: { dismissedAt: true } },
+      },
     });
-    if (existing && !existing.marks.some((mark) => mark.dismissedAt)) {
+    // One that is too old to be shown may be rising again, so it can be added with a new date.
+    if (
+      existing &&
+      !existing.marks.some((mark) => mark.dismissedAt) &&
+      !trendAge(existing.itemDate, now).isHidden
+    ) {
       throw new HttpError(409, 'This link is already on the list of this client');
     }
     await saveTrends(

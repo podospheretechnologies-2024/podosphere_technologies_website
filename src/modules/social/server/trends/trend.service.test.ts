@@ -426,13 +426,26 @@ describe('trends added by hand', () => {
   });
 
   it('are on the list once, and come back after they were hidden', async () => {
-    db.socialTrendItem.findUnique.mockResolvedValue({ id: 'm1', marks: [] });
+    const known = { id: 'm1', itemDate: daysAgo(3), marks: [] as object[] };
+    db.socialTrendItem.findUnique.mockResolvedValue(known);
     expect((await addTrend(request('', 'POST', body))).status).toBe(409);
-    db.socialTrendItem.findUnique.mockResolvedValue({ id: 'm1', marks: [{ dismissedAt: NOW }] });
+    db.socialTrendItem.findUnique.mockResolvedValue({ ...known, marks: [{ dismissedAt: NOW }] });
     expect((await addTrend(request('', 'POST', body))).status).toBe(204);
     expect(db.socialTrendMark.updateMany).toHaveBeenCalledWith({
       where: { itemId: 'm1', customerId: 'client-a' },
       data: { dismissedAt: null },
+    });
+  });
+
+  it('can be added again when the old one is no longer shown', async () => {
+    db.socialTrendItem.findUnique.mockResolvedValue({
+      id: 'm1',
+      itemDate: daysAgo(40),
+      marks: [],
+    });
+    expect((await addTrend(request('', 'POST', body))).status).toBe(204);
+    expect(db.socialTrendItem.upsert.mock.calls[0][0].update).toMatchObject({
+      itemDate: new Date('2026-12-26T00:00:00Z'),
     });
   });
 
