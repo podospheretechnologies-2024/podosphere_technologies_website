@@ -55,6 +55,10 @@ export const mediaRepository = {
     });
   },
 
+  findEvenDeleted(organizationId: string, id: string): Promise<SocialMedia | null> {
+    return prisma.socialMedia.findFirst({ where: { id, organizationId } });
+  },
+
   softDelete(id: string): Promise<SocialMedia> {
     return prisma.socialMedia.update({ where: { id }, data: { deletedAt: new Date() } });
   },

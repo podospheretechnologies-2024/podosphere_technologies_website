@@ -1,4 +1,5 @@
 import { baseProvider } from './channel-traits';
+import { instagramSoundProblem } from './publish-rules/instagram';
 import { linkedinProblem } from './publish-rules/linkedin';
 import { pinterestProblem } from './publish-rules/pinterest';
 import { countVideos, type PublishRuleItem, type PublishRuleMedia } from './publish-rules/types';
@@ -41,7 +42,7 @@ export function publishProblem(providerIdentifier: string, item: PublishRuleItem
       }
       if (hasStory && media.length > 1) return 'An Instagram story can have one image or video';
       if (hasUnsupportedImage(media)) return 'Instagram accepts JPEG or PNG images only';
-      return null;
+      return instagramSoundProblem(item);
 
     case 'facebook':
       if (hasStory) {
