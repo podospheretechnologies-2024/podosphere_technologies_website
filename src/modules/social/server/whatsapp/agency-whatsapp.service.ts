@@ -437,7 +437,9 @@ export const agencyWhatsAppService = {
     const now = new Date();
     const last = client.whatsappApprovalLastAt;
     const spaced = !last || now.getTime() - last.getTime() >= DAY_MS;
-    return spaced && insideSendingHours(now) ? 'now' : 'later';
+    if (spaced && insideSendingHours(now)) return 'now';
+    // The hourly run that sends it later only writes to the client's own number.
+    return toWaId(client.whatsappPhone) ? 'later' : null;
   },
 
   /**
