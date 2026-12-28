@@ -8,7 +8,7 @@ export type CancelResult =
   /** Shopify shows the order as cancelled. */
   | { done: true; already: boolean }
   /** `asked`: Shopify took the request but has not shown the result yet. */
-  | { done: false; asked: boolean; reason: string };
+  | { done: false; asked: boolean; reason: string; stopped?: true };
 
 interface OrderState {
   order: {
@@ -43,12 +43,14 @@ const CHECK_EVERY_MS = 2_000;
 const refused = (reason: string): CancelResult => ({ done: false, asked: false, reason });
 
 /**
- * Cancels one cash-on-delivery order in the store. Only an order that is unpaid and that nobody has
- * started to pack or ship; every other one is left to a person. Needs write_orders.
+ * Cancels one cash-on-delivery order in the store. Only an order that Shopify shows as unpaid and
+ * not packed or shipped; every other one is left to a person. Needs write_orders.
  */
 export async function cancelUnshippedCodOrder(
   store: SocialShopifyStore,
   orderId: string,
+  /** Asked right before the cancel: the customer or the team may have changed it meanwhile. */
+  stillWanted: () => Promise<boolean>,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 ): Promise<CancelResult> {
   if (!/^\d+$/.test(orderId)) return refused('the order number in Shopify is not known');
@@ -74,6 +76,8 @@ export async function cancelUnshippedCodOrder(
       return refused('the order has a payment');
     }
 
+    if (!(await stillWanted())) return { ...refused('it is no longer wanted'), stopped: true } as CancelResult;
+
     // From here on a lost answer may still have cancelled it.
     asked = true;
     const { orderCancel } = await shopifyGraphql<{
@@ -90,7 +94,8 @@ export async function cancelUnshippedCodOrder(
     }
     return { done: false, asked, reason: 'Shopify has not confirmed it yet' };
   } catch (error) {
-    if (asked && !(error instanceof ShopifyApiError && error.isAuthError)) {
+    // A 4xx is Shopify's own no. Anything else leaves open whether the cancel went through.
+    if (asked && !(error instanceof ShopifyApiError && error.status < 500)) {
       return { done: false, asked, reason: 'Shopify has not confirmed it yet' };
     }
     return refused(error instanceof ShopifyApiError ? error.message.slice(0, 200) : 'Shopify could not be reached');

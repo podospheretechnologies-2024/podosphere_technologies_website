@@ -28,7 +28,8 @@ const order = (over = {}) => ({
   },
 });
 const accepted = { orderCancel: { orderCancelUserErrors: [] } };
-const run = (s = store(), id = '7') => cancelUnshippedCodOrder(s, id, async () => undefined);
+const run = (s = store(), id = '7', wanted = true) =>
+  cancelUnshippedCodOrder(s, id, async () => wanted, async () => undefined);
 const cancels = () => graphql.mock.calls.filter(([, , query]) => String(query).startsWith('mutation'));
 
 describe('cancelling a COD order in Shopify', () => {
@@ -70,6 +71,12 @@ describe('cancelling a COD order in Shopify', () => {
     expect(graphql).not.toHaveBeenCalled();
   });
 
+  it('stops when the customer changed their mind right before', async () => {
+    graphql.mockResolvedValueOnce(order());
+    expect(await run(store(), '7', false)).toMatchObject({ done: false, stopped: true });
+    expect(cancels()).toHaveLength(0);
+  });
+
   it('passes on what Shopify refuses, and says so when the end is not known', async () => {
     graphql.mockResolvedValueOnce(order()).mockResolvedValueOnce({
       orderCancel: { orderCancelUserErrors: [{ message: 'Cannot cancel' }] },
@@ -82,7 +89,10 @@ describe('cancelling a COD order in Shopify', () => {
     graphql.mockReset().mockResolvedValueOnce(order()).mockRejectedValueOnce(new Error('timeout'));
     expect(await run()).toMatchObject({ done: false, asked: true });
 
-    graphql.mockReset().mockResolvedValueOnce(order()).mockRejectedValueOnce(new ShopifyApiError('denied', 403, true));
-    expect(await run()).toMatchObject({ done: false, asked: false, reason: 'denied' });
+    graphql.mockReset().mockResolvedValueOnce(order()).mockRejectedValueOnce(new ShopifyApiError('rate limit', 429));
+    expect(await run()).toMatchObject({ done: false, asked: false, reason: 'rate limit' });
+
+    graphql.mockReset().mockResolvedValueOnce(order()).mockRejectedValueOnce(new ShopifyApiError('down', 502));
+    expect(await run()).toMatchObject({ done: false, asked: true });
   });
 });

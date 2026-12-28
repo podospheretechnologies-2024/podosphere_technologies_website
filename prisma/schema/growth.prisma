@@ -150,9 +150,12 @@ model SocialWhatsAppOrderMessage {
   recoveredAt    DateTime?
   recoveredTotal Decimal?  @db.Decimal(14, 2)
   resultLabel    String?   @db.VarChar(120)
-  /// The customer's answer to the COD question: yes | no
+  /// The customer's answer to the COD question: yes | no | unclear
   customerReply  String?   @db.VarChar(8)
+  /// When they wrote it, by WhatsApp's clock.
   repliedAt      DateTime?
+  /// Null while the answer still has to be acted on (team alert, cancel).
+  replyHandledAt DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -161,6 +164,7 @@ model SocialWhatsAppOrderMessage {
 
   @@unique([dedupeKey])
   @@index([status, dueAt])
+  @@index([replyHandledAt, repliedAt])
   @@index([organizationId, customerId, createdAt], map: "swom_org_customer_created_idx")
   @@index([storeId, flowKey, createdAt])
   @@index([checkoutToken])

@@ -368,20 +368,20 @@ export const whatsappWebhookService = {
           }
           if (isNew) {
             // Before the automatic answer, which would become the last message they got from us.
-            const codReply = await codReplyService
-              .find({
+            await codReplyService
+              .record({
                 organizationId,
                 conversationId: conversation.id,
                 waId,
                 body,
+                pressedButton: message.type === 'button' || message.type === 'interactive',
                 quotedWamid: message.context?.id ?? null,
+                phoneNumberId: webhookPhoneNumberId,
                 sentAt: timestamp,
               })
-              .catch((error: unknown) => {
-                console.error(`[order-flows] could not match a COD answer to message ${message.id}`, error);
-                return null;
-              });
-            if (codReply) void codReplyService.apply(codReply);
+              .catch((error: unknown) =>
+                console.error(`[order-flows] could not record a COD answer, message ${message.id}`, error)
+              );
             await autoReplyService.maybeReply({
               organizationId,
               customerId,

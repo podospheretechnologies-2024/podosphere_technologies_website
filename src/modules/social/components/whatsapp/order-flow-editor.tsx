@@ -14,6 +14,7 @@ import {
   type OrderFlowVariableField,
 } from '../../config/order-flows';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
+import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
 import { ORDER_FLOWS_API, patchOrderFlow, testOrderFlow } from '../../lib/order-flow.client';
 import type {
@@ -128,7 +129,13 @@ export function OrderFlowEditor({
   const whatsapp = useWhatsApp();
   const templates = orderFlowSendableTemplates(whatsapp.data?.templates);
 
-  const { data: detail, error: loadError } = useSWR<OrderFlowDetail>(
+  const { role } = useWorkspaceRole();
+  const {
+    data: detail,
+    error: loadError,
+    isValidating,
+    mutate: setDetail,
+  } = useSWR<OrderFlowDetail>(
     scopeKey ? [`${ORDER_FLOWS_API}/${flowKey}`, scopeKey] : null,
     ([url]: [string, string]) => fetcher(url),
     { revalidateOnFocus: false }
@@ -150,7 +157,6 @@ export function OrderFlowEditor({
     onStopReply: true,
   });
   const [cancelOnNo, setCancelOnNo] = useState(false);
-  const [savedCancelOnNo, setSavedCancelOnNo] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [testPhone, setTestPhone] = useState('');
   const [saving, setSaving] = useState(false);
@@ -158,7 +164,8 @@ export function OrderFlowEditor({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    if (!detail || hydrated) return;
+    // Not from the copy of an earlier visit: saving that would undo what changed since.
+    if (!detail || hydrated || isValidating || loadError) return;
     setDelayValue(detail.delayValue ?? definition.defaultDelay?.value ?? 0);
     setDelayUnit(detail.delayUnit ?? definition.defaultDelay?.unit ?? 'minutes');
     setOnlyIf({
@@ -173,9 +180,8 @@ export function OrderFlowEditor({
       onStopReply: detail.stopIf.onStopReply !== false,
     });
     setCancelOnNo(detail.cancelOnNo);
-    setSavedCancelOnNo(detail.cancelOnNo);
     setHydrated(true);
-  }, [detail, hydrated, definition.defaultDelay]);
+  }, [detail, hydrated, isValidating, loadError, definition.defaultDelay]);
 
   const selected = useMemo(
     () =>
@@ -227,7 +233,7 @@ export function OrderFlowEditor({
     setSaving(true);
     setMessage(null);
     try {
-      await patchOrderFlow(flowKey, {
+      const saved = await patchOrderFlow(flowKey, {
         templateName,
         templateLanguage,
         delayValue: showWait ? delayValue : null,
@@ -240,9 +246,9 @@ export function OrderFlowEditor({
           : { minCartValue: null, paymentType: 'any' },
         variableMap,
         stopIf,
-        cancelOnNo: cancelOnNo === savedCancelOnNo ? undefined : cancelOnNo,
+        cancelOnNo: flowKey === 'order_confirmed_cod' ? cancelOnNo : undefined,
       });
-      setSavedCancelOnNo(cancelOnNo);
+      await setDetail(saved, { revalidate: false });
       await onSaved();
       setMessage({ ok: true, text: 'Saved.' });
     } catch (err) {
@@ -261,11 +267,12 @@ export function OrderFlowEditor({
     setMessage(null);
     try {
       // Persist current template mapping first so the test uses latest blanks.
-      await patchOrderFlow(flowKey, {
+      const saved = await patchOrderFlow(flowKey, {
         templateName,
         templateLanguage,
         variableMap,
       });
+      await setDetail(saved, { revalidate: false });
       const result = await testOrderFlow(flowKey, testPhone.trim());
       setMessage({
         ok: true,
@@ -285,7 +292,7 @@ export function OrderFlowEditor({
     ? selected.variables.map((_, i) => String(i + 1))
     : Object.keys(variableMap).filter((k) => k !== 'button_url');
 
-  if (loadError && !detail) {
+  if (loadError && !hydrated) {
     return (
       <p className="text-danger text-sm">
         {loadError instanceof Error ? loadError.message : 'Could not load this flow'}
@@ -293,7 +300,7 @@ export function OrderFlowEditor({
     );
   }
 
-  if (!hydrated && !detail) {
+  if (!hydrated) {
     return <p className="text-muted-foreground text-sm">Loading flow…</p>;
   }
 
@@ -546,14 +553,16 @@ export function OrderFlowEditor({
                   type="checkbox"
                   className="mt-0.5 h-4 w-4"
                   checked={cancelOnNo}
+                  disabled={role === 'MEMBER'}
                   onChange={(event) => setCancelOnNo(event.target.checked)}
                 />
                 Cancel the order in Shopify by itself
               </label>
               <p className="text-muted-foreground text-xs">
                 {cancelOnNo
-                  ? 'Only an unpaid order that nobody has started to pack or ship. The stock goes back and it cannot be undone. The store’s Shopify app needs the write_orders permission: add it to the app, then connect the store again. Owners and admins can change this.'
-                  : 'Off: your team gets an alert and cancels the order in Shopify.'}
+                  ? 'One minute after a plain NO. Only an order that Shopify shows as unpaid and not packed or shipped; for every other order, or an unclear answer, your team gets an alert. The stock goes back, and it cannot be undone. The template must ask to reply NO to cancel. The store’s Shopify app needs the write_orders permission: add it to the app, then connect the store again.'
+                  : 'Off: your team gets an alert and cancels the order in Shopify.'}{' '}
+                Only owners and admins can change this.
               </p>
             </section>
           )}

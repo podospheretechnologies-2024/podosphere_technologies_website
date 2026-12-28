@@ -1,19 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { isPlainCancel, readCodAnswer } from './cod-reply';
+import { readCodAnswer } from './cod-reply';
 
 describe('the answer to the COD question', () => {
-  it.each(['NO', 'no.', ' No! ', 'N', 'nahi', 'Nahin', 'नहीं', 'No, cancel', 'Cancel order', '❌ No'])('%s is a no', (body) =>
+  it.each(['NO', 'no.', ' No! ', 'N', 'nahi', 'Nahin', 'नहीं', 'Cancel order', '❌ No'])('%s is a no', (body) =>
     expect(readCodAnswer(body)).toBe('no')
   );
   it.each(['YES', 'yes.', 'Haan', 'हाँ', 'Confirm order', 'YES 👍'])('%s is a yes', (body) =>
     expect(readCodAnswer(body)).toBe('yes')
   );
-  it.each(['no problem', 'No, thank you', 'no need to call', 'yes but change the address', 'when will it come', '', '👍', 'STOP'])(
-    '"%s" is left to a person',
-    (body) => expect(readCodAnswer(body)).toBeNull()
+  it.each([
+    'Cancel',
+    'no cancel order',
+    'No, cancel',
+    'cancel karo',
+    'nahi chahiye',
+    "I don't want it",
+    'no thanks',
+    'no problem',
+    'cancel mat karna',
+  ])('"%s" is for a person to read', (body) => expect(readCodAnswer(body)).toBe('unclear'));
+  it.each(['when will it come', '', '👍', 'STOP', 'yes but change the address', 'November'])('"%s" is no answer', (body) =>
+    expect(readCodAnswer(body)).toBeNull()
   );
-  it('keeps "cancel" alone apart', () => {
-    expect(isPlainCancel('Cancel.')).toBe(true);
-    expect(readCodAnswer('Cancel')).toBeNull();
+  it('trusts a button that says so', () => {
+    expect(readCodAnswer('No, cancel', true)).toBe('no');
+    expect(readCodAnswer('Cancel', true)).toBe('no');
   });
 });

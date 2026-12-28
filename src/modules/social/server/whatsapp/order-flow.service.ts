@@ -309,7 +309,8 @@ export const orderFlowService = {
   async updateFlow(
     scope: ClientScope,
     flowKey: string,
-    input: PatchOrderFlowInput
+    input: PatchOrderFlowInput,
+    isAdmin: boolean
   ): Promise<OrderFlowDetail> {
     if (!ORDER_FLOW_KEYS.includes(flowKey as OrderFlowKey)) {
       throw new HttpError(404, 'Unknown flow');
@@ -330,6 +331,13 @@ export const orderFlowService = {
 
     if (input.cancelOnNo && flowKey !== 'order_confirmed_cod') {
       throw new HttpError(400, 'Only the COD confirmation can cancel an order.');
+    }
+    // A chat message then cancels orders in the client's store, so the question it answers counts too.
+    const changesCancel = input.cancelOnNo !== undefined && input.cancelOnNo !== row.cancelOnNo;
+    const changesQuestion =
+      row.cancelOnNo && (nextTemplate !== row.templateName || nextLanguage !== row.templateLanguage);
+    if (!isAdmin && (changesCancel || changesQuestion)) {
+      throw new HttpError(403, 'Only owners and admins can change how a NO cancels orders.');
     }
 
     const updated = await orderFlowRepository.updateFlow(row.id, {
