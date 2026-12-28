@@ -123,7 +123,7 @@ function isAgreed(rows: PostRow[]): boolean {
 }
 
 function toThreadItem(row: PostRow): PostThreadItem {
-  return { content: row.content, media: readMedia(row.media), delay: row.delay };
+  return { content: row.content, media: withPostFormat(readMedia(row.media)), delay: row.delay };
 }
 
 // Rebuilds each channel's thread by walking the parent -> child chain.
@@ -407,7 +407,7 @@ async function toListItems(organizationId: string, posts: PostRow[]): Promise<Po
     publishDate: post.publishDate.toISOString(),
     content: post.content,
     mediaBrief: post.state === 'DRAFT' ? post.description : null,
-    media: readMedia(post.media),
+    media: withPostFormat(readMedia(post.media)),
     commentsCount: comments.get(`${post.group}:${post.integrationId}`) ?? 0,
     releaseUrl: post.releaseUrl,
     error: post.error,

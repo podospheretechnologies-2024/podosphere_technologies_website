@@ -4,7 +4,7 @@ export type UnsupportedFile = 'heic' | 'mov' | 'pdf';
 export const UNSUPPORTED_FILE_HELP: Record<UnsupportedFile, string> = {
   heic: 'HEIC photos from an iPhone cannot be used here. Save the photo as JPG and upload that. For new photos, choose Settings, Camera, Formats, Most Compatible on the iPhone.',
   mov: 'MOV videos from an iPhone cannot be used here. Open the video in an editing app such as CapCut, export it as MP4 and upload that file.',
-  pdf: 'A PDF cannot be a post. To let the client check it, add it under Documents for approval. To post its pages, save them as JPG pictures.',
+  pdf: 'A PDF cannot be a post. To let the client check it, add it under Documents in the calendar. To post its pages, save them as JPG pictures.',
 };
 
 const BY_EXTENSION: Record<string, UnsupportedFile> = {

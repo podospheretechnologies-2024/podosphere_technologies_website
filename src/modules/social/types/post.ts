@@ -78,6 +78,8 @@ export interface SendManyResult {
 
 export interface SendManyResponse {
   clientName: string;
+  /** The client's WhatsApp approval alert: one message goes now, or later, or null when it is off. */
+  whatsapp: 'now' | 'later' | null;
   results: SendManyResult[];
 }
 

@@ -79,6 +79,7 @@ vi.mock('@/shared/lib/prisma', () => {
         media: JSON.parse(JSON.stringify(data.media)),
         id: `post-${at}`,
         createdAt: data.createdAt ?? new Date(Date.UTC(2026, 11, 27, 0, 0, at)),
+        updatedAt: new Date(),
       };
       store.posts.push(row);
       return { id: row.id };
@@ -96,11 +97,12 @@ vi.mock('@/shared/lib/prisma', () => {
     update: async ({ where, data }: { where: Row; data: Row }) =>
       Object.assign(
         store.posts.find((entry) => matches(entry, where))!,
+        { updatedAt: new Date() },
         data
       ),
     updateMany: async ({ where, data }: { where: Row; data: Row }) => {
       const rows = store.posts.filter((row) => matches(row, where));
-      rows.forEach((row) => Object.assign(row, data));
+      rows.forEach((row) => Object.assign(row, { updatedAt: new Date() }, data));
       return { count: rows.length };
     },
   };
@@ -124,7 +126,7 @@ vi.mock('@/shared/lib/prisma', () => {
     organization: { findUnique: async () => ({ timeZone: 'Asia/Kolkata' }) },
     socialRecurrence: { count: async () => 0, findUnique: async () => null },
     socialExternalPost: { findMany: async () => [] },
-    auditLog: { create: async () => ({}) },
+    auditLog: { create: async () => ({}), findMany: async () => [] },
   };
   prisma.$transaction = async (work: ((tx: Row) => unknown) | Promise<unknown>[]) =>
     typeof work === 'function' ? work(prisma) : Promise.all(work);

@@ -1,11 +1,13 @@
 import { isOnHold } from '../config/hold';
 import { publishProblem } from '../config/publish-rules';
 import type { PostListItem } from '../types/post';
+import { withPostFormat } from './post-media';
 
 function looksReady(post: PostListItem): boolean {
   if (isOnHold(post.content)) return false;
   if (post.mediaBrief && post.media.length === 0) return false;
-  return publishProblem(post.channel.providerIdentifier, post) === null;
+  const media = withPostFormat(post.media);
+  return publishProblem(post.channel.providerIdentifier, { ...post, media }) === null;
 }
 
 /**

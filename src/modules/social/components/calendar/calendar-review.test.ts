@@ -56,7 +56,7 @@ describe('client approval line', () => {
 });
 
 describe('send to client summary', () => {
-  const summary = (sent: boolean) =>
+  const summary = (sent: boolean, whatsapp: 'now' | 'later' | null = null) =>
     text(
       renderToStaticMarkup(
         createElement(SendToClientSummary, {
@@ -68,6 +68,7 @@ describe('send to client summary', () => {
           leftOut: [{ group: 'g3', name: '"Price"', ok: false, error: 'Finish the [HOLD] part' }],
           left: 4,
           sent,
+          whatsapp,
         })
       )
     );
@@ -78,5 +79,12 @@ describe('send to client summary', () => {
     expect(ask).toContain('Left out (1) "Price" Finish the [HOLD] part');
     expect(ask).toContain('4 more can go in the next round');
     expect(summary(true)).toContain('2 posts went to Aroma');
+  });
+
+  it('says so when a WhatsApp message goes too', () => {
+    expect(summary(false)).not.toContain('WhatsApp');
+    expect(summary(false, 'now')).toContain('one WhatsApp message goes too.');
+    expect(summary(false, 'later')).toMatch(/one WhatsApp message goes too, but later/);
+    expect(summary(true, 'now')).not.toContain('WhatsApp');
   });
 });

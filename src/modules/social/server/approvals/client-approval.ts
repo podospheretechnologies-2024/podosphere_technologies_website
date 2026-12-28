@@ -83,3 +83,16 @@ export function alertClient(organizationId: string, customerId: string): void {
     )
     .catch((error) => console.error('[approvals] client portal alert failed', error));
 }
+
+/** The same alert for one document, only after a person pressed Send. Never blocks. */
+export function alertClientDocument(
+  organizationId: string,
+  customerId: string,
+  document: { id: string; title: string; newVersion: boolean }
+): void {
+  void import('../portal/portal-approval-alert.service')
+    .then(({ portalApprovalAlertService }) =>
+      portalApprovalAlertService.emailDocument(organizationId, customerId, document)
+    )
+    .catch((error) => console.error('[documents] client portal alert failed', error));
+}

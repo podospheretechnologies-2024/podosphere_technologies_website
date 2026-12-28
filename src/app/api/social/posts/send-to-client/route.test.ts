@@ -25,6 +25,9 @@ vi.mock('@/modules/social/server/ops-portal/portal-events.service', () => ({ por
 vi.mock('@/modules/social/server/portal/portal-approval-alert.service', () => ({
   portalApprovalAlertService: { notifyClientApprovalNeeded: vi.fn() },
 }));
+vi.mock('@/modules/social/server/whatsapp/agency-whatsapp.service', () => ({
+  agencyWhatsAppService: { approvalAlertPlan: vi.fn() },
+}));
 vi.mock('@/modules/social/server/publishing/publish.queue', () => ({
   publishQueue: { schedule: vi.fn() },
 }));
@@ -34,6 +37,7 @@ type Where = {
   customerId?: string | { in: string[] };
   group?: string | { in: string[] };
   id?: { in: string[] };
+  OR?: { approvalStep: string | null }[];
 };
 type Post = Record<string, unknown> & { id: string; group: string; customerId: string };
 const store = vi.hoisted(() => ({ posts: [] as unknown[] }));
@@ -47,37 +51,37 @@ vi.mock('@/shared/lib/prisma', () => {
         post.organizationId === where.organizationId &&
         inside(where.customerId, post.customerId) &&
         inside(where.group, post.group) &&
-        inside(where.id, post.id)
+        inside(where.id, post.id) &&
+        (!where.OR || where.OR.some(({ approvalStep }) => approvalStep === post.approvalStep))
     );
   const clients = [
     { id: 'client-a', organizationId: 'org-a', name: 'Aroma' },
     { id: 'client-b', organizationId: 'org-a', name: 'Bloom' },
     { id: 'client-x', organizationId: 'org-x', name: 'Elsewhere' },
   ];
-  return {
-    prisma: {
-      socialClientMember: { findMany: async () => session.memberships },
-      socialCustomer: {
-        findFirst: async ({ where }: { where: { id: string; organizationId: string } }) =>
-          clients.find(
-            (row) => row.id === where.id && row.organizationId === where.organizationId
-          ) ?? null,
-      },
-      clientApprover: { count: vi.fn() },
-      socialMedia: {
-        findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
-          where.id.in.map((id) => ({ id, mimeType: 'image/jpeg' })),
-      },
-      socialPost: {
-        findMany: async ({ where }: { where: Where }) => matching(where),
-        updateMany: vi.fn(async ({ where, data }: { where: Where; data: object }) => {
-          const rows = matching(where);
-          for (const row of rows) Object.assign(row, data);
-          return { count: rows.length };
-        }),
-      },
+  const prisma = {
+    $transaction: async (work: (tx: unknown) => unknown): Promise<unknown> => work(prisma),
+    socialClientMember: { findMany: async () => session.memberships },
+    socialCustomer: {
+      findFirst: async ({ where }: { where: { id: string; organizationId: string } }) =>
+        clients.find((row) => row.id === where.id && row.organizationId === where.organizationId) ??
+        null,
+    },
+    clientApprover: { count: vi.fn() },
+    socialMedia: {
+      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
+        where.id.in.map((id) => ({ id, mimeType: 'image/jpeg' })),
+    },
+    socialPost: {
+      findMany: async ({ where }: { where: Where }) => matching(where).map((row) => ({ ...row })),
+      updateMany: vi.fn(async ({ where, data }: { where: Where; data: object }) => {
+        const rows = matching(where);
+        for (const row of rows) Object.assign(row, data);
+        return { count: rows.length };
+      }),
     },
   };
+  return { prisma };
 });
 
 import { getCurrentUser } from '@/modules/auth/server/session';
@@ -85,6 +89,7 @@ import { CONTENT_MANAGER_PERMISSIONS } from '@/modules/auth/config/client-permis
 import { notificationService } from '@/modules/social/server/notifications/notification.service';
 import { portalApprovalAlertService } from '@/modules/social/server/portal/portal-approval-alert.service';
 import { publishQueue } from '@/modules/social/server/publishing/publish.queue';
+import { agencyWhatsAppService } from '@/modules/social/server/whatsapp/agency-whatsapp.service';
 import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import type { SendManyResponse } from '@/modules/social/types/post';
@@ -148,6 +153,7 @@ beforeEach(() => {
   logins.mockResolvedValue(1);
   alertClient.mockResolvedValue(undefined);
   alertTeam.mockResolvedValue(null);
+  vi.mocked(agencyWhatsAppService.approvalAlertPlan).mockResolvedValue(null);
   store.posts = [
     post('g1'),
     post('g2', { approvalStep: 'INTERNAL' }),
@@ -180,6 +186,7 @@ describe('a content manager of client A', () => {
     expect(status).toBe(200);
     expect(body).toEqual({
       clientName: 'Aroma',
+      whatsapp: null,
       results: [
         { group: 'g1', name: '"Text of g1"', ok: true },
         { group: 'g2', name: '"Text of g2"', ok: true },
@@ -235,6 +242,28 @@ describe('a content manager of client A', () => {
     expect(alertClient).not.toHaveBeenCalled();
     expect(alertTeam).not.toHaveBeenCalled();
     expect(logAudit).not.toHaveBeenCalled();
+  });
+
+  it('tells the client once when two people press at the same moment', async () => {
+    const body = { customerId: 'client-a', groups: ['g1', 'g2'], send: true };
+    const answers = await Promise.all([call(body), call({ ...body, groups: ['g2', 'g1'] })]);
+    const results = answers.flatMap((answer) => answer.body.results);
+    expect(results.filter((result) => result.ok)).toHaveLength(2);
+    expect(results.filter((result) => !result.ok).map((result) => result.error)).toEqual([
+      'Someone else just sent or changed it. Look at it again.',
+      'Someone else just sent or changed it. Look at it again.',
+    ]);
+    await flush();
+    expect(alertClient).toHaveBeenCalledTimes(1);
+    expect(alertTeam).toHaveBeenCalledTimes(1);
+    expect(logAudit).toHaveBeenCalledTimes(2);
+  });
+
+  it('says before the send that a WhatsApp message goes too', async () => {
+    vi.mocked(agencyWhatsAppService.approvalAlertPlan).mockResolvedValue('later');
+    const { body } = await call({ customerId: 'client-a', groups: ['g1'] });
+    expect(body.whatsapp).toBe('later');
+    expect(agencyWhatsAppService.approvalAlertPlan).toHaveBeenCalledWith('org-a', 'client-a');
   });
 
   it('sends no alert when nothing could go', async () => {

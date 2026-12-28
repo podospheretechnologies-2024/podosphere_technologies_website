@@ -5,6 +5,7 @@ import { getServerEnv } from '@/shared/lib/env';
 import { sendNotificationEmail } from '@/shared/server/mailer';
 import { CHAT_ALERT_MINUTES } from '../../config/client-chat';
 import {
+  DOCUMENTS_LINK,
   NOTIFICATION_TYPE_LABELS,
   clientChatLink,
   clientLink,
@@ -606,6 +607,29 @@ export const notificationService = {
       content: `${decision.customerName} approved ${count}. The calendar shows when each one goes out.`,
       link: '/dashboard/social/calendar',
       customerId: decision.customerId,
+      emailPostTeam: true,
+    });
+  },
+
+  /** A client approved a document or asked for a change in it. Told like an answer on a post. */
+  clientDecidedDocument(
+    organizationId: string,
+    answer: {
+      customerId: string;
+      customerName: string;
+      title: string;
+      approved: boolean;
+      note: string | null;
+    }
+  ) {
+    return this.create({
+      organizationId,
+      type: 'client_decided',
+      content:
+        `${answer.customerName} ${answer.approved ? 'approved' : 'asked for a change in'} the document "${answer.title}".` +
+        (answer.note ? ` Note: ${answer.note.slice(0, 280)}` : ''),
+      link: DOCUMENTS_LINK,
+      customerId: answer.customerId,
       emailPostTeam: true,
     });
   },

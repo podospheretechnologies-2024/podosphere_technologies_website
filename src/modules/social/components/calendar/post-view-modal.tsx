@@ -3,6 +3,7 @@
 import { Button } from '@/shared/components/ui/button';
 import { Modal } from '@/shared/components/ui/modal';
 import { cn } from '@/shared/lib/cn';
+import { MEDIA_FORMAT_NAMES } from '../../config/media';
 import { POST_STATUS, postStatus } from '../../config/post-status';
 import { usePostGroup } from '../../hooks/use-posts';
 import { formatPostDate } from '../../lib/posts.client';
@@ -81,6 +82,11 @@ function PostView({ post }: { post: PostGroup }) {
               <p className="text-sm break-words whitespace-pre-wrap">
                 {value.content || <span className="text-muted-foreground italic">Media only</span>}
               </p>
+              {value.media[0]?.format && value.media[0].format !== 'post' && (
+                <p className="text-muted-foreground text-xs">
+                  Goes out as: {MEDIA_FORMAT_NAMES[value.media[0].format]}
+                </p>
+              )}
               {value.media.length > 0 && (
                 <div className="flex flex-wrap gap-2">
                   {value.media.map((item) =>

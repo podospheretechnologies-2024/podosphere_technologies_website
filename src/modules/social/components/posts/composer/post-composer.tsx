@@ -37,6 +37,7 @@ import type { SignatureItem, TemplateItem } from '../../../types/settings';
 import { CaptionTonePicker } from '../../ai/caption-tone-picker';
 import { ProviderMark } from '../../channels/provider-mark';
 import { ClientNotesList } from '../client-notes-list';
+import { PostChanges } from '../post-changes';
 import { ChannelSelector, relatedChannels } from './channel-selector';
 import { HashtagSelect } from './hashtag-select';
 import { PostPreview } from './post-preview';
@@ -515,6 +516,7 @@ function ComposerForm({
       />
 
       <ClientNotesList notes={initial?.clientNotes ?? []} />
+      {group && initial?.clientNotes.some((note) => note.kind) && <PostChanges group={group} />}
 
       <div className="grid min-h-0 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
         <div className="space-y-4">

@@ -151,6 +151,7 @@ function SendToClientDialog({
     <Modal open title={sent ? 'Sent to the client' : 'Send to the client?'} onClose={onClose}>
       <SendToClientSummary
         clientName={check.clientName}
+        whatsapp={check.whatsapp}
         going={sent ? sent.filter((result) => result.ok) : going}
         leftOut={sent ? [...sent.filter((result) => !result.ok), ...leftOut] : leftOut}
         left={left}
@@ -181,14 +182,22 @@ function SendToClientDialog({
   );
 }
 
+const WHATSAPP_NOTE = {
+  now: 'WhatsApp alerts are on for this client, so one WhatsApp message goes too.',
+  later:
+    'WhatsApp alerts are on for this client, so one WhatsApp message goes too, but later: at most one a day, between 10 am and 7 pm.',
+};
+
 export function SendToClientSummary({
   clientName,
+  whatsapp,
   going,
   leftOut,
   left,
   sent,
 }: {
   clientName: string;
+  whatsapp: SendManyResponse['whatsapp'];
   going: SendManyResult[];
   leftOut: SendManyResult[];
   left: number;
@@ -204,6 +213,7 @@ export function SendToClientSummary({
       <p role="status" className="font-medium">
         {first}
       </p>
+      {whatsapp && !sent && going.length > 0 && <p>{WHATSAPP_NOTE[whatsapp]}</p>}
       {going.length > 0 && (
         <ul className="border-border max-h-48 list-disc space-y-1 overflow-y-auto rounded-lg border py-2 pr-3 pl-7">
           {going.map((result) => (

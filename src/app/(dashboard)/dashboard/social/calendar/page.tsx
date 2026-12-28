@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   title: 'Calendar',
 };
 
-/** `?day=2027-01-04` opens that day instead of this week. */
+/** `?day=2027-01-04` opens that day instead of this week. The calendar reads the other links itself. */
 export default async function CalendarPage(props: {
   searchParams: Promise<{ day?: string | string[] }>;
 }) {

@@ -12,8 +12,12 @@ describe('readPostMedia', () => {
       ])
     ).toEqual([
       { url: '/api/social/media/files/a.jpg', type: 'image', format: 'post', alt: 'Ring' },
-      { url: 'https://cdn.test/a.mp4', type: 'video', format: 'reel', alt: null },
+      // One of two files, so it goes out as a slide and not as a reel.
+      { url: 'https://cdn.test/a.mp4', type: 'video', format: 'post', alt: null },
     ]);
+    expect(
+      readPostMedia([{ url: 'https://cdn.test/a.mp4', type: 'video', format: 'reel' }])
+    ).toMatchObject([{ format: 'reel' }]);
     expect(readPostMedia({})).toEqual([]);
   });
 });

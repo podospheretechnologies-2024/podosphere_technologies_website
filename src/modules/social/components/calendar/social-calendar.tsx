@@ -38,6 +38,7 @@ import { CampaignThemeBar } from '../campaign/campaign-theme-bar';
 import { CampaignThemeDialog } from '../campaign/campaign-theme-dialog';
 import { ChannelAvatar } from '../channels/channel-avatar';
 import { ProviderMark } from '../channels/provider-mark';
+import { DocumentsButton } from '../documents/documents-button';
 import { CsvImportDialog } from '../posts/csv-import-dialog';
 import { PostComposer, type ComposerInitialItem } from '../posts/composer/post-composer';
 import { PostsList } from '../posts/posts-list';
@@ -77,11 +78,14 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   /** A post opened to look at, because it cannot be changed. */
   const [viewed, setViewed] = useState<string | null>(null);
 
-  // `?post=<group>&client=<id>`, from a notification or its email: opens that post, once the
-  // calendar shows that client.
+  const [documentsOpen, setDocumentsOpen] = useState(false);
+
+  // `?post=<group>&client=<id>` or `?documents=open&client=<id>`, from a notification or its email:
+  // opens that post, or the client's documents, once the calendar shows that client.
   const params = useSearchParams();
   const linkedGroup = params.get('post');
-  const linkedClient = linkedGroup ? params.get('client') : null;
+  const linksDocuments = params.get('documents') === 'open';
+  const linkedClient = linkedGroup || linksDocuments ? params.get('client') : null;
   const isLinkedClient = !linkedClient || linkedClient === scopeKey;
   const mustSwitch = !isLinkedClient && clients.some((entry) => entry.id === linkedClient);
   const { data: linkedPost, error: linkedError } = usePostGroup(
@@ -93,7 +97,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   useEffect(() => {
     if (!mustSwitch) return;
     setSelectedClientId(linkedClient).catch(() =>
-      setActionError('Could not switch to the client of this post. Pick it at the top.')
+      setActionError('Could not switch to the client of this link. Pick it at the top.')
     );
   }, [mustSwitch, linkedClient, setSelectedClientId]);
 
@@ -101,6 +105,13 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
     if (!linkedGroup) return;
     if (linkedPost) setCursor(dayjs(linkedPost.publishDate));
     replaceQueryParam('post', null);
+    replaceQueryParam('client', null);
+  }
+
+  function closeDocuments() {
+    setDocumentsOpen(false);
+    if (!linksDocuments) return;
+    replaceQueryParam('documents', null);
     replaceQueryParam('client', null);
   }
   const campaignClient =
@@ -536,6 +547,15 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
               </span>
             ))}
           </div>
+          {client && (
+            <DocumentsButton
+              clientId={client.id}
+              clientName={client.name}
+              open={documentsOpen || (linksDocuments && isLinkedClient)}
+              onOpen={() => setDocumentsOpen(true)}
+              onClose={closeDocuments}
+            />
+          )}
           {canDraft ? (
             <>
               {campaigns && (
@@ -564,6 +584,11 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
         <p role="alert" className="text-danger text-sm">
           This post cannot be opened. It may have been deleted, or it belongs to a client you do not
           work for.
+        </p>
+      )}
+      {linksDocuments && !isLinkedClient && !mustSwitch && (
+        <p role="alert" className="text-danger text-sm">
+          These documents cannot be opened. They belong to a client you do not work for.
         </p>
       )}
 

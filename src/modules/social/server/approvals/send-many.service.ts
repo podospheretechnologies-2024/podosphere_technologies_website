@@ -6,6 +6,7 @@ import { lastChangeRequest, readClientNotes } from '../../lib/client-notes';
 import { postTitle } from '../../lib/post-title';
 import type { SendManyResponse, SendManyResult } from '../../types/post';
 import { notificationService } from '../notifications/notification.service';
+import { agencyWhatsAppService } from '../whatsapp/agency-whatsapp.service';
 import { approvalService } from './approval.service';
 import { alertClient, assertActiveLogin } from './client-approval';
 import { storedMedia } from './publishable';
@@ -79,6 +80,9 @@ export async function sendManyToClient(
   }
 
   const results: SendManyResult[] = [];
+  const checked: ({ group: string; own: Row[] } & Awaited<
+    ReturnType<typeof approvalService.checkSubmitToClient>
+  >)[] = [];
   for (const group of unique) {
     const rows = rowsByGroup.get(group) ?? [];
     const own = rows.filter((row) => row.customerId === customerId);
@@ -94,17 +98,24 @@ export async function sendManyToClient(
       continue;
     }
     try {
-      if (!send) {
-        await approvalService.checkSubmitToClient(organizationId, customerId, group);
-        results.push({ group, name, ok: true });
-        continue;
-      }
-      await approvalService.submitToClient(organizationId, customerId, group);
+      const check = await approvalService.checkSubmitToClient(organizationId, customerId, group);
+      checked.push({ group, own, ...check });
+      results.push({ group, name, ok: true });
     } catch (error) {
       results.push({ group, name, ok: false, error: shortReason(error) });
+    }
+  }
+  const whatsapp = await agencyWhatsAppService.approvalAlertPlan(organizationId, customerId);
+  if (!send || checked.length === 0) return { clientName: customer.name, whatsapp, results };
+
+  const moved = await approvalService.submitManyToClient(organizationId, checked);
+  for (const { group, own } of checked) {
+    if (!moved.has(group)) {
+      const result = results.find((entry) => entry.group === group)!;
+      result.ok = false;
+      result.error = 'Someone else just sent or changed it. Look at it again.';
       continue;
     }
-    results.push({ group, name, ok: true });
     const change = lastChangeRequest(own.flatMap((row) => readClientNotes(row.settings)));
     await logAudit({
       action: 'approval.submit_client',
@@ -118,8 +129,8 @@ export async function sendManyToClient(
     });
   }
 
-  const sent = results.filter((result) => result.ok).length;
-  if (send && sent > 0) {
+  const sent = moved.size;
+  if (sent > 0) {
     alertClient(organizationId, customerId);
     void notificationService
       .sentManyToClient(organizationId, {
@@ -130,5 +141,5 @@ export async function sendManyToClient(
       })
       .catch((error) => console.error('[approvals] approval_needed notify failed', error));
   }
-  return { clientName: customer.name, results };
+  return { clientName: customer.name, whatsapp, results };
 }
