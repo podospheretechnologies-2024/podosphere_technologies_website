@@ -253,9 +253,7 @@ function ComposerForm({
   const [opened] = useState(content);
   const area = useRef<HTMLDivElement>(null);
   /** Files for one item of the thread, in the upload tray on top of the composer. */
-  const [tray, setTray] = useState<{ key: string; files: File[] } | null>(() =>
-    initialFiles?.length ? { key: items[0].key, files: initialFiles } : null
-  );
+  const [tray, setTray] = useState<{ key: string; files: File[] } | null>(null);
   const [trayCaption, setTrayCaption] = useState('');
   /**
    * PDFs cannot be a post, but the client can approve them as documents. They wait here until it is
@@ -264,6 +262,14 @@ function ComposerForm({
   const [pdfs, setPdfs] = useState<File[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const { clients, scopeKey } = useClientScope();
+  // Not in the first render: of two dialogs that come together the inner one would open first, and
+  // then lie under the composer.
+  useEffect(() => {
+    if (!initialFiles?.length) return;
+    const timer = setTimeout(() => setTray({ key: opened.items[0].key, files: initialFiles }));
+    return () => clearTimeout(timer);
+  }, [initialFiles, opened]);
+
   const { data: aiStatus } = useAiStatus();
   const busy = saving !== null || splitting || generatingAi;
   const lastSheetAutoContentRef = useRef<string | null>(null);

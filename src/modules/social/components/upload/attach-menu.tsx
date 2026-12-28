@@ -29,7 +29,15 @@ export function AttachMenu({
 }) {
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
   return (
-    <fieldset disabled={disabled} className="min-w-0 disabled:opacity-50">
+    <fieldset
+      disabled={disabled}
+      // Escape closes the menu, not the dialog around it as well.
+      onKeyDownCapture={(event) => {
+        const isOpen = event.currentTarget.querySelector('[aria-expanded="true"]');
+        if (event.key === 'Escape' && isOpen) event.preventDefault();
+      }}
+      className="min-w-0 disabled:opacity-50"
+    >
       <MenuButton
         label="Attach files"
         icon={<Paperclip aria-hidden className="size-4" />}

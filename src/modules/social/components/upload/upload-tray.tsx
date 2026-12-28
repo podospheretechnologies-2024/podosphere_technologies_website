@@ -476,15 +476,23 @@ export function UploadTray<R>({
 
         {(error || (wanted && failed.length > 0 && state === 'failed')) && (
           <div role="alert" className="text-danger flex flex-wrap items-center gap-2 text-sm">
-            {error ?? `${files(failed.length)} did not upload, so nothing was sent yet.`}
+            {error ??
+              `${files(failed.length)} did not upload${
+                startOn === 'add'
+                  ? ', so nothing was sent yet.'
+                  : good.length > failed.length
+                    ? '. The others are saved.'
+                    : '.'
+              }`}
             {!error && (
               <>
                 <Button size="sm" variant="secondary" onClick={() => tray.retry(failed)}>
-                  Try again and send
+                  {startOn === 'add' ? 'Try again and send' : 'Try again'}
                 </Button>
                 {good.length > failed.length && (
                   <Button size="sm" variant="secondary" onClick={() => tray.remove(failed)}>
-                    Send without {failed.length === 1 ? 'it' : 'them'}
+                    {startOn === 'add' ? 'Send without' : 'Go on without'}{' '}
+                    {failed.length === 1 ? 'it' : 'them'}
                   </Button>
                 )}
               </>

@@ -10,7 +10,11 @@ export function useFocusBack() {
   useLayoutEffect(() => {
     const before = document.activeElement;
     return () => {
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
+      // A moment later: the button that opened it may be switched off until the page is drawn again.
+      setTimeout(() => {
+        if (document.activeElement !== document.body) return;
+        if (before instanceof HTMLElement && before.isConnected) before.focus();
+      });
     };
   }, []);
 }
