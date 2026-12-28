@@ -80,10 +80,11 @@ export function SendToClientBar({ client, picked, onClearPicked }: SendToClientB
             <Button
               size="sm"
               variant="secondary"
+              className="h-auto min-h-8 py-1"
               disabled={checking || ready.length + open.length === 0}
               onClick={() => void ask([...ready, ...open])}
             >
-              <Send className="size-3.5" />
+              <Send className="size-3.5 shrink-0" />
               {checking ? 'Checking…' : `Send this month to the client (${ready.length} ready)`}
             </Button>
             <span className="text-muted-foreground text-xs">Or tick posts in the list.</span>
