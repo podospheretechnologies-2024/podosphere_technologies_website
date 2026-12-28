@@ -1,12 +1,15 @@
 import type { SocialApprovalStep } from '@/generated/prisma/client';
+import { channelOptionsKey, type ChannelOptions } from '../../config/channel-options';
 
 export interface DraftThread {
   integrationId: string;
   firstComment: string | null;
   values: { content: string; media: { id: string }[] }[];
+  options?: ChannelOptions | null;
 }
 
 // What the client sees when reviewing. Moving the date or changing a tag is not a new version.
+// Channel options only count when there are any, so older posts keep the key they had.
 export function contentKey(threads: DraftThread[]): string {
   return JSON.stringify(
     threads
@@ -14,9 +17,15 @@ export function contentKey(threads: DraftThread[]): string {
         thread.integrationId,
         thread.firstComment?.trim() || null,
         thread.values.map((value) => [value.content.trim(), value.media.map((item) => item.id)]),
+        ...optionsPart(thread.options),
       ])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
   );
+}
+
+function optionsPart(options: ChannelOptions | null | undefined): string[] {
+  const key = channelOptionsKey(options);
+  return key ? [key] : [];
 }
 
 /**

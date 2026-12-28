@@ -33,7 +33,7 @@ export interface ConnectUrlResponse {
   url: string;
 }
 
-/** Page picker after Meta OAuth (PS-01). */
+/** Page picker after a login that brings several accounts (PS-01). */
 export interface PendingPageItem {
   internalId: string;
   name: string;

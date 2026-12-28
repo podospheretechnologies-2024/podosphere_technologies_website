@@ -46,3 +46,12 @@ describe('threadPublishProblem', () => {
     );
   });
 });
+
+describe('a LinkedIn page', () => {
+  it('has the rules of LinkedIn', () => {
+    const videos = { content: '', media: [video, video] };
+    expect(publishProblem('linkedin-page', videos)).toBe(publishProblem('linkedin', videos));
+    expect(publishProblem('linkedin-page', text)).toBeNull();
+    expect(threadPublishProblem('linkedin-page', [text, text])).toBeNull();
+  });
+});

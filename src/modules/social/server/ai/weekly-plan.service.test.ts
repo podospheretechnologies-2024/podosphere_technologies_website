@@ -184,6 +184,28 @@ describe('weekly plan', () => {
     expect(input).toContain('reach: 4200');
   });
 
+  it.each([
+    ['the company page when there is one', ['linkedin', 'linkedin-page'], 'linkedin-page'],
+    ['the personal profile without a page', ['linkedin'], 'linkedin'],
+  ])('plans LinkedIn for %s', async (_name, providers, expected) => {
+    client();
+    db.socialIntegration.findMany.mockReset().mockResolvedValue([]);
+    db.socialIntegration.findMany.mockResolvedValueOnce(
+      providers.map((provider) => ({ id: provider, name: provider, providerIdentifier: provider }))
+    );
+    mocked(askClaude).mockReset();
+    mocked(askClaude).mockResolvedValueOnce({
+      posts: [
+        { dayOffset: 0, content: 'One', platformHint: 'linkedin' },
+        // Without a match the first channel is taken.
+        { dayOffset: 1, content: 'Two' },
+      ],
+    });
+    await weeklyPlanService.generateForClient(JOB);
+    const used = mocked(postService.create).mock.calls.map(([, body]) => body.posts);
+    expect(used).toMatchObject([[{ integrationId: expected }], [{ integrationId: expected }]]);
+  });
+
   it('keeps everything in internal review by default', async () => {
     client();
     const result = await weeklyPlanService.generateForClient(JOB);

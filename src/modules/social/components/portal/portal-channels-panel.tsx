@@ -1,5 +1,6 @@
 import { ConnectChannelButton } from '@/modules/social/components/channels/connect-channel-button';
 import { PortalPagePicker } from '@/modules/social/components/portal/portal-page-picker';
+import { providerLabel } from '@/modules/social/lib/portal-calendar';
 import { prisma } from '@/shared/lib/prisma';
 
 const CONNECTABLE = [
@@ -13,6 +14,7 @@ export async function PortalChannelsPanel({
   connected,
   connectError,
   pagesToPick = [],
+  pickProvider,
   canAct = true,
   canConnectNew = false,
   connectWorksHere = true,
@@ -21,8 +23,10 @@ export async function PortalChannelsPanel({
   customerId: string;
   connected?: boolean;
   connectError?: string | null;
-  /** Accounts waiting for the client's choice after Facebook sent more than one. */
+  /** Accounts waiting for the client's choice after the platform sent more than one. */
   pagesToPick?: { internalId: string; name: string; username: string | null }[];
+  /** The provider they belong to. */
+  pickProvider?: string;
   /** False when the agency set this tab to "View only": no buttons at all. */
   canAct?: boolean;
   /** The agency lets this client add new accounts (Portal control). */
@@ -61,7 +65,7 @@ export async function PortalChannelsPanel({
           {connectError}
         </div>
       ) : null}
-      {pagesToPick.length > 0 ? <PortalPagePicker pages={pagesToPick} /> : null}
+      {pagesToPick.length > 0 ? <PortalPagePicker pages={pagesToPick} provider={pickProvider} /> : null}
 
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="min-w-0">
@@ -125,8 +129,8 @@ export async function PortalChannelsPanel({
                 )}
                 <div className="min-w-0">
                   <div className="truncate font-semibold text-foreground">{integration.name}</div>
-                  <div className="text-sm text-muted-foreground capitalize">
-                    {integration.providerIdentifier}
+                  <div className="text-sm text-muted-foreground">
+                    {providerLabel(integration.providerIdentifier)}
                   </div>
                 </div>
               </div>

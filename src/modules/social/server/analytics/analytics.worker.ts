@@ -38,6 +38,9 @@ import { competitorHandle, competitorService } from './competitor.service';
 
 import { fetchAccountInsights } from './account-insights';
 import { fetchPostMetrics } from './post-metrics';
+import { syncLinkedIn } from './linkedin-sync';
+import type { ProviderSync, ProviderSyncKind } from './provider-sync';
+import { syncYouTube } from './youtube-sync';
 import { backfillInboxContactNames } from '../inbox/inbox.service';
 
 /** Rethrow rate limits so BullMQ exponential backoff retries the job. */
@@ -336,7 +339,13 @@ async function syncPostMetrics({ organizationId }: AnalyticsSyncJobData) {
 
   const integrationIds = Array.from(new Set(recentPosts.map((p) => p.integrationId)));
   const integrations = await prisma.socialIntegration.findMany({
-    where: { organizationId, id: { in: integrationIds }, ...SYNCABLE_INTEGRATION },
+    where: {
+      organizationId,
+      id: { in: integrationIds },
+      // Posts of other platforms are stored in the same table by their own sync.
+      providerIdentifier: { in: [...META_PROVIDERS] },
+      ...SYNCABLE_INTEGRATION,
+    },
     select: { id: true, providerIdentifier: true, accessToken: true },
   });
   const integrationMap = new Map<string, any>(integrations.map((i: any) => [i.id, i]));
@@ -926,7 +935,44 @@ async function syncCompetitors({ organizationId }: AnalyticsSyncJobData) {
   }
 }
 
-export function processJob(job: Pick<Job, 'name' | 'data'>): Promise<unknown> {
+/** Platforms other than Meta, each with a module of its own. */
+const PROVIDER_SYNCS: readonly ProviderSync[] = [syncYouTube, syncLinkedIn];
+
+const SYNC_KIND_BY_JOB: Record<string, ProviderSyncKind> = {
+  [ANALYTICS_JOB.syncPosts]: 'posts',
+  [ANALYTICS_JOB.syncPostMetrics]: 'post-metrics',
+  [ANALYTICS_JOB.syncDailyInsights]: 'daily-numbers',
+};
+
+/** One platform never holds up another, and an error here does not run the Meta sync again. */
+async function syncOtherProviders(kind: ProviderSyncKind, data: AnalyticsSyncJobData) {
+  for (const sync of PROVIDER_SYNCS) {
+    try {
+      await sync(kind, data);
+    } catch (error) {
+      console.error(`[analytics-worker] ${sync.name} (${kind}) failed`, error);
+    }
+  }
+}
+
+/**
+ * The Meta sync, then the same job for the other platforms. When Meta fails, the queue runs the job
+ * again; the others already had their turn the first time.
+ */
+export async function processJob(
+  job: Pick<Job, 'name' | 'data'> & Partial<Pick<Job, 'attemptsMade'>>
+): Promise<unknown> {
+  const kind = SYNC_KIND_BY_JOB[job.name];
+  try {
+    return await processMetaJob(job);
+  } finally {
+    if (kind && !job.attemptsMade) {
+      await syncOtherProviders(kind, (job.data ?? {}) as AnalyticsSyncJobData);
+    }
+  }
+}
+
+function processMetaJob(job: Pick<Job, 'name' | 'data'>): Promise<unknown> {
   const data = (job.data ?? {}) as AnalyticsSyncJobData;
   switch (job.name) {
     case ANALYTICS_JOB.syncPosts:

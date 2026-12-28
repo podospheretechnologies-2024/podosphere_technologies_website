@@ -2,7 +2,7 @@ import 'server-only';
 import { Worker, type Job } from 'bullmq';
 import { createQueueConnection } from '@/shared/lib/queue';
 import { prisma } from '@/shared/lib/prisma';
-import { closeGrowthQueue, getGrowthQueue, GROWTH_JOB, GROWTH_QUEUE_NAME } from './growth.queue';
+import { closeGrowthQueue, enqueueStoreSync, getGrowthQueue, GROWTH_JOB, GROWTH_QUEUE_NAME } from './growth.queue';
 import { shopifyService } from './shopify.service';
 import { ga4Service } from './ga4.service';
 import { contentService } from './records.service';
@@ -21,7 +21,15 @@ const SHEET_DRAFTS_PATTERN = '15 7 * * *';
 
 async function syncAllStores() {
   const stores = await prisma.socialShopifyStore.findMany({ select: { id: true } });
-  for (const store of stores) await shopifyService.syncStore(store.id);
+  for (const store of stores) {
+    try {
+      await shopifyService.syncStore(store.id);
+    } catch (error) {
+      // Rate limit of one store: it gets its own job with retries, the others still run now.
+      console.warn(`[growth-worker] store ${store.id} is tried again: ${error instanceof Error ? error.message : error}`);
+      await enqueueStoreSync(store.id);
+    }
+  }
 }
 
 async function syncAllGa4() {

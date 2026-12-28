@@ -13,8 +13,8 @@ export default function PrivacyPage() {
         <>
           This policy explains what data {legal.product} (operated by {legal.company}) collects, why, and the choices
           you have. {legal.product} helps businesses and agencies plan, publish and analyse social media content and
-          manage messages, leads and ads across Facebook, Instagram, WhatsApp, LinkedIn, YouTube and Google Business
-          Profile.
+          manage messages, leads and ads across Facebook, Instagram, WhatsApp, LinkedIn, Pinterest, YouTube and Google
+          Business Profile.
         </>
       }
     >
@@ -67,7 +67,49 @@ export default function PrivacyPage() {
       </section>
 
       <section>
-        <h2>5. Your rights</h2>
+        <h2>5. YouTube, Pinterest and LinkedIn</h2>
+        <ul>
+          <li>
+            <strong>YouTube:</strong> {legal.product} uses YouTube API Services. By connecting a channel you agree to
+            the{' '}
+            <a href="https://www.youtube.com/t/terms" className="text-primary underline">
+              YouTube Terms of Service
+            </a>
+            ; Google&apos;s own use of data is in the{' '}
+            <a href="https://policies.google.com/privacy" className="text-primary underline">
+              Google Privacy Policy
+            </a>
+            . We read your channel&apos;s name, picture and numbers, and upload the videos you ask us to publish. You
+            can take the permission back at any time in your{' '}
+            <a href="https://myaccount.google.com/connections" className="text-primary underline">
+              Google security settings
+            </a>
+            ; we then delete the saved YouTube numbers within 7 days.
+          </li>
+          <li>
+            <strong>Google data:</strong> our use and transfer of information received from Google APIs follows the{' '}
+            <a
+              href="https://developers.google.com/terms/api-services-user-data-policy"
+              className="text-primary underline"
+            >
+              Google API Services User Data Policy
+            </a>
+            , including the Limited Use requirements.
+          </li>
+          <li>
+            <strong>Pinterest:</strong> we publish the pins you ask for. Boards and pin numbers are read from Pinterest
+            when you open them and are not saved; we only keep the board you picked.
+          </li>
+          <li>
+            <strong>LinkedIn:</strong> we publish the posts you ask for. Numbers of a company page are kept for up to
+            one year. We do not collect numbers of personal profiles, and we do not use LinkedIn data for leads or
+            advertising.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>6. Your rights</h2>
         <p>
           Under applicable law, including India&apos;s Digital Personal Data Protection Act, 2023, you can ask to access,
           correct or delete your personal data, and withdraw consent. See{' '}
@@ -79,7 +121,7 @@ export default function PrivacyPage() {
       </section>
 
       <section>
-        <h2>6. Contact</h2>
+        <h2>7. Contact</h2>
         <p>
           {legal.company}, {legal.address}. Email: {legal.contactEmail}. We may update this policy; the date at the top
           shows the latest version.
