@@ -47,6 +47,7 @@ import {
   durationSeconds,
   quotaDay,
   SEARCHES_PER_DAY,
+  topicKey,
   youtubeTrendsService,
 } from './youtube-trends.service';
 
@@ -138,7 +139,10 @@ afterEach(() => vi.useRealTimers());
 describe('opening the page', () => {
   it('never asks YouTube', async () => {
     db.socialYouTubeTopic.findFirst.mockResolvedValue({ topic: 'Silk Sarees' });
-    db.socialYouTubeList.findMany.mockResolvedValue([row('chart:IN'), row('topic:silk sarees')]);
+    db.socialYouTubeList.findMany.mockResolvedValue([
+      row('chart:IN'),
+      row(topicKey('silk sarees')),
+    ]);
     expect(await (await GET(request())).json()).toMatchObject({
       isReady: true,
       topic: 'Silk Sarees',
@@ -195,7 +199,7 @@ describe('a topic', () => {
       key: 'test-key',
     });
     expect(db.socialYouTubeList.upsert.mock.calls[0][0]).toMatchObject({
-      where: { listKey: 'topic:silk sarees' },
+      where: { listKey: topicKey('SILK sarees') },
       create: { videos: [VIDEO_ITEM], readAt: NOW, note: null },
     });
   });
@@ -203,7 +207,7 @@ describe('a topic', () => {
   it('that another client reads already costs nothing', async () => {
     db.socialYouTubeList.findMany.mockResolvedValue([
       row('chart:IN'),
-      row('topic:kites', { readAt: hoursAgo(3) }),
+      row(topicKey('kites'), { readAt: hoursAgo(3) }),
     ]);
     await PUT(request('PUT', { topic: 'Kites' }));
     expect(fetchMock).not.toHaveBeenCalled();
@@ -216,11 +220,36 @@ describe('a topic', () => {
     const answer = await PUT(request('PUT', { topic: 'kites' }));
     expect(await answer.json()).toEqual({ note: expect.stringContaining('tomorrow') });
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(db.socialYouTubeUsage.updateMany.mock.calls[0][0].where).toEqual({
-      day: '2026-12-27',
-      searches: { lt: SEARCHES_PER_DAY },
-    });
-    expect(SEARCHES_PER_DAY).toBeLessThan(100);
+    expect(SEARCHES_PER_DAY.job + SEARCHES_PER_DAY.people).toBeLessThan(100);
+  });
+
+  it('counts for its workspace and for all people, apart from the daily job', async () => {
+    db.socialYouTubeList.findMany.mockResolvedValue([row('chart:IN')]);
+    await PUT(request('PUT', { topic: 'kites' }));
+    expect(db.socialYouTubeUsage.updateMany.mock.calls.map(([query]) => query.where)).toEqual([
+      { day: '2026-12-27', who: 'org-a', searches: { lt: SEARCHES_PER_DAY.workspace } },
+      { day: '2026-12-27', who: 'people', searches: { lt: SEARCHES_PER_DAY.people } },
+    ]);
+  });
+
+  it('never has the same key as another one for the database, which ignores accents', () => {
+    expect(topicKey('café')).not.toBe(topicKey('cafe'));
+    expect(topicKey('Kites')).toBe(topicKey('kites'));
+    expect(topicKey('café')).toMatch(/^topic:[0-9a-f]{64}$/);
+  });
+
+  it("does not show Google's words about the server and its project", async () => {
+    db.socialYouTubeList.findMany.mockResolvedValue([row('chart:IN')]);
+    const message =
+      'The originating IP address of the call (203.0.113.9) violates this restriction';
+    fetchMock.mockImplementation(async () =>
+      Response.json({ error: { message, errors: [{ reason: 'ipBlocked' }] } }, { status: 403 })
+    );
+    const text = JSON.stringify(await (await PUT(request('PUT', { topic: 'kites' }))).json());
+    expect(text).toContain('key of this server');
+    expect(text).not.toContain('203.0.113.9');
+    const { create } = db.socialYouTubeList.upsert.mock.calls[0][0];
+    expect(create.note).not.toContain('203.0.113.9');
   });
 
   it.each(['x', '123', 'a'.repeat(61)])('"%s" is refused', async (topic) => {
@@ -252,8 +281,8 @@ describe('the daily read', () => {
     followed(['org-a', 'new'], ['org-a', 'older'], ['org-a', 'never']);
     db.socialYouTubeList.findMany.mockResolvedValue([
       row('chart:IN', { readAt: hoursAgo(2) }),
-      row('topic:new', { readAt: hoursAgo(2) }),
-      row('topic:older'),
+      row(topicKey('new'), { readAt: hoursAgo(2) }),
+      row(topicKey('older')),
     ]);
     await youtubeTrendsService.refresh(NOW);
     expect(charts()).toHaveLength(0);
@@ -286,6 +315,42 @@ describe('the daily read', () => {
     expect(update.note).toContain('limit');
     // The videos of yesterday stay.
     expect(update).not.toHaveProperty('videos');
+  });
+
+  it.each([401, 403])(
+    'goes on with the next workspace when a channel is refused (%s)',
+    async (status) => {
+      session.key = undefined;
+      followed(['org-a', 'kites'], ['org-b', 'kites'], ['org-a', 'sarees'], ['org-b', 'lamps']);
+      db.socialIntegration.findFirst.mockImplementation(
+        async ({ where }: { where: { organizationId: string } }) => ({ id: where.organizationId })
+      );
+      mocked(integrationService.getAccessToken).mockImplementation(
+        async ({ id }: { id: string }) => `token-${id}`
+      );
+      const good = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (url: string, init: RequestInit) =>
+        JSON.stringify(init.headers).includes('token-org-a')
+          ? Response.json({ error: { errors: [{ reason: 'authError' }] } }, { status })
+          : good(url)
+      );
+      expect(await youtubeTrendsService.refresh(NOW)).toBeNull();
+      // The refused login is tried once, and never costs a search again.
+      const tried = fetchMock.mock.calls.filter(([, init]) =>
+        init.headers.Authorization.endsWith('org-a')
+      );
+      expect(tried).toHaveLength(1);
+      expect(charts()).toHaveLength(2);
+      expect(searches().map((url) => url.searchParams.get('q'))).toEqual(['kites', 'lamps']);
+    }
+  );
+
+  it('stops after three failures in a row', async () => {
+    followed(...['a1', 'b1', 'c1', 'd1', 'e1'].map((topic): [string, string] => ['org-a', topic]));
+    db.socialYouTubeList.findMany.mockResolvedValue([row('chart:IN', { readAt: hoursAgo(1) })]);
+    fetchMock.mockRejectedValue(new Error('timeout'));
+    expect(await youtubeTrendsService.refresh(NOW)).toBe('YouTube could not be reached');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('asks for another try when YouTube did not answer', async () => {

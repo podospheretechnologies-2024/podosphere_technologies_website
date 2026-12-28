@@ -31,9 +31,10 @@ CREATE TABLE `social_youtube_topics` (
 -- CreateTable
 CREATE TABLE `social_youtube_usage` (
     `day` VARCHAR(10) NOT NULL,
+    `who` VARCHAR(191) NOT NULL,
     `searches` INTEGER NOT NULL DEFAULT 0,
 
-    PRIMARY KEY (`day`)
+    PRIMARY KEY (`day`, `who`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- AddForeignKey

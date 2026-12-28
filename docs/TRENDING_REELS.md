@@ -89,8 +89,8 @@ Drafts go to the internal review.
 - That the chart answers for `regionCode=IN` today: **not checked** with a real call.
 
 How it works (`youtube-trends.service.ts`): once a day with the other trends, the chart (1 call) and
-each topic (1 search and 1 read), shared by all clients. The job uses at most 50 searches a day and
-people who type a topic up to 80 together. Lists are deleted after 7 days. Titles, order and numbers
+each topic (1 search and 1 read), shared by all clients. The job uses at most 50 searches a day,
+people who type a topic 40 together, and one workspace 20 of those. Lists are deleted after 7 days. Titles, order and numbers
 are as YouTube gives them. "Rising" is not something YouTube tells us: these are the most watched ones
 of the last 14 days.
 

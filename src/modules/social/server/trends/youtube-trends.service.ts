@@ -1,4 +1,5 @@
 import 'server-only';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Prisma, SocialYouTubeList } from '@/generated/prisma/client';
 import { getServerEnv } from '@/shared/lib/env';
@@ -36,11 +37,15 @@ const FRESH_MS = 12 * HOUR_MS;
 /** YouTube allows 30 days. A week is enough for a page about now. */
 const KEEP_MS = 7 * DAY_MS;
 /**
- * Google allows 100 searches a day for the whole app. The daily job may use this many, and people
- * who type a topic the rest up to the second number, so that something is always left.
+ * Google allows 100 searches a day for the whole app. The daily job and the people who type a topic
+ * count apart, so that a busy afternoon never takes the searches of the next morning, and one
+ * workspace cannot take those of all others.
  */
-const JOB_SEARCHES_PER_DAY = 50;
-export const SEARCHES_PER_DAY = 80;
+export const SEARCHES_PER_DAY = { job: 50, people: 40, workspace: 20 };
+/** When YouTube is down, 50 topics would each wait for their timeout. */
+const MAX_FAILURES_IN_A_ROW = 3;
+/** The counts of the searches are of no use after their day. */
+const KEEP_USAGE_DAYS = 7;
 
 const DAY_LIMIT_NOTE =
   'No YouTube searches are left for today. This topic is read tomorrow morning.';
@@ -61,7 +66,12 @@ export const youtubeTopicSchema = z.object({
     ),
 });
 
-const topicKey = (topic: string) => `topic:${topic.toLowerCase()}`;
+/**
+ * A hash, because the database takes "café" and "cafe" (and some words in Hindi) for the same key
+ * while this code does not.
+ */
+export const topicKey = (topic: string) =>
+  `topic:${createHash('sha256').update(topic.normalize('NFKC').toLowerCase()).digest('hex')}`;
 
 /** Google's day starts at midnight US Pacific time. */
 export function quotaDay(now: Date): string {
@@ -142,15 +152,33 @@ function toList(row: SocialYouTubeList | undefined, now: Date): YouTubeVideoList
   };
 }
 
-/** Our own words for what YouTube refuses; anything else without its details. */
-function failureNote(error: unknown): string {
-  return error instanceof YouTubeApiError ? error.message : 'YouTube could not be reached';
+/** The answer is about the login (401, 403), not about the limit of the app or the list. */
+function isRefused(error: unknown): boolean {
+  return (
+    error instanceof YouTubeApiError &&
+    !error.isQuotaError &&
+    (error.status === 401 || error.status === 403)
+  );
+}
+
+/**
+ * Our own words. Google's can have the server's address or the number of the Google project in
+ * them, and every workspace sees this note; the details are in the log.
+ */
+function failureNote(error: unknown, login: YouTubeLogin): string {
+  if (!(error instanceof YouTubeApiError)) return 'YouTube could not be reached';
+  if (error.isQuotaError) return error.message;
+  if (!isRefused(error)) return `YouTube did not give this list (${error.status})`;
+  return typeof login === 'string'
+    ? 'YouTube did not accept the connected channel. Connect it again and tick every box.'
+    : 'YouTube did not accept the key of this server. Whoever runs the server has to look at it.';
 }
 
 /** Reads one list and stores it. A failed read is noted and leaves the videos that are there. */
 async function readList(
   listKey: string,
   fetchVideos: () => Promise<YouTubePublicVideo[]>,
+  login: YouTubeLogin,
   now: Date
 ): Promise<unknown> {
   try {
@@ -164,7 +192,7 @@ async function readList(
     return null;
   } catch (error) {
     console.error(`[trends] YouTube list ${listKey} could not be read`, error);
-    const data = { triedAt: now, note: shorten(failureNote(error), 300) };
+    const data = { triedAt: now, note: shorten(failureNote(error, login), 300) };
     await prisma.socialYouTubeList.upsert({
       where: { listKey },
       update: data,
@@ -175,7 +203,7 @@ async function readList(
 }
 
 const readChart = (login: YouTubeLogin, now: Date) =>
-  readList(CHART_KEY, () => fetchPopularVideos(REGION, VIDEOS, login), now);
+  readList(CHART_KEY, () => fetchPopularVideos(REGION, VIDEOS, login), login, now);
 
 const readTopic = (topic: string, login: YouTubeLogin, now: Date) =>
   readList(
@@ -190,27 +218,38 @@ const readTopic = (topic: string, login: YouTubeLogin, now: Date) =>
         },
         login
       ),
+    login,
     now
   );
 
-/** Takes one search off today's limit before it is done. False = none left. */
-async function takeSearch(limit: number, now: Date): Promise<boolean> {
+/** Takes one search off a limit of today before it is done. False = none left. */
+async function takeSearch(who: string, limit: number, now: Date): Promise<boolean> {
   const day = quotaDay(now);
-  await prisma.socialYouTubeUsage.createMany({ data: [{ day }], skipDuplicates: true });
+  await prisma.socialYouTubeUsage.createMany({ data: [{ day, who }], skipDuplicates: true });
   const { count } = await prisma.socialYouTubeUsage.updateMany({
-    where: { day, searches: { lt: limit } },
+    where: { day, who, searches: { lt: limit } },
     data: { searches: { increment: 1 } },
   });
   return count > 0;
+}
+
+async function takeTypedSearch(organizationId: string, now: Date): Promise<boolean> {
+  return (
+    (await takeSearch(organizationId, SEARCHES_PER_DAY.workspace, now)) &&
+    (await takeSearch('people', SEARCHES_PER_DAY.people, now))
+  );
 }
 
 function isDue(row: SocialYouTubeList | undefined, now: Date): boolean {
   return !isWithin(row?.readAt ?? null, FRESH_MS, now);
 }
 
-/** Another list would get the same answer. */
-function stopsAll(error: unknown): boolean {
-  return error instanceof YouTubeApiError && (error.isQuotaError || error.status === 403);
+/** Another list would get the same answer. A refused channel is one workspace's, the key is all's. */
+function stopsAll(error: unknown, login: YouTubeLogin): boolean {
+  return (
+    (error instanceof YouTubeApiError && error.isQuotaError) ||
+    (isRefused(error) && typeof login !== 'string')
+  );
 }
 
 // ----------------------------------------------------------------------------------- service
@@ -276,9 +315,9 @@ export const youtubeTrendsService = {
     if (!login) return { note: null };
     if (!chart) await readChart(login, now);
     if (!isDue(known, now)) return { note: null };
-    if (!(await takeSearch(SEARCHES_PER_DAY, now))) return { note: DAY_LIMIT_NOTE };
+    if (!(await takeTypedSearch(organizationId, now))) return { note: DAY_LIMIT_NOTE };
     const error = await readTopic(topic, login, now);
-    return { note: error ? failureNote(error) : null };
+    return { note: error ? failureNote(error, login) : null };
   },
 
   /**
@@ -290,6 +329,9 @@ export const youtubeTrendsService = {
       const old = new Date(now.getTime() - KEEP_MS);
       await prisma.socialYouTubeList.deleteMany({
         where: { OR: [{ readAt: { lt: old } }, { readAt: null, triedAt: { lt: old } }] },
+      });
+      await prisma.socialYouTubeUsage.deleteMany({
+        where: { day: { lt: quotaDay(new Date(now.getTime() - KEEP_USAGE_DAYS * DAY_MS)) } },
       });
       const followed = await prisma.socialYouTubeTopic.findMany({
         where: { customer: { deletedAt: null } },
@@ -318,8 +360,13 @@ export const youtubeTrendsService = {
           const login = await loginOf(id);
           if (!login) continue;
           const error = await readChart(login, now);
-          if (stopsAll(error)) return null;
-          if (error) failure = failureNote(error);
+          if (stopsAll(error, login)) return null;
+          if (isRefused(error)) {
+            // Not asked again today, also not for its topics; the next workspace may have a good one.
+            logins.set(id, null);
+            continue;
+          }
+          if (error) failure = failureNote(error, login);
           break;
         }
       }
@@ -336,15 +383,24 @@ export const youtubeTrendsService = {
           ([a], [b]) =>
             (rows.get(a)?.readAt?.getTime() ?? 0) - (rows.get(b)?.readAt?.getTime() ?? 0)
         );
+      let failuresInARow = 0;
       for (const [, { topic, organizationIds }] of waiting) {
-        let login: YouTubeLogin | null = null;
-        for (const id of organizationIds) login ??= await loginOf(id);
-        if (!login) continue;
-        if (!(await takeSearch(JOB_SEARCHES_PER_DAY, now))) break;
-        const error = await readTopic(topic, login, now);
-        // Tomorrow is a new day; trying again today would fail the same way.
-        if (stopsAll(error)) return null;
-        if (error) failure = failureNote(error);
+        for (const id of organizationIds) {
+          const login = await loginOf(id);
+          if (!login) continue;
+          if (!(await takeSearch('job', SEARCHES_PER_DAY.job, now))) return failure;
+          const error = await readTopic(topic, login, now);
+          // Tomorrow is a new day; trying again today would fail the same way.
+          if (stopsAll(error, login)) return null;
+          if (isRefused(error)) {
+            logins.set(id, null);
+            continue;
+          }
+          failuresInARow = error ? failuresInARow + 1 : 0;
+          if (error) failure = failureNote(error, login);
+          break;
+        }
+        if (failuresInARow >= MAX_FAILURES_IN_A_ROW) break;
       }
       return failure;
     } catch (error) {

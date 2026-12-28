@@ -894,7 +894,7 @@ model SocialTrendIdeaSet {
 // numbers may be kept for 30 days at most, so a row is read again daily and deleted after a week.
 model SocialYouTubeList {
   id      String    @id @default(uuid())
-  /// 'chart:IN' or 'topic:<topic in lower case>'.
+  /// 'chart:IN' or 'topic:<hash of the topic in lower case>'.
   listKey String    @unique @db.VarChar(100)
   /// YouTubeVideoItem[] (types/youtube-trend.ts), as YouTube gave them and in its order.
   videos  Json
@@ -926,9 +926,12 @@ model SocialYouTubeTopic {
 // Searches done on YouTube per day. Google allows 100 a day for the whole app.
 model SocialYouTubeUsage {
   /// 'YYYY-MM-DD' in US Pacific time, when Google's day starts.
-  day      String @id @db.VarChar(10)
+  day      String @db.VarChar(10)
+  /// 'job', 'people' (all workspaces together) or the id of one workspace.
+  who      String
   searches Int    @default(0)
 
+  @@id([day, who])
   @@map("social_youtube_usage")
 }
 
