@@ -61,9 +61,21 @@ const rejected = {
   group: 'group-1',
 };
 
+const changedDocument = {
+  customerId: 'client-a',
+  customerName: 'Aroma',
+  title: 'January plan',
+  approved: false,
+  note: 'Page 2',
+};
+
 describe('emails to the team behind the posts', () => {
   it.each<[string, () => Promise<unknown>]>([
     ['a client decision', () => notificationService.clientDecided('org-a', rejected)],
+    [
+      'a client decision on a document',
+      () => notificationService.clientDecidedDocument('org-a', changedDocument),
+    ],
     [
       'several approvals',
       () =>
@@ -150,6 +162,19 @@ describe('what an alert says and opens', () => {
       customerId: 'client-a',
       group: 'group-1',
     });
+  });
+
+  it('the document and the note, and the documents of that client', async () => {
+    await notificationService.clientDecidedDocument('org-a', changedDocument);
+    expect(created()).toMatchObject({
+      type: 'client_decided',
+      content: 'Aroma asked for a change in the document "January plan". Note: Page 2',
+      // Names the client, so a member of another client never sees it in the bell.
+      link: '/dashboard/social/calendar?documents=open&client=client-a',
+    });
+    expect(mail.mock.calls[0]![0].actionUrl).toBe(
+      'https://social.example.com/dashboard/social/calendar?documents=open&client=client-a'
+    );
   });
 
   it('still goes out when the post cannot be read', async () => {

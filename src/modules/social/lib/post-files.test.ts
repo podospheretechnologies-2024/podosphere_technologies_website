@@ -30,6 +30,8 @@ describe('what a post holds, before the client approves it in a list', () => {
     ['3 slides', [channel(three), channel(three)]],
     ['3 slides, 1 is a video', [channel([file('a'), file('b'), file('v', 'video')])]],
     ['2 slides, all videos', [channel([file('v', 'video'), file('w', 'video')])]],
+    ['1 video, as a reel', [channel([{ ...file('v', 'video'), format: 'reel' }])]],
+    ['1 picture, as a story', [channel([{ ...file('a'), format: 'story' }])]],
     // Another carousel on the second channel, and a file in a follow-up post.
     ['3 pictures and 1 video', [channel(three), channel([file('v', 'video')])]],
     ['4 pictures', [channel(three, [{ text: '', media: [file('d')] }])]],
