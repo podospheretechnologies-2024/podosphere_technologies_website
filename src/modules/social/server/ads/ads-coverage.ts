@@ -11,8 +11,10 @@ export interface AdsCoverage {
   since: string | null;
 }
 
-/** Meta still spends in these: active, and active with an unpaid bill. */
-export const isRunningAccount = ({ status }: { status: number }) => status === 1 || status === 9;
+/** Meta still spends in these: active, and active with an unpaid bill (grace period). */
+export const RUNNING_ACCOUNT_STATUS = [1, 9];
+export const isRunningAccount = ({ status }: { status: number }) =>
+  RUNNING_ACCOUNT_STATUS.includes(status);
 
 /**
  * How far the saved numbers of each ad account reach. It goes by the reads, not by the rows: a day

@@ -429,7 +429,7 @@ async function comparable(
   const readToTheEnd = inUse.every(({ id, timezoneName }) => {
     const end = zonedDayRange(last, last, timezoneName || timeZone).lt.getTime();
     // While the month is running its numbers may be a few hours old.
-    const needed = Math.min(end, Date.now() - 24 * 60 * 60 * 1000);
+    const needed = last === today ? Date.now() - 24 * 60 * 60 * 1000 : end;
     return (coverage.get(id)?.readAt?.getTime() ?? 0) >= needed;
   });
   return {
@@ -881,11 +881,7 @@ export const reportService = {
       metricsOf(before),
       comparable(customer.createdAt, integrationIds, adAccounts, { period, before }, timeZone),
     ]);
-    const previous = previousMetrics(
-      earlier,
-      daysLabel(before),
-      full
-    );
+    const previous = previousMetrics(earlier, daysLabel(before), full);
 
     // "Rs": this text goes into the PDF, whose font has no rupee sign.
     const adSpendText = formatMoneyParts(metrics.adSpend).replaceAll('₹', 'Rs ') || 'no ad account';

@@ -18,6 +18,7 @@ import {
   type AdSetNode,
 } from './ads.graph.schema';
 import { getServerEnv } from '@/shared/lib/env';
+import { RUNNING_ACCOUNT_STATUS } from './ads-coverage';
 import {
   ECOMMERCE_BACKFILL_DAYS,
   ECOMMERCE_BACKFILL_KIND,
@@ -206,7 +207,7 @@ async function fetchAdSets(config: GraphConfig, externalId: string, token: strin
 export async function syncStructure() {
   console.log('[ads-worker] Syncing ad structure (campaigns, ad sets, ads)...');
   const accounts = await prisma.adAccount.findMany({
-    where: { status: 1 },
+    where: { status: { in: RUNNING_ACCOUNT_STATUS } },
     select: {
       id: true,
       externalId: true,
@@ -415,10 +416,68 @@ export function insightsLookback(
   return Math.min(Math.max(INSIGHT_LOOKBACK_DAYS, missed), ECOMMERCE_BACKFILL_DAYS);
 }
 
-async function syncInsights() {
+/** Reads and saves the numbers of the last `days` days, `until` included, at every level. */
+async function readInsights(
+  config: GraphConfig,
+  account: { id: string; externalId: string },
+  token: string,
+  until: Date,
+  days: number
+) {
+  const since = new Date(until);
+  since.setUTCDate(since.getUTCDate() - (days - 1));
+  const timeRange = JSON.stringify({ since: ymd(since), until: ymd(until) });
+  for (const { level, idField } of INSIGHT_LEVELS) {
+    const insights = softParseGraphList(
+      adInsightRowSchema,
+      await graphGetAll(config, `${account.externalId}/insights`, token, {
+        level,
+        time_range: timeRange,
+        time_increment: 1,
+        fields: `${idField},date_start,spend,impressions,reach,clicks,cpc,ctr,frequency,actions,action_values`,
+        limit: STRUCTURE_PAGE_LIMIT,
+      }),
+      `ads.insights:${account.externalId}:${level}`
+    );
+
+    for (const insight of insights) {
+      const entityId =
+        idField === 'campaign_id'
+          ? insight.campaign_id
+          : idField === 'adset_id'
+            ? insight.adset_id
+            : insight.ad_id;
+      if (!entityId) continue;
+
+      let leads = 0;
+      if (insight.actions) {
+        const leadAction = insight.actions.find((a) => a.action_type === 'lead');
+        leads = leadAction ? parseInt(leadAction.value, 10) || 0 : 0;
+      }
+
+      await upsertInsightDaily({
+        adAccountId: account.id,
+        level,
+        entityId,
+        date: parseInsightDate(insight.date_start, until),
+        spend: insight.spend,
+        impressions: insight.impressions,
+        reach: insight.reach,
+        clicks: insight.clicks,
+        leads,
+        ...ecommerceFromInsight(insight),
+        cpc: insight.cpc || null,
+        ctr: insight.ctr || null,
+        frequency: insight.frequency || null,
+      });
+    }
+  }
+}
+
+export async function syncInsights() {
   console.log('[ads-worker] Syncing ad insights...');
   const accounts = await prisma.adAccount.findMany({
-    where: { status: 1 },
+    where: { status: { in: RUNNING_ACCOUNT_STATUS } },
     select: {
       id: true,
       externalId: true,
@@ -437,7 +496,6 @@ async function syncInsights() {
     try {
       const startedAt = new Date();
       const until = accountDateOnly(account.timezoneName);
-      const since = new Date(until);
       // One-time 90-day backfill so purchases / revenue (added for the Growth Desk) cover history.
       const backfill = await prisma.socialSyncState.findUnique({
         where: { adAccountId_kind: { adAccountId: account.id, kind: ECOMMERCE_BACKFILL_KIND } },
@@ -450,53 +508,20 @@ async function syncInsights() {
       const lookbackDays = backfill?.backfillDoneAt
         ? insightsLookback(lastRead, startedAt)
         : ECOMMERCE_BACKFILL_DAYS;
-      since.setUTCDate(since.getUTCDate() - (lookbackDays - 1));
-      const timeRange = JSON.stringify({ since: ymd(since), until: ymd(until) });
 
-      for (const { level, idField } of INSIGHT_LEVELS) {
-        const insights = softParseGraphList(
-          adInsightRowSchema,
-          await graphGetAll(config, `${account.externalId}/insights`, token, {
-            level,
-            time_range: timeRange,
-            time_increment: 1,
-            fields: `${idField},date_start,spend,impressions,reach,clicks,cpc,ctr,frequency,actions,action_values`,
-            limit: STRUCTURE_PAGE_LIMIT,
-          }),
-          `ads.insights:${account.externalId}:${level}`
+      try {
+        await readInsights(config, account, token, until, lookbackDays);
+      } catch (error) {
+        // Meta can find so many days too much to answer. The newest ones still have to be read;
+        // the long read stays open, so it is tried again and reports know that days are missing.
+        const tooMuch =
+          error instanceof GraphApiError && !error.isAuthError && !error.isRateLimitError;
+        if (!tooMuch || lookbackDays <= INSIGHT_LOOKBACK_DAYS) throw error;
+        console.warn(
+          `[ads-worker] ${lookbackDays} days refused for ${account.externalId}, reading ${INSIGHT_LOOKBACK_DAYS}: ${error.message}`
         );
-
-        for (const insight of insights) {
-          const entityId =
-            idField === 'campaign_id'
-              ? insight.campaign_id
-              : idField === 'adset_id'
-                ? insight.adset_id
-                : insight.ad_id;
-          if (!entityId) continue;
-
-          let leads = 0;
-          if (insight.actions) {
-            const leadAction = insight.actions.find((a) => a.action_type === 'lead');
-            leads = leadAction ? parseInt(leadAction.value, 10) || 0 : 0;
-          }
-
-          await upsertInsightDaily({
-            adAccountId: account.id,
-            level,
-            entityId,
-            date: parseInsightDate(insight.date_start, until),
-            spend: insight.spend,
-            impressions: insight.impressions,
-            reach: insight.reach,
-            clicks: insight.clicks,
-            leads,
-            ...ecommerceFromInsight(insight),
-            cpc: insight.cpc || null,
-            ctr: insight.ctr || null,
-            frequency: insight.frequency || null,
-          });
-        }
+        await readInsights(config, account, token, until, INSIGHT_LOOKBACK_DAYS);
+        continue;
       }
 
       if (!backfill?.backfillDoneAt) {
