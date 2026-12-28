@@ -70,7 +70,11 @@ vi.mock('@/shared/lib/prisma', () => {
     clientApprover: { count: vi.fn() },
     socialMedia: {
       findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
-        where.id.in.map((id) => ({ id, mimeType: 'image/jpeg' })),
+        where.id.in.map((id) => ({
+          id,
+          mimeType: 'image/jpeg',
+          ...(id === 'tall' ? { width: 1080, height: 1920 } : {}),
+        })),
     },
     socialPost: {
       findMany: async ({ where }: { where: Where }) => matching(where).map((row) => ({ ...row })),
@@ -232,6 +236,41 @@ describe('a content manager of client A', () => {
     // Nothing of another client's post is told.
     expect(body.results.find((result) => result.group === 'other')?.name).toBe('Unknown post');
     expect([stepOf('hold'), stepOf('changed'), stepOf('other')]).toEqual([null, 'REJECTED', null]);
+  });
+
+  it.each([true, false])('runs the checks of the composer per post (send: %s)', async (send) => {
+    const tall = (format: string) => [{ id: 'tall', type: 'image', format }];
+    const linkedin = { integration: { name: 'Aroma', providerIdentifier: 'linkedin-page' } };
+    const asDocument = { settings: { options: { linkedin: { asDocument: true } } } };
+    store.posts.push(
+      post('feed', { content: 'Diwali offer', media: tall('post') }),
+      post('story', { media: tall('story') }),
+      post('document', { ...linkedin, ...asDocument }),
+      post('tall-linkedin', { ...linkedin, media: tall('post') })
+    );
+    const { body } = await call({
+      customerId: 'client-a',
+      groups: ['feed', 'story', 'document', 'tall-linkedin'],
+      send,
+    });
+    expect(body.results).toEqual([
+      {
+        group: 'feed',
+        name: '"Diwali offer"',
+        ok: false,
+        error: expect.stringMatching(/^Aroma: This picture is 1080 x 1920\. Instagram feed/),
+      },
+      { group: 'story', name: '"Text of story"', ok: true },
+      {
+        group: 'document',
+        name: '"Text of document"',
+        ok: false,
+        error: expect.stringMatching(/^Aroma: A LinkedIn document needs 2 to 20 images/),
+      },
+      { group: 'tall-linkedin', name: '"Text of tall-linkedin"', ok: true },
+    ]);
+    expect(stepOf('feed')).toBeNull();
+    expect(stepOf('story')).toBe(send ? 'CLIENT' : null);
   });
 
   it('changes nothing and tells nobody without send', async () => {

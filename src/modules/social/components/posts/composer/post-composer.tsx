@@ -30,7 +30,7 @@ import {
   savePost,
   toDateTimeLocal,
 } from '../../../lib/posts.client';
-import { withPostFormat } from '../../../lib/post-media';
+import { mediaInput, withPostFormat } from '../../../lib/post-media';
 import type { CaptionTonePresetId } from '../../../server/ai/presets';
 import { contentKey } from '../../../server/posts/draft-approval';
 import type { AvailableProvider, ChannelItem } from '../../../types/integration';
@@ -93,14 +93,6 @@ function toDraft(item: ComposerInitialItem): ThreadItemDraft {
 
 function withSignature(item: ThreadItemDraft, signature: string): ThreadItemDraft {
   return { ...item, content: `${item.content.trimEnd()}\n\n${signature}` };
-}
-
-/** The files of one item as the API takes them: which ones, in what order, and shown how. */
-function mediaInput(media: PostMedia[]) {
-  return {
-    mediaIds: media.map((item) => item.id),
-    mediaFormats: Object.fromEntries(withPostFormat(media).map((item) => [item.id, item.format])),
-  };
 }
 
 function toggle(ids: string[], id: string): string[] {

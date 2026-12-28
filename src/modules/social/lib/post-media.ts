@@ -20,6 +20,14 @@ export function withPostFormat<T extends { type?: string; format?: MediaFormat }
   });
 }
 
+/** The files of one item as the API takes them: which ones, in what order, and shown how. */
+export function mediaInput(media: readonly { id: string; type?: string; format?: MediaFormat }[]) {
+  return {
+    mediaIds: media.map((item) => item.id),
+    mediaFormats: Object.fromEntries(withPostFormat(media).map((item) => [item.id, item.format])),
+  };
+}
+
 /**
  * Reads `SocialPost.media` of one post as stored (JSON), in the format it really goes out in, and
  * leaves out anything that is not a file address.

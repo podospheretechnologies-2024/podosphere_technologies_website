@@ -168,7 +168,10 @@ import { portalApprovalAlertService } from '@/modules/social/server/portal/porta
 import { portalContentService } from '@/modules/social/server/portal/portal-content.service';
 import { publishQueue } from '@/modules/social/server/publishing/publish.queue';
 import { publishService } from '@/modules/social/server/publishing/publish.service';
-import { PUT } from './[group]/route';
+import { copyOfPost } from '@/modules/social/lib/post-copy';
+import { mediaInput } from '@/modules/social/lib/post-media';
+import type { PostGroup } from '@/modules/social/types/post';
+import { GET, PUT } from './[group]/route';
 import { POST as approval } from './[group]/approval/route';
 import { POST } from './route';
 
@@ -323,6 +326,37 @@ describe('a member with draft, publish and approve', () => {
       Object.keys(formats).map((id) => `https://social.example.com/api/social/media/files/${id}`)
     );
     expect(live().every((row) => row.state === 'PUBLISHED')).toBe(true);
+  });
+
+  it.each(KINDS)('copies %s in the same format and order', async (_name, formats, expected) => {
+    const group = await created(await POST(post('draft', 'Hello', formats)));
+    const original = (await (await GET(request({}), ctx(group))).json()) as PostGroup;
+
+    const copy = copyOfPost(original);
+    const [thread] = copy.posts;
+    // What the composer sends for the copy.
+    const copied = await created(
+      await POST(
+        request({
+          type: 'draft',
+          date: copy.publishDate,
+          posts: [
+            {
+              integrationId: thread.channel.id,
+              values: thread.values.map(({ content, media, delay }) => ({
+                content,
+                ...mediaInput(media),
+                delay,
+              })),
+            },
+          ],
+        })
+      )
+    );
+    expect(copied).not.toBe(group);
+    expect(live().find((row) => row.group === copied)!.media).toMatchObject(
+      Object.keys(formats).map((id, at) => ({ id, ...expected[at] }))
+    );
   });
 
   it('asks the client again when only the format or the order changes, not when the date does', async () => {
