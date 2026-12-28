@@ -556,7 +556,12 @@ export const postService = {
 
   // First posting time of the channels (minutes after midnight UTC) that none
   // of them already uses, so automatic posts do not pile up at the same moment.
-  async nextFreeSlot(organizationId: string, integrationIds: string[]): Promise<Date> {
+  // `alsoTaken`: times that the caller gave away itself, for plain drafts hold no time.
+  async nextFreeSlot(
+    organizationId: string,
+    integrationIds: string[],
+    alsoTaken: readonly Date[] = []
+  ): Promise<Date> {
     const integrations = await integrationRepository.findManyByIds(organizationId, integrationIds);
     const configured = integrations.flatMap((integration) =>
       readPostingTimes(integration.postingTimes)
@@ -568,9 +573,15 @@ export const postService = {
     const now = Date.now();
     const end = new Date(now + FREE_SLOT_SEARCH_DAYS * DAY_MS);
     const taken = new Set(
-      (await postRepository.findTakenDates(organizationId, integrationIds, new Date(now), end)).map(
-        (date) => date.getTime()
-      )
+      [
+        ...(await postRepository.findTakenDates(
+          organizationId,
+          integrationIds,
+          new Date(now),
+          end
+        )),
+        ...alsoTaken,
+      ].map((date) => date.getTime())
     );
 
     const today = new Date(now);

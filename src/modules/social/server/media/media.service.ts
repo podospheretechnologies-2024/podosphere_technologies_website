@@ -43,6 +43,8 @@ interface UploadMediaInput {
   format?: MediaFormat;
   /** Made with AI voice or video (see server/ai-media). */
   aiGenerated?: boolean;
+  /** Off for a picture whose text is known already: no AI looks at it for an alt text. */
+  describe?: boolean;
   /** Only for videos; pictures get theirs from what is in them. */
   alt?: string | null;
 }
@@ -105,7 +107,8 @@ async function enrichImageUpload(
   scope: ClientScope,
   media: SocialMedia,
   storedKey: string,
-  format: MediaFormat
+  format: MediaFormat,
+  describe: boolean
 ): Promise<SocialMedia> {
   const storage = getStorage();
   let buffer: Buffer;
@@ -140,7 +143,7 @@ async function enrichImageUpload(
     );
   }
 
-  const vision = await analyzeUploadedImage(scope, buffer);
+  const vision = describe ? await analyzeUploadedImage(scope, buffer) : null;
   if (vision) {
     patch.alt = vision.alt;
     patch.captionIdeas = vision.captionIdeas;
@@ -186,6 +189,7 @@ export const mediaService = {
     declaredSize,
     format = DEFAULT_MEDIA_FORMAT,
     aiGenerated = false,
+    describe = true,
     alt = null,
   }: UploadMediaInput): Promise<MediaItem> {
     if (!body) {
@@ -241,7 +245,7 @@ export const mediaService = {
         status: 'READY',
       });
 
-      media = await enrichImageUpload(scope, media, stored.key, format);
+      media = await enrichImageUpload(scope, media, stored.key, format, describe);
       return toMediaItem(media);
     }
 
