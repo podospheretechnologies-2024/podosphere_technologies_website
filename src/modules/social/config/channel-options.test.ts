@@ -6,6 +6,9 @@ import {
   describeChannelOptions,
   optionsForProvider,
   readChannelOptions,
+  readInstagramUsername,
+  withoutLostTags,
+  withoutSound,
   youtubeTagsLength,
 } from './channel-options';
 import { hasHold } from './hold';
@@ -165,6 +168,135 @@ describe('describeChannelOptions', () => {
       { label: 'Sound', value: 'Chosen on Instagram' },
       { label: 'Sound volume', value: '50%' },
     ]);
+  });
+});
+
+describe('the options of an Instagram post', () => {
+  const tag = (username: string, mediaId = 'm1', at: object = { x: 0.5, y: 0.5 }) => ({
+    mediaId,
+    username,
+    ...at,
+  });
+  const clean = (instagram: object) => cleanChannelOptions({ instagram })?.instagram;
+  const problem = (instagram: object) =>
+    channelOptionsSchema.safeParse({ instagram }).error?.issues[0]?.message;
+
+  it('writes a name as Instagram does, also from the address of a profile', () => {
+    for (const typed of [
+      ' @Asha.Decor ',
+      'asha.decor',
+      'https://www.instagram.com/Asha.Decor/?hl=en',
+      'instagram.com/asha.decor',
+    ]) {
+      expect(readInstagramUsername(typed)).toBe('asha.decor');
+    }
+  });
+
+  it('cleans, sorts and drops doubles', () => {
+    expect(clean({ collaborators: ['@Zoya', 'asha', ' ', 'zoya'] })).toEqual({
+      collaborators: ['asha', 'zoya'],
+    });
+    const userTags = [
+      tag('zoya', 'm2'),
+      tag('@Zoya', 'm1', { x: 0.12345, y: 1 }),
+      tag('asha', 'm1', {}),
+      tag('ZOYA', 'm1'),
+      tag(' '),
+    ];
+    expect(clean({ userTags })).toEqual({
+      userTags: [
+        { mediaId: 'm1', username: 'asha' },
+        { mediaId: 'm1', username: 'zoya', x: 0.123, y: 1 },
+        { mediaId: 'm2', username: 'zoya', x: 0.5, y: 0.5 },
+      ],
+    });
+    expect(clean({ locationName: 'Shop' })).toBeUndefined();
+    expect(clean({ collaborators: [], userTags: [], trial: undefined })).toBeUndefined();
+  });
+
+  it('keeps them without a sound, and a sound without them', () => {
+    const others = { collaborators: ['asha'], locationId: 'p', trial: 'MANUAL' };
+    expect(clean({ ...others, audioTitle: 'Song', videoVolume: 20 })).toEqual(others);
+    const sound = { audioId: '1', audioTitle: 'Song', videoVolume: 20 };
+    expect(clean({ ...others, ...sound })).toEqual({ ...others, ...sound });
+    expect(withoutSound({ collaborators: ['asha'], ...sound })).toEqual({
+      collaborators: ['asha'],
+    });
+  });
+
+  it.each([
+    [{ collaborators: ['a', 'b', 'c', 'd'] }, /up to 3 collaborators/],
+    [{ collaborators: ['asha decor'] }, /only letters/],
+    [{ collaborators: ['x'.repeat(31)] }, /only letters/],
+    [{ collaborators: [{ $ne: 1 }] }, /./],
+    [{ collaborators: 'asha' }, /./],
+    [{ userTags: Array.from({ length: 21 }, (_, at) => tag(`n${at}`)) }, /up to 20 tagged/],
+    [{ userTags: [tag('a', 'm1', { x: 1.2, y: 0 })] }, /./],
+    [{ userTags: [tag('a', 'm1', { x: 0.2 })] }, /both sides/],
+    [{ userTags: [{ username: 'a' }] }, /./],
+    [{ userTags: ['a'] }, /./],
+    [{ trial: 'ALWAYS' }, /./],
+    [{ locationId: 'x'.repeat(65) }, /./],
+  ])('refuses %#', (instagram, message) => {
+    expect(problem(instagram)).toMatch(message);
+  });
+
+  it('takes 20 people on each picture', () => {
+    const many = ['m1', 'm2'].flatMap((id) =>
+      Array.from({ length: 20 }, (_, at) => tag(`n${at}`, id))
+    );
+    expect(problem({ userTags: many })).toBeUndefined();
+  });
+
+  it('is a new version of the post when anything changes, but not the name of the place', () => {
+    const post = {
+      collaborators: ['asha', 'zoya'],
+      userTags: [tag('asha')],
+      locationId: 'p',
+      locationName: 'Shop',
+      trial: 'MANUAL' as const,
+    };
+    const key = channelOptionsKey({ instagram: post });
+    const same = { ...post, collaborators: ['@Zoya', 'asha'], locationName: 'New shop' };
+    expect(channelOptionsKey({ instagram: same })).toBe(key);
+    for (const change of [
+      { collaborators: ['asha'] },
+      { userTags: [tag('asha', 'm1', { x: 0.6, y: 0.5 })] },
+      { userTags: [tag('asha', 'm2')] },
+      { locationId: 'q' },
+      { trial: 'SS_PERFORMANCE' as const },
+      { trial: undefined },
+    ]) {
+      expect(channelOptionsKey({ instagram: { ...post, ...change } })).not.toBe(key);
+    }
+  });
+
+  it('loses the tags of a picture that is gone, and nothing else', () => {
+    const instagram = { userTags: [tag('a'), tag('b', 'm2')], collaborators: ['asha'] };
+    expect(withoutLostTags({ instagram }, ['m2', 'm3'])).toEqual({
+      instagram: { userTags: [tag('b', 'm2')], collaborators: ['asha'] },
+    });
+    const options = { instagram };
+    expect(withoutLostTags(options, ['m1', 'm2'])).toBe(options);
+    expect(withoutLostTags(undefined, [])).toBeUndefined();
+  });
+
+  it('is said in words, without ids', () => {
+    const lines = describeChannelOptions({
+      instagram: {
+        collaborators: ['asha', 'zoya'],
+        userTags: [tag('asha', 'SECRET-1'), tag('asha', 'SECRET-2'), tag('ravi', 'SECRET-2')],
+        locationId: 'SECRET-3',
+        trial: 'MANUAL',
+      },
+    });
+    expect(lines).toEqual([
+      { label: 'Collaborators', value: '@asha, @zoya' },
+      { label: 'Tagged people', value: '@asha, @ravi (on 2 slides)' },
+      { label: 'Location', value: "The Page's own address" },
+      { label: 'Trial reel', value: expect.stringMatching(/^Shown first to people who don't/) },
+    ]);
+    expect(JSON.stringify(lines)).not.toContain('SECRET');
   });
 });
 

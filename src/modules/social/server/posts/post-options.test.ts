@@ -213,3 +213,68 @@ describe('the thumbnail', () => {
     await expect(postService.create(scope, withThumbnail())).rejects.toThrow(/must be a picture/);
   });
 });
+
+describe('saving the options of an Instagram post', () => {
+  const IG = {
+    ...YT,
+    id: 'ig',
+    name: 'Shop',
+    providerIdentifier: 'instagram',
+    additionalSettings: { facebookPageId: 'page-1' },
+  };
+  const tag = (mediaId: string) => ({ mediaId, username: 'asha', x: 0.5, y: 0.5 });
+  const post = (instagram: object | undefined, mediaIds: string[], type = 'draft') =>
+    savePostSchema.parse({
+      type,
+      date: DATE,
+      posts: [
+        {
+          integrationId: 'ig',
+          ...(instagram ? { options: { instagram } } : {}),
+          values: [{ content: 'New', mediaIds }],
+        },
+      ],
+    });
+  const jpeg = (id: string) => ({ ...picture, id, mimeType: 'image/jpeg', customerId: null });
+
+  beforeEach(() => {
+    db.socialIntegration!.findMany!.mockResolvedValue([IG]);
+    library(jpeg('a'), jpeg('b'));
+  });
+
+  it('drops the people on a picture that is not in the post', async () => {
+    const instagram = { userTags: [tag('a'), tag('gone')], collaborators: ['@Zoya'] };
+    await postService.create(scope, post(instagram, ['a']));
+    expect(saved().settings.options.instagram).toEqual({
+      userTags: [tag('a')],
+      collaborators: ['zoya'],
+    });
+  });
+
+  it('drops them too when an edit takes the picture out without sending options', async () => {
+    const options = { instagram: { userTags: [tag('a'), tag('b')] } };
+    const fields = { integrationId: 'ig', integration: IG, media: [{ id: 'a' }, { id: 'b' }] };
+    stored({ options }, fields);
+    await postService.update(scope, 'group-1', post(undefined, ['b']));
+    expect(saved().settings.options).toEqual({ instagram: { userTags: [tag('b')] } });
+    // The client saw something else, so the team looks at it first.
+    expect(saved().approvalStep).toBe('INTERNAL');
+  });
+
+  it('takes only the address of the own Page', async () => {
+    const at = (locationId: string) => post({ locationId, locationName: 'Shop' }, ['a']);
+    await postService.create(scope, at('page-1'));
+    expect(saved().settings.options.instagram).toMatchObject({ locationId: 'page-1' });
+    await expect(postService.create(scope, at('page-2'))).rejects.toThrow(/Shop: the location/);
+    db.socialIntegration!.findMany!.mockResolvedValue([{ ...IG, additionalSettings: null }]);
+    await expect(postService.create(scope, at('page-1'))).rejects.toThrow(/Shop: the location/);
+  });
+
+  it('checks them when the post is scheduled, not while it is a draft', async () => {
+    const trial = { trial: 'MANUAL' };
+    await postService.create(scope, post(trial, ['a']));
+    await expect(postService.create(scope, post(trial, ['a'], 'schedule'))).rejects.toThrow(
+      /exactly one video/
+    );
+  });
+});

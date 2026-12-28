@@ -38,8 +38,12 @@ export function uploadAnswers(clientId: string, file: File): Promise<PostHelperI
   });
 }
 
-export function saveAltText(clientId: string, mediaId: string, alt: string): Promise<unknown> {
-  return sendJson(`/api/social/media/${mediaId}?client=${encodeURIComponent(clientId)}`, 'PATCH', {
-    alt,
-  });
+/** Without a client the one in the client switcher counts. */
+export function saveAltText(
+  clientId: string | null,
+  mediaId: string,
+  alt: string
+): Promise<unknown> {
+  const client = clientId ? `?client=${encodeURIComponent(clientId)}` : '';
+  return sendJson(`/api/social/media/${mediaId}${client}`, 'PATCH', { alt });
 }

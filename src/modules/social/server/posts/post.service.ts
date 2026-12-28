@@ -15,6 +15,7 @@ import {
   channelOptionMediaIds,
   optionsForProvider,
   readChannelOptions,
+  withoutLostTags,
   type ChannelOptions,
 } from '../../config/channel-options';
 import { POST_CONTENT_MAX_LENGTH, POSTS_PAGE_SIZE } from '../../config/posts';
@@ -42,6 +43,7 @@ import {
 } from '../approvals/client-approval';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { integrationRepository } from '../integrations/integration.repository';
+import { ownPageId } from '../integrations/providers/meta/instagram-options';
 import { mediaRepository } from '../media/media.repository';
 import { thumbnailProblem } from '../media/thumbnail';
 import { publishQueue } from '../publishing/publish.queue';
@@ -233,12 +235,21 @@ async function buildGroupData(
 
   const optionsBefore = new Map(before.map((thread) => [thread.integrationId, thread.options]));
   const optionsById = new Map(
-    integrations.flatMap(({ id, providerIdentifier }) => {
-      const sent = body.posts.find((post) => post.integrationId === id)?.options;
+    integrations.flatMap(({ id, name, providerIdentifier, additionalSettings }) => {
+      const post = body.posts.find((entry) => entry.integrationId === id);
+      const sent = post?.options === undefined ? optionsBefore.get(id) : post.options;
       const options = optionsForProvider(
-        sent === undefined ? optionsBefore.get(id) : sent,
+        withoutLostTags(sent, post?.values[0]?.mediaIds ?? []),
         providerIdentifier
       );
+      // Instagram takes any Page here; the only one this channel can speak for is its own.
+      const locationId = options?.instagram?.locationId;
+      if (locationId && locationId !== ownPageId(additionalSettings)) {
+        throw new HttpError(
+          400,
+          `${name}: the location is not the one of the connected Facebook Page. Remove it and tick it again`
+        );
+      }
       return options ? [[id, options] as [string, ChannelOptions]] : [];
     })
   );

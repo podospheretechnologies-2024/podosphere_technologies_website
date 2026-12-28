@@ -30,6 +30,13 @@ export const INSTAGRAM_SOUND_LABEL_MAX_LENGTH = 150;
 /** What Instagram uses when no volume is sent; 1 is the lowest it takes. */
 export const INSTAGRAM_FULL_VOLUME = 100;
 export const ID_MAX_LENGTH = 64;
+/** Limits from Meta's "IG User Media" page. The tags are per picture or video. */
+export const INSTAGRAM_MAX_COLLABORATORS = 3;
+export const INSTAGRAM_MAX_TAGS = 20;
+const INSTAGRAM_LOCATION_NAME_MAX_LENGTH = 180;
+/** Who decides that a trial reel goes to everyone: a person in the app, or Instagram itself. */
+export const INSTAGRAM_TRIALS = ['MANUAL', 'SS_PERFORMANCE'] as const;
+export type InstagramTrial = (typeof INSTAGRAM_TRIALS)[number];
 
 /** YouTube counts a comma between tags, and quotes around a tag with a space. */
 export function youtubeTagsLength(tags: readonly string[]): number {
@@ -104,8 +111,70 @@ export const linkedinOptionsSchema = z.object({
 
 const volume = z.number().int().min(1).max(INSTAGRAM_FULL_VOLUME).optional();
 
-/** A sound of Instagram's own catalogue under a reel. */
+const INSTAGRAM_USERNAME = /^[a-z0-9._]{1,30}$/;
+
+/** "@Asha.Decor" or the address of a profile as Instagram writes the name: "asha.decor". */
+export function readInstagramUsername(text: string): string {
+  return text
+    .trim()
+    .replace(/^(https?:\/\/)?(www\.)?instagram\.com\//i, '')
+    .replace(/^@/, '')
+    .replace(/\/?(\?.*)?$/, '')
+    .toLowerCase();
+}
+
+export function isInstagramUsername(name: string): boolean {
+  return INSTAGRAM_USERNAME.test(name);
+}
+
+const instagramUsername = z
+  .string()
+  .regex(
+    INSTAGRAM_USERNAME,
+    'An Instagram name has only letters, numbers, dots and underscores, up to 30'
+  );
+const place = z.number().min(0).max(1).optional();
+
+/** Somebody tagged on one file of the post. The place is a part of the width and height. */
+const instagramTagSchema = z
+  .object({
+    mediaId: z.string().min(1).max(ID_MAX_LENGTH),
+    username: instagramUsername,
+    x: place,
+    y: place,
+  })
+  .refine(({ x, y }) => (x === undefined) === (y === undefined), {
+    message: 'A tag needs both sides of its place on the picture',
+  });
+
+export type InstagramTag = z.infer<typeof instagramTagSchema>;
+
+/** Extra fields of an Instagram post, and a sound of Instagram's own catalogue under a reel. */
 export const instagramOptionsSchema = z.object({
+  /** Usernames that are invited to share the post as their own. */
+  collaborators: z
+    .array(instagramUsername)
+    .max(
+      INSTAGRAM_MAX_COLLABORATORS,
+      `Instagram takes up to ${INSTAGRAM_MAX_COLLABORATORS} collaborators`
+    )
+    .optional(),
+  userTags: z
+    .array(instagramTagSchema)
+    .refine(
+      (tags) =>
+        tags.every(
+          ({ mediaId }) =>
+            tags.filter((tag) => tag.mediaId === mediaId).length <= INSTAGRAM_MAX_TAGS
+        ),
+      { message: `Instagram takes up to ${INSTAGRAM_MAX_TAGS} tagged people on one picture` }
+    )
+    .optional(),
+  /** The Facebook Page behind the channel; Instagram uses the address of that Page. */
+  locationId: z.string().max(ID_MAX_LENGTH).optional(),
+  /** Name of `locationId`, only to show people which place it is. Never sent to Meta. */
+  locationName: z.string().max(INSTAGRAM_LOCATION_NAME_MAX_LENGTH).optional(),
+  trial: z.enum(INSTAGRAM_TRIALS).optional(),
   audioId: z.string().max(ID_MAX_LENGTH).optional(),
   /** Title and artist of `audioId`, only to show people which sound it is. Never sent to Meta. */
   audioTitle: z.string().max(INSTAGRAM_SOUND_LABEL_MAX_LENGTH).optional(),
@@ -114,6 +183,15 @@ export const instagramOptionsSchema = z.object({
   /** How loud the video's own sound stays under it. */
   videoVolume: volume,
 });
+
+/** Everything that belongs to the sound. */
+const INSTAGRAM_SOUND_KEYS = [
+  'audioId',
+  'audioTitle',
+  'audioArtist',
+  'audioVolume',
+  'videoVolume',
+] as const satisfies readonly (keyof z.infer<typeof instagramOptionsSchema>)[];
 
 const OPTION_SCHEMAS = {
   youtube: youtubeOptionsSchema,
@@ -153,10 +231,57 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+function cleanUsernames(value: unknown[]): unknown[] {
+  const names = value.map((name) =>
+    typeof name === 'string' ? readInstagramUsername(name) : name
+  );
+  return [...new Set(names)]
+    .filter((name) => name !== '' && name != null)
+    .sort((a, b) => compare(String(a), String(b)));
+}
+
+const round = (value: unknown) =>
+  typeof value === 'number' ? Math.round(value * 1000) / 1000 : (value ?? undefined);
+
+/** One tag per person and file, in a fixed order. What is no tag stays, so the schema refuses it. */
+function cleanTags(value: unknown[]): unknown[] {
+  const tags = new Map<string, unknown>();
+  for (const tag of value) {
+    if (!isRecord(tag) || typeof tag.username !== 'string') {
+      tags.set(`? ${tags.size}`, tag);
+      continue;
+    }
+    const username = readInstagramUsername(tag.username);
+    const key = `${String(tag.mediaId)} ${username}`;
+    if (!username || tags.has(key)) continue;
+    const [x, y] = [round(tag.x), round(tag.y)];
+    tags.set(key, {
+      mediaId: tag.mediaId,
+      username,
+      ...(x === undefined ? {} : { x }),
+      ...(y === undefined ? {} : { y }),
+    });
+  }
+  return [...tags].sort(([a], [b]) => compare(a, b)).map(([, tag]) => tag);
+}
+
+/** Lists where the order means nothing, or where one thing can be written in several ways. */
+const LISTS = new Map<string, (value: unknown[]) => unknown[]>([
+  ['collaborators', cleanUsernames],
+  ['userTags', cleanTags],
+]);
+
 /** The value without spaces around it, or undefined when there is nothing in it. */
 function strip(key: string, value: unknown): unknown {
   if (DEFAULTS.has(key) && DEFAULTS.get(key) === value) return undefined;
   if (typeof value === 'string') return value.trim() || undefined;
+  const cleanList = LISTS.get(key);
+  if (cleanList && Array.isArray(value)) {
+    const items = cleanList(value);
+    return items.length > 0 ? items : undefined;
+  }
   if (Array.isArray(value)) {
     const items = value.map((item) => (typeof item === 'string' ? item.trim() : item));
     const unique = [...new Set(items)].filter((item) => item !== '' && item != null);
@@ -179,8 +304,11 @@ function stripFields(input: unknown): Record<string, Record<string, unknown>> {
   }
   // A name without its board says nothing.
   if (out.pinterest && !out.pinterest.boardId) delete out.pinterest.boardName;
-  // Neither does a title or a volume without its sound.
-  if (out.instagram && !out.instagram.audioId) out.instagram = {};
+  // Neither does a title or a volume without its sound, or a name without its place.
+  if (out.instagram && !out.instagram.audioId) {
+    for (const key of INSTAGRAM_SOUND_KEYS) delete out.instagram[key];
+  }
+  if (out.instagram && !out.instagram.locationId) delete out.instagram.locationName;
   return out;
 }
 
@@ -236,7 +364,8 @@ export function readChannelOptions(settings: unknown): ChannelOptions | undefine
 
 /**
  * Stands for what the options change about the post; undefined without options, so posts that have
- * none keep the version they were approved in. A board or a sound counts by its id, not by its name.
+ * none keep the version they were approved in. A board, a sound or a place counts by its id, not by
+ * its name.
  */
 export function channelOptionsKey(options: ChannelOptions | null | undefined): string | undefined {
   const cleaned = cleanChannelOptions(options);
@@ -244,6 +373,7 @@ export function channelOptionsKey(options: ChannelOptions | null | undefined): s
   if (cleaned?.instagram) {
     delete cleaned.instagram.audioTitle;
     delete cleaned.instagram.audioArtist;
+    delete cleaned.instagram.locationName;
   }
   return cleaned && JSON.stringify(cleaned);
 }
@@ -264,6 +394,24 @@ export function channelOptionMediaIds(options: ChannelOptions | null | undefined
   return id ? [id] : [];
 }
 
+/** The options without tags on files that are no longer in the post. */
+export function withoutLostTags<T extends ChannelOptions | null | undefined>(
+  options: T,
+  mediaIds: readonly string[]
+): T {
+  const tags = options?.instagram?.userTags;
+  if (!tags || tags.every((tag) => mediaIds.includes(tag.mediaId))) return options;
+  const userTags = tags.filter((tag) => mediaIds.includes(tag.mediaId));
+  return { ...options, instagram: { ...options.instagram, userTags } } as T;
+}
+
+/** The options without the sound. */
+export function withoutSound(options: InstagramOptions): InstagramOptions {
+  const rest = { ...options };
+  for (const key of INSTAGRAM_SOUND_KEYS) delete rest[key];
+  return rest;
+}
+
 export interface OptionLine {
   label: string;
   value: string;
@@ -277,6 +425,27 @@ export function instagramSoundName({ audioTitle, audioArtist }: InstagramOptions
 function volumeText(value: number | undefined): string | undefined {
   return value === undefined || value === INSTAGRAM_FULL_VOLUME ? undefined : `${value}%`;
 }
+
+/** "@a, @b" */
+export function instagramNames(names: readonly string[]): string {
+  return names.map((name) => `@${name}`).join(', ');
+}
+
+/** Who is tagged, and on how many slides when that is more than one. */
+function taggedText(tags: readonly InstagramTag[] | undefined): string | undefined {
+  if (!tags?.length) return undefined;
+  const files = new Set(tags.map((tag) => tag.mediaId)).size;
+  const names = instagramNames([...new Set(tags.map((tag) => tag.username))]);
+  return files > 1 ? `${names} (on ${files} slides)` : names;
+}
+
+/** What a trial reel is, for people who never heard of it. */
+export const INSTAGRAM_TRIAL_TEXTS: Record<InstagramTrial, string> = {
+  MANUAL:
+    "Shown first to people who don't follow this account; the team decides when followers see it",
+  SS_PERFORMANCE:
+    "Shown first to people who don't follow this account; followers see it too if it does well",
+};
 
 /** The options as short lines for people, e.g. for a client who approves the post. No ids. */
 export function describeChannelOptions(options: ChannelOptions | null | undefined): OptionLine[] {
@@ -300,6 +469,13 @@ export function describeChannelOptions(options: ChannelOptions | null | undefine
     ],
     ['Shown as', linkedin?.asDocument ? 'Document' : undefined],
     ['Document title', linkedin?.asDocument ? linkedin.documentTitle : undefined],
+    [
+      'Collaborators',
+      instagram?.collaborators?.length ? instagramNames(instagram.collaborators) : undefined,
+    ],
+    ['Tagged people', taggedText(instagram?.userTags)],
+    ['Location', instagram?.locationId && (instagram.locationName ?? "The Page's own address")],
+    ['Trial reel', instagram?.trial && INSTAGRAM_TRIAL_TEXTS[instagram.trial]],
     ['Sound', sound && instagramSoundName(sound)],
     ['Sound volume', volumeText(sound?.audioVolume)],
     ["Video's own volume", volumeText(sound?.videoVolume)],

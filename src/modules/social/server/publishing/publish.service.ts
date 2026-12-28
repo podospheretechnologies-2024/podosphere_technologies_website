@@ -70,6 +70,7 @@ async function loadItem(provider: SocialProvider, post: PublishablePost): Promis
       throw new BadBodyError(provider.identifier, 'An attached media file was deleted');
     }
     return {
+      id,
       type,
       // What was picked for this post, and what the client said yes to. Posts from before this was
       // kept go out in the format of the library.

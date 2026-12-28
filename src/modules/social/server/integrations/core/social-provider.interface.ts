@@ -36,6 +36,8 @@ export interface AuthTokenDetails {
 }
 
 export interface PublishMedia {
+  /** In the media library; channel options name a file by it. */
+  id?: string;
   type: 'image' | 'video';
   /** Where the file was meant to go, e.g. an Instagram story or reel. */
   format: 'post' | 'reel' | 'story';

@@ -374,7 +374,7 @@ function HelperPanel({
                     ? `Description of picture ${index + 1} (alt text)`
                     : 'Description of the picture (alt text)'
                 }
-                why="Read out to people who cannot see the picture on Facebook, Threads and LinkedIn."
+                why="Read out to people who cannot see the picture on Instagram, Facebook, Threads and LinkedIn."
                 isIn={picture.alt === alt}
                 action="Save on the picture"
                 disabled={locked}

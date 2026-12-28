@@ -13,6 +13,7 @@ import {
   MentionText,
   PreviewMedia,
 } from '../post-frames';
+import type { OptionsByChannel } from './channel-options';
 import type { ThreadItemDraft } from './thread-item-editor';
 
 const GLOBAL_EDIT_INFO =
@@ -22,6 +23,8 @@ interface PostPreviewProps {
   channels: ChannelItem[];
   selectedIds: string[];
   items: ThreadItemDraft[];
+  /** The extra fields by channel, for what they change about how the post looks. */
+  options?: OptionsByChannel;
   onSelectedIdsChange?: (ids: string[]) => void;
 }
 
@@ -29,6 +32,7 @@ export function PostPreview({
   channels,
   selectedIds,
   items,
+  options,
   onSelectedIdsChange,
 }: PostPreviewProps) {
   const selected = channels.filter((channel) => selectedIds.includes(channel.id));
@@ -199,6 +203,7 @@ export function PostPreview({
             channel={previewChannel}
             main={main}
             comments={comments}
+            options={options?.[previewChannel.id]}
           />
         ) : (
           <GlobalEditPreview channel={previewChannel} items={items} />

@@ -27,6 +27,7 @@ import { POST_MAX_MEDIA } from '../../../config/posts';
 import { withPostFormat } from '../../../lib/post-media';
 import type { PostMedia } from '../../../types/post';
 import { ProviderMark } from '../../channels/provider-mark';
+import { AltTextFields } from './alt-text-fields';
 import { GeneratePostFromSheetsDialog } from './generate-post-from-sheets-dialog';
 import { MediaPicker } from './media-picker';
 import { MediaStrip } from './media-strip';
@@ -66,6 +67,8 @@ interface ThreadItemEditorProps {
   onChange: (item: ThreadItemDraft) => void;
   /** Tells how long a video is, once the browser has read it. */
   onVideoLength?: (mediaId: string, seconds: number) => void;
+  /** Somebody typed another alt text. It belongs to the picture, so it is saved there. */
+  onAlt?: (mediaId: string, alt: string) => void;
   onRemove?: () => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
@@ -290,6 +293,7 @@ export function ThreadItemEditor({
   canMoveDown,
   onChange,
   onVideoLength,
+  onAlt,
   onRemove,
   onMoveUp,
   onMoveDown,
@@ -462,6 +466,7 @@ export function ThreadItemEditor({
               onChange={(media) => onChange({ ...item, media: withPostFormat(media) })}
               onVideoLength={onVideoLength}
             />
+            {onAlt && <AltTextFields media={item.media} onChange={onAlt} />}
             {videos.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {videos.map((video) => (

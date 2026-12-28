@@ -13,8 +13,19 @@ import {
   isMetaPostImageMime,
 } from '../../../media/ensure-instagram-jpeg';
 import { INSTAGRAM_FULL_VOLUME, type InstagramOptions } from '../../../../config/channel-options';
-import { instagramSoundProblem } from '../../../../config/publish-rules/instagram';
+import { instagramOptionsProblem } from '../../../../config/publish-rules/instagram';
 import type { GraphPage } from './graph-client';
+import {
+  carouselOptionParams,
+  explainRefusal,
+  isParameterError,
+  LeftOut,
+  ownPageId,
+  singleOptionParams,
+  slideExtras,
+  type ContainerParams,
+  type InstagramExtras,
+} from './instagram-options';
 import { MetaProviderBase } from './meta.provider.base';
 
 const PROFILE_URL = 'https://www.instagram.com';
@@ -31,8 +42,6 @@ interface ContainerStatus {
   status_code?: 'EXPIRED' | 'ERROR' | 'FINISHED' | 'IN_PROGRESS' | 'PUBLISHED';
   status?: string;
 }
-
-type ContainerParams = Record<string, string | boolean | undefined>;
 
 // Instagram Business / Creator account linked to a Facebook Page. Instagram downloads
 // every file from its URL, so media has to be reachable from the internet.
@@ -102,40 +111,59 @@ export class InstagramProvider extends MetaProviderBase {
       throw new BadBodyError(this.identifier, 'An Instagram story can have one image or video');
     }
 
-    const soundProblem = instagramSoundProblem(item);
-    if (soundProblem) {
-      throw new BadBodyError(this.identifier, soundProblem);
+    const optionsProblem = instagramOptionsProblem(item);
+    if (optionsProblem) {
+      throw new BadBodyError(this.identifier, optionsProblem);
+    }
+
+    const options = item.options?.instagram;
+    const pageId = ownPageId(target.settings);
+    const leftOut = new LeftOut();
+    if (options?.locationId && options.locationId !== pageId) {
+      // The channel was connected to another Page since.
+      leftOut.add({ location_id: options.locationId }, null, null);
     }
 
     let creationId: string;
     if (media.length === 1) {
-      creationId = await this.createContainer(target, {
+      const { fixed, extras } = singleOptionParams(options, media[0], pageId);
+      const params = {
         ...this.singleParams(media[0], isStory),
         // Stories have no caption.
         caption: isStory ? undefined : item.content,
-        audio_configuration: this.soundParam(item.options?.instagram),
-      });
+        audio_configuration: this.soundParam(options),
+        ...fixed,
+      };
+      creationId = await this.createContainer(target, params, extras, leftOut);
     } else {
       const children: string[] = [];
-      for (const entry of media) {
-        children.push(
-          await this.createContainer(target, {
-            ...(entry.type === 'video'
-              ? { media_type: 'VIDEO', video_url: entry.url }
-              : { image_url: entry.url }),
-            is_carousel_item: true,
-          })
-        );
+      for (const [index, entry] of media.entries()) {
+        const params = {
+          ...(entry.type === 'video'
+            ? { media_type: 'VIDEO', video_url: entry.url }
+            : { image_url: entry.url }),
+          is_carousel_item: true,
+        };
+        const extras = slideExtras(options, entry);
+        children.push(await this.createContainer(target, params, extras, leftOut, index + 1));
       }
-      creationId = await this.createContainer(target, {
+      const { fixed, extras } = carouselOptionParams(options, pageId);
+      const params = {
         media_type: 'CAROUSEL',
         children: children.join(','),
         caption: item.content,
-      });
+        ...fixed,
+      };
+      creationId = await this.createContainer(target, params, extras, leftOut);
     }
 
     const id = await this.publishContainer(target, creationId);
-    return { releaseId: id, releaseUrl: await this.permalink(target, id) };
+    const warning = leftOut.warning(isStory);
+    return {
+      releaseId: id,
+      releaseUrl: await this.permalink(target, id),
+      ...(warning ? { warning } : {}),
+    };
   }
 
   // Follow-up items become comments on the first post. Comments are text only.
@@ -193,13 +221,14 @@ export class InstagramProvider extends MetaProviderBase {
 
   // Instagram processes containers asynchronously and rejects publishing one that
   // is not finished yet.
-  private async createContainer(target: PublishTarget, params: ContainerParams): Promise<string> {
-    const { id } = await this.graph<GraphCreated>(`${target.internalId}/media`, {
-      action: 'upload media',
-      token: target.accessToken,
-      method: 'POST',
-      params,
-    });
+  private async createContainer(
+    target: PublishTarget,
+    params: ContainerParams,
+    extras: InstagramExtras,
+    leftOut: LeftOut,
+    slide: number | null = null
+  ): Promise<string> {
+    const id = await this.startContainer(target, params, extras, leftOut, slide);
 
     const deadline = Date.now() + CONTAINER_PROCESSING_TIMEOUT_MS;
     while (Date.now() < deadline) {
@@ -221,6 +250,37 @@ export class InstagramProvider extends MetaProviderBase {
     }
 
     throw new BadBodyError(this.identifier, 'Instagram took too long to process the media');
+  }
+
+  // Nobody sees a container yet, so when Instagram refuses a tag, the location or an alt text it is
+  // made once more without them. A post on time is worth more than a tag.
+  private async startContainer(
+    target: PublishTarget,
+    params: ContainerParams,
+    extras: InstagramExtras,
+    leftOut: LeftOut,
+    slide: number | null
+  ): Promise<string> {
+    const start = async (all: ContainerParams) => {
+      const { id } = await this.graph<GraphCreated>(`${target.internalId}/media`, {
+        action: 'upload media',
+        token: target.accessToken,
+        method: 'POST',
+        params: all,
+      });
+      return id;
+    };
+    try {
+      return await start({ ...params, ...extras });
+    } catch (error) {
+      if (!isParameterError(error)) throw error;
+      if (Object.keys(extras).length === 0) throw explainRefusal(error, params);
+      const id = await start(params).catch((again: unknown) => {
+        throw explainRefusal(again, params);
+      });
+      leftOut.add(extras, slide, error);
+      return id;
+    }
   }
 
   // A container can be published only once. After an unclear answer its status shows

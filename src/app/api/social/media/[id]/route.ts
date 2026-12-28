@@ -1,11 +1,18 @@
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
+import { MEDIA_ALT_TEXT_MAX_LENGTH } from '@/modules/social/config/media';
 import { mediaService } from '@/modules/social/server/media/media.service';
 import { getClientScope } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
 
 const altSchema = z.object({
-  alt: z.string().trim().max(500, 'The description can have at most 500 characters'),
+  alt: z
+    .string()
+    .trim()
+    .max(
+      MEDIA_ALT_TEXT_MAX_LENGTH,
+      `The description can have at most ${MEDIA_ALT_TEXT_MAX_LENGTH} characters`
+    ),
 });
 
 /** The description of a picture for people who cannot see it (alt text). */

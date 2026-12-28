@@ -23,6 +23,7 @@ describe('composerChanged', () => {
     ['a second post', { items: [item(''), item('')] }],
     ['the first comment', { firstComment: '#winter' }],
     ['a channel option', { options: { ig: { title: 'Winter' } as never } }],
+    ['an alt text', { altTexts: { a: 'A vase' } }],
     ['the channels', { selectedIds: ['ig'] }],
     ['the date', { date: '2027-01-09T10:30' }],
   ])('is true after a change of %s', (_, change) => {

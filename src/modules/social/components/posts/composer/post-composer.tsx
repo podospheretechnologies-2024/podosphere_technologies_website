@@ -7,7 +7,11 @@ import { Input } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
 import { cn } from '@/shared/lib/cn';
 import { AI_PROMPT_MAX_LENGTH } from '../../../config/ai';
-import { optionsForProvider, type ChannelOptions } from '../../../config/channel-options';
+import {
+  optionsForProvider,
+  withoutLostTags,
+  type ChannelOptions,
+} from '../../../config/channel-options';
 import { isOtherKind, preferPages, supportsFirstComment } from '../../../config/channel-traits';
 import {
   POST_CONTENT_MAX_LENGTH,
@@ -30,7 +34,9 @@ import {
   savePost,
   toDateTimeLocal,
 } from '../../../lib/posts.client';
+import { saveAltText } from '../../../lib/post-helper.client';
 import { mediaInput, withPostFormat } from '../../../lib/post-media';
+import { tagsAfterMediaChange } from '../../../lib/tag-pins';
 import type { CaptionTonePresetId } from '../../../server/ai/presets';
 import { contentKey } from '../../../server/posts/draft-approval';
 import type { AvailableProvider, ChannelItem } from '../../../types/integration';
@@ -104,6 +110,11 @@ function withSignature(item: ThreadItemDraft, signature: string): ThreadItemDraf
 
 function toggle(ids: string[], id: string): string[] {
   return ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id];
+}
+
+/** The picked time; without one the post goes out now. */
+function toSaveDate(date: string): string {
+  return new Date(date || Date.now()).toISOString();
 }
 
 export function PostComposer({
@@ -226,6 +237,7 @@ function ComposerForm({
   const [generatingAi, setGeneratingAi] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [videoLengths, setVideoLengths] = useState<Record<string, number>>({});
+  const [altTexts, setAltTexts] = useState<Record<string, string>>({});
   const content: ComposerContent = {
     selectedIds,
     items,
@@ -234,6 +246,7 @@ function ComposerForm({
     options,
     recurrence,
     date,
+    altTexts,
   };
   const [opened] = useState(content);
   const { data: aiStatus } = useAiStatus();
@@ -287,6 +300,12 @@ function ComposerForm({
     (channel) => channel.providerIdentifier === 'instagram'
   );
 
+  // Whatever took a picture out of the post, the people on it went with it.
+  const mainMediaIds = items[0]?.media.map((media) => media.id) ?? [];
+  const optionsHere: OptionsByChannel = Object.fromEntries(
+    Object.entries(options).map(([id, value]) => [id, withoutLostTags(value, mainMediaIds)])
+  );
+
   function commentFor(channelId: string): string {
     const channel = channels.find((entry) => entry.id === channelId);
     return channel && supportsFirstComment(channel.providerIdentifier) ? firstComment : '';
@@ -294,7 +313,7 @@ function ComposerForm({
 
   function optionsFor(channelId: string): ChannelOptions | undefined {
     const channel = channels.find((entry) => entry.id === channelId);
-    return channel && optionsForProvider(options[channelId], channel.providerIdentifier);
+    return channel && optionsForProvider(optionsHere[channelId], channel.providerIdentifier);
   }
 
   // The same rules the server checks, plus the length of a video, which only the browser knows.
@@ -363,6 +382,19 @@ function ComposerForm({
   }
 
   function updateItem(updated: ThreadItemDraft) {
+    const [main] = items;
+    if (main?.key === updated.key && main.media !== updated.media) {
+      setOptions((current) =>
+        Object.fromEntries(
+          Object.entries(current).map(([id, value]) => {
+            const tags = value?.instagram?.userTags;
+            if (!tags) return [id, value];
+            const userTags = tagsAfterMediaChange(tags, main.media, updated.media);
+            return [id, { ...value, instagram: { ...value.instagram, userTags } }];
+          })
+        )
+      );
+    }
     setItems((current) => current.map((item) => (item.key === updated.key ? updated : item)));
   }
 
@@ -411,6 +443,24 @@ function ComposerForm({
       next.splice(to, 0, moved);
       return next;
     });
+  }
+
+  function showAlt(mediaId: string, alt: string) {
+    setItems((current) =>
+      current.map((item) => ({
+        ...item,
+        media: item.media.map((entry) => (entry.id === mediaId ? { ...entry, alt } : entry)),
+      }))
+    );
+  }
+
+  /** The post takes the alt text from the media library, so what was typed is saved there first. */
+  async function saveAltTexts() {
+    const attached = new Set(items.flatMap((item) => item.media.map((media) => media.id)));
+    for (const [mediaId, alt] of Object.entries(altTexts)) {
+      if (attached.has(mediaId)) await saveAltText(postClientId, mediaId, alt.trim());
+    }
+    setAltTexts({});
   }
 
   function insertSignature(signature: string) {
@@ -514,10 +564,11 @@ function ComposerForm({
     setError(null);
     setSaving(type);
     try {
+      await saveAltTexts();
       await savePost(
         {
           type,
-          date: new Date(date || Date.now()).toISOString(),
+          date: toSaveDate(date),
           tagIds,
           recurrence: recurrenceDraftToPayload(recurrence),
           posts: selectedIds.map((integrationId) => ({
@@ -600,6 +651,10 @@ function ComposerForm({
                       onVideoLength={(mediaId, seconds) =>
                         setVideoLengths((current) => ({ ...current, [mediaId]: seconds }))
                       }
+                      onAlt={(mediaId, alt) => {
+                        setAltTexts((current) => ({ ...current, [mediaId]: alt }));
+                        showAlt(mediaId, alt);
+                      }}
                       onMoveUp={() => moveItem(index, index - 1)}
                       onMoveDown={() => moveItem(index, index + 1)}
                       onRemove={
@@ -705,17 +760,13 @@ function ComposerForm({
                 setItems(([first, ...rest]) => [{ ...first, content }, ...rest])
               }
               onFirstComment={setFirstComment}
-              onAlt={(mediaId, alt) =>
-                setItems(([first, ...rest]) => [
-                  {
-                    ...first,
-                    media: first.media.map((entry) =>
-                      entry.id === mediaId ? { ...entry, alt } : entry
-                    ),
-                  },
-                  ...rest,
-                ])
-              }
+              onAlt={(mediaId, alt) => {
+                // Saved already, so an older text that was typed must not come after it.
+                setAltTexts((current) =>
+                  Object.fromEntries(Object.entries(current).filter(([id]) => id !== mediaId))
+                );
+                showAlt(mediaId, alt);
+              }}
             />
 
             {showsFirstComment && (
@@ -745,7 +796,7 @@ function ComposerForm({
 
             <ChannelOptionsArea
               channels={selectedChannels}
-              value={options}
+              value={optionsHere}
               onChange={(id, next) => setOptions((current) => ({ ...current, [id]: next }))}
               media={items[0]?.media ?? []}
               disabled={busy}
@@ -803,6 +854,7 @@ function ComposerForm({
           channels={channels}
           selectedIds={selectedIds}
           items={items}
+          options={optionsHere}
           onSelectedIdsChange={setSelectedIds}
         />
       </div>

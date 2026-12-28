@@ -12,6 +12,8 @@ export interface ComposerContent {
   options: OptionsByChannel;
   recurrence: RecurrenceDraft;
   date: string;
+  /** Alt texts that were typed and are not saved yet, by media id. */
+  altTexts?: Record<string, string>;
 }
 
 function snapshot({ selectedIds, items, tagIds, ...rest }: ComposerContent): string {

@@ -3,6 +3,7 @@
 import { Globe, Heart, MessageCircle, Repeat2, Send, ThumbsUp } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cn } from '@/shared/lib/cn';
+import type { ChannelOptions } from '../../config/channel-options';
 import { baseProvider } from '../../config/channel-traits';
 import type { MediaFormat } from '../../config/media';
 import { withPostFormat } from '../../lib/post-media';
@@ -32,6 +33,8 @@ interface PostFrameProps {
   main: FrameContent;
   /** Follow-up posts of a thread. */
   comments: FrameContent[];
+  /** The post's extra fields for this channel, where they change how it looks. */
+  options?: ChannelOptions;
   /**
    * Leaves out everything that is only there to look real: like and follower counts, times, made-up
    * handles. Clients approve what they see, so their portal shows nothing we made up.
@@ -82,7 +85,7 @@ function toFrameMedia(media: PostMedia, format: MediaFormat): MediaItem {
   };
 }
 
-function InstagramPreview({ channel, main, comments, plain }: PostFrameProps) {
+function InstagramPreview({ channel, main, comments, options, plain }: PostFrameProps) {
   const format = mediaFormat(main.media);
   const accountName = channel.username ?? channel.name;
 
@@ -109,6 +112,7 @@ function InstagramPreview({ channel, main, comments, plain }: PostFrameProps) {
         }
         accountName={accountName}
         picture={channel.picture}
+        options={options?.instagram}
         plain={plain}
         active
         controls

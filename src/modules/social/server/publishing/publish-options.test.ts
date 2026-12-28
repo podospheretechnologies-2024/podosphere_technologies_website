@@ -108,6 +108,8 @@ describe('publishing channel options', () => {
       queued(options, {});
       expect(await publishService.publish(job, true)).toBe('published');
       expect(Object.keys(item())).toEqual(['content', 'media']);
+      // Tagged people are found by the id of their picture.
+      expect(item().media[0]).toMatchObject({ id: 'film' });
       expect(mediaRepository.findManyByIds).toHaveBeenLastCalledWith('org-a', ['film']);
     }
   });
