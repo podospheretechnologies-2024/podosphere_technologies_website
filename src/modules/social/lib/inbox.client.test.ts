@@ -80,7 +80,9 @@ describe('mergePages', () => {
 });
 
 describe('bulkDoneText', () => {
-  const members = [{ id: 'user-1', name: 'Riya', email: 'riya@example.com' }];
+  const members = [
+    { id: 'user-1', name: 'Riya', email: 'riya@example.com', inboxClients: 'all' as const },
+  ];
   const text = (input: Parameters<typeof bulkDoneText>[0], updated: number, skipped = 0) =>
     bulkDoneText(input, { updated, skipped }, members);
 

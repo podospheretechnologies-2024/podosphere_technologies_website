@@ -26,9 +26,10 @@ export type SocialNotificationType = (typeof SOCIAL_NOTIFICATION_TYPES)[number];
 
 export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = {
   approval_needed: 'Approval needed',
-  post_failed: 'Post failed',
+  // Also sent when the post itself is live or may be.
+  post_failed: 'Publishing problem',
   token_expired: 'Token expired',
-  sla_breached: 'SLA breached',
+  sla_breached: 'Reply is late',
   budget_80: 'Budget at 80%',
   new_lead: 'New lead',
   meta_event: 'Notice from Meta',

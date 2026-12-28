@@ -15,8 +15,8 @@ interface MonthViewProps {
   days: Dayjs[];
   posts: PostListItem[];
   onOpen: (post: PostListItem) => void;
-  onDelete?: (post: PostListItem) => void;
   onDuplicate?: (post: PostListItem) => void;
+  onDelete?: (post: PostListItem) => void;
   onMove?: (post: DraggedPost, date: Dayjs) => void;
   onCreate?: (date: Dayjs) => void;
   onShowDay: (day: Dayjs) => void;
@@ -29,8 +29,8 @@ export function MonthView({
   days,
   posts,
   onOpen,
-  onDelete,
   onDuplicate,
+  onDelete,
   onMove,
   onCreate,
   onShowDay,
@@ -94,8 +94,8 @@ export function MonthView({
                   key={post.id}
                   post={post}
                   onOpen={onOpen}
-                  onDelete={onDelete}
                   onDuplicate={onDuplicate}
+                  onDelete={onDelete}
                   canManage={canChange(post)}
                 />
               ))}

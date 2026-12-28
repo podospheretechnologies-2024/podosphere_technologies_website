@@ -229,7 +229,14 @@ async function failPost(
 ): Promise<'failed'> {
   await publishRepository.markFailed(post, { platform, message, body });
   void notificationService
-    .postFailed(post.organizationId, post.customerId, platform, message, post.group)
+    .postFailed(post.organizationId, {
+      customerId: post.customerId,
+      group: post.group,
+      platform,
+      message,
+      // A comment only runs once the post before it is published.
+      underLivePost: Boolean(post.parentPostId),
+    })
     .catch((err) => console.error('[publish] post_failed notify failed', err));
   void portalEvents.postFailed(post.organizationId, post.id, message);
   await continueRecurrence(post);
@@ -249,7 +256,7 @@ async function holdPost(
     void notificationService
       .publishHeld(post.organizationId, {
         customerId: post.customerId,
-        customerName: post.customer?.name ?? 'a client',
+        customerName: post.customer?.name ?? null,
         group: post.group,
         reason,
       })

@@ -28,6 +28,8 @@ import {
   reschedulePost,
   revalidatePosts,
   deletePostGroup,
+  deletePostQuestion,
+  fetchPostGroup,
   toDateTimeLocal,
 } from '../../lib/posts.client';
 import { replaceQueryParam } from '../../lib/query-param.client';
@@ -55,7 +57,7 @@ type ComposerState =
   | {
       open: true;
       group: string | null;
-      copyOf?: string;
+      copyFrom?: string;
       defaultDate?: string;
       initialItems?: ComposerInitialItem[];
     };
@@ -238,7 +240,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   function duplicatePost(group: string) {
     setViewed(null);
     closeLinked();
-    setComposer({ open: true, group: null, copyOf: group });
+    setComposer({ open: true, group: null, copyFrom: group });
   }
 
   function createAt(date: Dayjs) {
@@ -287,11 +289,12 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
     if (!canChangePost(rights, post.state)) {
       return;
     }
-    if (!window.confirm(`Delete this post for ${post.channel.name}?`)) {
-      return;
-    }
     setActionError(null);
     try {
+      const { posts: all } = await fetchPostGroup(post.group);
+      if (!window.confirm(deletePostQuestion(all.map((entry) => entry.channel)))) {
+        return;
+      }
       await deletePostGroup(post.group);
       await revalidatePosts();
     } catch (deleteError) {
@@ -309,8 +312,8 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
   const gridProps = {
     posts: visiblePosts,
     onOpen: openPost,
-    onDelete: canDraft ? deletePost : undefined,
     onDuplicate: canDraft ? (post: PostListItem) => duplicatePost(post.group) : undefined,
+    onDelete: canDraft ? deletePost : undefined,
     onMove: canDraft ? movePost : undefined,
     onCreate: canDraft ? createAt : undefined,
     canChange: (post: PostListItem) => canChangePost(rights, post.state),
@@ -653,7 +656,7 @@ export function SocialCalendar({ initialDay }: { initialDay?: string }) {
           <PostComposer
             open={composer.open || Boolean(editsLinked)}
             group={composer.open ? composer.group : linkedGroup}
-            copyOf={composer.open ? composer.copyOf : undefined}
+            copyFrom={composer.open ? composer.copyFrom : undefined}
             defaultDate={composer.open ? composer.defaultDate : undefined}
             initialItems={composer.open ? composer.initialItems : undefined}
             onClose={() => {

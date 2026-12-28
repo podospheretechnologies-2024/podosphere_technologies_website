@@ -15,6 +15,7 @@ const db = {
   logUpdate: vi.fn(),
   logDelete: vi.fn(),
   logFind: vi.fn(),
+  assignee: vi.fn(),
 };
 /** Stands in for the unique key on the log table. */
 const claimed = new Map<string, Record<string, unknown>>();
@@ -45,7 +46,7 @@ vi.mock('@/shared/lib/prisma', () => ({
       update: (...a: unknown[]) => db.threadUpdate(...a),
       updateMany: (...a: unknown[]) => db.threadUpdateMany(...a),
     },
-    user: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })) },
+    user: { findFirst: () => db.assignee() },
   },
 }));
 
@@ -156,6 +157,7 @@ beforeEach(() => {
   db.message.mockResolvedValue(incoming());
   db.thread.mockResolvedValue({ autoPausedAt: null, messages: [] });
   db.logCount.mockResolvedValue(0);
+  db.assignee.mockResolvedValue({ role: 'ADMIN', clientMemberships: [] });
   brandKit.mockResolvedValue({ what_we_sell: 'Websites start from ₹30,000' });
   db.logDelete.mockImplementation(async ({ where }: { where: { id: string } }) =>
     claimed.delete(where.id)
@@ -383,6 +385,18 @@ describe('inboxAutoService.run', () => {
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ email: false }));
     // The chat still waits for a person.
     expect(db.threadUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('gives the chat to nobody when the saved person may not open this client', async () => {
+    db.assignee.mockResolvedValue({
+      role: 'MEMBER',
+      clientMemberships: [{ customerId: 'other-client', permissions: ['inbox'] }],
+    });
+    db.message.mockResolvedValue(incoming({ body: 'talk to your team' }));
+    expect(await inboxAutoService.run(job)).toBe('handover');
+    const [{ data }] = db.threadUpdate.mock.calls[0];
+    expect(data).toMatchObject({ autoPausedAt: expect.any(Date), unread: true });
+    expect(data).not.toHaveProperty('assigneeId');
   });
 
   it.each([

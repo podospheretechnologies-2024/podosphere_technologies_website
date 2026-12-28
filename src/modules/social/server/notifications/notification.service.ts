@@ -13,8 +13,10 @@ import {
   postLink,
   type SocialNotificationType,
 } from '../../config/notifications';
-import { postTitle } from '../../lib/post-title';
+import { providerLabel } from '../../lib/portal-calendar';
+import { mayBeLive } from '../../lib/publish-error';
 import type { BellClients } from './bell-clients';
+import { aboutClient, describePost } from './post-reference';
 
 const LIST_LIMIT = 30;
 const DEDUPE_HOURS = 24;
@@ -96,25 +98,6 @@ async function postTeamEmails(
     )
     .map(({ user }) => user.email)
     .filter(Boolean);
-}
-
-/** The first words of this client's post. An alert goes out without them rather than not at all. */
-async function titleOfPost(
-  organizationId: string,
-  customerId: string | null,
-  group: string
-): Promise<string | null> {
-  try {
-    const post = await prisma.socialPost.findFirst({
-      where: { organizationId, customerId, group, deletedAt: null, parentPostId: null },
-      orderBy: { createdAt: 'asc' },
-      select: { content: true },
-    });
-    return postTitle(post?.content);
-  } catch (error) {
-    console.error('[notifications] could not read the post', error);
-    return null;
-  }
 }
 
 async function recentlyNotified(
@@ -213,6 +196,23 @@ const NOBODY_READ_IT = { readAt: null, reads: { none: {} } };
 /** The unchanging start of a budget alert (`Campaign "X"`, `AI spend`): the amounts after it move. */
 export function budgetSubject(content: string): string {
   return content.split(/ (?:has spent|is at) /)[0];
+}
+
+/** What went wrong, without calling a post unpublished that is live or may be. */
+function failureText(
+  post: string,
+  failed: { platform: string; message: string; underLivePost: boolean }
+): string {
+  const where = providerLabel(failed.platform);
+  const reason = failed.message.slice(0, 280);
+  if (mayBeLive(failed.message)) {
+    return failed.underLivePost
+      ? `${post} is live on ${where}. A comment or thread part after it was not confirmed and may be live too, so check ${where} before you post that part again.`
+      : `${post} may already be live on ${where}: publishing stopped before it was confirmed. Check ${where} before you post it again.`;
+  }
+  return failed.underLivePost
+    ? `${post} is live on ${where}, but a comment or thread part after it was not published. ${reason}`
+    : `${post} was not published on ${where}. ${reason}`;
 }
 
 export const notificationService = {
@@ -357,12 +357,12 @@ export const notificationService = {
     step: 'INTERNAL' | 'CLIENT',
     byUserId?: string
   ) {
-    const who = step === 'INTERNAL' ? 'internal review' : 'client approval';
-    const title = await titleOfPost(organizationId, customerId, group);
+    const who = step === 'INTERNAL' ? 'internal review' : 'the client’s approval';
+    const post = await describePost(organizationId, customerId, group);
     return this.create({
       organizationId,
       type: 'approval_needed',
-      content: `${title ? `The post ${title}` : 'A post'} is waiting for ${who}.`,
+      content: aboutClient(post.client, `${post.label} is waiting for ${who}.`),
       link: postLink(group),
       customerId,
       emailPostTeam: true,
@@ -389,18 +389,22 @@ export const notificationService = {
 
   async postFailed(
     organizationId: string,
-    customerId: string | null,
-    platform: string,
-    message: string,
-    group?: string
+    failed: {
+      customerId: string | null;
+      group: string;
+      platform: string;
+      message: string;
+      /** A comment or later part of a thread failed: the post itself is live. */
+      underLivePost: boolean;
+    }
   ) {
-    const title = group ? await titleOfPost(organizationId, customerId, group) : null;
+    const post = await describePost(organizationId, failed.customerId, failed.group);
     return this.create({
       organizationId,
       type: 'post_failed',
-      content: `Publish failed on ${platform}${title ? ` for ${title}` : ''}: ${message.slice(0, 280)}`,
-      link: group ? postLink(group) : '/dashboard/social/calendar',
-      customerId,
+      content: aboutClient(post.client, failureText(post.label, failed)),
+      link: postLink(failed.group),
+      customerId: failed.customerId,
       emailPostTeam: true,
     });
   },
@@ -568,7 +572,7 @@ export const notificationService = {
     });
   },
 
-  /** A client approved or rejected a post in the portal. */
+  /** A client approved a post in the portal, or asked for a change. */
   async clientDecided(
     organizationId: string,
     decision: {
@@ -580,15 +584,15 @@ export const notificationService = {
     }
   ) {
     const reason = decision.reason?.trim().slice(0, 280);
-    const title = await titleOfPost(organizationId, decision.customerId, decision.group);
-    const post = title ? `the post ${title}` : 'a post';
-    const approved = decision.decision === 'approved';
+    const post = await describePost(organizationId, decision.customerId, decision.group);
+    const content =
+      decision.decision === 'approved'
+        ? `${decision.customerName} approved ${post.label}.${reason ? ` ${reason}` : ''}`
+        : `${decision.customerName} asked for a change to ${post.label}${reason ? `: ${reason}` : '.'}`;
     return this.create({
       organizationId,
       type: 'client_decided',
-      content:
-        `${decision.customerName} ${approved ? 'approved' : 'asked for a change on'} ${post}.` +
-        (reason ? ` ${approved ? '' : 'Reason: '}${reason}` : ''),
+      content,
       link: postLink(decision.group),
       customerId: decision.customerId,
       emailPostTeam: true,
@@ -639,7 +643,7 @@ export const notificationService = {
     organizationId: string,
     post: {
       customerId: string | null;
-      customerName: string;
+      customerName: string | null;
       group: string;
       reason: 'not_approved' | 'open_hold';
     }
@@ -648,11 +652,14 @@ export const notificationService = {
       post.reason === 'open_hold'
         ? 'because its text still starts with [HOLD]. Finish that part first'
         : 'because the client has not approved it';
-    const title = await titleOfPost(organizationId, post.customerId, post.group);
+    const { label } = await describePost(organizationId, post.customerId, post.group);
     return this.create({
       organizationId,
       type: 'approval_needed',
-      content: `${title ? `The post ${title}` : 'A post'} for ${post.customerName} was not published, ${why}. It is back in internal review.`,
+      content: aboutClient(
+        post.customerName,
+        `${label} was not published, ${why}. It is back in internal review.`
+      ),
       link: postLink(post.group),
       customerId: post.customerId,
       emailPostTeam: true,
@@ -711,11 +718,11 @@ export const notificationService = {
       select: { id: true },
     });
     if (unread) return null;
-    const title = await titleOfPost(organizationId, note.customerId, note.group);
+    const post = await describePost(organizationId, note.customerId, note.group);
     return this.create({
       organizationId,
       type,
-      content: `${note.customerName} left a note on ${title ? `the post ${title}` : 'a post'}.`,
+      content: `${note.customerName} left a note on ${post.label}.`,
       link,
       customerId: note.customerId,
       email: false,

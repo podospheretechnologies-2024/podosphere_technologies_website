@@ -3,6 +3,7 @@
 import { Button } from '@/shared/components/ui/button';
 import { EmptyState } from '@/shared/components/ui/empty-state';
 import { useInboxAutoReplies, useInboxMembers } from '../../hooks/use-inbox';
+import { assignableMembers } from '../../lib/inbox-access';
 import {
   errorText,
   loadInboxAutoReplies,
@@ -76,7 +77,7 @@ export function AutoRepliesPanel() {
       <AutoSettingsCard
         settings={overview.settings}
         canEdit={overview.canEdit}
-        members={members}
+        members={assignableMembers(members, [clientId])}
         onSave={saveSettings}
       />
     </div>

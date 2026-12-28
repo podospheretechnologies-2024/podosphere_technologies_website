@@ -158,9 +158,9 @@ export default function ClientsPage() {
   const { scopeKey, clients: myClients } = useClientScope();
   const { role } = useWorkspaceRole();
   const isAdmin = role !== 'MEMBER';
-  /** Portal logins and links need the approve right on that client. The API checks it again. */
-  const mayOpenPortal = (clientId: string) =>
-    isAdmin || Boolean(myClients.find((client) => client.id === clientId)?.rights.approve);
+  /** The client's logins, portal and links need the "approve" right on that client, as in the API. */
+  const mayOpenPortal = (id: string) =>
+    myClients.some((client) => client.id === id && client.rights.approve);
   const { mutate: globalMutate } = useSWRConfig();
   const {
     data: clients,
@@ -751,8 +751,8 @@ export default function ClientsPage() {
         </p>
       ) : null}
 
-      <div className="bg-surface overflow-hidden rounded-xl border">
-        <table className="w-full text-left text-sm">
+      <div className="bg-surface overflow-x-auto rounded-xl border">
+        <table className="w-full min-w-[56rem] text-left text-sm">
           <thead className="bg-surface-muted/50 border-b text-xs uppercase">
             <tr>
               <th className="text-muted-foreground px-6 py-4 font-medium">Client Name</th>

@@ -20,7 +20,7 @@ import type {
 import type { PortalSession } from '../approvals/approval.service';
 import { postChangesService } from '../approvals/post-changes.service';
 import { postVersion } from '../approvals/post-version';
-import { CLIENT_VISIBLE_POSTS, clientView } from './portal-post-visibility';
+import { CLIENT_VISIBLE_POSTS, clientView, groupsApprovedByClient } from './portal-post-visibility';
 
 type Tenant = Pick<PortalSession, 'organizationId' | 'customerId'>;
 
@@ -43,6 +43,7 @@ const postSelect = {
   settings: true,
   error: true,
   releaseUrl: true,
+  createdAt: true,
   integration: {
     select: { name: true, username: true, picture: true, providerIdentifier: true },
   },
@@ -65,7 +66,7 @@ function commentsOf(root: PostRow, nextOf: Map<string, PostRow>): PortalPostCont
 }
 
 /** One item per post. Channels in different states (one live, one not yet) become separate items. */
-function toItems(rows: PostRow[]): PortalPostItem[] {
+function toItems(rows: PostRow[], approved: ReadonlySet<string>): PortalPostItem[] {
   const nextOf = new Map(
     rows.flatMap((row) => (row.parentPostId ? [[row.parentPostId, row]] : []))
   );
@@ -77,7 +78,7 @@ function toItems(rows: PostRow[]): PortalPostItem[] {
       )
     );
   const items = new Map<string, PortalPostItem>();
-  for (const { post, state, notes, change, working } of clientView(rows)) {
+  for (const { post, state, notes, change, working } of clientView(rows, approved)) {
     if (post.parentPostId) continue;
     const content = working ? { text: '', media: [] } : contentOf(post);
     const provider = post.integration.providerIdentifier;
@@ -245,7 +246,8 @@ export const portalContentService = {
       loadExternal(tenant, range),
     ]);
 
-    const needsYou = toItems(waiting);
+    const approved = await groupsApprovedByClient(tenant, planned);
+    const needsYou = toItems(waiting, approved);
     const changes = await postChangesService.forClient(
       tenant,
       needsYou.flatMap((item) => item.group ?? [])
@@ -260,7 +262,7 @@ export const portalContentService = {
       now,
       today,
       timeZone,
-      items: [...toItems(planned).map(withChanges), ...external].sort((a, b) =>
+      items: [...toItems(planned, approved).map(withChanges), ...external].sort((a, b) =>
         a.date.localeCompare(b.date)
       ),
       needsYou: needsYou.map(withChanges),

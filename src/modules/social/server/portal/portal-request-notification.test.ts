@@ -19,6 +19,7 @@ vi.mock('@/shared/lib/prisma', () => {
       socialCustomer: { findFirst: vi.fn().mockResolvedValue({ name: 'Example Client' }) },
       // An admin with an address, so an email would go out if one was asked for.
       user: { findMany: vi.fn().mockResolvedValue([{ email: 'admin@example.com' }]) },
+      socialPost: { findFirst: vi.fn().mockResolvedValue(null) },
       socialNotification: {
         create: vi.fn(created),
         findMany: vi.fn().mockResolvedValue([]),
@@ -27,7 +28,6 @@ vi.mock('@/shared/lib/prisma', () => {
       },
       socialNotificationRead: { createMany: vi.fn() },
       socialClientMember: { findMany: vi.fn().mockResolvedValue([]) },
-      socialPost: { findFirst: vi.fn().mockResolvedValue(null) },
     },
   };
 });
@@ -129,7 +129,13 @@ describe('who sees a client request or chat notification', () => {
   });
 
   it('names the client in the link of an alert, so its members can see it', async () => {
-    await notificationService.postFailed('org-a', 'client-b', 'instagram', 'No image');
+    await notificationService.postFailed('org-a', {
+      customerId: 'client-b',
+      group: 'group-1',
+      platform: 'instagram',
+      message: 'No image',
+      underLivePost: false,
+    });
     await notificationService.slaBreached(
       'org-a',
       'Late',
@@ -149,7 +155,7 @@ describe('who sees a client request or chat notification', () => {
     });
     await notificationService.budget80('org-a', 'AI spend is at 80%.');
     expect(db.socialNotification.create.mock.calls.map(([{ data }]) => data.link)).toEqual([
-      '/dashboard/social/calendar?client=client-b',
+      '/dashboard/social/calendar?post=group-1&client=client-b',
       '/dashboard/social/inbox?thread=t1&client=client-b',
       '/dashboard/social/calendar?client=client-b',
       '/dashboard/social/calendar?post=group-1&client=client-b',

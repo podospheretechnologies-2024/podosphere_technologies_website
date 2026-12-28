@@ -11,5 +11,7 @@ export default async function CalendarPage(props: {
 }) {
   const { day } = await props.searchParams;
   const isDay = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && Date.parse(day) > 0;
-  return <SocialCalendar initialDay={isDay ? day : undefined} />;
+  const initialDay = isDay ? day : undefined;
+  // The key opens the day also when the calendar is already on screen.
+  return <SocialCalendar key={initialDay} initialDay={initialDay} />;
 }

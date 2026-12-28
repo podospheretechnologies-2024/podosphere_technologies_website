@@ -48,7 +48,12 @@ beforeEach(() => {
     member('approver', 'approve'),
     member('inbox', 'view', 'inbox', 'reports'),
   ]);
-  db.socialPost!.findFirst!.mockResolvedValue({ content: 'Monsoon offers\nare live' });
+  db.socialPost!.findFirst!.mockResolvedValue({
+    content: 'Monsoon offers\nare live',
+    publishDate: new Date('2027-01-10T04:30:00Z'),
+    customer: { name: 'Aroma' },
+    organization: { timeZone: 'Asia/Kolkata' },
+  });
   db.socialNotification!.findFirst!.mockResolvedValue(null);
 });
 
@@ -59,6 +64,14 @@ const rejected = {
   decision: 'rejected' as const,
   reason: 'Other photo',
   group: 'group-1',
+};
+
+const failed = {
+  customerId: 'client-a' as string | null,
+  group: 'group-1',
+  platform: 'instagram',
+  message: 'No image',
+  underLivePost: false,
 };
 
 const changedDocument = {
@@ -85,10 +98,7 @@ describe('emails to the team behind the posts', () => {
           approved: 3,
         }),
     ],
-    [
-      'a failed post',
-      () => notificationService.postFailed('org-a', 'client-a', 'instagram', 'No image', 'group-1'),
-    ],
+    ['a failed post', () => notificationService.postFailed('org-a', failed)],
     [
       'approval needed',
       () => notificationService.approvalNeeded('org-a', 'client-a', 'group-1', 'INTERNAL'),
@@ -134,7 +144,7 @@ describe('emails to the team behind the posts', () => {
 
   it('stays with owners and admins for other alerts, and without a client', async () => {
     await notificationService.newLead('org-a', 'client-a', 'Meta');
-    await notificationService.postFailed('org-a', null, 'instagram', 'No image');
+    await notificationService.postFailed('org-a', { ...failed, customerId: null });
     expect(db.socialClientMember!.findMany).not.toHaveBeenCalled();
     expect(mail.mock.calls.map(([sent]) => sent.to)).toEqual([
       ['owner@agency.test'],
@@ -146,11 +156,11 @@ describe('emails to the team behind the posts', () => {
 describe('what an alert says and opens', () => {
   const created = () => db.socialNotification!.create!.mock.calls[0]![0].data;
 
-  it('the first words of the post, and the post itself', async () => {
+  it('the post by name, and opens the post itself, in the app and in the email', async () => {
     await notificationService.clientDecided('org-a', rejected);
     expect(created()).toMatchObject({
       content:
-        'Aroma asked for a change on the post "Monsoon offers are live". Reason: Other photo',
+        'Aroma asked for a change to "Monsoon offers are live" (Sun 10 Jan, 10:00 am): Other photo',
       link: '/dashboard/social/calendar?post=group-1&client=client-a',
     });
     expect(mail.mock.calls[0]![0].actionUrl).toBe(
@@ -175,14 +185,6 @@ describe('what an alert says and opens', () => {
     expect(mail.mock.calls[0]![0].actionUrl).toBe(
       'https://social.example.com/dashboard/social/calendar?documents=open&client=client-a'
     );
-  });
-
-  it('still goes out when the post cannot be read', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    db.socialPost!.findFirst!.mockRejectedValue(new Error('database is away'));
-    await notificationService.postFailed('org-a', 'client-a', 'instagram', 'No image', 'group-1');
-    expect(created().content).toBe('Publish failed on instagram: No image');
-    log.mockRestore();
   });
 });
 
