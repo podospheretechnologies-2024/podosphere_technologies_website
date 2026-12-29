@@ -542,6 +542,7 @@ async function dispatch(
   );
 
   void podoCrmWhatsAppSyncService.echoOutbound(scope.organizationId, {
+    phoneNumberId: creds.phoneNumberId,
     wamid: result.messageId,
     to: result.waId ?? input.to,
     type: input.type,

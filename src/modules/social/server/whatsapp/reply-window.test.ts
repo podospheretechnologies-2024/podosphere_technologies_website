@@ -28,6 +28,7 @@ vi.mock('./whatsapp-chat.repository', () => ({
 }));
 
 import { organizationScope } from '@/shared/server/client-scope';
+import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
 import { whatsappService } from './whatsapp.service';
 
 const HOUR = 60 * 60 * 1000;
@@ -49,6 +50,11 @@ describe('free text on WhatsApp', () => {
   it('goes out within 24 hours of the last message of the person', async () => {
     findConversation.mockResolvedValue({ lastInboundAt: new Date(Date.now() - 23 * HOUR) });
     await expect(sendText()).resolves.toMatchObject({ messageId: 'wamid-1' });
+    // PodoCRM has to know which number sent it, to leave out other clients' numbers.
+    expect(podoCrmWhatsAppSyncService.echoOutbound).toHaveBeenCalledWith(
+      'org-1',
+      expect.objectContaining({ phoneNumberId: 'phone-1', wamid: 'wamid-1' })
+    );
   });
 
   it.each([

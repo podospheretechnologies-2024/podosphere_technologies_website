@@ -70,7 +70,7 @@ export function PodoCrmWhatsAppLinkCard() {
     try {
       const result = await syncPodoCrmWhatsAppHistory();
       if (result.attempted === 0) {
-        setNotice('No WhatsApp messages in PodoSocial to sync yet.');
+        setNotice('No WhatsApp messages of the linked number to sync yet.');
       } else if (result.mode === 'batch') {
         setNotice(`Synced ${result.synced} message(s) to PodoCRM. Refresh CRM chats to see history.`);
       } else {

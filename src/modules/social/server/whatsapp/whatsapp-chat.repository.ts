@@ -115,10 +115,10 @@ export const whatsappChatRepository = {
     });
   },
 
-  /** Most recent messages across chats (for PodoCRM history backfill), oldest→newest. */
-  async listRecentWithConversation(organizationId: string, take = 400) {
+  /** Most recent messages of one business number (for PodoCRM history backfill), oldest→newest. */
+  async listRecentWithConversation(organizationId: string, phoneNumberId: string, take = 400) {
     const rows = await prisma.whatsAppMessage.findMany({
-      where: { organizationId },
+      where: { organizationId, phoneNumberId },
       include: {
         conversation: { select: { waId: true, contactName: true } },
       },
