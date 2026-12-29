@@ -70,13 +70,7 @@ scripts/backup-uploads.sh          # make today's copy
 
 Each day gets a folder in `~/podo-backups/uploads/`, and the last 14 are kept (`KEEP_DAYS`). Unchanged files are hard links, so only the first copy is as big as `uploads`; after that a day costs what was added. The copy is not made when less than 4000 MB would stay free, because a deploy needs 3000 MB. A file deleted in the app is gone from the copies 14 days later.
 
-Every night, in `crontab -e` of the user that runs PM2:
-
-```
-30 2 * * * /var/www/podo-social/scripts/backup-uploads.sh >> ~/podo-backups/uploads.log 2>&1
-```
-
-Run it once by hand first: it makes the folder that the log goes to. If `.env` sets `UPLOAD_DIRECTORY`, put the same value in front of the command, because the script does not read `.env`.
+The background worker makes the copy every night at 2:30 IST, and the first one right after the start. `/admin` shows the last copy, its size, the free disk and why a run failed; the queue is `platform-files-backup` in `/api/health/ready`. The script takes `UPLOAD_DIRECTORY` from the environment of the worker. By hand, set it in front of the command if `.env` has it.
 
 To get files back, copy them without overwriting: `cp -an ~/podo-backups/uploads/YYYY-MM-DD/. /var/www/podo-social/uploads/`.
 

@@ -9,8 +9,7 @@
 #
 # Usage: ./scripts/backup-uploads.sh          make today's copy
 #        ./scripts/backup-uploads.sh --size   only say how big it would be, change nothing
-# Every night at 2:30 (crontab -e, server clock):
-#        30 2 * * * /path/to/app/scripts/backup-uploads.sh >> ~/podo-backups/uploads.log 2>&1
+# The background worker runs it every night at 2:30 IST (admin/server/files-backup.worker.ts).
 # Env overrides: UPLOAD_DIRECTORY (as in .env), BACKUP_DIR, KEEP_DAYS, MIN_FREE_MB
 
 set -euo pipefail
@@ -36,6 +35,10 @@ UPLOADS="$(cd "$UPLOADS" && pwd -P)"
 last_copy() {
   [[ -d "$BACKUP_DIR" ]] || return 0
   find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20??-??-??' | sort | tail -n 1
+}
+
+free_mb() {
+  df -Pm "$BACKUP_DIR" | awk 'NR==2 { print $4 }'
 }
 
 mb_of() {
@@ -71,7 +74,7 @@ exec 9>"$BACKUP_DIR/.lock"
 flock -n 9 || fail "Another copy is running."
 
 # The site needs the disk more than the backup does, and a deploy stops below 3000 MB free.
-FREE_MB="$(df -Pm "$BACKUP_DIR" | awk 'NR==2 { print $4 }')"
+FREE_MB="$(free_mb)"
 ((FREE_MB - NEW_MB >= MIN_FREE_MB)) ||
   fail "Not enough disk: $FREE_MB MB free, $NEW_MB MB needed, $MIN_FREE_MB MB must stay free."
 
@@ -103,4 +106,4 @@ MISSING="$( (cd "$UPLOADS" && find . -type f -mmin +5 -printf '%P\0') |
   while IFS= read -r -d '' name; do [[ -f "$TODAY/$name" ]] || echo "$name"; done | wc -l)"
 ((MISSING == 0)) || fail "$MISSING files are missing in $TODAY."
 
-echo "OK: $TODAY, $(find "$TODAY" -type f | wc -l) files, all copies together $(mb_of "$BACKUP_DIR") MB"
+echo "OK: $TODAY, $(find "$TODAY" -type f | wc -l) files. All copies together $(mb_of "$BACKUP_DIR") MB, $(free_mb) MB free on the disk."
