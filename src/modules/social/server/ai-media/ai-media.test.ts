@@ -5,7 +5,7 @@ vi.mock('@/shared/server/audit.service', () => ({ logAudit: vi.fn() }));
 vi.mock('../ai/ai-settings.service', () => ({ aiSettingsService: { resolveGeminiKey: vi.fn() } }));
 vi.mock('../ai/brand-kit.service', () => ({ brandKitService: { get: vi.fn() } }));
 vi.mock('../media/media.repository', () => ({ mediaRepository: { findUsable: vi.fn() } }));
-vi.mock('../media/media.service', () => ({ mediaService: { upload: vi.fn() } }));
+vi.mock('../media/media.service', () => ({ mediaService: { upload: vi.fn(), remove: vi.fn() } }));
 vi.mock('../media/platform-resize', () => ({ bufferToReadableStream: vi.fn() }));
 vi.mock('../storage/local-file-response', () => ({ createLocalFileResponse: vi.fn() }));
 vi.mock('../storage/storage.factory', () => {
@@ -152,6 +152,7 @@ describe('real people', () => {
     await expect(aiMediaService.makeClip(client, 'u', body)).rejects.toThrow(/not approved/);
     expect(db.socialAiConsent.findFirst.mock.calls[0][0].where).toEqual({
       id: 'k1',
+      kind: 'PHOTO',
       organizationId: 'org',
       customerId: 'c1',
       status: 'APPROVED',
@@ -164,6 +165,16 @@ describe('real people', () => {
       aiMediaService.saveVideo(client, ['j1'], { fileName: 'a.mp4', body: null })
     ).rejects.toThrow(/Ravi/);
     expect(mediaService.upload).not.toHaveBeenCalled();
+  });
+
+  it('do not stay in a video when the consent is withdrawn during the upload', async () => {
+    jobs.findMany.mockResolvedValueOnce([{ consent: { status: 'APPROVED', personName: 'Ravi' } }]);
+    jobs.findMany.mockResolvedValueOnce([{ consent: { status: 'WITHDRAWN', personName: 'Ravi' } }]);
+    vi.mocked(mediaService.upload).mockResolvedValueOnce({ id: 'm9' } as never);
+    await expect(
+      aiMediaService.saveVideo(client, ['j1'], { fileName: 'a.mp4', body: null })
+    ).rejects.toThrow(/Ravi/);
+    expect(mediaService.remove).toHaveBeenCalledWith(client.scope, 'm9');
   });
 
   it('are not shown any more after the consent is withdrawn', async () => {

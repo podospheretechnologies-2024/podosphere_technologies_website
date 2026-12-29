@@ -974,7 +974,7 @@ model SocialAiMediaJob {
   prompt         String              @db.Text
   /// Voice: { voiceId, style }. Clip: { seconds, shape, dialogue, dialogueLanguage, referenceMediaId }.
   options        Json
-  /// Set when the clip shows a real person; that consent must be approved.
+  /// Set when the clip shows a real person or the voice is a copy; that consent must be approved.
   consentId      String?
   /// Highest expected cost until the run is over, then the cost of what was made.
   costUsd        Decimal             @db.Decimal(10, 4)
@@ -1004,14 +1004,24 @@ enum SocialAiConsentStatus {
   WITHDRAWN
 }
 
-// A real person's recorded yes to an AI video with their face. An admin listens to it first.
+enum SocialAiConsentKind {
+  PHOTO
+  VOICE
+}
+
+// A real person's recorded yes to an AI video with their face, or to a copy of their voice. An admin
+// listens to it first.
 model SocialAiConsent {
   id             String                @id @default(uuid())
+  kind           SocialAiConsentKind   @default(PHOTO)
   organizationId String
   customerId     String
   personName     String                @db.VarChar(120)
   purpose        String                @db.VarChar(300)
-  recordingKey   String                @db.VarChar(255)
+  /// A voice is copied from this same recording, so withdrawing a voice deletes the file.
+  recordingKey   String?               @db.VarChar(255)
+  /// Voice: four digits the person reads out, so an old recording cannot be used.
+  spokenCode     String?               @db.VarChar(4)
   status         SocialAiConsentStatus @default(WAITING)
   createdById    String?
   reviewedById   String?

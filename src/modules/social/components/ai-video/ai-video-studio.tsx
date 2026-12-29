@@ -14,6 +14,7 @@ import { LimitCard } from './limit-card';
 import { RunsList } from './runs-list';
 import { VideoBuilder } from './video-builder';
 import { VoiceForm } from './voice-form';
+import { VoicesCard } from './voices-card';
 
 type Tab = 'voice' | 'clip';
 
@@ -62,10 +63,11 @@ function ClientStudio({ clientId }: { clientId: string }) {
 
   const refresh = () => void mutate();
   const leftUsd = Math.max(0, data.limitUsd - data.spentUsd);
+  const on = data.limitUsd > 0;
+  const voices = data.consents.filter((consent) => consent.kind === 'voice');
   const ready = (id: string | null) =>
-    data.jobs.find(
-      (job) => job.id === id && job.status === 'ready' && !job.consentWithdrawn
-    ) ?? null;
+    data.jobs.find((job) => job.id === id && job.status === 'ready' && !job.consentWithdrawn) ??
+    null;
   const startedVoice = (id: string) => {
     setVoiceJobId(id);
     refresh();
@@ -104,6 +106,7 @@ function ClientStudio({ clientId }: { clientId: string }) {
                 clientId={clientId}
                 canMake={data.payer !== null}
                 leftUsd={leftUsd}
+                copiedVoices={on ? voices.filter((voice) => voice.status === 'approved') : []}
                 onStarted={startedVoice}
               />
             </div>
@@ -112,7 +115,9 @@ function ClientStudio({ clientId }: { clientId: string }) {
                 clientId={clientId}
                 canMake={data.payer !== null}
                 leftUsd={leftUsd}
-                consents={data.consents.filter((consent) => consent.status === 'approved')}
+                consents={data.consents.filter(
+                  (consent) => consent.kind === 'photo' && consent.status === 'approved'
+                )}
                 onStarted={startedClip}
               />
             </div>
@@ -128,7 +133,10 @@ function ClientStudio({ clientId }: { clientId: string }) {
           />
         </div>
         <VideoBuilder
+          // The presenters to pick from depend on it.
+          key={on ? 'on' : 'off'}
           clientId={clientId}
+          photoPresenters={on}
           brand={data.brand}
           voiceJob={ready(voiceJobId)}
           clipJob={ready(clipJobId)}
@@ -137,13 +145,24 @@ function ClientStudio({ clientId }: { clientId: string }) {
         />
       </div>
 
-      <ConsentsCard
-        clientId={clientId}
-        clientName={data.clientName}
-        consents={data.consents}
-        canApprove={data.canManage}
-        onChanged={refresh}
-      />
+      <div className="grid gap-5 xl:grid-cols-2">
+        {(on || voices.length > 0) && (
+          <VoicesCard
+            clientId={clientId}
+            voices={voices}
+            on={on}
+            canApprove={data.canManage}
+            onChanged={refresh}
+          />
+        )}
+        <ConsentsCard
+          clientId={clientId}
+          clientName={data.clientName}
+          consents={data.consents.filter((consent) => consent.kind === 'photo')}
+          canApprove={data.canManage}
+          onChanged={refresh}
+        />
+      </div>
     </div>
   );
 }
