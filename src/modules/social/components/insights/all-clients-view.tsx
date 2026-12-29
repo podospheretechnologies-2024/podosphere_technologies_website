@@ -43,7 +43,7 @@ const COLUMNS: Record<InsightSourceKey, Column[]> = {
     { label: 'ROAS', value: (c) => times(c.metaAds.roas) },
     { label: 'Clicks', value: (c) => count(c.metaAds.clicks) },
   ],
-  // Google Ads is read live per client, so the list only says whether it is linked.
+  // The Google Ads numbers of a client come with its own view; the list says if it is linked.
   googleAds: [{ label: 'Linked accounts', value: (c) => count(c.googleAds.accounts) }],
   social: [
     { label: 'Followers', value: (c) => channelSum(c, 'followers') },

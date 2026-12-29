@@ -18,6 +18,7 @@ vi.mock('@/shared/lib/prisma', () => {
 });
 
 import { prisma } from '@/shared/lib/prisma';
+import { googleAdsService } from '../google-ads/google-ads.service';
 import { clientsSummary, overview } from './growth.service';
 import { sessionsInRange } from './growth-metrics';
 
@@ -118,6 +119,60 @@ describe('ad money on the Growth desk', () => {
     db.socialCustomer.findMany.mockResolvedValueOnce([{ id: 'c', name: 'C', clientType: null }]);
     const [row] = await clientsSummary(GC.scope, { includeAds: false });
     expect(row).toMatchObject({ adsVisible: false, spend7d: null, roas7d: null, metaRoas7d: null });
+  });
+});
+
+describe('Google Ads on the Growth desk', () => {
+  const google = vi.mocked(googleAdsService.overview);
+  const saved = (more: object = {}) =>
+    google.mockResolvedValue({
+      account: { timeZone: 'Asia/Kolkata' },
+      readAt: '2026-12-02T01:00:00.000Z',
+      savedFrom: null,
+      totals: { spend: 250.5, leads: 3.75 },
+      daily: [{ date: '2026-12-01', spend: 250.5, clicks: 120 }],
+      campaigns: [
+        { id: '11', name: 'Diwali', status: 'ACTIVE', spend: 250.5, leads: 3.75, ctr: 4 },
+      ],
+      ...more,
+    } as never);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    accounts([], []);
+    db.adAccount.findMany.mockResolvedValue([]);
+    db.socialGoogleAdsAccount.findMany.mockResolvedValue([
+      { googleCustomerId: '1', name: 'G', currency: 'INR' },
+    ]);
+  });
+
+  it('takes the saved numbers of the same dates', async () => {
+    saved();
+    const desk = await overview(GC, DAY);
+    expect(desk).toMatchObject({
+      hasGoogleAds: true,
+      googleError: null,
+      totals: { googleSpend: 250.5, googleConversions: 3.75, spend: 250.5 },
+    });
+    expect(desk.googleCampaigns).toMatchObject([{ id: 'google:11', spend: 250.5, ctr: 0.04 }]);
+    expect(google.mock.calls[0][2]).toEqual({
+      mode: 'range',
+      since: '2026-12-01',
+      until: '2026-12-01',
+    });
+  });
+
+  it('gives no number for dates that are not saved in full, and says why', async () => {
+    saved({ savedFrom: '2026-12-01' });
+    const older = await overview(GC, { ...DAY, from: '2026-11-01' });
+    expect(older.googleError).toBe('Google Ads numbers are saved from 1 Dec 2026 only.');
+    expect(older.totals).toMatchObject({ googleSpend: null, googleConversions: null });
+
+    // Read at 23:30 in India, so the last half hour of the period is not in it.
+    saved({ readAt: '2026-12-01T18:00:00.000Z' });
+    expect((await overview(GC, DAY)).googleError).toBe(
+      'Google Ads was last read on 1 Dec 2026, before these dates ended.'
+    );
   });
 });
 

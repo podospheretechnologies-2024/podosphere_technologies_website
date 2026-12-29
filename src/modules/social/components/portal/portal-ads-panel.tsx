@@ -1,9 +1,11 @@
 import { dayRangeLabel } from '@/shared/lib/day-label';
 import { formatMoneyParts } from '@/modules/social/lib/money-parts';
+import { oldNumbersText } from '@/modules/social/lib/saved-info';
 import {
   portalAdsService,
   type PortalAdsCampaign,
 } from '@/modules/social/server/portal/portal-ads.service';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 
 /** Exported for its test. */
 export function CampaignTable({
@@ -102,6 +104,7 @@ export async function PortalAdsPanel({
   customerId: string;
 }) {
   const ads = await portalAdsService.summary({ organizationId, customerId });
+  const old = oldNumbersText('Google Ads', ads.google.readAt, await orgTimeZone(organizationId));
   const nf = new Intl.NumberFormat('en-IN');
   const metaCurrency = ads.meta.accounts[0]?.currency ?? 'INR';
   const googleCurrency = ads.google.accounts[0]?.currency ?? metaCurrency;
@@ -192,9 +195,10 @@ export async function PortalAdsPanel({
               <p className="text-foreground mb-3 text-sm font-medium">
                 Google Ads · {ads.google.accounts.map((a) => a.name).join(', ')}
               </p>
+              {old ? <p className="text-foreground mb-4 text-sm">{old}</p> : null}
               {ads.google.error ? (
                 <div className="border-warning/40 bg-warning/10 text-warning mb-4 rounded-lg border p-3 text-sm">
-                  Google did not send its numbers just now. Open this page again in a few minutes.
+                  Not all Google Ads numbers for these dates are here yet. Please look again later.
                 </div>
               ) : null}
               <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

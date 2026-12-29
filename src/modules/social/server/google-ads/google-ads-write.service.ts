@@ -19,7 +19,9 @@ import {
   num,
   openGoogleAdsAccount,
   type GaqlRow,
-} from './google-ads.service';
+} from './google-ads-client';
+import { changeSavedRows } from './google-ads-report.service';
+import { googleEntityChanged } from './google-ads-sync';
 
 /*
  * Everything that changes a Google Ads account. Same safety as the Meta side (ads-write.service.ts):
@@ -228,6 +230,18 @@ function ownDailyBudget(budget: LiveEntity['budget']): { resourceName: string; m
   return { resourceName: budget.resourceName, micros };
 }
 
+/** Google has the change already, so a problem with our own copy must not look like a failed change. */
+async function updateSaved(update: () => Promise<void>): Promise<void> {
+  await update().catch((error) =>
+    console.error('[google-ads] a change is not in the saved numbers yet', error)
+  );
+}
+
+/** "customers/1/adGroupAds/20~30" is saved as "20~30". */
+const savedId = (resourceName: string) => resourceName.split('/').pop() ?? '';
+
+const EXCLUDED: Record<string, string> = { NONE: 'EXCLUDED', ADDED: 'ADDED_EXCLUDED' };
+
 const UPDATE_OPERATION: Record<GoogleAdsWriteKind, string> = {
   campaign: 'campaignOperation',
   ad_group: 'adGroupOperation',
@@ -261,6 +275,16 @@ export const googleAdsWriteService = {
                 status: status === 'ACTIVE' ? 'ENABLED' : 'PAUSED',
               },
             },
+          });
+          await updateSaved(async () => {
+            await googleEntityChanged(google.row.id, kind, savedId(live.resourceName), {
+              status: status === 'ACTIVE' ? 'ENABLED' : 'PAUSED',
+            });
+            if (kind === 'campaign') {
+              await changeSavedRows(google.row.id, 'campaigns', (row) =>
+                row.id === id ? { ...row, status } : row
+              );
+            }
           });
         });
         return { id, status };
@@ -296,6 +320,12 @@ export const googleAdsWriteService = {
           const now = budget.micros / MICROS;
           note({ before: { dailyBudget: now } });
           if (toMicros(expectedCurrent) !== budget.micros) {
+            // The page shows the saved budget: it has to be right after the reload asked for here.
+            await updateSaved(() =>
+              googleEntityChanged(google.row.id, 'campaign', id, {
+                budgetMicros: BigInt(budget.micros),
+              })
+            );
             throw new HttpError(
               409,
               `The daily budget in Google Ads is ${now} ${currency} now. Refresh the page and try again.`,
@@ -326,6 +356,9 @@ export const googleAdsWriteService = {
               update: { resourceName: budget.resourceName, amountMicros: next },
             },
           });
+          await updateSaved(() =>
+            googleEntityChanged(google.row.id, 'campaign', id, { budgetMicros: BigInt(next) })
+          );
         });
         return { id, dailyBudget: amount };
       }
@@ -371,6 +404,13 @@ export const googleAdsWriteService = {
                 }
           );
           note({ createdIds: [{ level: 'negative', id: made.split('/').pop() ?? made }] });
+          await updateSaved(() =>
+            changeSavedRows(google.row.id, 'search_terms', (row) =>
+              row.term === term && (level === 'campaign' ? row.campaignId : row.adGroupId) === id
+                ? { ...row, status: EXCLUDED[row.status] ?? row.status }
+                : row
+            )
+          );
         });
         return { id, term };
       }

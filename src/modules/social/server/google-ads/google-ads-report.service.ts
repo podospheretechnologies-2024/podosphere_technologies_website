@@ -1,4 +1,6 @@
 import 'server-only';
+import { Prisma } from '@/generated/prisma/client';
+import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
 import type {
   GoogleAdsReport,
@@ -8,18 +10,24 @@ import type {
 } from '../../types/google-ads';
 import { adsRange } from '../ads/ads-range';
 import type { AdsOverviewDateQuery } from '../ads/ads.schema';
+import { savedOrLoad } from '../saved-answers/saved-answer';
 import {
+  findGoogleAdsAccount,
+  GoogleAdsError,
   normalizeStatus,
   num,
   openGoogleAdsAccount,
+  readForSaving,
   type GaqlRow,
+  type GoogleAdsRun as Run,
+  type GoogleReadOptions,
   type Metrics,
-} from './google-ads.service';
+} from './google-ads-client';
 
 /*
- * The extra tables of a Google Ads account, one per call. Explorer access allows about 2,880
- * operations a day, so none of these run with the overview. Fields and the pages that confirm them:
- * docs/GOOGLE_ADS_SETUP.md.
+ * The extra tables of a Google Ads account, one per call. The answer is saved, and Google is asked
+ * again when somebody opens it a day later or presses Refresh. Form answers are the exception: they
+ * are never saved. Fields and the pages that confirm them: docs/GOOGLE_ADS_SETUP.md.
  */
 
 const ROWS = 500;
@@ -30,8 +38,17 @@ const LEADS = 200;
 const MICROS = 1_000_000;
 const NUMBERS = 'metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions';
 
-type Run = (query: string) => Promise<GaqlRow[]>;
-type Report<V extends GoogleAdsReportView> = Promise<GoogleAdsReport<V>>;
+type Table<V extends GoogleAdsReportView> = Pick<GoogleAdsReport<V>, 'rows' | 'note'>;
+type Report<V extends GoogleAdsReportView> = Promise<Table<V>>;
+
+/**
+ * For the second question of a table: without it when Google refuses the question, but not when a
+ * limit or a broken connection stopped it. That answer would be saved for a day.
+ */
+const unlessRefused = (error: unknown): null => {
+  if (error instanceof GoogleAdsError && error.googleStatus < 500) return null;
+  throw error;
+};
 
 const perConversion = (spend: number, conversions: number) =>
   conversions > 0 ? spend / conversions : null;
@@ -145,7 +162,7 @@ async function searchTermRows(run: Run, during: string): Report<'search_terms'> 
     // The terms stay when Google refuses this one.
     run(
       `SELECT search_term_view.search_term, segments.keyword.info.text, segments.keyword.info.match_type, ad_group.id, metrics.cost_micros FROM search_term_view WHERE ${during} ORDER BY metrics.cost_micros DESC LIMIT ${ROWS_TO_ADD_UP}`
-    ).catch(() => null),
+    ).catch(unlessRefused),
   ]);
   const keyOf = (row: GaqlRow) => JSON.stringify([row.adGroup?.id, row.searchTermView?.searchTerm]);
   // Most spend first, so the first keyword of a term is the one to show.
@@ -185,7 +202,7 @@ async function campaignRows(run: Run, during: string): Report<'campaigns'> {
     // Search campaigns only. Asked apart, so the other numbers stay when Google refuses this.
     run(
       `SELECT campaign.id, metrics.cost_micros, metrics.search_impression_share, metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share ${from}`
-    ).catch(() => null),
+    ).catch(unlessRefused),
   ]);
   const shareOf = new Map((shares ?? []).map((row) => [row.campaign?.id, row.metrics]));
   return {
@@ -359,9 +376,59 @@ export async function googleAdsReport<V extends GoogleAdsReportView>(
   scope: ClientScope,
   googleCustomerId: string,
   date: AdsOverviewDateQuery,
-  view: V
-): Report<V> {
-  const { row, run } = await openGoogleAdsAccount(scope, googleCustomerId);
-  const { since, until } = await adsRange(row.organizationId, date);
-  return READERS[view](run, `segments.date BETWEEN '${since}' AND '${until}'`);
+  view: V,
+  { fresh, later }: GoogleReadOptions = {}
+): Promise<GoogleAdsReport<V>> {
+  if (view === 'leads') {
+    const { run } = await openGoogleAdsAccount(scope, googleCustomerId);
+    const table = await READERS[view](run, '');
+    return { ...table, readAt: new Date().toISOString(), refreshing: false, notice: null };
+  }
+  const row = await findGoogleAdsAccount(scope, googleCustomerId);
+  const load = async () => {
+    const { since, until } = await adsRange(row.organizationId, date);
+    return readForSaving(row, (run) =>
+      READERS[view](run, `segments.date BETWEEN '${since}' AND '${until}'`)
+    );
+  };
+  // Suggestions are as they are now, whatever the dates.
+  const dates =
+    view === 'recommendations'
+      ? ''
+      : date.mode === 'range'
+        ? `${date.since}_${date.until}`
+        : date.datePreset;
+  const { answer, info } = await savedOrLoad<Table<V>>(
+    {
+      organizationId: row.organizationId,
+      provider: 'google_ads',
+      accountId: row.id,
+      kind: 'report',
+      key: `${view}:${dates}`,
+    },
+    load,
+    { source: 'Google', fresh, later }
+  );
+  return { ...answer.payload, ...info };
+}
+
+/** After a change here: puts it into the saved tables too, so that they do not show the old state. */
+export async function changeSavedRows<V extends Exclude<GoogleAdsReportView, 'leads'>>(
+  accountId: string,
+  view: V,
+  change: (row: GoogleAdsReportRows[V]) => GoogleAdsReportRows[V]
+): Promise<void> {
+  const saved = await prisma.socialSavedAnswer.findMany({
+    where: { provider: 'google_ads', accountId, kind: 'report', key: { startsWith: `${view}:` } },
+    select: { id: true, payload: true },
+  });
+  for (const { id, payload } of saved) {
+    const table = payload as unknown as Table<V> | null;
+    if (!table) continue;
+    const next = { ...table, rows: table.rows.map(change) };
+    await prisma.socialSavedAnswer.updateMany({
+      where: { id },
+      data: { payload: next as unknown as Prisma.InputJsonValue },
+    });
+  }
 }

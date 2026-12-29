@@ -1,20 +1,20 @@
-import { useState } from 'react';
 import useSWR from 'swr';
 import { apiFetch, fetcher } from '@/shared/lib/fetcher';
 import type { AdsDatePreset, AdsLeadButton } from '../config/ads';
 import type {
   AdAccountItem,
-  AdsAudienceItem,
+  AdsAudiencesResult,
   AdsCatalogsResult,
   AdsChangeLogItem,
   AdsEntityHistory,
-  AdsLeadFormPage,
+  AdsLeadFormsResult,
   AdsOverview,
   AdsReportBreakdown,
   AdsReportLevel,
   AdsReportResult,
 } from '../types/ads';
 import { useClientScopeKey } from './use-client-scope';
+import { useSaved } from './use-saved';
 
 export const ADS_ACCOUNTS_API_ROUTE = '/api/social/ads/accounts';
 
@@ -107,45 +107,19 @@ function dateQueryString(date: AdsOverviewDateInput) {
 }
 
 export function useAdsOverview(accountId: string | null, date: AdsOverviewDateInput) {
-  const scopeKey = useClientScopeKey();
-  const url = overviewKey(accountId, date);
-  const swr = useSWR<AdsOverview>(url ? [url, scopeKey] : null, ([path]) => fetcher(path), {
-    revalidateOnFocus: false,
-    keepPreviousData: true,
-  });
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  /** Reads from Meta again instead of the copy the server keeps for 15 minutes. */
-  const refresh = async () => {
-    if (!url) return;
-    setIsRefreshing(true);
-    try {
-      await swr.mutate(fetcher<AdsOverview>(`${url}&fresh=1`), { revalidate: false });
-    } catch {
-      // Shown by a normal reload of the same numbers.
-      await swr.mutate();
-    } finally {
-      setIsRefreshing(false);
-    }
-  };
-  return { ...swr, isRefreshing, refresh };
+  return useSaved<AdsOverview>(overviewKey(accountId, date), { keepPreviousData: true });
 }
 
 export function useAdAudiences(accountId: string | null) {
-  const scopeKey = useClientScopeKey();
-  const url = accountId ? `${ADS_ACCOUNTS_API_ROUTE}/${accountId}/audiences` : null;
-  return useSWR<{ audiences: AdsAudienceItem[] }>(
-    url ? [url, scopeKey] : null,
-    ([path]) => fetcher(path),
-    { revalidateOnFocus: false }
+  return useSaved<AdsAudiencesResult>(
+    accountId ? `${ADS_ACCOUNTS_API_ROUTE}/${accountId}/audiences` : null
   );
 }
 
 export function useAdCatalogs(accountId: string | null) {
-  const scopeKey = useClientScopeKey();
-  const url = accountId ? `${ADS_ACCOUNTS_API_ROUTE}/${accountId}/catalogs` : null;
-  return useSWR<AdsCatalogsResult>(url ? [url, scopeKey] : null, ([path]) => fetcher(path), {
-    revalidateOnFocus: false,
-  });
+  return useSaved<AdsCatalogsResult>(
+    accountId ? `${ADS_ACCOUNTS_API_ROUTE}/${accountId}/catalogs` : null
+  );
 }
 
 export function useAdsReport(
@@ -155,13 +129,11 @@ export function useAdsReport(
   breakdown: AdsReportBreakdown,
   compare: boolean
 ) {
-  const scopeKey = useClientScopeKey();
-  const url = accountId
-    ? `${ADS_ACCOUNTS_API_ROUTE}/${accountId}/report?${dateQueryString(date)}&level=${level}&breakdown=${breakdown}&compare=${compare ? '1' : '0'}`
-    : null;
-  return useSWR<AdsReportResult>(url ? [url, scopeKey] : null, ([path]) => fetcher(path), {
-    revalidateOnFocus: false,
-  });
+  return useSaved<AdsReportResult>(
+    accountId
+      ? `${ADS_ACCOUNTS_API_ROUTE}/${accountId}/report?${dateQueryString(date)}&level=${level}&breakdown=${breakdown}&compare=${compare ? '1' : '0'}`
+      : null
+  );
 }
 
 export async function setAdsEntityStatus(
@@ -250,12 +222,7 @@ export function useAdsChangeLog(accountId: string, route = ADS_ACCOUNTS_API_ROUT
 }
 
 export function useAdsLeadForms(accountId: string) {
-  const scopeKey = useClientScopeKey();
-  return useSWR<{ pages: AdsLeadFormPage[] }>(
-    [`${ADS_ACCOUNTS_API_ROUTE}/${accountId}/lead-forms`, scopeKey],
-    ([path]) => fetcher(path),
-    { revalidateOnFocus: false }
-  );
+  return useSaved<AdsLeadFormsResult>(`${ADS_ACCOUNTS_API_ROUTE}/${accountId}/lead-forms`);
 }
 
 export function useAdsEntityHistory(
@@ -264,12 +231,9 @@ export function useAdsEntityHistory(
   entityId: string | null,
   date: AdsOverviewDateInput
 ) {
-  const scopeKey = useClientScopeKey();
-  const url =
+  return useSaved<AdsEntityHistory>(
     accountId && kind && entityId
       ? `${ADS_ACCOUNTS_API_ROUTE}/${accountId}/entities/${entityId}?kind=${kind}&${dateQueryString(date)}`
-      : null;
-  return useSWR<AdsEntityHistory>(url ? [url, scopeKey] : null, ([path]) => fetcher(path), {
-    revalidateOnFocus: false,
-  });
+      : null
+  );
 }

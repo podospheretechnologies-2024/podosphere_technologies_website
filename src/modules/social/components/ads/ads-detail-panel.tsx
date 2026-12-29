@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { useAdsEntityHistory, type AdsOverviewDateInput } from '../../hooks/use-ads';
+import { savedNoteProps } from '../../hooks/use-saved';
 import type {
   AdsAdItem,
   AdsAdSetItem,
@@ -13,6 +14,7 @@ import type {
   AdsLeadItem,
   AdsLiveAd,
 } from '../../types/ads';
+import { SavedNote } from './saved-note';
 
 const count = new Intl.NumberFormat('en-IN');
 
@@ -142,7 +144,7 @@ function asAdItem(ad: AdsAdItem | AdsLiveAd): AdsAdItem {
     reach: null,
     frequency: null,
     cpm: null,
-    linkClicks: ad.clicks,
+    linkClicks: null,
     startsAt: null,
     endsAt: null,
     attributionLabel: null,
@@ -334,11 +336,12 @@ export function AdsDetailPanel({
                 <p className="text-muted-foreground text-xs">
                   Totals for the selected date range from Meta.
                 </p>
+                {history.data && <SavedNote {...savedNoteProps(history)} className="mt-1" />}
               </div>
               {history.isLoading && (
                 <p className="text-muted-foreground text-sm">Loading period totals…</p>
               )}
-              {history.error && (
+              {history.error && !history.data && (
                 <p className="text-danger text-sm">{history.error.message}</p>
               )}
               {history.data && (
@@ -359,7 +362,14 @@ export function AdsDetailPanel({
                         : '—'
                     }
                   />
-                  <MetricChip label="Reach" value={count.format(history.data.totals.reach)} />
+                  <MetricChip
+                    label="Reach"
+                    value={
+                      history.data.totals.reach === null
+                        ? '—'
+                        : count.format(history.data.totals.reach)
+                    }
+                  />
                   <MetricChip
                     label="Cost / lead"
                     value={
@@ -554,7 +564,14 @@ function CampaignDetails({
           }
         />
         <Field label="Clicks" value={count.format(campaign.clicks)} />
-        <Field label="Landing page views" value={count.format(campaign.landingPageViews)} />
+        <Field
+          label="Landing page views"
+          value={
+            campaign.extra && campaign.extra.landingPageViews === null
+              ? '—'
+              : count.format(campaign.landingPageViews)
+          }
+        />
         <Field label="Reach" value={campaign.reach == null ? '—' : count.format(campaign.reach)} />
         <Field label="Attribution" value={campaign.attributionLabel ?? '—'} />
         <Field label="Bid strategy" value={campaign.bidStrategyLabel ?? '—'} />

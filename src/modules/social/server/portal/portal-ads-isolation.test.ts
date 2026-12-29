@@ -24,6 +24,7 @@ vi.mock('@/shared/lib/prisma', () => {
 });
 
 import { prisma } from '@/shared/lib/prisma';
+import { googleAdsService } from '../google-ads/google-ads.service';
 import { portalAdsService } from './portal-ads.service';
 
 const ORG = 'org-a';
@@ -84,7 +85,10 @@ describe('portal ads tenant isolation', () => {
       entityId,
       _sum: { spend, impressions: BigInt(10), clicks: 1, leads: 2, purchases: 0 },
     });
-    db.adInsightDaily.groupBy.mockResolvedValue([row('acc-a', 'c1', 1000), row('acc-us', 'c2', 30)]);
+    db.adInsightDaily.groupBy.mockResolvedValue([
+      row('acc-a', 'c1', 1000),
+      row('acc-us', 'c2', 30),
+    ]);
     const { meta } = await portalAdsService.summary(
       { organizationId: ORG, customerId: CLIENT_A },
       { showSpend: true }
@@ -110,7 +114,44 @@ describe('portal ads tenant isolation', () => {
     db.socialGoogleAdsAccount.findMany.mockResolvedValueOnce([
       { name: 'G', currency: 'INR', googleCustomerId: '1' },
     ]);
-    const { google } = await portalAdsService.summary({ organizationId: ORG, customerId: CLIENT_A });
-    expect(google).toMatchObject({ spend: null, impressions: null, clicks: null, conversions: null });
+    const { google } = await portalAdsService.summary({
+      organizationId: ORG,
+      customerId: CLIENT_A,
+    });
+    expect(google).toMatchObject({
+      spend: null,
+      impressions: null,
+      clicks: null,
+      conversions: null,
+    });
+  });
+
+  it('never shows a client what the API of Google said, only when it was read', async () => {
+    const overview = vi.mocked(googleAdsService.overview);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const accounts = [{ name: 'G', currency: 'INR', googleCustomerId: '1' }];
+    const summary = () => {
+      db.socialGoogleAdsAccount.findMany.mockResolvedValueOnce(accounts);
+      return portalAdsService.summary({ organizationId: ORG, customerId: CLIENT_A });
+    };
+    overview.mockRejectedValueOnce(new Error('Google Ads: The caller does not have permission'));
+    const { google: failed } = await summary();
+    expect(failed).toMatchObject({
+      error: 'The Google Ads numbers are not here right now.',
+      readAt: null,
+    });
+
+    const readAt = '2026-12-01T06:00:00.000Z';
+    const totals = { spend: 5, impressions: 10, clicks: 2, leads: 1 };
+    const page = { totals, campaigns: [], savedFrom: null, readAt, notice: 'Google Ads: refused' };
+    overview.mockResolvedValueOnce(page as never);
+    const { google } = await summary();
+    expect(google).toMatchObject({ clicks: 2, error: null, readAt });
+    expect(JSON.stringify(google)).not.toContain('refused');
+
+    // A part of the 30 days would look like all of them.
+    overview.mockResolvedValueOnce({ ...page, savedFrom: '2026-11-28' } as never);
+    expect((await summary()).google).toMatchObject({ clicks: null, conversions: null });
+    warn.mockRestore();
   });
 });

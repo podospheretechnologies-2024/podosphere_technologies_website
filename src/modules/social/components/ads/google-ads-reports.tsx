@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import type { AdsOverviewDateInput } from '../../hooks/use-ads';
 import { useGoogleAdsReport } from '../../hooks/use-google-ads';
+import { savedNoteProps } from '../../hooks/use-saved';
 import type {
   GoogleAdsCampaignItem,
   GoogleAdsReport,
@@ -19,8 +20,9 @@ import {
   StatusPill,
   type GoogleAdsColumn,
 } from './google-ads-table';
+import { SavedNote } from './saved-note';
 
-/** The tabs after the overview. Each one asks Google only when it is opened. */
+/** The tabs after the overview. Each one is read only when it is opened. */
 export const GOOGLE_ADS_TABS = [
   { id: 'search_terms', label: 'Search terms' },
   { id: 'keywords', label: 'Keywords' },
@@ -304,12 +306,13 @@ export function GoogleAdsReportTab({
 }) {
   const [split, setSplit] = useState<(typeof BREAKDOWNS)[number]['id']>('devices');
   const view = tab === 'breakdown' ? split : tab;
-  const { data, error, isValidating, mutate } = useGoogleAdsReport(accountId, view, date);
+  const saved = useGoogleAdsReport(accountId, view, date);
+  const { data, error } = saved;
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-1">
-        {tab === 'breakdown' &&
-          BREAKDOWNS.map((item) => (
+      {tab === 'breakdown' && (
+        <div className="flex flex-wrap items-center gap-1">
+          {BREAKDOWNS.map((item) => (
             <Button
               key={item.id}
               size="sm"
@@ -319,26 +322,29 @@ export function GoogleAdsReportTab({
               {item.label}
             </Button>
           ))}
-        <Button
-          size="sm"
-          variant="ghost"
-          className="ml-auto"
-          disabled={isValidating}
-          onClick={() => void mutate()}
-        >
-          {isValidating ? 'Loading…' : 'Read again'}
-        </Button>
-      </div>
-      {error && (
+        </div>
+      )}
+      {data && <SavedNote {...savedNoteProps(saved)} />}
+      {error && !data && (
         <p
           role="alert"
           className="border-danger/40 bg-danger/10 text-danger rounded-xl border px-3 py-2.5 text-sm"
         >
-          {error.message}
+          {error.message}{' '}
+          <button
+            type="button"
+            className="underline"
+            disabled={saved.isValidating}
+            onClick={() => void saved.mutate()}
+          >
+            {saved.isValidating ? 'Loading…' : 'Try again'}
+          </button>
         </p>
       )}
       {!data && !error && (
-        <p className="text-muted-foreground text-sm">Loading live data from Google Ads…</p>
+        <p className="text-muted-foreground text-sm">
+          Loading the table. The first time Google is asked, which can take a moment.
+        </p>
       )}
       {data && <GoogleAdsReportTable key={view} view={view} report={data} {...props} />}
     </div>

@@ -281,7 +281,7 @@ function ClientDesk({
             : null,
           data.hasGoogleAds
             ? data.googleError
-              ? 'Google could not be read'
+              ? 'Google numbers are missing'
               : `Google ${money(data.totals.googleSpend, data.googleCurrency ?? currency)}`
             : null,
         ]

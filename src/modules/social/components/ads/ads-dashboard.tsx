@@ -210,7 +210,7 @@ function MetaAdsDashboard() {
     if (!accountId) return;
     if (
       !window.confirm(
-        'Disconnect this ad account token? Campaign data will stop syncing until you reconnect.'
+        'Disconnect this ad account token? Its saved numbers stop updating until you reconnect.'
       )
     ) {
       return;
@@ -261,10 +261,10 @@ function MetaAdsDashboard() {
 
   const needsReconnect =
     Boolean(selectedAccount?.refreshNeeded) ||
-    (Boolean(overview.error?.message) &&
-      /expired or revoked|press Reconnect/i.test(
-        overview.error?.message ?? ''
-      ));
+    // With saved numbers on the page the reason is in their line, not in an error.
+    [overview.error?.message, overview.refreshError, shown?.notice].some((text) =>
+      /expired or revoked|press Reconnect/i.test(text ?? '')
+    );
 
   const connectButton = oauthConfigured ? (
     <button
@@ -416,7 +416,17 @@ function MetaAdsDashboard() {
       )}
       {overview.error && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#FECACA] bg-[#FEF2F2] px-4 py-2 text-sm text-[#DC2626]">
-          <p className="min-w-0 flex-1">{overview.error.message}</p>
+          <p role="alert" className="min-w-0 flex-1">
+            {overview.error.message}{' '}
+            <button
+              type="button"
+              className="underline"
+              disabled={overview.isValidating}
+              onClick={() => void overview.mutate()}
+            >
+              {overview.isValidating ? 'Loading…' : 'Try again'}
+            </button>
+          </p>
           {!isAdmin ? null : needsReconnect && oauthConfigured ? (
             <button
               type="button"
@@ -440,7 +450,7 @@ function MetaAdsDashboard() {
       )}
       {!shown && !overview.error && (
         <div className="flex flex-1 items-center justify-center text-sm text-[#606770]">
-          Loading live data from Meta…
+          Loading the numbers. The first time this can take a minute.
         </div>
       )}
       {shown && (
@@ -458,8 +468,10 @@ function MetaAdsDashboard() {
           onUntil={setUntil}
           onSelectDetail={(selection) => setOpenDetail({ accountId, selection })}
           onRefresh={() => void overview.refresh()}
+          onChanged={overview.reload}
           canChangeStatus={isAdmin}
-          isRefreshing={overview.isValidating || overview.isRefreshing}
+          isRefreshing={overview.isRefreshing || overview.isLoading}
+          refreshError={overview.refreshError}
         />
       )}
 
