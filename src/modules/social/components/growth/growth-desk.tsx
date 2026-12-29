@@ -32,6 +32,7 @@ import { IdeasTab, IdeaBoxTab } from './growth-ideas';
 import { ChangeLogTab } from './growth-changelog';
 import { ReportsTab } from './growth-reports';
 import { SettingsTab } from './growth-settings';
+import { ProductPostsTab } from './product-post/product-posts-tab';
 
 const PRESETS = [
   { id: '7d', label: 'Last 7 days' },
@@ -619,6 +620,7 @@ function ClientDesk({
       {tab === 'blogs' && (
         <BlogsTab onChange={() => void mutate()} storeConnected={data.store.connected} />
       )}
+      {tab === 'products' && <ProductPostsTab />}
       {tab === 'images' && <ImagesTab brand={data.client.name} />}
       {tab === 'website' && <WebsiteTab query={query} websiteMode={websiteMode} />}
       {tab === 'ideas' && <IdeasTab />}
