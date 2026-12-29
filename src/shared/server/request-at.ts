@@ -4,9 +4,23 @@ import http from 'node:http';
 import https from 'node:https';
 import type { LookupFunction } from 'node:net';
 import { pipeline, Readable } from 'node:stream';
-import { createBrotliDecompress, createGunzip } from 'node:zlib';
+import { constants, createBrotliDecompress, createGunzip } from 'node:zlib';
 
 const NO_BODY = new Set([204, 205, 304]);
+
+/** An answer that ends too early gives what came until then, as `fetch` does. */
+function unpackerOf(encoding: string | undefined) {
+  if (!encoding || encoding === 'identity') return null;
+  if (encoding === 'gzip' || encoding === 'x-gzip') {
+    const flush = constants.Z_SYNC_FLUSH;
+    return createGunzip({ flush, finishFlush: flush });
+  }
+  if (encoding === 'br') {
+    const flush = constants.BROTLI_OPERATION_FLUSH;
+    return createBrotliDecompress({ flush, finishFlush: flush });
+  }
+  throw new Error(`Packed in a way that was not asked for: ${encoding}`);
+}
 
 /**
  * One request to exactly the addresses that were checked. `fetch` would look the name up again, and
@@ -35,32 +49,34 @@ export function requestAt(
         agent: false,
       },
       (message) => {
-        // A few sites answer with numbers of their own, which a Response does not take.
-        const code = message.statusCode ?? 0;
-        const status = code >= 200 && code <= 599 ? code : 502;
-        const received = new Headers();
-        for (let index = 0; index < message.rawHeaders.length; index += 2) {
-          received.append(message.rawHeaders[index], message.rawHeaders[index + 1]);
+        try {
+          // A few sites answer with numbers of their own, which a Response does not take.
+          const code = message.statusCode ?? 0;
+          const status = code >= 200 && code <= 599 ? code : 502;
+          const received = new Headers();
+          for (let index = 0; index < message.rawHeaders.length; index += 2) {
+            received.append(message.rawHeaders[index], message.rawHeaders[index + 1]);
+          }
+          if (NO_BODY.has(status) || init.method === 'HEAD') {
+            message.resume();
+            resolve(new Response(null, { status, headers: received }));
+            return;
+          }
+          const encoding = received.get('content-encoding')?.trim().toLowerCase();
+          const unpack = unpackerOf(encoding);
+          // An error of one side ends the other; the reader of the body gets to know it there.
+          const body = unpack ? pipeline(message, unpack, () => undefined) : message;
+          const stream = Readable.toWeb(body) as ReadableStream<Uint8Array>;
+          resolve(new Response(stream, { status, headers: received }));
+        } catch (error) {
+          request.destroy();
+          reject(error);
         }
-        if (NO_BODY.has(status) || init.method === 'HEAD') {
-          message.resume();
-          resolve(new Response(null, { status, headers: received }));
-          return;
-        }
-        const encoding = received.get('content-encoding')?.trim().toLowerCase();
-        const unpack =
-          encoding === 'gzip'
-            ? createGunzip()
-            : encoding === 'br'
-              ? createBrotliDecompress()
-              : null;
-        // An error of one side ends the other; the reader of the body gets to know it there.
-        const body = unpack ? pipeline(message, unpack, () => undefined) : message;
-        const stream = Readable.toWeb(body) as ReadableStream<Uint8Array>;
-        resolve(new Response(stream, { status, headers: received }));
       }
     );
     request.on('error', reject);
+    // A server that wants to switch protocols (101) ends the request with no answer and no error.
+    request.on('close', () => reject(new Error('Closed without an answer')));
     request.end(init.body);
   });
 }
