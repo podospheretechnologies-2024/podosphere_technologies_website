@@ -1,6 +1,7 @@
 import { apiFetch } from '@/shared/lib/fetcher';
 import { TRENDS_API_ROUTE, type TrendKind, type TrendRegion } from '../config/trends';
 import type { TrendFeedItem } from '../types/trend';
+import type { OwnVersion } from '../types/trend-reels';
 
 export const TREND_FEEDS_API_ROUTE = `${TRENDS_API_ROUTE}/feeds`;
 
@@ -10,7 +11,7 @@ export function trendsUrl(clientId: string, { path = '', older = false } = {}): 
   return `${TRENDS_API_ROUTE}${path}?${query}`;
 }
 
-function send<T>(url: string, method: 'POST' | 'PATCH', body: unknown): Promise<T> {
+function send<T>(url: string, method: 'POST' | 'PATCH' | 'PUT', body: unknown): Promise<T> {
   return apiFetch<T>(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
@@ -68,6 +69,28 @@ export function removeTrendFeed(id: string): Promise<void> {
   return apiFetch(`${TREND_FEEDS_API_ROUTE}/${id}`, { method: 'DELETE' });
 }
 
+export function addTrendAccount(
+  clientId: string,
+  username: string
+): Promise<{ note: string | null }> {
+  return send(trendsUrl(clientId, { path: '/accounts' }), 'POST', { username });
+}
+
+export function removeTrendAccount(clientId: string, id: string): Promise<void> {
+  return apiFetch(trendsUrl(clientId, { path: `/accounts/${id}` }), { method: 'DELETE' });
+}
+
+export function makeOwnVersion(
+  clientId: string,
+  input: { accountId: string; reelId: string; ai: boolean }
+): Promise<OwnVersion> {
+  return send(trendsUrl(clientId, { path: '/reels/version' }), 'POST', input);
+}
+
+export function setYouTubeTopic(clientId: string, topic: string): Promise<{ note: string | null }> {
+  return send(trendsUrl(clientId, { path: '/youtube' }), 'PUT', { topic });
+}
+
 /** "27 Dec, 7:00 am" */
 export function trendTimeLabel(iso: string): string {
   return new Date(iso).toLocaleString('en-IN', {
@@ -85,6 +108,13 @@ export function trendDateLabel(iso: string): string {
     month: 'short',
     year: 'numeric',
   });
+}
+
+/** "12.4K", "3.1L": short, the way people in India read big numbers. */
+export function shortNumber(value: number): string {
+  return new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: 1 }).format(
+    value
+  );
 }
 
 export function errorText(error: unknown): string {

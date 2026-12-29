@@ -3,6 +3,7 @@ import { Worker, type Job } from 'bullmq';
 import { prisma } from '@/shared/lib/prisma';
 import { createQueueConnection } from '@/shared/lib/queue';
 import { purgeSaved, WaitUntilError } from '../saved-answers/saved-answer';
+import { isStopping, setStopping, StoppedError } from '../saved-answers/stop';
 import { RUNNING_ACCOUNT_STATUS } from './ads-coverage';
 import { AdsAuthError } from './ads-graph';
 import {
@@ -64,6 +65,7 @@ async function forEveryAccount(
     select: ACCOUNT_FIELDS,
   });
   for (const account of accounts) {
+    if (isStopping()) return;
     try {
       const token = await tokenOf(account);
       const error = token && (await run(account, token));
@@ -97,6 +99,8 @@ export async function readOlderDays({ adAccountId, since }: AdsRangeJob): Promis
   const token = account && (await tokenOf(account));
   if (!token) return;
   const error = await syncNumbersBack(account, token, since);
+  // Failed, so the queue gives this job to the next worker. The hourly jobs start there anyway.
+  if (error instanceof StoppedError) throw error;
   if (error) logStop('older days', account, error);
   await noteNumbersRead(account);
 }
@@ -115,6 +119,7 @@ function processJob(job: Job) {
 }
 
 export async function startAdsWorker(): Promise<{ close(): Promise<void> }> {
+  setStopping(false);
   const queue = getAdsQueue();
   await queue.upsertJobScheduler(
     ADS_JOB.syncStructure,
@@ -148,6 +153,8 @@ export async function startAdsWorker(): Promise<{ close(): Promise<void> }> {
 
   return {
     async close() {
+      // Before the wait for the running jobs: pm2 gives the worker 15 seconds.
+      setStopping(true);
       await worker.close();
       await closeAdsQueue();
     },

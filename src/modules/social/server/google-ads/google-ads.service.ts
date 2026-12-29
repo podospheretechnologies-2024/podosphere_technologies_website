@@ -356,7 +356,7 @@ export const googleAdsService = {
       });
     const wasRead = (await readSaved<GoogleNumbers>(numbersRef(row))).payload !== null;
     const { answer, info } = wasRead && !fresh ? await numbers() : await inTurn(row.id, numbers);
-    const { from, problem } = await readOlderDays(row, since, answer.payload.from);
+    const { from, problem } = await readOlderDays(row, { since, until }, answer.payload.from);
     const missing = from > since;
     const extra = missing ? [savedOnlyFrom(from), problem] : [];
     return {

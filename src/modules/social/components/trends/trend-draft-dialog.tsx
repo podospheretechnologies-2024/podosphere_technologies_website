@@ -2,7 +2,7 @@
 
 import dayjs from 'dayjs';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input, inputClass } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
@@ -22,7 +22,14 @@ const DEFAULT_HOUR = 11;
 interface TrendDraftDialogProps {
   open: boolean;
   clientId: string;
-  source: { item: Pick<TrendItem, 'id' | 'title' | 'kind'>; idea: TrendIdea | null } | null;
+  source: {
+    item: Pick<TrendItem, 'id' | 'title' | 'kind'>;
+    idea: TrendIdea | null;
+    /** What is in the caption at first when there is no idea. */
+    startText?: string;
+    /** Shown above the form. */
+    note?: ReactNode;
+  } | null;
   onClose: () => void;
   onMade: () => void;
 }
@@ -36,7 +43,7 @@ export function TrendDraftDialog({
   onMade,
 }: TrendDraftDialogProps) {
   const { data } = useChannels();
-  const [content, setContent] = useState(source?.idea?.caption ?? '');
+  const [content, setContent] = useState(source?.idea?.caption ?? source?.startText ?? '');
   const [channelIds, setChannelIds] = useState<string[]>([]);
   const [date, setDate] = useState(() =>
     dayjs().add(1, 'day').hour(DEFAULT_HOUR).minute(0).format('YYYY-MM-DDTHH:mm')
@@ -104,6 +111,7 @@ export function TrendDraftDialog({
             void submit();
           }}
         >
+          {source?.note}
           <label className="block space-y-1.5 text-sm font-medium">
             <span>Caption</span>
             <textarea

@@ -24,7 +24,9 @@ import { TrendDraftDialog } from './trend-draft-dialog';
 import { TrendFeedsDialog } from './trend-feeds-dialog';
 import { TrendIdeasPanel } from './trend-ideas-panel';
 import { TrendList } from './trend-list';
+import { TrendReels } from './trend-reels';
 import { TrendOccasions, TrendSources } from './trend-side';
+import { YouTubeTrends } from './youtube-trends';
 
 export function TrendsPage() {
   const { selectedClientId, clients } = useClientScope();
@@ -39,13 +41,32 @@ export function TrendsPage() {
   }
   const rights = clients.find((client) => client.id === selectedClientId)?.rights;
   return (
-    <ClientTrends
+    <TrendViews
       // Another client starts with closed dialogs and its own list.
       key={selectedClientId}
       clientId={selectedClientId}
       canDraft={role !== 'MEMBER' || Boolean(rights?.draft)}
       canManageFeeds={role !== 'MEMBER'}
     />
+  );
+}
+
+type TrendView = 'topics' | 'reels' | 'youtube';
+const VIEWS: { value: TrendView; label: string }[] = [
+  { value: 'topics', label: 'Topics' },
+  { value: 'reels', label: 'Instagram reels' },
+  { value: 'youtube', label: 'YouTube, India' },
+];
+
+function TrendViews(props: ClientTrendsProps) {
+  const [view, setView] = useState<TrendView>('topics');
+  return (
+    <div className="space-y-5">
+      <SegmentedControl label="Where from" options={VIEWS} value={view} onChange={setView} />
+      {view === 'topics' && <ClientTrends {...props} />}
+      {view === 'reels' && <TrendReels clientId={props.clientId} canDraft={props.canDraft} />}
+      {view === 'youtube' && <YouTubeTrends clientId={props.clientId} canDraft={props.canDraft} />}
+    </div>
   );
 }
 
@@ -186,7 +207,7 @@ function ClientTrends({ clientId, canDraft, canManageFeeds }: ClientTrendsProps)
           {data.items.length === 0 && (
             <EmptyState
               title="Nothing to show yet"
-              description="Add a trend by hand, or follow a few competitor accounts on the Instagram & Facebook page. Their posts are read once a day."
+              description="Add a trend by hand, or follow a few accounts under Instagram reels. Their posts are read once a day."
             />
           )}
           {data.googleNote ? (

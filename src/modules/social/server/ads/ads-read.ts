@@ -25,6 +25,7 @@ import {
 } from '../../types/ads';
 import { shiftDay } from '../growth/growth-metrics';
 import {
+  failedLately,
   readSaved,
   REFRESH_COOLDOWN_MS,
   refreshSaved,
@@ -36,7 +37,7 @@ import {
   type SavedRef,
   type SkipReason,
 } from '../saved-answers/saved-answer';
-import { adsCoverage } from './ads-coverage';
+import { adsCoverage, oldRowsSince } from './ads-coverage';
 import { extraInsightFields, toExtraMetrics } from './ads-extra-metrics';
 import { adsGraphGet, getPaged, insightDateParams, mapPool, withExtraFields } from './ads-graph';
 import {
@@ -172,6 +173,18 @@ const isFor = (payload: DateRange, range: DateRange) =>
 const isRecent = (account: AdAccount, range: DateRange) =>
   range.until >= shiftDay(accountDay(account), -1);
 
+/** The part of these days that Meta still gives numbers for; null when that is none of them. */
+function keptRange(account: AdAccount, { since, until }: DateRange): DateRange | null {
+  const oldest = oldestDay(account);
+  if (until < oldest) return null;
+  return { since: since > oldest ? since : oldest, until };
+}
+
+const tooOldText = (account: AdAccount, range: DateRange) =>
+  range.since < oldestDay(account)
+    ? `Meta gives numbers for 37 months only: there are none before ${dayText(oldestDay(account))}.`
+    : null;
+
 const lines = (...parts: (string | null | false | undefined)[]) =>
   parts.filter(Boolean).join(' ') || null;
 
@@ -200,6 +213,8 @@ interface Numbers {
   readAt: Date | null;
   /** The level whose rows add up to the account. */
   totalLevel: 'account' | 'campaign';
+  /** The days of the page that Meta has numbers for; null when they are all too old. */
+  kept: DateRange | null;
   /** The days of the page that are saved. */
   since: string;
   until: string;
@@ -222,23 +237,20 @@ async function numbersFor(
   { fresh = false, later = afterResponse }: AdsReadOptions
 ): Promise<Numbers> {
   let answer = await readSaved<NumbersSync>(numbersRef(account), { opened: true });
-  // Rows from before "sync/numbers" existed count as well.
+  // What a version before "sync/numbers" read counts as well, but not half of a first read of this one.
   const coverage = (await adsCoverage([account])).get(account.id);
-  const oldRow = answer.payload
-    ? null
-    : await prisma.adInsightDaily.findFirst({
-        where: { adAccountId: account.id },
-        select: { date: true },
-        orderBy: { date: 'asc' },
-      });
-  const first = answer.payload === null && !coverage?.readAt && !oldRow;
-  const period = { key: rangeKey(date), range };
+  const oldRows = answer.payload ? null : await oldRowsSince(account.id, answer.firstTryAt);
+  const first = answer.payload === null && !coverage?.readAt && !oldRows;
+  const kept = keptRange(account, range);
+  const period = kept && { key: rangeKey(date), range: kept };
   let skipped: SkipReason | null = null;
   let refreshing = false;
   if (first || fresh) {
+    const token = requireToken(account);
+    if (first && failedLately(answer)) throw new HttpError(502, answer.error);
     const result = await refreshAccount(
       account,
-      requireToken(account),
+      token,
       period,
       first ? { firstOnly: true } : { minGapMs: REFRESH_COOLDOWN_MS }
     );
@@ -275,21 +287,22 @@ async function numbersFor(
   }
 
   const from = answer.payload?.from ?? null;
-  const oldFrom = coverage?.since ?? oldRow?.date.toISOString().slice(0, 10) ?? null;
+  // Not when days are missing between its last read and the first one of this version.
+  const joined = from === null || !coverage?.readAt || accountDay(account, coverage.readAt) >= from;
+  const oldFrom = (joined ? coverage?.since : null) ?? oldRows;
   // Rows that an older version read reach further back, but have no rows of the account itself.
   const accountRows = from !== null && (range.since >= from || oldFrom === null || oldFrom >= from);
   const start = accountRows ? from : (oldFrom ?? range.since);
   const savedFrom = start > range.since ? start : null;
 
-  const oldest = oldestDay(account);
-  const target = range.since > oldest ? range.since : oldest;
   // After the first look, the worker reads the rest of the 90 days that reports need.
   const firstDay = new Date(Date.now() - (ECOMMERCE_BACKFILL_DAYS - 1) * DAY_MS)
     .toISOString()
     .slice(0, 10);
-  const wanted = first && firstDay < target ? firstDay : target;
+  const [wanted] = [kept?.since ?? [], first ? firstDay : []].flat().sort();
   const readingBack =
     from !== null &&
+    wanted !== undefined &&
     wanted < from &&
     !answer.error &&
     !answer.blockedUntil &&
@@ -302,6 +315,7 @@ async function numbersFor(
     skipped,
     readAt,
     totalLevel: accountRows ? 'account' : 'campaign',
+    kept,
     since: savedFrom ?? range.since,
     until: range.until,
     savedFrom,
@@ -309,7 +323,10 @@ async function numbersFor(
     refreshing:
       refreshing ||
       answer.busy ||
-      (readingBack && savedFrom !== null && waitsForOlder(account.id, wanted, answer.attemptAt)),
+      (readingBack &&
+        kept !== null &&
+        savedFrom !== null &&
+        waitsForOlder(account.id, wanted, answer.attemptAt)),
   };
 }
 
@@ -320,15 +337,16 @@ function numbersInfo(
   account: AdAccount,
   extra: { refreshing?: boolean; notice?: string | null; laterMissing?: boolean } = {}
 ): SavedInfo {
-  const missing = numbers.savedFrom
-    ? range.since < oldestDay(account)
-      ? `Meta keeps numbers for 37 months. These start on ${dayText(numbers.savedFrom)}.`
-      : `The numbers before ${dayText(numbers.savedFrom)} are not read from Meta yet.`
-    : null;
+  const { savedFrom, kept } = numbers;
+  const missing =
+    savedFrom && kept && savedFrom > kept.since
+      ? `The numbers before ${dayText(savedFrom)} are not read from Meta yet.`
+      : null;
   return savedInfo({ ...numbers.answer, readAt: numbers.readAt }, 'Meta', {
     skipped: numbers.skipped,
     refreshing: numbers.refreshing || Boolean(extra.refreshing),
     extra: lines(
+      tooOldText(account, range),
       missing,
       extra.laterMissing &&
         'Link clicks, landing page views and video numbers of these days are not read yet, so they show a dash.',
@@ -360,7 +378,7 @@ async function sumsBy(
   adAccountId: string,
   levels: string[],
   range: DateRange
-): Promise<{ of: (level: string) => Map<string, SavedSums>; laterMissing: boolean }> {
+): Promise<{ of: (level: string) => Map<string, SavedSums> }> {
   const groups = await prisma.adInsightDaily.groupBy({
     by: ['level', 'entityId'],
     where: { adAccountId, level: { in: levels }, date: daysWhere(range) },
@@ -371,9 +389,20 @@ async function sumsBy(
   return {
     of: (level) =>
       new Map(rows.filter((row) => row.level === level).map((row) => [row.entityId, row.sums])),
-    laterMissing: rows.some((row) => row.sums.later === null),
   };
 }
+
+/**
+ * Something on the page has days without link clicks. What Meta does not list any more does not
+ * count: its days may never be read again.
+ */
+const isLaterMissing = (
+  sums: { of: (level: string) => Map<string, SavedSums> },
+  entities: SavedEntity[]
+) =>
+  entities.some(
+    ({ listed, level, externalId }) => listed && sums.of(level).get(externalId)?.later === null
+  );
 
 // ─── Period answer, reports, lists ───────────────────────────────────────────
 
@@ -409,11 +438,12 @@ interface Period {
  */
 async function shownPeriod(
   account: AdAccount,
-  range: DateRange,
   numbers: Numbers,
   saved: { payload: MetaPeriodAnswer | null; readAt: Date | null; refreshing: boolean }
 ): Promise<Period> {
   const { payload, readAt, refreshing } = saved;
+  const range = numbers.kept;
+  if (!range) return { period: null, refreshing: false, notice: null };
   if (!payload || (!isFor(payload, range) && !refreshing)) {
     return {
       period: null,
@@ -439,18 +469,17 @@ async function shownPeriod(
 async function periodFor(
   account: AdAccount,
   date: AdsOverviewDateQuery,
-  range: DateRange,
   numbers: Numbers,
   options: AdsReadOptions
 ): Promise<Period> {
   const ref = metaRef(account, 'period', rangeKey(date));
   const saved = await readSaved<MetaPeriodAnswer>(ref);
-  const show = (period: Parameters<typeof shownPeriod>[3]) =>
-    shownPeriod(account, range, numbers, period);
+  const show = (period: Parameters<typeof shownPeriod>[2]) => shownPeriod(account, numbers, period);
+  const range = numbers.kept;
   const token = accountToken(account);
   const failedNow =
     saved.error && saved.attemptAt && Date.now() - +saved.attemptAt < RETRY_AFTER_MS;
-  if (!token || (!saved.payload && (failedNow || saved.busy || saved.blockedUntil))) {
+  if (!range || !token || (!saved.payload && (failedNow || saved.busy || saved.blockedUntil))) {
     return show({ ...saved, refreshing: saved.busy });
   }
   try {
@@ -624,7 +653,7 @@ async function overview(
       _sum: { spend: true, clicks: true },
       orderBy: { date: 'asc' },
     }),
-    periodFor(account, date, range, numbers, options),
+    periodFor(account, date, numbers, options),
     recommendationsFor(account, options),
   ]);
   const leads = await leadsFor(scope, entities, range);
@@ -652,7 +681,7 @@ async function overview(
     ...page,
     ...numbersInfo(numbers, range, account, {
       refreshing: period.refreshing || recommendations.refreshing,
-      laterMissing: sums.laterMissing,
+      laterMissing: isLaterMissing(sums, entities),
       notice: lines(
         period.notice,
         total.leads > 0 && leads.length === 0 && (await noPageNotice(account))
@@ -691,7 +720,7 @@ async function entityHistory(
     sums: toSums(day),
   }));
   // The page behind this panel reads the period again when that is due.
-  const answer = await shownPeriod(account, range, numbers, { ...period, refreshing: period.busy });
+  const answer = await shownPeriod(account, numbers, { ...period, refreshing: period.busy });
   return {
     kind,
     id: entityId,
@@ -786,8 +815,10 @@ async function readBreakdown(
   const byHour = breakdown === 'hour';
   const dims = ADS_REPORT_BREAKDOWNS.find((item) => item.value === breakdown)?.graph ?? [];
   const fields = `${level}_id,${level}_name,spend,impressions,${byHour ? '' : 'reach,'}clicks,ctr,cpc,actions`;
-  const rowsOf = (range: DateRange) =>
-    withExtraFields(fields, extraInsightFields({ video: !byHour }), (asked) =>
+  const rowsOf = async (days: DateRange) => {
+    const range = keptRange(account, days);
+    if (!range) return [];
+    return withExtraFields(fields, extraInsightFields({ video: !byHour }), (asked) =>
       getPaged<GraphInsight>(token, `${account.externalId}/insights`, {
         fields: asked,
         level,
@@ -795,6 +826,7 @@ async function readBreakdown(
         breakdowns: dims.join(','),
       })
     );
+  };
   return askMeta(account, async () => {
     const current = await rowsOf({ since, until });
     const previous =
@@ -828,6 +860,10 @@ async function report(
     compareUntil: before?.until ?? null,
   };
   if (breakdown !== 'none') {
+    const tooOld = tooOldText(account, before ?? range);
+    if (!keptRange(account, range)) {
+      return { ...base, rows: [], notSaved: true, readAt: null, refreshing: false, notice: tooOld };
+    }
     const key = `${level}:${breakdown}:${compare ? 1 : 0}:${rangeKey(date)}`;
     const { payload, info } = await savedForDates(
       metaRef(account, 'report', key),
@@ -835,7 +871,7 @@ async function report(
       () => readBreakdown(account, base),
       options
     );
-    return { ...payload, ...info };
+    return { ...payload, ...info, notice: lines(info.notice, tooOld) };
   }
 
   const whole = { since: before?.since ?? range.since, until: range.until };
@@ -846,11 +882,8 @@ async function report(
     before && before.until >= wide.since
       ? sumsBy(account.id, [level], { since: wide.since, until: before.until })
       : null,
-    prisma.adEntity.findMany({
-      where: { adAccountId: account.id, level },
-      select: { externalId: true, name: true },
-    }),
-    periodFor(account, date, range, numbers, options),
+    entitiesOf(account),
+    periodFor(account, date, numbers, options),
   ]);
   return {
     ...base,
@@ -864,7 +897,7 @@ async function report(
     }),
     ...numbersInfo({ ...wide, skipped: numbers.skipped }, whole, account, {
       refreshing: period.refreshing,
-      laterMissing: current.laterMissing,
+      laterMissing: isLaterMissing(current, entities),
       notice: period.notice,
     }),
   };

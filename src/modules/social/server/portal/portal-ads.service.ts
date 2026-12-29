@@ -5,6 +5,7 @@ import { organizationScope } from '@/shared/server/client-scope';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { isPortalAdSpendVisible, parsePortalTabsConfig } from '../../config/portal-tabs';
 import { moneyParts, type MoneyPart } from '../../lib/money-parts';
+import { accountsWithNumbers, isRunningAccount } from '../ads/ads-coverage';
 import type { PortalSession } from '../approvals/approval.service';
 import { googleAdsService } from '../google-ads/google-ads.service';
 
@@ -29,12 +30,15 @@ export type PortalAdsSummary = {
     /** Null when hidden or in several currencies; `spendParts` has one amount per currency. */
     spend: number | null;
     spendParts: MoneyPart[];
-    impressions: number;
-    clicks: number;
-    leads: number;
-    purchases: number;
+    /** Null, like the rest, while no account was read to the end yet: that is not zero. */
+    impressions: number | null;
+    clicks: number | null;
+    leads: number | null;
+    purchases: number | null;
     costPerLead: number | null;
     campaigns: PortalAdsCampaign[];
+    /** An account in use has no numbers yet, so it is not in here. */
+    incomplete: boolean;
   };
   google: {
     accounts: { name: string; currency: string }[];
@@ -75,7 +79,7 @@ export const portalAdsService = {
           customerId: session.customerId,
           isAgencyAccount: false,
         },
-        select: { id: true, name: true, currency: true },
+        select: { id: true, name: true, currency: true, status: true },
         orderBy: { name: 'asc' },
       }),
       prisma.socialGoogleAdsAccount.findMany({
@@ -93,13 +97,17 @@ export const portalAdsService = {
         ? opts.showSpend
         : isPortalAdSpendVisible({ portalTabs: parsePortalTabsConfig(customer?.portalTabs) });
 
-    const accountIds = metaAccounts.map((row) => row.id);
-    let spend: number | null = showSpend ? 0 : null;
+    // A first read that failed or still runs can have left a part of its rows.
+    const withNumbers = await accountsWithNumbers(metaAccounts.map((row) => row.id));
+    const readAccounts = metaAccounts.filter((row) => withNumbers.has(row.id));
+    const accountIds = readAccounts.map((row) => row.id);
+    const metaUnknown = metaAccounts.length > 0 && accountIds.length === 0;
+    let spend: number | null = showSpend && !metaUnknown ? 0 : null;
     let spendParts: MoneyPart[] = [];
-    let impressions = 0;
-    let clicks = 0;
-    let leads = 0;
-    let purchases = 0;
+    let impressions: number | null = metaUnknown ? null : 0;
+    let clicks: number | null = metaUnknown ? null : 0;
+    let leads: number | null = metaUnknown ? null : 0;
+    let purchases: number | null = metaUnknown ? null : 0;
     const campaigns: PortalAdsCampaign[] = [];
 
     if (accountIds.length > 0) {
@@ -140,7 +148,7 @@ export const portalAdsService = {
 
       if (showSpend) {
         spendParts = moneyParts(
-          metaAccounts.map(({ id, currency }) => ({
+          readAccounts.map(({ id, currency }) => ({
             currency,
             amount: Number(totals.find((row) => row.adAccountId === id)?._sum.spend ?? 0),
           }))
@@ -182,7 +190,7 @@ export const portalAdsService = {
     }
 
     const costPerLead =
-      showSpend && spend != null && leads > 0 ? Math.round((spend / leads) * 100) / 100 : null;
+      showSpend && spend != null && leads ? Math.round((spend / leads) * 100) / 100 : null;
 
     let googleSpend: number | null = showSpend ? 0 : null;
     let googleImpressions: number | null = 0;
@@ -246,6 +254,9 @@ export const portalAdsService = {
         purchases,
         costPerLead,
         campaigns,
+        incomplete:
+          metaUnknown ||
+          metaAccounts.some((row) => !withNumbers.has(row.id) && isRunningAccount(row)),
       },
       google: {
         accounts: googleAccounts.map((row) => ({ name: row.name, currency: row.currency })),

@@ -10,6 +10,7 @@ vi.mock('@/shared/lib/prisma', () => ({
     adEntity: { findMany: vi.fn() },
     adInsightDaily: { findMany: vi.fn(), groupBy: vi.fn() },
     socialSyncState: { findMany: vi.fn() },
+    socialSavedAnswer: { findMany: vi.fn().mockResolvedValue([]) },
   },
 }));
 
@@ -48,8 +49,10 @@ const entity = (externalId: string, over: Record<string, unknown> = {}) => ({
 const adSet = (id: string, parentId: string, learningStatus: string | null, over = {}) =>
   entity(id, { level: 'adset', parentId, learningStatus, ...over });
 const insight = (entityId: string, day: string, spend: number, leads: number) => ({
+  adAccountId: 'acc',
   entityId,
   date: new Date(`${day}T00:00:00Z`),
+  fetchedAt: new Date('2026-12-01T00:00:00Z'),
   spend: dec(spend),
   leads,
   purchases: 0,
@@ -219,8 +222,28 @@ describe('ad advice service', () => {
   it('says so instead of advising when the data is over 2 days old or missing', async () => {
     given({ ...three, readAt: new Date('2026-12-23T06:00:00Z') });
     expect((await getAdAdvice(GC, NOW)).accounts[0]).toMatchObject({ advice: null, message: expect.stringContaining('23 Dec ke baad') });
-    given({ ...three, readAt: null });
+    given({ ...three, daily: [], readAt: null });
     expect((await getAdAdvice(GC, NOW)).accounts[0]).toMatchObject({ advice: null, fetchedAt: null });
+  });
+
+  it('advises an account whose 90 days Meta never gave, but not on numbers of days ago', async () => {
+    const newest = (newestAt: Date | null) =>
+      db.socialSavedAnswer!.findMany!.mockResolvedValueOnce(
+        newestAt ? [{ accountId: 'acc', payload: { from: '2026-11-27', newestAt: newestAt.toISOString() } }] : []
+      );
+    const result = async () => (await getAdAdvice(GC, NOW)).accounts[0]!;
+    const old = new Date('2026-12-22T06:00:00Z');
+    // Rows of an hour ago, as the last version left them.
+    const hourAgo = new Date(NOW.getTime() - 3_600_000);
+    given({ ...three, daily: three.daily.map((row) => ({ ...row, fetchedAt: hourAgo })), readAt: null });
+    expect(await result()).toMatchObject({ message: null, fetchedAt: hourAgo.toISOString() });
+    // Read an hour ago, and no campaign was shown since the 20th.
+    const daily = three.daily.map((row) => ({ ...row, fetchedAt: old }));
+    given({ ...three, daily, readAt: null });
+    newest(hourAgo);
+    expect(await result()).toMatchObject({ message: null, fetchedAt: hourAgo.toISOString() });
+    newest(old);
+    expect(await result()).toMatchObject({ advice: null, message: expect.stringContaining('22 Dec ke baad') });
   });
 
   it('ends the period at the last full day that was fetched', async () => {
@@ -272,6 +295,7 @@ describe('ad advice service', () => {
       isAgencyAccount: false,
       status: 1,
     });
+    expect(db.socialSavedAnswer!.findMany!.mock.calls[0]![0].where.accountId).toEqual({ in: ['acc'] });
     const reads = [db.adEntity!.findMany!, db.adInsightDaily!.findMany!, db.adInsightDaily!.groupBy!, db.socialSyncState!.findMany!].flatMap((m) => m.mock.calls);
     expect(reads).toHaveLength(4);
     for (const [args] of reads) expect(args.where.adAccountId).toEqual({ in: ['acc'] });

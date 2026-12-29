@@ -3,7 +3,8 @@ import { Worker, type Job } from 'bullmq';
 import { prisma } from '@/shared/lib/prisma';
 import { createQueueConnection } from '@/shared/lib/queue';
 import { readSaved, type SavedAnswer } from '../saved-answers/saved-answer';
-import { findSyncAccount } from './google-ads-client';
+import { isStopping, setStopping } from '../saved-answers/stop';
+import { findSyncAccount, isClearRefusal } from './google-ads-client';
 import { backgroundMustStop } from './google-ads-limits';
 import {
   dayEndedSince,
@@ -23,6 +24,8 @@ import {
 const SYNC_EVERY_MS = 3 * 60 * 60 * 1000;
 /** A restart of the worker, or a Refresh just before, is not a reason to read again. */
 const READ_LATELY_MS = 2 * 60 * 60 * 1000;
+/** Reports and pages do without numbers that are older. */
+const OLD_NUMBERS_MS = 36 * 60 * 60 * 1000;
 
 interface DueAccount {
   id: string;
@@ -42,8 +45,12 @@ async function isDue(account: DueAccount, saved: SavedAnswer<GoogleNumbers>): Pr
   if (!dayEndedSince(saved.readAt, account.timeZone, now)) {
     return hasRecentSpend(account.id, account.timeZone);
   }
-  // Tried since the day ended, without numbers. Refused calls count too, so one try a day is enough.
-  return !(await wasRefused(numbersRef(account), account.connection));
+  // Tried since the day ended, without numbers.
+  if (!wasRefused(saved, account.connection)) return true;
+  // Failed calls count too, so one try a day is enough where Google said no, or where nothing helped
+  // for long. Something short, like a broken connection, must not cost the numbers of a day.
+  const lasting = !saved.readAt || +now - +saved.readAt > OLD_NUMBERS_MS;
+  return !lasting && !isClearRefusal(saved.error);
 }
 
 /**
@@ -73,6 +80,7 @@ export async function syncGoogleAds(): Promise<{ read: number; stopped: boolean 
 
   let read = 0;
   for (const { account, saved } of waiting) {
+    if (isStopping()) return { read, stopped: true };
     if (!(await isDue(account, saved))) continue;
     if (await backgroundMustStop()) {
       console.warn('[google-ads-worker] stopped: the daily limit of Google is near or reached');
@@ -97,6 +105,7 @@ async function processJob(job: Job) {
 }
 
 export async function startGoogleAdsWorker(): Promise<{ close(): Promise<void> }> {
+  setStopping(false);
   const queue = getGoogleAdsQueue();
   await queue.upsertJobScheduler(
     GOOGLE_ADS_JOB.sync,
@@ -122,6 +131,7 @@ export async function startGoogleAdsWorker(): Promise<{ close(): Promise<void> }
 
   return {
     async close() {
+      setStopping(true);
       await worker.close();
       await closeGoogleAdsQueue();
     },

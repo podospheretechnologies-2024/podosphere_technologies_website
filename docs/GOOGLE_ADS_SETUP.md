@@ -80,7 +80,8 @@ whatever the number of days, and 3 for the list of campaigns, ad groups and ads:
 
 That is 36 calls a day for an account with spend and 6 for one without a cost in 7 days, or that Google
 closed or refuses: those are read once a day. An account that was read today and fails after that is still
-tried every 3 hours until the day has ended. After a new sign-in or **Sync accounts** the next job tries
+tried every 3 hours until the day has ended, and after a passing failure (Google down, no connection) until
+its numbers are 36 hours old. After a new sign-in or **Sync accounts** the next job tries
 again. Google counts a refused call too, and counts per Cloud project, so for all workspaces together. The
 job stops at 2,304 calls, 80% of the day, which is enough for about 60 accounts with spend; the rest is
 for people. When Google says that a limit is reached, nothing is read until the time it gives. Without a

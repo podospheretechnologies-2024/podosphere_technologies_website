@@ -15,7 +15,7 @@ vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     user: { findFirst: vi.fn() },
     socialAiSettings: { findMany: vi.fn() },
-    adAccount: { upsert: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
+    adAccount: { upsert: vi.fn(), updateMany: vi.fn(), findMany: vi.fn(), count: vi.fn() },
   },
 }));
 
@@ -43,6 +43,7 @@ beforeEach(() => {
   platformAdminIn(OPERATOR);
   db.socialAiSettings.findMany.mockResolvedValue([]);
   db.adAccount.count.mockResolvedValue(0);
+  db.adAccount.findMany.mockResolvedValue([]);
   graphGetAll.mockResolvedValue({ data: [{ id: 'act_1', name: 'One' }] });
 });
 

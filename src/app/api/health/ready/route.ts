@@ -1,3 +1,7 @@
+import {
+  FILES_BACKUP_QUEUE_NAME,
+  getFilesBackupQueue,
+} from '@/modules/admin/server/files-backup.queue';
 import { getAdsQueue, ADS_QUEUE_NAME } from '@/modules/social/server/ads/ads.queue';
 import { getAlertQueue, ALERT_QUEUE_NAME } from '@/modules/social/server/alerts/alert.queue';
 import {
@@ -141,18 +145,13 @@ async function getQueueDepths(): Promise<Record<string, JobCounts>> {
     [META_EVENT_QUEUE_NAME, getMetaEventQueue()],
     [OPS_PORTAL_QUEUE_NAME, getOpsPortalQueue()],
     [TREND_QUEUE_NAME, getTrendQueue()],
+    [FILES_BACKUP_QUEUE_NAME, getFilesBackupQueue()],
   ] as const;
 
   const counts: Record<string, JobCounts> = {};
   await Promise.all(
     entries.map(async ([name, queue]) => {
-      const raw = await queue.getJobCounts(
-        'waiting',
-        'active',
-        'delayed',
-        'failed',
-        'completed'
-      );
+      const raw = await queue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed');
       counts[name] = {
         waiting: raw.waiting ?? 0,
         active: raw.active ?? 0,

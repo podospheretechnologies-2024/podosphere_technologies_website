@@ -11,30 +11,15 @@ import {
 import { prisma } from '@/shared/lib/prisma';
 import {
   GraphApiError,
-  graphCollectAll,
   graphGet,
   graphGetAll,
   type GraphConfig,
-  type GraphList,
 } from '../integrations/providers/meta/graph-client';
-import {
-  softParseGraph,
-  softParseGraphList,
-} from '../integrations/providers/meta/graph-soft-parse';
 import { getServerEnv } from '@/shared/lib/env';
 import { decrypt } from '@/shared/lib/crypto';
 import { integrationRepository } from '../integrations/integration.repository';
-import {
-  competitorDiscoveryMediaSchema,
-  competitorDiscoveryResponseSchema,
-  type CompetitorDiscoveryMedia,
-} from './analytics.graph.schema';
-import {
-  averageEngagementRate,
-  competitorMediaToJson,
-  type CompetitorMediaItem,
-} from './competitor-media';
-import { competitorHandle, competitorService } from './competitor.service';
+import { readCompetitor, UnreadableAccountError } from './competitor-read';
+import { competitorService } from './competitor.service';
 
 import { INSIGHTS_KIND } from '../../config/daily-metrics';
 import { fetchAccountInsightsDetailed, fetchAudienceDemographics } from './account-insights';
@@ -84,13 +69,7 @@ const STORY_LIFE_MS = 24 * 60 * 60 * 1000;
 const BACKFILL_PAGE_LIMIT = 50;
 /** ~90 days of media for busy accounts (50 × 40). */
 const BACKFILL_MAX_PAGES = 40;
-/** Nested business_discovery.media pages (~25 items each). */
-const COMPETITOR_MEDIA_MAX_PAGES = 2;
-const COMPETITOR_MEDIA_PAGE_LIMIT = 25;
 const CONCURRENCY = 3;
-
-const COMPETITOR_MEDIA_FIELDS =
-  'id,caption,like_count,comments_count,media_type,permalink,timestamp,media_url,thumbnail_url';
 
 interface IgMediaItem {
   id: string;
@@ -968,26 +947,9 @@ async function syncAudience({ organizationId }: AnalyticsSyncJobData) {
   }
 }
 
-function mapDiscoveryMedia(rows: CompetitorDiscoveryMedia[]): CompetitorMediaItem[] {
-  return rows.map((row) => ({
-    id: row.id,
-    caption: row.caption ?? null,
-    likeCount: row.like_count,
-    commentsCount: row.comments_count,
-    mediaType: (row.media_type || 'IMAGE').toUpperCase(),
-    permalink: row.permalink ?? null,
-    timestamp: row.timestamp ?? '',
-    thumbnailUrl: row.thumbnail_url ?? row.media_url ?? null,
-  }));
-}
-
 async function syncCompetitors({ organizationId }: AnalyticsSyncJobData) {
   console.log('[analytics-worker] Syncing competitor stats + recent media...');
   const competitors = await prisma.socialCompetitor.findMany({ where: { organizationId } });
-
-  if (competitors.length === 0) return;
-
-  const config = getGraphConfig();
 
   for (const comp of competitors) {
     try {
@@ -998,56 +960,12 @@ async function syncCompetitors({ organizationId }: AnalyticsSyncJobData) {
         );
         continue;
       }
-
-      const token = decrypt(integration.accessToken);
-      const username = competitorHandle(comp.externalId).replace(/[^a-zA-Z0-9._]/g, '');
-      if (!username) {
-        console.warn(`[analytics-worker] Skipping competitor ${comp.name}: empty username`);
+      await readCompetitor(comp, integration);
+    } catch (e) {
+      if (e instanceof UnreadableAccountError) {
+        console.warn(`[analytics-worker] Competitor ${comp.id}: ${e.message}`);
         continue;
       }
-
-      // Nested media cannot use graphGetAll path-style; first page comes from field expansion,
-      // then graphCollectAll follows paging.next (same helper as graphGetAll).
-      const mediaEdge = `media.limit(${COMPETITOR_MEDIA_PAGE_LIMIT}){${COMPETITOR_MEDIA_FIELDS}}`;
-      const raw = await graphGet<unknown>(config, `${integration.internalId}`, token, {
-        fields: `business_discovery.username(${username}){followers_count,media_count,${mediaEdge}}`,
-      });
-
-      const res = softParseGraph(
-        competitorDiscoveryResponseSchema,
-        raw,
-        `competitors.discovery:${username}`,
-        { business_discovery: undefined }
-      );
-
-      const discovery = res.business_discovery;
-      if (!discovery) continue;
-
-      const firstMediaPage: GraphList<unknown> = {
-        data: discovery.media?.data ?? [],
-        paging: discovery.media?.paging,
-      };
-      const rawMedia = await graphCollectAll(config, token, firstMediaPage, {
-        maxPages: COMPETITOR_MEDIA_MAX_PAGES,
-      });
-      const parsedMedia = softParseGraphList(
-        competitorDiscoveryMediaSchema,
-        rawMedia,
-        `competitors.media:${username}`
-      );
-      const recentMedia = mapDiscoveryMedia(parsedMedia);
-      const followers = discovery.followers_count;
-
-      await prisma.competitorSnapshot.create({
-        data: {
-          competitorId: comp.id,
-          followers,
-          postsCount: discovery.media_count,
-          engagementRate: averageEngagementRate(recentMedia, followers),
-          recentMedia: competitorMediaToJson(recentMedia),
-        },
-      });
-    } catch (e) {
       rethrowIfRetryable(e);
       logGraphFailure(`Failed syncing competitor ${comp.name}`, e);
     }

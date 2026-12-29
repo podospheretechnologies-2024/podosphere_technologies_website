@@ -19,6 +19,7 @@ import {
   WaitUntilError,
   type SavedRef,
 } from './saved-answer';
+import { goOnOrStop, setStopping, StoppedError } from './stop';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -205,12 +206,39 @@ describe('savedOrLoad', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
-  it('gives the error of the API only when nothing is saved, and tries again on the next open', async () => {
+  it('gives the error of the API only when nothing is saved, and tries again after 5 minutes', async () => {
     const error = new Error('No permission.');
     const load = vi.fn(async () => Promise.reject(error));
     await expect(savedOrLoad(ref, load, source)).rejects.toBe(error);
-    await expect(savedOrLoad(ref, load, { ...source, fresh: true })).rejects.toBe(error);
+    await wait(4 * MINUTE);
+    for (const fresh of [false, true]) {
+      await expect(savedOrLoad(ref, load, { ...source, fresh })).rejects.toMatchObject({
+        status: 502,
+        message: 'No permission.',
+      });
+    }
+    expect(load).toHaveBeenCalledTimes(1);
+    // Somebody signed in again: that may have been the reason.
+    const signedInAt = new Date();
+    await expect(savedOrLoad(ref, load, { ...source, signedInAt })).rejects.toBe(error);
     expect(load).toHaveBeenCalledTimes(2);
+    await wait(5 * MINUTE);
+    await expect(savedOrLoad(ref, load, source)).rejects.toBe(error);
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it('asks again right after a short limit, and for an answer that was only too large', async () => {
+    const load = vi.fn(async () => 'x');
+    load.mockRejectedValueOnce(new WaitUntilError('Limit.', new Date(+START + MINUTE)));
+    await expect(savedOrLoad(ref, load, source)).rejects.toMatchObject({ status: 429 });
+    await wait(MINUTE);
+    expect((await savedOrLoad(ref, load, source)).answer.payload).toBe('x');
+
+    const large = vi.fn(async () => 'é'.repeat(500_001));
+    const report = { ...ref, kind: 'report' };
+    await savedOrLoad(report, large, source);
+    await savedOrLoad(report, large, source);
+    expect(large).toHaveBeenCalledTimes(2);
   });
 
   it('asks nothing until the limit of the API is over', async () => {
@@ -342,6 +370,26 @@ describe('refreshSaved', () => {
     expect((await refreshSaved(ref, async () => 'x')).answer.payload).toBe('x');
   });
 
+  it('a read of a worker that stops leaves its lock free and no error', async () => {
+    await refreshSaved(ref, async () => 'old');
+    await wait(HOUR);
+    const load = async () => {
+      goOnOrStop();
+      return 'new';
+    };
+    setStopping(true);
+    const stopped = await refreshSaved(ref, load);
+    setStopping(false);
+    expect(stopped).toMatchObject({ ran: true, error: expect.any(StoppedError) });
+    expect(stopped.answer).toMatchObject({
+      payload: 'old',
+      readAt: START,
+      error: null,
+      busy: false,
+    });
+    expect((await refreshSaved(ref, load, { minGapMs: HOUR })).answer.payload).toBe('new');
+  });
+
   it('does not bring back an account that was disconnected during the read', async () => {
     const { load, answer } = slow<string>();
     const one = refreshSaved(ref, load);
@@ -412,6 +460,13 @@ describe('savedInfo, forgetSaved and purgeSaved', () => {
     );
     expect(savedInfo(answer, 'Google', { skipped: 'cooldown', extra: 'More.' }).notice).toBe(
       'These are the newest numbers. Google can be asked again in 5 minutes. More.'
+    );
+    // Shown next to rows of an older version: no answer of its own was ever saved.
+    const { answer: failed } = await refreshSaved({ ...ref, kind: 'sync' }, () =>
+      Promise.reject(new Error('Meta is down.'))
+    );
+    expect(savedInfo(failed, 'Meta').notice).toBe(
+      'The last read from Meta failed. These are the saved numbers. Meta is down.'
     );
     const never = await readSaved({ ...ref, kind: 'none' });
     expect(savedInfo(never, 'Google')).toEqual({ readAt: null, refreshing: false, notice: null });

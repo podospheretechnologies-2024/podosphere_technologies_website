@@ -19,6 +19,8 @@ vi.mock('@/shared/lib/prisma', () => {
       socialGoogleAdsAccount: model(),
       adInsightDaily: model(),
       adEntity: model(),
+      socialSyncState: model(),
+      socialSavedAnswer: model(),
     },
   };
 });
@@ -38,7 +40,13 @@ function whereOf(fn: ReturnType<typeof vi.fn>) {
 }
 
 describe('portal ads tenant isolation', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Every account asked for was read to the end once.
+    db.socialSyncState.findMany.mockImplementation(async ({ where }) =>
+      where.adAccountId.in.map((adAccountId: string) => ({ adAccountId }))
+    );
+  });
 
   it('loads Meta and Google ad accounts only for session org + client', async () => {
     await portalAdsService.summary({ organizationId: ORG, customerId: CLIENT_A });
@@ -108,6 +116,51 @@ describe('portal ads tenant isolation', () => {
     ]);
     const { meta } = await portalAdsService.summary({ organizationId: ORG, customerId: CLIENT_A });
     expect(meta.campaigns[0]).toMatchObject({ leads: 0, purchases: 60 });
+  });
+
+  it('has no number, not zero, for an account whose first read stopped halfway', async () => {
+    const tried = new Date('2026-12-03T04:00:00.000Z');
+    const accounts = [
+      { id: 'half', name: 'A', currency: 'INR', status: 1 },
+      { id: 'read', name: 'B', currency: 'USD', status: 1 },
+    ];
+    db.socialSyncState.findMany.mockResolvedValue([]);
+    db.adInsightDaily.findFirst.mockResolvedValue(null);
+    const summary = async (count: number, answers: object[]) => {
+      db.adAccount.findMany.mockResolvedValueOnce(accounts.slice(0, count));
+      db.socialSavedAnswer.findMany.mockResolvedValueOnce(answers);
+      db.adInsightDaily.groupBy.mockClear();
+      db.adInsightDaily.groupBy.mockResolvedValue([
+        { adAccountId: 'read', entityId: 'c', _sum: { spend: 9, clicks: 3, impressions: 5 } },
+      ]);
+      return (
+        await portalAdsService.summary(
+          { organizationId: ORG, customerId: CLIENT_A },
+          { showSpend: true }
+        )
+      ).meta;
+    };
+    const half = { accountId: 'half', readAt: null, createdAt: tried };
+    expect(await summary(1, [half])).toMatchObject({
+      spend: null,
+      impressions: null,
+      clicks: null,
+      leads: null,
+      incomplete: true,
+    });
+    expect(db.adInsightDaily.groupBy).not.toHaveBeenCalled();
+    // Only rows from before the first try count.
+    expect(whereOf(db.adInsightDaily.findFirst)).toEqual({
+      adAccountId: 'half',
+      fetchedAt: { lt: tried },
+    });
+
+    const both = await summary(2, [half, { accountId: 'read', readAt: tried, createdAt: tried }]);
+    expect(both).toMatchObject({ clicks: 3, incomplete: true });
+    expect(both.spendParts).toEqual([{ currency: 'USD', amount: 9 }]);
+
+    db.adInsightDaily.findFirst.mockResolvedValue({ date: tried });
+    expect(await summary(1, [half])).toMatchObject({ clicks: 3, incomplete: false });
   });
 
   it('has no number, not zero, when Google does not answer', async () => {
