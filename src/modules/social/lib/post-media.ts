@@ -1,27 +1,10 @@
 import { DEFAULT_MEDIA_FORMAT, MEDIA_FORMATS, type MediaFormat } from '../config/media';
-import type { MediaItem } from '../types/media';
 import type { PortalPostMedia } from '../types/portal-content';
-import type { PostMedia } from '../types/post';
 import { isSafeFileUrl } from './safe-url';
 
 /** A format as stored or sent, or undefined when there is none. */
 export function readMediaFormat(value: unknown): MediaFormat | undefined {
   return MEDIA_FORMATS.find((format) => format === value);
-}
-
-/** A library file as a post holds it, with what the checks before scheduling need. */
-export function toPostMedia(media: MediaItem, format: MediaFormat): PostMedia {
-  return {
-    id: media.id,
-    url: media.url,
-    type: media.type,
-    format,
-    alt: media.alt,
-    mimeType: media.mimeType,
-    width: media.width,
-    height: media.height,
-    fileSize: media.fileSize,
-  };
 }
 
 /**
