@@ -22,6 +22,7 @@ vi.mock('../notifications/notification.service', () => ({
 vi.mock('../posts/post.service', () => ({ postService: { create: vi.fn() } }));
 vi.mock('../autoposts/rss-feed', () => ({ fetchFeed: vi.fn() }));
 vi.mock('./google-trends', () => ({ fetchGoogleTrends: vi.fn() }));
+vi.mock('./youtube-trends.service', () => ({ youtubeTrendsService: { refresh: vi.fn() } }));
 vi.mock('@/shared/lib/prisma', () => {
   const model = () => ({
     findMany: vi.fn(),

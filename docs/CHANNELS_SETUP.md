@@ -16,7 +16,8 @@ Uses `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, shared with Google Business 
    for a short demo video and says it takes up to 10 days.
 4. Each channel: verify the phone at youtube.com/verify, or custom thumbnails are refused.
 
-Limits for all clients together: 100 uploads and 10,000 units a day. More needs Google's audit.
+Limits for all clients together: 100 uploads, 100 searches and 10,000 units a day. More needs Google's audit.
+Popular videos on the Trends page: docs/TRENDING_REELS.md.
 
 ## Pinterest
 

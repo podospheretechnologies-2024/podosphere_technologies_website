@@ -58,6 +58,8 @@ const serverEnvSchema = z.object({
   // Google Sheets plug (OAuth). Optional — Connect stays disabled until both are set.
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+  // Public YouTube videos on the Trends page. Optional: see docs/TRENDING_REELS.md.
+  YOUTUBE_API_KEY: z.string().trim().optional(),
   // Google Ads connector. Set these to run Ads on its own OAuth client, so the Google Ads access
   // level can sit on a separate Cloud project without touching YouTube / GBP / Sheets. Unset falls
   // back to the GOOGLE_CLIENT_* pair above. Connect needs only a client id + secret.

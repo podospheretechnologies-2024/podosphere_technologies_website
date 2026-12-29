@@ -20,6 +20,7 @@ import {
   type OutlierResult,
   type ScoredPost,
 } from './outliers';
+import { youtubeTrendsService } from './youtube-trends.service';
 import {
   competitorSourceKey,
   googleSourceKey,
@@ -234,7 +235,8 @@ async function readCompetitors(owner: TrendOwner & { customerId: string }, now: 
     try {
       const snapshot = competitor.snapshots.at(0);
       if (!snapshot) {
-        const note = 'No posts read yet. A new account is read within a day.';
+        const note =
+          competitor.lastReadError ?? 'No posts read yet. A new account is read within a day.';
         await saveSourceState(source, { ok: false, note }, now);
         continue;
       }
@@ -335,9 +337,11 @@ export const trendReadService = {
         console.error(`[trends] posts of client ${id} could not be read`, error);
       }
     }
+    const youtubeFailure = await youtubeTrendsService.refresh(now);
     const failed = [
       ...(googleFailure ? [`Google (${googleFailure})`] : []),
       ...(feedFailures.length > 0 ? [`${feedFailures.length} feed(s)`] : []),
+      ...(youtubeFailure ? [`YouTube (${youtubeFailure})`] : []),
     ];
     if (failed.length > 0) throw new Error(`Could not read ${failed.join(' and ')}`);
     return { clients: clients.length };

@@ -84,3 +84,19 @@ export function trendAgeLabel(days: number): string {
   if (days === 0) return 'less than a day old';
   return days === 1 ? '1 day old' : `${days} days old`;
 }
+
+// ------------------------------------------------------------------------- reels and YouTube
+
+/** Every account costs one or two requests to Instagram a night. */
+export const TREND_MAX_ACCOUNTS = 20;
+
+export const REELS_HONEST_LINE =
+  'Reels of business and creator accounts you picked, best against their own usual first. This is not a list of Instagram trends: Instagram gives apps no such list. Personal accounts cannot be read.';
+
+/** The start of an own version without AI. A post that starts with [HOLD] cannot go out. */
+export const OWN_VERSION_START = '[HOLD: write our own opening line and caption]\n\n';
+
+export const YOUTUBE_TOPIC_MIN_LENGTH = 2;
+export const YOUTUBE_TOPIC_MAX_LENGTH = 60;
+/** Short videos about a topic: from the last this many days. */
+export const YOUTUBE_TOPIC_DAYS = 14;
