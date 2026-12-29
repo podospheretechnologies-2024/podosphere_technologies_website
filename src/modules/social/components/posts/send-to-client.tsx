@@ -109,7 +109,8 @@ export function SendToClientBar({ client, picked, onClearPicked }: SendToClientB
   );
 }
 
-function SendToClientDialog({
+/** Says what goes and what is left out, and sends only after a press. */
+export function SendToClientDialog({
   clientId,
   check,
   left,

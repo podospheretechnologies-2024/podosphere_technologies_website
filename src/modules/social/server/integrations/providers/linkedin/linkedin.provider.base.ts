@@ -310,7 +310,7 @@ export abstract class LinkedInProviderBase extends SocialProviderBase {
   ): Promise<PostContent | undefined> {
     const { media, options } = item;
     if (options?.linkedin?.asDocument) {
-      const title = linkedinDocumentTitle(item);
+      const title = linkedinDocumentTitle({ ...item, content: item.writtenContent ?? item.content });
       return { media: { id: await this.uploadDocument(target, media, title), title } };
     }
 

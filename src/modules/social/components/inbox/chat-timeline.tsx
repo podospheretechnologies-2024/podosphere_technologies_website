@@ -7,6 +7,7 @@ import type { InboxKind } from '../../config/inbox';
 import { INBOX_AUTO_SENDER_NAME } from '../../config/inbox';
 import { buildTimeline, dayLabel, formatTime, type TimelineItem } from '../../lib/inbox.client';
 import type { InboxMessageItem, InboxNoteItem } from '../../types/inbox';
+import { MessageMedia } from './message-media';
 
 const NEAR_BOTTOM_PX = 80;
 
@@ -27,7 +28,13 @@ export function ChatTimeline({
   useEffect(() => {
     const element = scrollRef.current;
     if (element && (atBottomRef.current || lastIsOurs)) element.scrollTop = element.scrollHeight;
-  }, [items.length, lastItem?.id, lastIsOurs]);
+  }, [items.length, messages.length, lastItem?.id, lastIsOurs]);
+
+  /** A picture gets its height only once it has loaded. */
+  function stayAtBottom() {
+    const element = scrollRef.current;
+    if (element && atBottomRef.current) element.scrollTop = element.scrollHeight;
+  }
 
   return (
     <div
@@ -35,6 +42,9 @@ export function ChatTimeline({
       role="log"
       aria-label="Messages"
       tabIndex={0}
+      onLoadCapture={stayAtBottom}
+      onLoadedMetadataCapture={stayAtBottom}
+      onErrorCapture={() => requestAnimationFrame(stayAtBottom)}
       onScroll={(event) => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
         atBottomRef.current = scrollHeight - scrollTop - clientHeight < NEAR_BOTTOM_PX;
@@ -113,16 +123,19 @@ function MessageBubble({ message, startsRun }: { message: InboxMessageItem; star
             {auto ? INBOX_AUTO_SENDER_NAME : senderLabel(message)}
           </p>
         )}
-        <p
-          className={cn(
-            '[overflow-wrap:anywhere] whitespace-pre-wrap',
-            message.hiddenAt && 'line-through opacity-60'
-          )}
-        >
-          {message.body}
-        </p>
+        <MessageMedia media={message.media} />
+        {message.body && (
+          <p
+            className={cn(
+              '[overflow-wrap:anywhere] whitespace-pre-wrap',
+              message.hiddenAt && 'line-through opacity-60'
+            )}
+          >
+            {message.body}
+          </p>
+        )}
         <p className="text-right text-[10px] tabular-nums opacity-80">
-          {message.hiddenAt && 'Hidden · '}
+          {message.hiddenAt && 'Hidden or deleted · '}
           {formatTime(message.createdAt)}
         </p>
       </div>

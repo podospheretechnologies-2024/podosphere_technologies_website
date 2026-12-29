@@ -62,14 +62,7 @@ export function TrendSources({ sources }: { sources: readonly TrendSourceItem[] 
       </ul>
       {!sources.some((source) => source.origin === 'COMPETITOR') && (
         <p className="text-muted-foreground text-xs">
-          This client follows no competitor accounts yet. Add them on the{' '}
-          <Link
-            href={`${SOCIAL_BASE_PATH}/analytics?tab=audience`}
-            className="text-primary hover:underline"
-          >
-            Instagram & Facebook page
-          </Link>
-          .
+          This client follows no other accounts yet. Add them under “Instagram reels” above.
         </p>
       )}
     </Panel>

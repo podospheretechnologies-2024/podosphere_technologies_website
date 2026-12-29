@@ -158,7 +158,6 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
             format={uploadFormat}
             clientId={!selectedClientId ? uploadClientId || null : undefined}
             onUploaded={handleUploaded}
-            onErrors={setErrors}
           />
         </div>
       </div>
