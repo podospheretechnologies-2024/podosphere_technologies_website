@@ -153,6 +153,7 @@ model SocialCustomer {
   media                 SocialMedia[]
   brandKits             SocialBrandKit[]
   writingRules          SocialWritingRule[]
+  reviewCards           SocialReviewCard[]
   campaignThemes        SocialCampaignTheme[]
   postSuggestions       SocialPostSuggestion[]
   teamJobs              SocialAiTeamJob[]
@@ -1982,7 +1983,8 @@ model SocialInboxMessage {
   media      Json?
   createdAt  DateTime  @default(now())
 
-  thread SocialInboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  thread      SocialInboxThread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  reviewCards SocialReviewCard[]
 
   @@index([threadId, createdAt])
   @@map("social_inbox_messages")

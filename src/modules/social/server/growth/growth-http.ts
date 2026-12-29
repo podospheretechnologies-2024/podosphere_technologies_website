@@ -21,6 +21,8 @@ export interface GrowthRequest {
   canViewAds: boolean;
   /** May see the names of the client's customers: owner, admin, or the "Leads" right. */
   canSeeCustomers: boolean;
+  /** May read the client's comments and messages: owner, admin, or the "Inbox" right. */
+  canReadInbox: boolean;
 }
 
 /**
@@ -47,5 +49,6 @@ export async function growthRequest(
     canSeeClient: (customerId) => access.can('view', customerId),
     canViewAds,
     canSeeCustomers: access.can('leads', gc.customerId),
+    canReadInbox: access.can('inbox', gc.customerId),
   };
 }

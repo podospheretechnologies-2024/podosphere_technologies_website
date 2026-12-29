@@ -4,20 +4,24 @@ import { Loader2 } from 'lucide-react';
 import Image from 'next/image';
 import { cn } from '@/shared/lib/cn';
 import { PICTURE_FORMAT_INFO, type PictureFormat } from '../../../config/product-post';
-import { usePicturePreview, type PreviewRequest } from './use-picture-preview';
+import { usePicturePreview } from './use-picture-preview';
 
 /** One picture exactly as it would be saved, with what a person should know about it. */
 export function PicturePreview({
   request,
   format,
   name,
+  path,
 }: {
-  request: PreviewRequest;
+  /** What the server needs to draw it, without the format. */
+  request: object;
   format: PictureFormat;
-  /** Name of the product. */
+  /** What is on it, for people who cannot see it. */
   name: string;
+  /** See `usePicturePreview`. */
+  path?: string;
 }) {
-  const { url, warnings, error, isLoading, retry } = usePicturePreview(request, format);
+  const { url, warnings, error, isLoading, retry } = usePicturePreview(request, format, path);
   const { label, width, height } = PICTURE_FORMAT_INFO[format];
   return (
     <figure className="flex min-w-0 flex-col gap-1.5">

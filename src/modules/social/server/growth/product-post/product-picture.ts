@@ -34,8 +34,8 @@ import type { ProductPhoto } from './product-photo';
 
 /**
  * One product picture. Text heights are measured first and the photo gets the room that is left, so
- * nothing can overlap. A later kind of picture (a customer's quote, for example) is one more
- * `Compose` function below, with its text next to `card`.
+ * nothing can overlap. The picture of a customer's review (review-card/review-picture.ts) is built
+ * from the same parts.
  */
 export interface ProductPictureInput {
   card: ProductCard;
@@ -57,7 +57,7 @@ export interface ProductPicture {
   warnings: string[];
 }
 
-interface Frame {
+export interface Frame {
   width: number;
   height: number;
   /** Text and logo stay inside these. */
@@ -107,10 +107,10 @@ const NAME_STYLE: TextStyle = { weight: 600, lineHeight: 1.16, tracking: -0.02, 
 const PRICE_STYLE: TextStyle = { weight: 700, lineHeight: 1, tracking: -0.02 };
 const NAME_LINES = 3;
 /** A photo that is drawn this much larger than it is looks soft. */
-const SOFT_SCALE = 1.6;
+export const SOFT_SCALE = 1.6;
 
 /** The largest size that shows the whole text; the smallest one cuts it. */
-function fit(
+export function fit(
   text: string,
   style: TextStyle,
   sizes: readonly number[],
@@ -150,22 +150,22 @@ function fitName(
   return { ...fit(variant, style, sizes, width, NAME_LINES), cut: true };
 }
 
-const oneLine = (text: string, weight: FontWeight, size: number, tracking = 0) =>
+export const oneLine = (text: string, weight: FontWeight, size: number, tracking = 0) =>
   layoutText(cleanText(text), { weight, lineHeight: 1, tracking }, Math.round(size), 10_000);
 
 /** Baseline of the first line, from the top of the block. */
-const baseline = (block: TextBlock) => block.lines[0]?.y ?? 0;
+export const baseline = (block: TextBlock) => block.lines[0]?.y ?? 0;
 
 /** Something of a known size that is drawn once its place is known. */
-interface Part {
+export interface Part {
   width: number;
   height: number;
   draw: (x: number, y: number) => string;
 }
 
-const nothing: Part = { width: 0, height: 0, draw: () => '' };
+export const nothing: Part = { width: 0, height: 0, draw: () => '' };
 
-function textPart(
+export function textPart(
   block: TextBlock,
   colour: string,
   align: 'left' | 'center' = 'left',
@@ -178,7 +178,7 @@ function textPart(
   };
 }
 
-interface Colours {
+export interface Colours {
   ink: string;
   body: string;
   /** Price and percent; readable at a large size. */
@@ -192,7 +192,10 @@ function vividness(hex: string): number {
   return Math.max(...channels) - Math.min(...channels);
 }
 
-function coloursOf(theme: SlideTheme, { look, brand }: ProductPictureInput): Colours {
+export function coloursOf(
+  theme: SlideTheme,
+  { look, brand }: Pick<ProductPictureInput, 'look' | 'brand'>
+): Colours {
   const plain: Colours = {
     ink: theme.ink,
     body: theme.body,
@@ -210,14 +213,14 @@ function coloursOf(theme: SlideTheme, { look, brand }: ProductPictureInput): Col
 }
 
 /** What a see-through product stands on: seen on the background, and never too close to white. */
-function standOf(theme: SlideTheme, brand: BrandVisuals): string {
+export function standOf(theme: SlideTheme, brand: BrandVisuals): string {
   if (luminance(theme.bg) < 0.7) return '#F2F1EE';
   const [tint] = [brand.primary, brand.accent].sort((a, b) => vividness(b) - vividness(a));
   return mix(theme.bg, tint, 0.13);
 }
 
 /** Text on a white card, whatever the look of the picture is. */
-function coloursOnCard(theme: SlideTheme): Colours {
+export function coloursOnCard(theme: SlideTheme): Colours {
   const { fill } = theme.tick;
   return {
     ink: theme.card.ink,
@@ -321,23 +324,34 @@ function couponPart(input: ProductPictureInput, colours: Colours, scale: number)
   return pillPart(text, colours.pill, 32 * scale, { dashed: true });
 }
 
+/** Room for a brand name, and somebody to tell when it still does not fit. */
+interface NameRoom {
+  width?: number;
+  lines?: number;
+  align?: 'left' | 'center';
+  onCut?: () => void;
+}
+
 /** The client's logo, or the brand name when there is none that can be drawn. */
-async function brandPart(
+export async function brandPart(
   brand: BrandVisuals,
   background: string,
   ink: string,
-  scale: number
+  scale: number,
+  { width = 420, lines = 1, align = 'left', onCut }: NameRoom = {}
 ): Promise<Part> {
   const logo = await slideLogo(brand.logoDataUri, background);
   if (logo) return logoPart(logo, scale);
   const block = fit(
     brand.brandName,
-    { weight: 600, lineHeight: 1 },
+    { weight: 600, lineHeight: lines > 1 ? 1.15 : 1, balance: lines > 1 },
     [32 * scale, 26 * scale],
-    420,
-    1
+    width,
+    lines
   );
-  return textPart(block, ink);
+  // A word that is wider than the line is split, which is no better.
+  if (block.cut || block.broken) onCut?.();
+  return textPart(block, ink, align, align === 'center' ? block.width : undefined);
 }
 
 function logoPart(logo: SlideLogo, scale: number): Part {
@@ -362,7 +376,7 @@ function logoPart(logo: SlideLogo, scale: number): Part {
   };
 }
 
-interface Box {
+export interface Box {
   x: number;
   y: number;
   width: number;
@@ -390,7 +404,7 @@ interface DrawnPhoto {
 }
 
 /** The photo in its place: a real photo fills it, a product on a plain background stands in it. */
-async function photoSvg(
+export async function photoSvg(
   photo: ProductPhoto,
   place: Box,
   shape: Shape,
@@ -453,7 +467,7 @@ interface Scene {
 
 type Compose = (scene: Scene, photo: ProductPhoto) => Promise<string>;
 
-const inner = (frame: Frame) => frame.right - frame.left;
+export const inner = (frame: Frame) => frame.right - frame.left;
 const NAME_SIZES = [66, 60, 54, 48, 43, 39];
 
 /** Price left and logo right on one line, or the logo under it when they would touch. */
@@ -478,7 +492,7 @@ function footer(price: Part, brand: Part, width: number): Part {
 }
 
 /** Parts under each other; empty ones take no room. */
-function stack(
+export function stack(
   parts: { part: Part; gap: number }[],
   align: 'left' | 'center',
   width: number
@@ -846,6 +860,23 @@ function warningsOf(
   return warnings;
 }
 
+/** The drawing on its background, as a JPEG in the exact size of the frame. */
+export async function pictureJpeg(
+  { width, height }: Pick<Frame, 'width' | 'height'>,
+  background: string,
+  body: string
+): Promise<Buffer> {
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+    `<defs><filter id="soft" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="24"/></filter></defs>` +
+    `<rect width="${width}" height="${height}" fill="${background}"/>${body}</svg>`;
+  // Sharp writes no metadata unless it is asked to.
+  return sharp(Buffer.from(svg), { limitInputPixels: 40_000_000 })
+    .flatten({ background })
+    .jpeg({ quality: 90, chromaSubsampling: '4:4:4' })
+    .toBuffer();
+}
+
 /** Goes through `queuePicture`: it needs a lot of memory. */
 export async function renderProductPicture(input: ProductPictureInput): Promise<ProductPicture> {
   const frame = PICTURE_FRAMES[input.format];
@@ -876,15 +907,6 @@ export async function renderProductPicture(input: ProductPictureInput): Promise<
   const body = input.photo
     ? await LAYOUTS[input.layout](scene, input.photo)
     : await withoutPhoto(scene);
-  const { width, height } = frame;
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
-    `<defs><filter id="soft" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="24"/></filter></defs>` +
-    `<rect width="${width}" height="${height}" fill="${theme.bg}"/>${body}</svg>`;
-  // Sharp writes no metadata unless it is asked to.
-  const data = await sharp(Buffer.from(svg), { limitInputPixels: 40_000_000 })
-    .flatten({ background: theme.bg })
-    .jpeg({ quality: 90, chromaSubsampling: '4:4:4' })
-    .toBuffer();
+  const data = await pictureJpeg(frame, theme.bg, body);
   return { data, warnings: warningsOf(input, title, seen) };
 }

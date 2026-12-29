@@ -10,6 +10,7 @@ import {
 import type { ProductFacts } from '../../../lib/product-card';
 import { errorText, GROWTH_API } from '../growth-api';
 
+/** What the server needs for one picture of a product. */
 export interface PreviewRequest {
   productId: string;
   variantId: string | null;
@@ -43,8 +44,15 @@ function readWarnings(header: string | null): string[] {
   }
 }
 
-/** The picture as the server would save it. A newer request cancels the one before it. */
-export function usePicturePreview(request: PreviewRequest, format: PictureFormat): PicturePreview {
+/**
+ * The picture as the server would save it. A newer request cancels the one before it. `path` is the
+ * part of the Growth desk that draws it.
+ */
+export function usePicturePreview(
+  request: object,
+  format: PictureFormat,
+  path: string = PRODUCT_POST_PATH
+): PicturePreview {
   const [shown, setShown] = useState<{ url: string; warnings: string[] } | null>(null);
   const [answer, setAnswer] = useState<{ key: string; error: string | null } | null>(null);
   const [round, setRound] = useState(0);
@@ -55,7 +63,7 @@ export function usePicturePreview(request: PreviewRequest, format: PictureFormat
     const abort = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch(`${GROWTH_API}${PRODUCT_POST_PATH}/preview`, {
+        const response = await fetch(`${GROWTH_API}${path}/preview`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body,
@@ -81,7 +89,7 @@ export function usePicturePreview(request: PreviewRequest, format: PictureFormat
       clearTimeout(timer);
       abort.abort();
     };
-  }, [body, key]);
+  }, [body, key, path]);
 
   // Frees the picture before it once another one is on screen.
   const url = shown?.url;

@@ -3,6 +3,7 @@ import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import type { InboxKind } from '../../config/inbox';
 import type { InboxMediaItem } from '../../types/inbox';
+import { UNSENT_TEXT } from './dm-text';
 import { slaChangeForInbound } from './inbox-sla';
 import { DEFAULT_INBOX_SLA_HOURS } from './inbox.schema';
 
@@ -122,7 +123,8 @@ export async function storeInbound(input: InboundMessage): Promise<StoredInbound
       externalId: input.messageExternalId,
       ...mediaColumn(input.media),
       postExternalId: input.postExternalId ?? null,
-      ...(input.sentAt && input.sentAt < now ? { createdAt: input.sentAt } : {}),
+      // Meta may send the time of the comment with an edit too. The new text must be the newest.
+      ...(input.sentAt && input.sentAt < now && !edited ? { createdAt: input.sentAt } : {}),
     },
   });
   return { threadId: thread.id, messageId: message.id, edited };
@@ -145,7 +147,7 @@ export async function markCommentHidden(
   });
 }
 
-export const UNSENT_TEXT = '[Message unsent by the person]';
+export { UNSENT_TEXT };
 
 /** The person took a message back. Meta asks us to drop its text and pictures too; the chat keeps a marker. */
 export async function forgetUnsent(

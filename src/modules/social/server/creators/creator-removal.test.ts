@@ -195,7 +195,12 @@ describe('the export', () => {
 });
 
 it('goes when the client is deleted', async () => {
-  for (const table of ['adAccount', 'socialGoogleAdsAccount', 'clientApprover']) {
+  for (const table of [
+    'adAccount',
+    'socialGoogleAdsAccount',
+    'clientApprover',
+    'socialReviewCard',
+  ]) {
     db[table] = fakeTable();
   }
   await customerService.softDeleteClient('org-a', 'client-a');

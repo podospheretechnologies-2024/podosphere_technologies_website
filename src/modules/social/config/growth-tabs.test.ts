@@ -3,7 +3,7 @@ import { GROWTH_TABS, growthTabLabel, parseGrowthTab } from './growth-tabs';
 
 describe('parseGrowthTab', () => {
   it('accepts every tab of the desk', () => {
-    expect(GROWTH_TABS).toHaveLength(15);
+    expect(GROWTH_TABS).toHaveLength(16);
     for (const tab of GROWTH_TABS) expect(parseGrowthTab(tab.id)).toBe(tab.id);
   });
 

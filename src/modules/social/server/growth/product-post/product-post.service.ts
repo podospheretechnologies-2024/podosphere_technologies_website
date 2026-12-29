@@ -77,7 +77,7 @@ interface Item {
 }
 
 /** The store of the one client in this scope, or null when none is connected. */
-function findStore(scope: ClientScope): Promise<SocialShopifyStore | null> {
+export function findStore(scope: ClientScope): Promise<SocialShopifyStore | null> {
   const customerId = singleAssignedCustomerId(scope);
   if (!customerId) throw new HttpError(400, 'Pick a client in the client switcher first.');
   return prisma.socialShopifyStore.findFirst({
@@ -107,7 +107,11 @@ const NEUTRAL = '#0F172A';
  * The look of this client. The shared branding falls back to the agency's logo, name and colours,
  * which must not stand on a picture of somebody else's product.
  */
-async function clientBrand(scope: ClientScope, store: SocialShopifyStore): Promise<BrandVisuals> {
+export async function clientBrand(
+  scope: ClientScope,
+  /** Its name stands in for a missing brand name; a client without a store has one of its own. */
+  store: Pick<SocialShopifyStore, 'shopName'>
+): Promise<BrandVisuals> {
   const [kit, visuals] = await Promise.all([
     brandKitService.get(scope),
     resolveBrandVisuals(scope),
@@ -220,7 +224,28 @@ const filePrefix = (productId: string) => `product-${numberOf(productId)}-`;
 const undoFailed = (reason: unknown) =>
   console.error('[product-post] could not undo a failed save', reason);
 
-/** Draws one picture and puts it in the client's media library, with its alt text. */
+/** Puts a drawn picture in the client's media library, with its alt text. */
+export async function storePicture(
+  scope: ClientScope,
+  {
+    data,
+    fileName,
+    format,
+    alt,
+  }: { data: Buffer; fileName: string; format: PictureFormat; alt: string }
+): Promise<string> {
+  const media = await mediaService.upload({
+    scope,
+    fileName,
+    body: new Blob([new Uint8Array(data)]).stream(),
+    declaredSize: data.byteLength,
+    format: format === 'story' ? 'story' : 'post',
+    alt,
+  });
+  return media.id;
+}
+
+/** Draws one picture and puts it in the client's media library. */
 async function makePicture(
   scope: ClientScope,
   item: Item,
@@ -230,15 +255,9 @@ async function makePicture(
 ): Promise<{ mediaId: string; alt: string; warnings: string[] }> {
   const { data, warnings } = await draw(item, format, design, brand);
   const alt = productAlt(item.card);
-  const media = await mediaService.upload({
-    scope,
-    fileName: `${filePrefix(item.product.id)}${design.layout}-${format}.jpg`,
-    body: new Blob([new Uint8Array(data)]).stream(),
-    declaredSize: data.byteLength,
-    format: format === 'story' ? 'story' : 'post',
-    alt,
-  });
-  return { mediaId: media.id, alt, warnings };
+  const fileName = `${filePrefix(item.product.id)}${design.layout}-${format}.jpg`;
+  const mediaId = await storePicture(scope, { data, fileName, format, alt });
+  return { mediaId, alt, warnings };
 }
 
 /** Drafts and scheduled posts of this client that show a picture of one of these products. */
@@ -291,15 +310,16 @@ async function findDuplicates(
   });
 }
 
-type OnceState = 'running' | { input: string; value: SaveProductPostResult };
+type OnceState<T> = 'running' | { input: string; value: T };
 
 /** Saves once per request id, for a double click or a request that is sent again. A failure frees it. */
-async function once(
+export async function once<T>(
+  kind: 'product-post' | 'review-card',
   scope: ClientScope,
-  { requestId, ...input }: SaveProductPostBody,
-  run: () => Promise<SaveProductPostResult>
-): Promise<SaveProductPostResult> {
-  const key = `social:product-post:${scope.organizationId}:${singleAssignedCustomerId(scope)}:${requestId}`;
+  { requestId, ...input }: { requestId: string },
+  run: () => Promise<T>
+): Promise<T> {
+  const key = `social:${kind}:${scope.organizationId}:${singleAssignedCustomerId(scope)}:${requestId}`;
   const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
   const first = await redis
     .set(key, JSON.stringify('running'), 'EX', RUNNING_SECONDS, 'NX')
@@ -308,7 +328,7 @@ async function once(
     });
   if (!first) {
     const raw = await redis.get(key).catch(() => null);
-    const state = raw ? (JSON.parse(raw) as OnceState) : 'running';
+    const state = raw ? (JSON.parse(raw) as OnceState<T>) : 'running';
     if (state === 'running') {
       throw new HttpError(409, 'These drafts are being saved already. Look in the Calendar soon.');
     }
@@ -319,7 +339,7 @@ async function once(
   }
   try {
     const value = await run();
-    const done: OnceState = { input: fingerprint, value };
+    const done: OnceState<T> = { input: fingerprint, value };
     await redis.set(key, JSON.stringify(done), 'EX', ONCE_SECONDS).catch(() => undefined);
     return value;
   } catch (error) {
@@ -328,10 +348,10 @@ async function once(
   }
 }
 
-type Channel = { id: string; name: string; providerIdentifier: string };
+export type Channel = { id: string; name: string; providerIdentifier: string };
 
 /** The picked channels per format, each of this client and able to take the format. */
-async function loadChannels(
+export async function loadChannels(
   scope: ClientScope,
   picked: SaveProductPostBody['channels']
 ): Promise<Record<PictureFormat, Channel[]>> {
@@ -406,7 +426,7 @@ function planGroups(
   ].filter((group) => group.channels.length > 0);
 }
 
-const cutTo = (text: string, length: number) => [...text].slice(0, length).join('').trim();
+export const cutTo = (text: string, length: number) => [...text].slice(0, length).join('').trim();
 
 function pinOptions(items: readonly Item[], alts: readonly string[]): PinterestOptions {
   return {
@@ -427,6 +447,72 @@ function saveNotes(items: readonly Item[], channels: Record<PictureFormat, Chann
       ? `The pin shows the first ${PINTEREST_MAX_IMAGES} products.`
       : null,
   ].filter((note) => note !== null);
+}
+
+/** One draft post. Without a date it gets the next free time of its channels. */
+export async function saveDraft(
+  scope: ClientScope,
+  {
+    format,
+    channels,
+    text,
+    mediaIds,
+    date: wanted,
+    pin,
+    before,
+  }: {
+    format: PictureFormat;
+    channels: readonly Channel[];
+    text: string;
+    mediaIds: string[];
+    date?: string | null;
+    pin: PinterestOptions;
+    /** Drafts of the same save, whose times are taken. */
+    before: readonly SavedProductDraft[];
+  }
+): Promise<SavedProductDraft> {
+  const ids = channels.map((channel) => channel.id);
+  const date =
+    wanted ??
+    (
+      await postService.nextFreeSlot(
+        scope.organizationId,
+        ids,
+        before.map((draft) => new Date(draft.date))
+      )
+    ).toISOString();
+  // Always a draft: the usual rules, the client's approval too, decide when it may go out.
+  const { group } = await postService.create(
+    scope,
+    {
+      type: 'draft',
+      date,
+      tagIds: [],
+      posts: ids.map((integrationId) => ({
+        integrationId,
+        values: [{ content: text, mediaIds, delay: 0 }],
+        ...(format === 'pin' ? { options: { pinterest: pin } } : {}),
+      })),
+    },
+    'WEB'
+  );
+  return {
+    group,
+    format,
+    channels: channels.map((channel) => channel.name),
+    pictures: mediaIds.length,
+    date,
+  };
+}
+
+/** Takes back what a failed save made. */
+export async function undoDrafts(
+  scope: ClientScope,
+  drafts: readonly SavedProductDraft[],
+  mediaIds: readonly string[]
+): Promise<void> {
+  for (const { group } of drafts) await postService.remove(scope, group).catch(undoFailed);
+  for (const id of mediaIds) await mediaService.remove(scope, id).catch(undoFailed);
 }
 
 async function save(scope: ClientScope, body: SaveProductPostBody): Promise<SaveProductPostResult> {
@@ -472,56 +558,28 @@ async function save(scope: ClientScope, body: SaveProductPostBody): Promise<Save
         }
         pictures.push(picture);
       }
-      const ids = targets.map((channel) => channel.id);
-      const date =
-        body.date ??
-        (
-          await postService.nextFreeSlot(
-            scope.organizationId,
-            ids,
-            drafts.map((draft) => new Date(draft.date))
-          )
-        ).toISOString();
-      // Always a draft: the usual rules, the client's approval too, decide when it may go out.
-      const { group } = await postService.create(
-        scope,
-        {
-          type: 'draft',
-          date,
-          tagIds: [],
-          posts: ids.map((integrationId) => ({
-            integrationId,
-            values: [
-              { content: text, mediaIds: pictures.map((picture) => picture.mediaId), delay: 0 },
-            ],
-            ...(format === 'pin'
-              ? {
-                  options: {
-                    pinterest: pinOptions(
-                      shown,
-                      pictures.map((picture) => picture.alt)
-                    ),
-                  },
-                }
-              : {}),
-          })),
-        },
-        'WEB'
+      drafts.push(
+        await saveDraft(scope, {
+          format,
+          channels: targets,
+          text,
+          mediaIds: pictures.map((picture) => picture.mediaId),
+          date: body.date,
+          pin: pinOptions(
+            shown,
+            pictures.map((picture) => picture.alt)
+          ),
+          before: drafts,
+        })
       );
-      drafts.push({
-        group,
-        format,
-        channels: targets.map((channel) => channel.name),
-        pictures: pictures.length,
-        date,
-      });
     }
   } catch (error) {
     // All or nothing, or a second try would leave some of them twice.
-    for (const { group } of drafts) await postService.remove(scope, group).catch(undoFailed);
-    for (const { mediaId } of made.values()) {
-      await mediaService.remove(scope, mediaId).catch(undoFailed);
-    }
+    await undoDrafts(
+      scope,
+      drafts,
+      [...made.values()].map(({ mediaId }) => mediaId)
+    );
     throw error;
   }
   return { drafts, warnings: [...warnings, ...saveNotes(items, channels)] };
@@ -603,6 +661,6 @@ export const productPostService = {
 
   /** Drafts only: nothing here is scheduled, published or sent to the client. */
   saveDrafts(scope: ClientScope, body: SaveProductPostBody): Promise<SaveProductPostResult> {
-    return once(scope, body, () => save(scope, body));
+    return once('product-post', scope, body, () => save(scope, body));
   },
 };

@@ -442,6 +442,9 @@ export const customerService = {
         where: { organizationId, customerId, disabledAt: null },
         data: { disabledAt: now, tokenVersion: { increment: 1 } },
       });
+      // Words and first names of the client's own customers: nobody needs them after this. The
+      // pictures made from them stay, like all other files and posts of the client.
+      await tx.socialReviewCard.deleteMany({ where: { organizationId, customerId } });
       // Other people's contact details and terms: with the client gone, nobody can see or delete them.
       await creatorRemovalService.forgetClient(tx, organizationId, customerId);
       await tx.socialCustomer.update({

@@ -50,7 +50,7 @@ import { useShopProducts } from './use-shop-products';
 const SEARCH_WAIT_MS = 400;
 
 /** Feed and pin to every channel that can take it; a story only when somebody asks for one. */
-function defaultChannels(channels: readonly ChannelItem[]): PickedChannels {
+export function defaultChannels(channels: readonly ChannelItem[]): PickedChannels {
   const usable = preferPages(channels.filter(isUsable));
   const of = (format: 'feed' | 'pin') =>
     usable
@@ -85,7 +85,15 @@ export function saveBlocker(state: {
 const dayLink = (date: string) =>
   `${SOCIAL_BASE_PATH}/calendar?day=${dayjs(date).format('YYYY-MM-DD')}`;
 
-function Step({ number, title, children }: { number: number; title: string; children: ReactNode }) {
+export function Step({
+  number,
+  title,
+  children,
+}: {
+  number: number;
+  title: string;
+  children: ReactNode;
+}) {
   return (
     <Panel
       title={
@@ -105,16 +113,18 @@ function Step({ number, title, children }: { number: number; title: string; chil
 export function SavedDrafts({
   result,
   onAgain,
+  check = 'Check the price again before you schedule.',
 }: {
   result: SaveProductPostResult;
   onAgain: () => void;
+  /** What to look at once more, in a sentence. */
+  check?: string;
 }) {
   const { drafts, warnings } = result;
   return (
     <Panel title={drafts.length === 1 ? 'Draft saved' : `${drafts.length} drafts saved`}>
       <p className="text-muted-foreground text-sm">
-        Nothing is scheduled yet. Open a draft in the Calendar to check it and plan it. Check the
-        price again before you schedule.
+        Nothing is scheduled yet. Open a draft in the Calendar to check it and plan it. {check}
       </p>
       <ul className="divide-border divide-y text-sm">
         {drafts.map((draft) => (
