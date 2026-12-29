@@ -1,7 +1,6 @@
 import 'server-only';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import sharp from 'sharp';
-import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { redis } from '@/shared/lib/redis';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
@@ -12,10 +11,21 @@ import {
   fromMetaMinorUnits,
   toMetaMinorUnits,
 } from '../../config/ads';
-import type { AdsChangeAction, AdsChangeLogItem, AdsCreatedObject } from '../../types/ads';
+import type { AdsChangeLogItem, AdsCreatedObject } from '../../types/ads';
 import { graphDelete, type GraphList } from '../integrations/providers/meta/graph-client';
 import { mediaRepository } from '../media/media.repository';
 import { getStorage } from '../storage/storage.factory';
+import {
+  busy,
+  errorText,
+  listChanges,
+  logged as loggedChange,
+  lowestRecentBudget,
+  UnsureError,
+  withLock,
+  type ChangeEntry,
+  type ChangeRun,
+} from './ads-change';
 import { requireActiveLeadForm } from './ads-lead-forms.service';
 import {
   AdsGraphError,
@@ -35,17 +45,11 @@ import type { AdsLeadCampaignBody } from './ads.schema';
 export type AdsWriteKind = 'campaign' | 'adset' | 'ad';
 type BudgetKind = Exclude<AdsWriteKind, 'ad'>;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long a repeated create request gets the first answer again. */
 const ONCE_SECONDS = 24 * 60 * 60;
-/** Longer than two Meta calls can hang. */
-const LOCK_SECONDS = 15 * 60;
-// Compare-and-delete in one step, so a slow change never releases the lock of the next one.
-const RELEASE_LOCK = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`;
 /** Meta copies at most this many ad sets and ads along with one object in a direct call. */
 const MAX_COPY_CHILDREN = 3;
 const STATUS_AT_ONCE = 5;
-const LOG_ROWS = 100;
 const LOOK_FIRST = 'The change may be in place. Look in Meta Ads Manager before you try again.';
 const NOT_FOUND = 'Not found in this ad account';
 const LABELS: Record<AdsCreatedObject['level'], string> = {
@@ -54,14 +58,8 @@ const LABELS: Record<AdsCreatedObject['level'], string> = {
   ad: 'ad',
   creative: 'ad text and picture',
   image: 'picture',
+  negative: 'negative keyword',
 };
-
-/** The change may have reached Meta although no clear answer came back: never repeat it blindly. */
-class UnsureError extends HttpError {
-  constructor(what: string) {
-    super(502, `Meta gave no clear answer. ${what}`);
-  }
-}
 
 /** A create that failed and could not be cleaned up. */
 class LeftoverError extends HttpError {}
@@ -92,79 +90,20 @@ async function writeAccount(scope: ClientScope, accountId: string): Promise<Writ
   return account;
 }
 
-const errorText = (error: unknown) =>
-  (error instanceof HttpError ? error.message : 'Something went wrong').slice(0, 500);
-
 /** Numbers and pictures of the Ads page are kept for 15 minutes; after a change they are old. */
 async function dropOverviewCache(accountId: string): Promise<void> {
   await redis.incr(`ads:overview:ver:${accountId}`).catch(() => undefined);
 }
 
-type LogPatch = Partial<{
-  entityId: string;
-  entityName: string;
-  before: Prisma.InputJsonObject;
-  after: Prisma.InputJsonObject;
-  createdIds: AdsCreatedObject[];
-  result: 'partial' | 'unsure';
-  /** Said in the log also when the change went through. */
-  error: string;
-}>;
-
-/**
- * Runs one change with its log row. The row is there before Meta is asked: without a log there is
- * no change, and a crash in the middle leaves a row that says so.
- */
+/** One change with its log row; the kept numbers are old afterwards. */
 async function logged<T>(
   account: WriteAccount,
   userId: string,
-  entry: {
-    action: AdsChangeAction;
-    level: AdsWriteKind;
-    entityId: string;
-    entityName?: string;
-    after: Prisma.InputJsonObject;
-  },
-  run: (
-    note: (patch: LogPatch) => void,
-    /** Stores what was noted so far. Fails when the log can't be written: then change nothing. */
-    keep: () => Promise<void>
-  ) => Promise<T>
+  entry: ChangeEntry & { level: AdsWriteKind },
+  run: ChangeRun<T>
 ): Promise<T> {
-  const { id } = await prisma.adChangeLog.create({
-    data: {
-      ...entry,
-      entityName: (entry.entityName ?? entry.entityId).slice(0, 512),
-      before: {},
-      organizationId: account.organizationId,
-      adAccountId: account.id,
-      userId,
-      result: 'unsure',
-      error: 'Not finished',
-    },
-    select: { id: true },
-  });
-  const patch: LogPatch = {};
-  const noted = ({ createdIds, entityName, ...rest }: LogPatch) => ({
-    ...rest,
-    ...(entityName ? { entityName: entityName.slice(0, 512) } : {}),
-    ...(createdIds?.length ? { createdIds: createdIds.map((item) => ({ ...item })) } : {}),
-  });
-  const keep = async () => {
-    await prisma.adChangeLog.update({ where: { id }, data: noted(patch) });
-  };
-  const close = (result: string, error?: string) =>
-    prisma.adChangeLog
-      .update({ where: { id }, data: { result, error: error ?? null, ...noted(patch) } })
-      // The change itself is done or refused by now; the answer must say that.
-      .catch((failure) => console.error('[ads] could not finish the change log row', failure));
   try {
-    const value = await run((next) => Object.assign(patch, next), keep);
-    await close('ok');
-    return value;
-  } catch (error) {
-    await close(error instanceof UnsureError ? 'unsure' : 'failed', errorText(error));
-    throw error;
+    return await loggedChange(account, userId, entry, run);
   } finally {
     // Also after a failure: part of it may be in place.
     await dropOverviewCache(account.externalId);
@@ -257,22 +196,6 @@ export async function assertEntityInAccount(
   };
 }
 
-const busy = () => new HttpError(503, 'Could not check for a double click. Try again in a moment.');
-
-/** Runs one change at a time for this key, so two clicks can't both pass the same check. */
-async function withLock<T>(key: string, taken: string, run: () => Promise<T>): Promise<T> {
-  const mine = randomUUID();
-  const free = await redis.set(key, mine, 'EX', LOCK_SECONDS, 'NX').catch(() => {
-    throw busy();
-  });
-  if (!free) throw new HttpError(409, taken);
-  try {
-    return await run();
-  } finally {
-    await redis.eval(RELEASE_LOCK, 1, key, mine).catch(() => undefined);
-  }
-}
-
 /** What a repeated request gets while or after the first one ran. */
 type OnceState = { input: string; value: unknown } | { status: number; error: string } | 'running';
 
@@ -326,32 +249,6 @@ async function once<T>(
     }
     throw error;
   }
-}
-
-/**
- * The lowest daily budget this object had at a change of the last 24 hours, if there was one. A copy
- * made in that time counts with the budget of its source, or copying would get around the limit.
- */
-async function lowestRecentBudget(account: WriteAccount, entityId: string): Promise<number | null> {
-  const rows = await prisma.adChangeLog.findMany({
-    where: {
-      organizationId: account.organizationId,
-      adAccountId: account.id,
-      OR: [{ action: 'budget', entityId }, { action: 'duplicate' }],
-      createdAt: { gte: new Date(Date.now() - DAY_MS) },
-    },
-    select: { action: true, before: true, createdIds: true },
-  });
-  const budgets = rows
-    .map((row) =>
-      row.action === 'budget'
-        ? // What Meta answered at that moment, so refused changes count as well.
-          (row.before as { dailyBudget?: unknown } | null)?.dailyBudget
-        : (row.createdIds as AdsCreatedObject[] | null)?.find((made) => made.id === entityId)
-            ?.dailyBudget
-    )
-    .filter((value): value is number => typeof value === 'number' && value > 0);
-  return budgets.length ? Math.min(...budgets) : null;
 }
 
 interface CopyChild {
@@ -433,7 +330,7 @@ async function pictureBytes(
   account: WriteAccount,
   mediaId: string
 ): Promise<string> {
-  const media = await mediaRepository.findById(scope, mediaId);
+  const media = await mediaRepository.findUsable(scope, mediaId);
   if (!media || (media.customerId !== null && media.customerId !== account.customerId)) {
     throw new HttpError(404, 'Picture not found in the media library of this client');
   }
@@ -824,32 +721,6 @@ export const adsWriteService = {
   /** The last changes made here, newest first. */
   async changeLog(scope: ClientScope, accountId: string): Promise<AdsChangeLogItem[]> {
     const account = await writeAccount(scope, accountId);
-    const rows = await prisma.adChangeLog.findMany({
-      where: { organizationId: account.organizationId, adAccountId: account.id },
-      orderBy: { createdAt: 'desc' },
-      take: LOG_ROWS,
-    });
-    const users = await prisma.user.findMany({
-      where: {
-        id: { in: [...new Set(rows.map((row) => row.userId))] },
-        organizationId: account.organizationId,
-      },
-      select: { id: true, name: true, email: true },
-    });
-    const names = new Map(users.map((user) => [user.id, user.name || user.email]));
-    return rows.map((row) => ({
-      id: row.id,
-      action: row.action as AdsChangeLogItem['action'],
-      level: row.level,
-      entityId: row.entityId,
-      entityName: row.entityName,
-      before: row.before as Record<string, unknown>,
-      after: row.after as Record<string, unknown>,
-      created: (row.createdIds as AdsCreatedObject[] | null) ?? [],
-      result: row.result as AdsChangeLogItem['result'],
-      error: row.error,
-      createdAt: row.createdAt.toISOString(),
-      userName: names.get(row.userId) ?? null,
-    }));
+    return listChanges(account);
   },
 };

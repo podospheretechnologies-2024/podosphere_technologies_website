@@ -5,7 +5,8 @@ import { formatTime } from '../../lib/inbox.client';
 import { mentionParts } from '../../lib/team-chat.client';
 import type { ChatMessage } from '../../types/client-chat';
 import type { TeamMessage } from '../../types/team-chat';
-import { ChatAboutLine, ChatFiles } from '../client-chat/chat-message-item';
+import { ChatFiles } from '../client-chat/chat-files';
+import { ChatAboutLine } from '../client-chat/chat-message-item';
 import { LinkedText } from '../client-chat/linked-text';
 
 function Bubble({

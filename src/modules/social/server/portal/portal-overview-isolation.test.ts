@@ -15,6 +15,7 @@ vi.mock('@/shared/lib/prisma', () => {
       socialCustomer: model(),
       adAccount: model(),
       socialGoogleAdsAccount: model(),
+      socialWhatsAppConnection: model(),
       socialShopifyStore: model(),
       socialInsightDaily: model(),
       socialExternalPost: model(),
@@ -24,6 +25,7 @@ vi.mock('@/shared/lib/prisma', () => {
       socialPortalRequest: model(),
       shopifyDailyMetric: model(),
       socialPost: model(),
+      socialClientDocument: model(),
       socialInboxThread: model(),
       organization: model(),
     },
@@ -69,16 +71,21 @@ describe('portal overview tenant isolation', () => {
       isAgencyAccount: false,
     });
 
-    expect(whereOf(db.socialPost.count, 0)).toMatchObject({
+    expect(whereOf(db.socialPost.findMany, 0)).toMatchObject({
       organizationId: ORG,
       customerId: CLIENT_A,
       state: 'QUEUE',
     });
-    expect(whereOf(db.socialPost.findMany)).toMatchObject({
+    expect(whereOf(db.socialPost.findMany, 1)).toMatchObject({
       organizationId: ORG,
       customerId: CLIENT_A,
       state: 'DRAFT',
       approvalStep: 'CLIENT',
+    });
+    expect(whereOf(db.socialClientDocument.count)).toMatchObject({
+      organizationId: ORG,
+      customerId: CLIENT_A,
+      status: 'WITH_CLIENT',
     });
 
     expect(whereOf(db.socialInboxThread.count)).toEqual({
@@ -133,6 +140,65 @@ describe('portal overview tenant isolation', () => {
       'followers',
     ]);
     expect(dto.stats.some((s) => s.id === 'spend30d')).toBe(false);
+  });
+
+  it('counts posts, not channels, and documents that wait', async () => {
+    db.socialIntegration.findMany.mockResolvedValueOnce([{ id: 'ig' }, { id: 'fb' }]);
+    db.socialCustomer.findFirst.mockResolvedValueOnce({ portalGoals: { postsPerMonth: 20 } });
+    // `distinct` on the group gives one row per post.
+    db.socialPost.findMany.mockImplementation(async ({ where, distinct }) => {
+      if (where.releaseId) {
+        return [
+          { group: 'g1', integrationId: 'ig', releaseId: 'e1' },
+          { group: 'g1', integrationId: 'fb', releaseId: 'video9' },
+        ];
+      }
+      return distinct?.[0] === 'group' ? [{ group: 'g1' }, { group: 'g2' }] : Array(4).fill({});
+    });
+    db.socialClientDocument.count.mockResolvedValueOnce(1);
+    const live = (
+      integrationId: string,
+      externalId: string,
+      caption: string | null,
+      link = ''
+    ) => ({
+      integrationId,
+      externalId,
+      caption,
+      permalink: link,
+      publishedAt: new Date('2026-12-10T05:00:00Z'),
+    });
+    db.socialExternalPost.findMany.mockImplementation(async ({ where }) =>
+      where.publishedAt
+        ? [
+            // Made here, on two channels with another text on each.
+            live('ig', 'e1', 'Silk #saree'),
+            live('fb', 'post5', 'Silk', 'https://www.facebook.com/x/videos/video9/'),
+            // Shared to both from the phone.
+            live('ig', 'e2', 'New shop'),
+            live('fb', 'post6', 'New  shop '),
+            // The same text twice on one channel, and one without a text.
+            live('ig', 'e3', 'Open today'),
+            live('ig', 'e4', 'Open today'),
+            live('ig', 'e5', null),
+          ]
+        : []
+    );
+
+    const dto = await portalOverviewService.get({ organizationId: ORG, customerId: CLIENT_A });
+    const value = (id: string) => dto.stats.find((stat) => stat.id === id)?.value;
+    expect(value('postsDue')).toBe('2');
+    expect(value('waitingApproval')).toBe('3');
+    expect(dto.goals.find((goal) => goal.id === 'posts')?.current).toBe(5);
+    expect(dto.thisMonth.find((item) => item.id === 'posts')?.value).toBe('5');
+    db.socialPost.findMany.mockResolvedValue([]);
+    db.socialExternalPost.findMany.mockResolvedValue([]);
+  });
+
+  it('knows a client with nothing connected, and has no follower number for them', async () => {
+    const dto = await portalOverviewService.get({ organizationId: ORG, customerId: CLIENT_A });
+    expect(dto.hasAnything).toBe(false);
+    expect(dto.stats.find((stat) => stat.id === 'followers')?.value).toBe('—');
   });
 
   it('shows no tile of a tab the agency has hidden', async () => {

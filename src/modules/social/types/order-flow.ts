@@ -113,6 +113,8 @@ export interface OrderFlowDetail {
   onlyIf: OrderFlowOnlyIf;
   variableMap: OrderFlowVariableMap;
   stopIf: OrderFlowStopIf;
+  /** COD confirmation only: a customer's NO cancels the order in Shopify. */
+  cancelOnNo: boolean;
   marketingHours: boolean;
   defaultDelay: { value: number; unit: OrderFlowDelayUnit } | null;
   sent30d?: number;

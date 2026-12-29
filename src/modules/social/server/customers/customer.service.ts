@@ -5,6 +5,7 @@ import { HttpError } from '@/shared/server/http-error';
 import { socialCustomerIdWhere, type ClientScope } from '@/shared/server/client-scope';
 import type { AssetMove } from '../../types/client';
 import { parsePortalTabsConfig } from '../../config/portal-tabs';
+import { deleteClientVoices } from '../ai-media/delete-voice';
 import { planService } from '../billing/plan.service';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { logAudit } from '@/shared/server/audit.service';
@@ -449,6 +450,10 @@ export const customerService = {
         data: { deletedAt: now, opsPortalClientId: null },
       });
     });
+    // The client is gone either way; a file that could not be deleted is in the log.
+    await deleteClientVoices(customerId).catch((error: unknown) =>
+      console.error('[clients] copied voices were not deleted', customerId, error)
+    );
 
     return { id: customer.id, name: customer.name, deletedAt: now.toISOString() };
   },

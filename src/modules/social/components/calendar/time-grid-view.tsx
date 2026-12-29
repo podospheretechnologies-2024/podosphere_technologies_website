@@ -22,6 +22,7 @@ interface TimeGridViewProps {
   onDelete?: (post: PostListItem) => void;
   onMove?: (post: DraggedPost, date: Dayjs) => void;
   onCreate?: (date: Dayjs) => void;
+  onDropFiles?: (files: File[], date: Dayjs) => void;
   /** False for a post: its chip is view only (no drag, edit or delete). */
   canChange: (post: PostListItem) => boolean;
 }
@@ -35,6 +36,7 @@ export function TimeGridView({
   onDelete,
   onMove,
   onCreate,
+  onDropFiles,
   canChange,
 }: TimeGridViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -129,6 +131,11 @@ export function TimeGridView({
                   }
                   onCreate={
                     onCreate ? () => onCreate(slotStart.isBefore(now) ? now : slotStart) : undefined
+                  }
+                  onDropFiles={
+                    onDropFiles
+                      ? (files) => onDropFiles(files, slotStart.isBefore(now) ? now : slotStart)
+                      : undefined
                   }
                   className={cn(
                     'border-border relative flex border-l',

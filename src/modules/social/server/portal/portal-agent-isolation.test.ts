@@ -37,6 +37,7 @@ vi.mock('../ai/ai-settings.service', () => ({
     getPortalDisplay,
     save: saveAiSettings,
   },
+  PORTAL_AI_KEY_NEEDED: 'no key for this brand',
 }));
 
 vi.mock('@/shared/lib/prisma', () => ({
@@ -124,7 +125,7 @@ describe('portal agent tenant isolation', () => {
     });
   });
 
-  it('status requires this client’s own key (never agency / env)', async () => {
+  it('status requires a key saved for this client (never workspace / env)', async () => {
     await portalAgentService.status(sessionA);
     expect(aiSettingsService.isClientOwnedTextConfigured).toHaveBeenCalledWith({
       organizationId: ORG,
@@ -158,11 +159,11 @@ describe('portal agent tenant isolation', () => {
     );
   });
 
-  it('refuses chat when this client has no own key (even if agency env is set)', async () => {
+  it('refuses chat when this client has no key (even if agency env is set)', async () => {
     isClientOwnedTextConfigured.mockResolvedValueOnce(false);
     await expect(
       portalAgentService.sendMessage(sessionA, { message: 'How are my posts?' })
-    ).rejects.toThrow(/Add your own AI API key/);
+    ).rejects.toThrow(/no key for this brand/);
     expect(postMessage).not.toHaveBeenCalled();
   });
 

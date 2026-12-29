@@ -1,7 +1,11 @@
 import { apiFetch } from '@/shared/lib/fetcher';
+import { uploadFile, type UploadOptions } from '@/shared/lib/upload';
 import {
+  INBOX_FILE_MAX,
+  INBOX_FILE_TYPES,
   INBOX_LABEL_MAX,
   INBOX_LABELS_PER_THREAD,
+  INSTAGRAM_DM_MAX_BYTES,
   type InboxFilterPlatform,
   type InboxKind,
   type InboxStatus,
@@ -10,18 +14,22 @@ import {
 import { WEBSITE_PLATFORM } from '../config/website-chat';
 import type {
   InboxAutoOverview,
+  InboxAutoPost,
   InboxAutoRuleItem,
   InboxAutoSettings,
   InboxAutoTestInput,
   InboxAutoTestResult,
   InboxMessageItem,
   InboxNoteItem,
+  InboxReplyResult,
   InboxThreadItem,
+  InboxUploadedFile,
   SaveInboxAutoRuleInput,
   SaveInboxAutoSettingsInput,
 } from '../types/inbox';
 import type { InboxBulkAction, InboxBulkInput, InboxBulkResult } from '../types/inbox-tools';
 import type { InboxAccess } from './inbox-access';
+import { UNSUPPORTED_FILE_HELP, unsupportedByName } from './unsupported-file';
 
 export const INBOX_API_ROUTE = '/api/social/inbox';
 export const INBOX_AUTO_API_ROUTE = `${INBOX_API_ROUTE}/auto-replies`;
@@ -33,7 +41,6 @@ export const LONG_FOR_INSTAGRAM =
   'The private message is longer than Instagram allows. Make it shorter.';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const INSTAGRAM_DM_MAX_BYTES = 1000;
 
 export interface InboxMember extends InboxAccess {
   id: string;
@@ -72,9 +79,50 @@ export function updateInboxThread(
 export function sendInboxReply(
   id: string,
   text: string,
-  as: InboxKind
-): Promise<InboxThreadItem & { message: InboxMessageItem }> {
-  return sendJson(`${INBOX_API_ROUTE}/${id}/reply`, 'POST', { text, as });
+  as: InboxKind,
+  files: string[] = []
+): Promise<InboxReplyResult> {
+  return sendJson(`${INBOX_API_ROUTE}/${id}/reply`, 'POST', { text, as, files });
+}
+
+/** Stores one file for the next reply in this chat. Nothing is sent yet. */
+export function uploadInboxFile(
+  id: string,
+  file: File,
+  options?: UploadOptions
+): Promise<InboxUploadedFile> {
+  return uploadFile(
+    `${INBOX_API_ROUTE}/${id}/files`,
+    file,
+    { 'X-File-Name': encodeURIComponent(file.name.toWellFormed()) },
+    options
+  );
+}
+
+/** Quick feedback in the browser; the server checks the real content. */
+export function replyFileProblem(file: Pick<File, 'name' | 'type' | 'size'>): string | null {
+  if (!(INBOX_FILE_TYPES as readonly string[]).includes(file.type)) {
+    const known = unsupportedByName(file);
+    return `${file.name}: ${
+      known && known !== 'pdf'
+        ? UNSUPPORTED_FILE_HELP[known]
+        : 'only photos, MP4 videos and PDF files can be sent.'
+    }`;
+  }
+  return file.size > INBOX_FILE_MAX ? `${file.name}: the file is larger than 25 MB.` : null;
+}
+
+/** What the composer says when only a part went out. */
+export function partlySentText({ messages, unsent }: InboxReplyResult): string | null {
+  if (!unsent) return null;
+  const total = messages.length + unsent.files.length + (unsent.text ? 1 : 0);
+  return `${messages.length} of ${total} sent. ${unsent.reason} What is still here was not sent. Press send to try only that again.`;
+}
+
+/** The files that did not go out, in their order, with why. Null when all of them did. */
+export function filesLeft(uploaded: readonly InboxUploadedFile[], result: InboxReplyResult) {
+  const left = uploaded.filter(({ token }) => result.unsent?.files.includes(token));
+  return left.length > 0 ? { left, problem: partlySentText(result) ?? '' } : null;
 }
 
 export function addInboxNote(id: string, text: string): Promise<InboxNoteItem> {
@@ -275,6 +323,12 @@ export type TimelineItem =
   | { type: 'message'; id: string; message: InboxMessageItem; startsRun: boolean }
   | { type: 'note'; id: string; note: InboxNoteItem };
 
+/** Photos sent one after the other within this time show as one block. */
+const ALBUM_GAP_MS = 2 * 60 * 1000;
+
+const isPhotos = ({ body, media, hiddenAt }: InboxMessageItem) =>
+  !body && !hiddenAt && media.length > 0 && media.every(({ type }) => type === 'image');
+
 /** Messages and team notes in time order, with a day line and a tag where the kind changes. */
 export function buildTimeline(messages: InboxMessageItem[], notes: InboxNoteItem[]) {
   const entries = [
@@ -307,7 +361,19 @@ export function buildTimeline(messages: InboxMessageItem[], notes: InboxNoteItem
       previous?.direction !== message.direction ||
       previous.sentBy !== message.sentBy ||
       previous.senderName !== message.senderName;
-    items.push({ type: 'message', id: message.id, message, startsRun });
+    const last = items.at(-1);
+    if (
+      !startsRun &&
+      last?.type === 'message' &&
+      isPhotos(last.message) &&
+      isPhotos(message) &&
+      new Date(at).getTime() - new Date(last.message.createdAt).getTime() < ALBUM_GAP_MS
+    ) {
+      const media = [...last.message.media, ...message.media];
+      last.message = { ...last.message, media, createdAt: message.createdAt };
+    } else {
+      items.push({ type: 'message', id: message.id, message, startsRun });
+    }
     previous = message;
   }
   return items;
@@ -339,6 +405,7 @@ export function newAutoRule(): SaveInboxAutoRuleInput {
     active: true,
     source: 'both',
     platform: null,
+    postExternalId: null,
     trigger: 'keyword',
     keywords: [],
     when: 'always',
@@ -349,6 +416,19 @@ export function newAutoRule(): SaveInboxAutoRuleInput {
     handOver: false,
     priority: 100,
   };
+}
+
+/** "26 Dec, Instagram: Comment DEMO and we will…" */
+export function autoPostLabel({ publishedAt, platform, text }: InboxAutoPost): string {
+  const day = new Date(publishedAt).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return `${day}, ${platformName(platform)}: ${text || 'No text'}`;
+}
+
+/** Limits a rule to one post. Then it answers comments, and only where that post stands. */
+export function limitToPost(post: InboxAutoPost | null): Partial<SaveInboxAutoRuleInput> {
+  return post
+    ? { postExternalId: post.externalId, source: 'comment', platform: post.platform }
+    : { postExternalId: null };
 }
 
 /** Texts that a rule with these options really uses; the form shows only those. */

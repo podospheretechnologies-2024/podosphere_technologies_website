@@ -8,6 +8,7 @@ export const ALERT_JOB = {
   slaSweep: 'alerts.slaSweep',
   leadFollowUps: 'leads.whatsappFollowUps',
   agencyApprovalReminders: 'agency.whatsappApprovals',
+  clientApprovalReminders: 'clients.approvalReminders',
   agencyPaymentReminders: 'agency.whatsappPayments',
   websiteChatCleanup: 'website.chatCleanup',
 } as const;

@@ -10,6 +10,8 @@ import { adAdviceContext } from '../ads/ad-advice.service';
 import { adPlanService, blogsService, insightsService } from './records.service';
 import { tasksService, TASK_AREAS } from './tasks.service';
 import type { GrowthClient } from './growth-scope';
+import { isPortalAdSpendVisible } from '../../config/portal-tabs';
+import { portalTabsService } from '../portal/portal-tabs.service';
 
 /**
  * Every AI call on the Growth Desk. Shared rules: use ONLY facts in the context, never invent
@@ -33,9 +35,13 @@ const taskSchema = z.object({
 
 /**
  * `clientFacing`: the client can read what this call writes (reports, ad plan, blogs), so the
- * agency-only ad suggestions stay out of it.
+ * agency-only ad suggestions stay out of it. `hideSpend`: this client may not see what the ads cost,
+ * so nothing that shows it goes in.
  */
-async function buildContext(gc: GrowthClient, { clientFacing = false } = {}): Promise<string> {
+async function buildContext(
+  gc: GrowthClient,
+  { clientFacing = false, hideSpend = false } = {}
+): Promise<string> {
   const { organizationId, customerId } = gc;
   const adAdvice = clientFacing ? null : await adAdviceContext(gc);
   const [settings, last30, last7, changes, openTasks, adPlan, blogs, shopifySnapshot, ga4Snapshot, posts, competitors] =
@@ -113,16 +119,20 @@ async function buildContext(gc: GrowthClient, { clientFacing = false } = {}): Pr
     aov: o.totals.aov,
     sessions: o.totals.sessions,
     add_to_cart_sessions: o.totals.atc,
-    meta_spend: o.totals.spend,
     meta_leads: o.totals.metaLeads,
-    cpl:
-      o.totals.metaLeads && o.totals.metaSpend
-        ? Math.round((o.totals.metaSpend / o.totals.metaLeads) * 100) / 100
-        : null,
-    roas_primary: o.totals.roas,
     meta_reported_purchases: o.totals.metaPurchases,
     meta_reported_revenue: o.totals.metaRevenue,
-    meta_reported_roas: o.totals.metaRoas,
+    ...(hideSpend
+      ? {}
+      : {
+          meta_spend: o.totals.spend,
+          cpl:
+            o.totals.metaLeads && o.totals.metaSpend
+              ? Math.round((o.totals.metaSpend / o.totals.metaLeads) * 100) / 100
+              : null,
+          roas_primary: o.totals.roas,
+          meta_reported_roas: o.totals.metaRoas,
+        }),
   });
 
   const ga4Totals = ga4Snapshot?.totals as
@@ -142,24 +152,25 @@ async function buildContext(gc: GrowthClient, { clientFacing = false } = {}): Pr
       ? { url: last30.store.primaryUrl, currency: last30.store.currency }
       : 'not connected (optional for website / lead-gen clients)',
     brand_facts: settings.brandContext ?? '(none given)',
-    goals: {
-      target_roas: settings.targetRoas,
-      daily_budget: settings.dailyBudget,
-      budget_cap: settings.budgetCap,
-      note: leadGen
-        ? 'Primary KPI is leads / CPL. ROAS target applies only when purchase value exists.'
-        : 'Primary KPI is ROAS (sales or Meta purchase value ÷ spend).',
-    },
+    goals: hideSpend
+      ? undefined
+      : {
+          target_roas: settings.targetRoas,
+          daily_budget: settings.dailyBudget,
+          budget_cap: settings.budgetCap,
+          note: leadGen
+            ? 'Primary KPI is leads / CPL. ROAS target applies only when purchase value exists.'
+            : 'Primary KPI is ROAS (sales or Meta purchase value ÷ spend).',
+        },
     last_7_days: kpi(last7),
     last_30_days: kpi(last30),
     campaigns_last_30_days: last30.campaigns.slice(0, 15).map((c) => ({
       name: c.name,
       status: c.status,
       objective: c.objective,
-      spend: c.spend,
+      ...(hideSpend ? {} : { spend: c.spend, roas: c.roas }),
       purchases: c.purchases,
       revenue: c.revenue,
-      roas: c.roas,
       ctr: c.ctr == null ? null : Math.round(c.ctr * 10000) / 100,
       add_to_cart: c.atc,
     })),
@@ -570,6 +581,10 @@ export async function generateGrowthReport(gc: GrowthClient) {
     take: 60,
   });
   const done = doneTasks.map((t) => (t.doneNote ? `${t.title} — ${t.doneNote}` : t.title));
+  // The client reads the summary; the numbers under it are only on the team's own desk.
+  const hideSpend = !isPortalAdSpendVisible(
+    await portalTabsService.getClientFlags(gc.organizationId, gc.customerId)
+  );
   const kpis = {
     sales: period.totals.sales,
     orders: period.totals.orders,
@@ -585,7 +600,10 @@ export async function generateGrowthReport(gc: GrowthClient) {
   let out: z.infer<typeof reportSchema>;
   let by = 'ai';
   try {
-    const context = await buildContext(gc, { clientFacing: true });
+    const context = await buildContext(gc, { clientFacing: true, hideSpend });
+    const told = hideSpend
+      ? { ...kpis, spend: undefined, roas: undefined, metaRoas: undefined, targetRoas: undefined }
+      : kpis;
     out = await askAI({
       scope: gc.scope,
       feature: 'growth-report',
@@ -593,11 +611,14 @@ export async function generateGrowthReport(gc: GrowthClient) {
       effort: 'high',
       task: [
         `Write a ${days}-day Meta ads and website performance report for the client, period ${from} to ${to}.`,
-        'Use ONLY the numbers in PERIOD_KPIS and CONTEXT; never invent figures. Say plainly where performance stands against the ROAS target.',
+        'Use ONLY the numbers in PERIOD_KPIS and CONTEXT; never invent figures.',
+        hideSpend
+          ? 'This client must not learn what the ads cost: never write an ad spend, a budget, a cost per result or a ROAS, also when a task or a change in the input names one.'
+          : 'Say plainly where performance stands against the ROAS target.',
         'summary: max 60 words. insights: 5 to 8, each with a number. poa: plan for the next 30 days in 3 phases (Week 1, Week 2, Weeks 3-4) with dates and 3-6 specific actions each. targets: 3-5 measurable targets for the next period.',
         RULES,
       ].join('\n'),
-      input: `PERIOD_KPIS:\n${JSON.stringify(kpis)}\n\nWORK_DONE:\n${JSON.stringify(done)}\n\nCONTEXT:\n${context}`,
+      input: `PERIOD_KPIS:\n${JSON.stringify(told)}\n\nWORK_DONE:\n${JSON.stringify(done)}\n\nCONTEXT:\n${context}`,
     });
   } catch {
     by = 'numbers';

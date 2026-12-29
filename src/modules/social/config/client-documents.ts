@@ -18,6 +18,8 @@ export const DOCUMENT_KIND_LABELS: Record<ClientDocumentKind, string> = {
 /** Same limit as a PDF in the client chat. */
 export const DOCUMENT_MAX_SIZE = CHAT_FILE_MAX_SIZE;
 export const DOCUMENT_TITLE_MAX_LENGTH = 150;
+/** PDFs in one go. Each becomes a document of its own. */
+export const DOCUMENTS_AT_ONCE = 10;
 export const DOCUMENT_NOTE_MAX_LENGTH = 2000;
 
 /** The words the team reads. */

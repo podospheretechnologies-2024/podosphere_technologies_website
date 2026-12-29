@@ -23,10 +23,13 @@ export const adsEntityKindSchema = z.enum(['ad', 'campaign', 'adset']);
 export const adsEntityIdSchema = z.string().regex(/^\d{1,32}$/, 'Invalid id');
 export const adsEntityStatusSchema = z.enum(['ACTIVE', 'PAUSED']);
 /**
- * A change in Meta only runs when the person said yes to it on screen. A call without this (an old
+ * A change in Meta or Google only runs when the person said yes to it on screen. A call without this (an old
  * open page, a script) changes nothing.
  */
-const confirmed = z.literal(true, 'Confirm this change first. Reload the page if you see no question.');
+export const adsConfirmedSchema = z.literal(
+  true,
+  'Confirm this change first. Reload the page if you see no question.'
+);
 export const adsReportBreakdownSchema = z.enum([
   'none',
   'age',
@@ -45,7 +48,7 @@ export const adsEntityStatusBodySchema = z.object({
   kind: adsEntityKindSchema,
   ids: z.array(adsEntityIdSchema).min(1).max(50),
   status: adsEntityStatusSchema,
-  confirm: confirmed,
+  confirm: adsConfirmedSchema,
 });
 
 /** Amounts are in the currency people read (rupees); the service checks the decimals. */
@@ -59,21 +62,21 @@ export const adsBudgetBodySchema = z.object({
   id: adsEntityIdSchema,
   amount: budgetAmount,
   expectedCurrent: budgetAmount,
-  confirm: confirmed,
+  confirm: adsConfirmedSchema,
 });
 
 export const adsRenameBodySchema = z.object({
   kind: adsEntityKindSchema,
   id: adsEntityIdSchema,
   name: adsName,
-  confirm: confirmed,
+  confirm: adsConfirmedSchema,
 });
 
 export const adsDuplicateBodySchema = z.object({
   kind: adsEntityKindSchema,
   id: adsEntityIdSchema,
   requestId,
-  confirm: confirmed,
+  confirm: adsConfirmedSchema,
 });
 
 const leadButtons = ADS_LEAD_BUTTONS.map((button) => button.value) as [
@@ -102,7 +105,7 @@ export const adsLeadCampaignBodySchema = z
     notSpecialCategory: z.literal(true, {
       message: 'Confirm that this ad is not about housing, jobs, finance or politics',
     }),
-    confirm: confirmed,
+    confirm: adsConfirmedSchema,
   })
   .refine((value) => value.ageMin <= value.ageMax, {
     message: 'The youngest age is above the oldest age',
@@ -136,8 +139,7 @@ export const adsCreativeHelperBodySchema = z.object({
 export type AdsCreativeHelperBody = z.infer<typeof adsCreativeHelperBodySchema>;
 
 export type AdsOverviewDateQuery =
-  | { mode: 'preset'; datePreset: AdsDatePreset }
-  | { mode: 'range'; since: string; until: string };
+  { mode: 'preset'; datePreset: AdsDatePreset } | { mode: 'range'; since: string; until: string };
 
 export const adsOverviewQuerySchema = z
   .object({

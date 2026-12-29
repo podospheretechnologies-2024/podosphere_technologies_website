@@ -70,6 +70,7 @@ export const listPostsQuerySchema = z.object({
   state: z.enum(POST_LIST_FILTER_VALUES).default('all'),
   /** Only this channel; it still has to be in the caller's scope. */
   channel: z.string().max(64).optional(),
+  tag: z.string().max(64).optional(),
 });
 
 export type ListPostsQuery = z.infer<typeof listPostsQuerySchema>;

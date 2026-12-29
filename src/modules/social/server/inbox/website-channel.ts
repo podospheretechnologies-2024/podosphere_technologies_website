@@ -46,9 +46,17 @@ export const websiteInboxChannel: InboxChannel = {
 
 export function websiteReplyOptions(
   visitor: Visitor | null
-): Pick<InboxThreadDetail, 'canReplyAs' | 'dmBlockedReason' | 'dmWindowEndsAt'> {
+): Pick<
+  InboxThreadDetail,
+  'canReplyAs' | 'dmBlockedReason' | 'filesBlockedReason' | 'dmWindowEndsAt'
+> {
   const reason = blockedReason(visitor);
-  return { canReplyAs: reason ? [] : ['dm'], dmBlockedReason: reason, dmWindowEndsAt: null };
+  return {
+    canReplyAs: reason ? [] : ['dm'],
+    dmBlockedReason: reason,
+    filesBlockedReason: 'Files cannot be sent in a website chat.',
+    dmWindowEndsAt: null,
+  };
 }
 
 export function toVisitorInfo(visitor: SocialWebsiteVisitor, siteUrl: string): WebsiteVisitorInfo {

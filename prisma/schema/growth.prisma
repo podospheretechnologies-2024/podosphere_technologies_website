@@ -92,6 +92,9 @@ model SocialWhatsAppOrderFlow {
   variableMap      Json?
   /// Stop conditions: { onOrderPlaced?: bool, onStopReply?: bool }
   stopIf           Json?
+  /// order_confirmed_cod only: a customer's NO cancels the unshipped, unpaid order in Shopify.
+  /// Off: the team gets an alert and cancels it themselves.
+  cancelOnNo       Boolean  @default(false)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -158,6 +161,14 @@ model SocialWhatsAppOrderMessage {
   recoveredAt    DateTime?
   recoveredTotal Decimal?  @db.Decimal(14, 2)
   resultLabel    String?   @db.VarChar(120)
+  /// The customer's answer to the COD question: yes | no | unclear
+  customerReply  String?   @db.VarChar(8)
+  /// When they wrote it, by WhatsApp's clock.
+  repliedAt      DateTime?
+  /// The WhatsApp message with the answer (whatsapp_messages.wamid).
+  replyWamid     String?   @db.VarChar(128)
+  /// Null while the answer still has to be acted on (team alert, cancel).
+  replyHandledAt DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -166,6 +177,7 @@ model SocialWhatsAppOrderMessage {
 
   @@unique([dedupeKey])
   @@index([status, dueAt])
+  @@index([replyHandledAt, repliedAt])
   @@index([organizationId, customerId, createdAt], map: "swom_org_customer_created_idx")
   @@index([storeId, flowKey, createdAt])
   @@index([checkoutToken])
@@ -423,6 +435,9 @@ model SocialGrowthSettings {
   insightsEnabled Boolean  @default(true)
   /// Show "Ad suggestions" on the Growth desk and Meta Ads page. Suggestions only, agency side only.
   adAdviceEnabled Boolean  @default(false)
+  /// Make the daily / weekly report by itself as a draft for the team. Nothing is sent to anyone.
+  dailyReportAuto  Boolean @default(false)
+  weeklyReportAuto Boolean @default(false)
   lastInsightsAt  DateTime?
   updatedAt       DateTime @updatedAt
   createdAt       DateTime @default(now())
@@ -662,4 +677,34 @@ model SocialGrowthReport {
 
   @@index([organizationId, customerId, createdAt])
   @@map("social_growth_reports")
+}
+
+// Daily and weekly client report, made from saved numbers. The team reads, edits and approves it.
+model SocialPeriodReport {
+  id             String    @id @default(uuid())
+  organizationId String
+  customerId     String
+  /// daily | weekly
+  kind           String    @db.VarChar(8)
+  periodStart    DateTime  @db.Date
+  periodEnd      DateTime  @db.Date
+  headline       String    @db.VarChar(500)
+  /// ReportFacts in types/period-report.ts: the tables, never edited by hand.
+  facts          Json
+  /// ReportLines: short sentences the team can edit before approving.
+  lines          Json
+  /// Only for the team: string[].
+  teamNotes      Json
+  /// draft | approved
+  status         String    @default("draft") @db.VarChar(12)
+  approvedById   String?
+  approvedAt     DateTime?
+  /// When the numbers were read.
+  madeAt         DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([customerId, kind, periodStart])
+  @@index([organizationId, customerId, kind, periodEnd], map: "spr_org_customer_kind_end_idx")
+  @@map("social_period_reports")
 }

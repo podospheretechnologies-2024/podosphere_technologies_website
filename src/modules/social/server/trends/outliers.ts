@@ -54,12 +54,20 @@ function median(values: readonly number[]): number {
 
 const score = (post: ScoredPost) => post.likes + post.comments;
 
-/** `newest`: only posts from the last this many days can be a result. */
-export function findOutliers(
+export interface PostScore extends Outlier {
+  /** Clearly better than usual, and not by chance. */
+  isClear: boolean;
+}
+
+/**
+ * Every post against what is usual for its account, best first. Left out: posts older than `newest`
+ * days, posts with hidden likes, and posts there is too little to compare with.
+ */
+export function scorePosts(
   posts: readonly ScoredPost[],
   now: Date,
   newest: number
-): OutlierResult {
+): { scores: PostScore[]; sample: number } {
   const ageDays = (post: ScoredPost) => (now.getTime() - post.at.getTime()) / DAY_MS;
   // Instagram gives 0 likes for a post whose likes are hidden; such a post says nothing.
   const counted = posts.filter((post) => {
@@ -67,7 +75,7 @@ export function findOutliers(
     return post.likes > 0 && age >= 0 && age <= SAMPLE_DAYS;
   });
   const settled = counted.filter((post) => ageDays(post) >= SETTLED_DAYS);
-  const outliers = counted.flatMap((post): Outlier[] => {
+  const scores = counted.flatMap((post): PostScore[] => {
     if (ageDays(post) > newest) return [];
     const others = settled.filter((other) => other.id !== post.id);
     const alike = others.filter((other) => other.format === post.format);
@@ -77,12 +85,24 @@ export function findOutliers(
     const usual = median(base.map(score));
     const multiple = Math.floor((score(post) / usual) * 10) / 10;
     const isClear = multiple >= OUTLIER_MIN_MULTIPLE && score(post) - usual >= OUTLIER_MIN_EXTRA;
-    return isClear ? [{ id: post.id, multiple, sameFormat }] : [];
+    return [{ id: post.id, multiple, sameFormat, isClear }];
   });
+  return { scores: scores.sort((a, b) => b.multiple - a.multiple), sample: settled.length };
+}
+
+/** `newest`: only posts from the last this many days can be a result. */
+export function findOutliers(
+  posts: readonly ScoredPost[],
+  now: Date,
+  newest: number
+): OutlierResult {
+  const { scores, sample } = scorePosts(posts, now, newest);
   return {
-    outliers: outliers.sort((a, b) => b.multiple - a.multiple),
-    sample: settled.length,
-    hasEnough: settled.length > OUTLIER_MIN_SAMPLE,
+    outliers: scores
+      .filter(({ isClear }) => isClear)
+      .map(({ id, multiple, sameFormat }) => ({ id, multiple, sameFormat })),
+    sample,
+    hasEnough: sample > OUTLIER_MIN_SAMPLE,
   };
 }
 
