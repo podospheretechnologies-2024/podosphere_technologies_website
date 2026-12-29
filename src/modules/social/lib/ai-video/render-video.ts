@@ -1,5 +1,5 @@
 import type { VideoLook } from './draw-frame';
-import { drawVideoFrame, VIDEO_SIZES } from './draw-frame';
+import { AI_LABEL, CLOSING_SECONDS, drawVideoFrame, VIDEO_SIZES } from './draw-frame';
 import { analyzeVoice, type MouthFrame } from './analyze-voice';
 import type { CaptionCue } from './captions';
 
@@ -19,12 +19,15 @@ export interface VideoPlan {
   voice: AudioBuffer | null;
   captions: CaptionCue[];
   backdrop: BackdropFile | null;
+  /** A real-looking presenter: the photo, and the video of it speaking once that is made. */
+  person: { photo: Blob; clip: Blob | null } | null;
   /** Length of the clip, used when there is no voice. */
   clipSeconds: number;
 }
 
-export function planSeconds({ voice, clipSeconds }: Pick<VideoPlan, 'voice' | 'clipSeconds'>): number {
-  return voice ? voice.duration + TAIL_SECONDS : clipSeconds;
+export function planSeconds({ voice, clipSeconds, look }: VideoPlan): number {
+  const spoken = voice ? voice.duration + TAIL_SECONDS : clipSeconds;
+  return look.closing ? spoken + CLOSING_SECONDS : spoken;
 }
 
 export function mouthFrames(voice: AudioBuffer | null): MouthFrame[] {
@@ -85,24 +88,25 @@ export async function renderVideo(
   const mouth = mouthFrames(plan.voice);
   const image = plan.backdrop?.kind === 'image' ? await createImageBitmap(plan.backdrop.blob) : null;
 
-  const input =
-    plan.backdrop?.kind === 'clip'
-      ? new media.Input({
-          formats: media.ALL_FORMATS,
-          source: new media.BlobSource(plan.backdrop.blob),
-        })
-      : null;
+  const speaking = plan.person?.clip ?? null;
+  const clipBlob = speaking ?? (plan.backdrop?.kind === 'clip' ? plan.backdrop.blob : null);
+  const input = clipBlob
+    ? new media.Input({ formats: media.ALL_FORMATS, source: new media.BlobSource(clipBlob) })
+    : null;
   const track = (await input?.getPrimaryVideoTrack()) ?? null;
   if (input && !track) throw new Error('The clip could not be read.');
   const sink = track ? new media.CanvasSink(track, { poolSize: 3 }) : null;
   const clipLength = track ? await track.computeDuration() : 0;
-  // A voice longer than the clip starts the clip again. A clip on its own ends on its last picture.
+  // A voice longer than the clip starts the clip again. A clip on its own and a speaking presenter
+  // end on their last picture.
   const clipTime = (time: number) =>
-    plan.voice && clipLength > 0 ? time % clipLength : Math.min(time, clipLength - 0.001);
+    plan.voice && !speaking && clipLength > 0 ? time % clipLength : Math.min(time, clipLength - 0.001);
   const clipFrames = sink?.canvasesAtTimestamps(
     Array.from({ length: frames }, (_, frame) => Math.max(0, clipTime(frame / VIDEO_FPS)))
   );
-  let behind: CanvasImageSource & { width: number; height: number } | null = image;
+  let moving: HTMLCanvasElement | OffscreenCanvas | null = null;
+  const asPicture = (source: HTMLCanvasElement | OffscreenCanvas | ImageBitmap | null) =>
+    source && { image: source, width: source.width, height: source.height };
 
   const target = new media.BufferTarget();
   const output = new media.Output({
@@ -114,6 +118,7 @@ export async function renderVideo(
     bitrate: VIDEO_BITRATE,
     keyFrameInterval: 2,
   });
+  output.setMetadataTags({ comment: AI_LABEL });
   output.addVideoTrack(picture, { frameRate: VIDEO_FPS });
   const sound = await finalSound(plan, seconds);
   const soundSource = sound
@@ -131,13 +136,15 @@ export async function renderVideo(
       signal.throwIfAborted();
       const time = frame / VIDEO_FPS;
       // A gap in the clip keeps the picture before it.
-      behind = (await clipFrames?.next())?.value?.canvas ?? behind;
+      moving = (await clipFrames?.next())?.value?.canvas ?? moving;
       drawVideoFrame(ctx, {
         look: plan.look,
         time,
+        seconds,
         mouth: mouthAt(mouth, time),
         captions: plan.captions,
-        backdrop: behind ? { image: behind, width: behind.width, height: behind.height } : null,
+        backdrop: asPicture(speaking ? image : (moving ?? image)),
+        person: speaking ? asPicture(moving) : null,
       });
       await picture.add(time, 1 / VIDEO_FPS);
       if (frame % 10 === 0) onProgress(frame / frames);

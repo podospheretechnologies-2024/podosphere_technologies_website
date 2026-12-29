@@ -3,7 +3,15 @@
 import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { count, errorText, growthCall, money, times, useGrowth } from './growth-api';
+import { cn } from '@/shared/lib/cn';
 import { CopyButton, Empty, ErrorLine, Panel, Pill } from './growth-ui';
+import { LOSE_CHANGES, PeriodReports } from './growth-period-reports';
+
+const REPORT_VIEWS = [
+  { id: 'daily', label: 'Daily' },
+  { id: 'weekly', label: 'Weekly' },
+  { id: 'long', label: '15 days' },
+] as const;
 
 interface Report {
   id: string;
@@ -50,7 +58,38 @@ function reportText(r: Report, currency: string): string {
   return lines.join('\n');
 }
 
-export function ReportsTab({ clientName, currency, onChange, nextDue, due }: { clientName: string; currency: string; onChange: () => void; nextDue: string | null; due: boolean }) {
+type ReportsTabProps = { clientName: string; currency: string; onChange: () => void; nextDue: string | null; due: boolean };
+
+/** Reports of the desk: the daily and weekly ones the team checks, and the longer performance report. */
+export function ReportsTab(props: ReportsTabProps) {
+  const [view, setView] = useState<(typeof REPORT_VIEWS)[number]['id']>('daily');
+  const [dirty, setDirty] = useState(false);
+  return (
+    <div className="flex flex-col gap-3">
+      <div role="group" aria-label="Kind of report" className="flex gap-1">
+        {REPORT_VIEWS.map(({ id, label }) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={view === id}
+            onClick={() => (!dirty || window.confirm(LOSE_CHANGES)) && setView(id)}
+            className={cn(
+              'border-border rounded-full border px-3 py-1.5 text-sm',
+              view === id ? 'bg-foreground text-background' : 'bg-surface hover:bg-surface-muted'
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {view === 'long' ? <PerformanceReports {...props} /> : (
+        <PeriodReports key={view} kind={view} dirty={dirty} onDirty={setDirty} />
+      )}
+    </div>
+  );
+}
+
+function PerformanceReports({ clientName, currency, onChange, nextDue, due }: ReportsTabProps) {
   const { data, error, mutate } = useGrowth<{ reports: Report[]; canSend: boolean }>('/reports');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);

@@ -30,6 +30,8 @@ import {
   renderReportEmail,
   type ReportEmailBrand,
 } from './report-email';
+import { adsCoverage, allSince, isRunningAccount } from '../ads/ads-coverage';
+import type { PreviousMonth } from './report-pdf';
 import { getReportQueue, REPORT_JOB, type MonthlyReportJobData } from './report.queue';
 
 const ReportFormat = z.object({
@@ -236,6 +238,7 @@ async function adTotals(
   const total = (key: 'impressions' | 'clicks' | 'leads') =>
     rows.reduce((sum, row) => sum + toNumber(row._sum[key]), 0);
   return {
+    hasRows: rows.length > 0,
     spend: moneyParts(
       accounts.map(({ id, currency }) => ({
         currency,
@@ -251,6 +254,247 @@ async function adTotals(
 /** A report is for the client, so it follows the client's own "ad spend" switch. */
 function showsAdSpend(customer: { portalTabs: unknown } | null): boolean {
   return isPortalAdSpendVisible({ portalTabs: parsePortalTabsConfig(customer?.portalTabs) });
+}
+
+/**
+ * The month before `period`. While `period` is still running only the same days are taken, so a
+ * month of ten days is never held against a full one.
+ */
+export function monthBefore({ periodStart, periodEnd }: ReportPeriod, today: string): ReportPeriod {
+  const year = periodStart.getUTCFullYear();
+  const month = periodStart.getUTCMonth();
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const running = periodEnd.toISOString().slice(0, 10) >= today;
+  const day = running ? Math.min(Number(today.slice(8)), lastDay) : lastDay;
+  return {
+    periodStart: new Date(Date.UTC(year, month - 1, 1)),
+    periodEnd: new Date(Date.UTC(year, month - 1, day, 23, 59, 59, 999)),
+  };
+}
+
+/** "November 2026", or "1 to 27 November 2026" for a part of the month. */
+function daysLabel({ periodStart, periodEnd }: ReportPeriod): string {
+  const label = periodLabel(periodStart, periodEnd);
+  const next = new Date(periodEnd.getTime() + 1);
+  return next.getUTCDate() === 1 ? label : `1 to ${periodEnd.getUTCDate()} ${label}`;
+}
+
+/** The first one that was saved is used; Instagram and Facebook name them differently. */
+const REACH_METRICS = ['reach', 'page_impressions_unique'];
+const IMPRESSION_METRICS = ['impressions', 'page_impressions', 'views'];
+
+/** Everything the report counts for one month; the metric names and `hasAds` say whether anything was saved for it. */
+async function monthMetrics({
+  where,
+  integrationIds,
+  adAccounts,
+  period,
+  timeZone,
+  showSpend,
+}: {
+  where: ScopeWhere;
+  integrationIds: string[];
+  adAccounts: { id: string; currency: string }[];
+  period: ReportPeriod;
+  timeZone: string;
+  /** False: the client may not see what the ads cost, so it is not in the report at all. */
+  showSpend: boolean;
+}) {
+  const instants = periodInstants(period, timeZone);
+  const [publishedPosts, leads, inboxThreads, insightRows, ads] = await Promise.all([
+    // A post on two channels is two rows with the same group, and one post for the client.
+    prisma.socialPost.findMany({
+      where: {
+        ...where,
+        state: 'PUBLISHED',
+        parentPostId: null,
+        deletedAt: null,
+        publishDate: instants,
+      },
+      distinct: ['group'],
+      select: { group: true },
+    }),
+    countLeads(where, period, timeZone),
+    prisma.socialInboxThread.count({
+      where: { ...where, lastMessageAt: instants },
+    }),
+    integrationIds.length === 0
+      ? Promise.resolve([])
+      : prisma.socialInsightDaily.groupBy({
+          by: ['metric'],
+          where: {
+            integrationId: { in: integrationIds },
+            date: { gte: period.periodStart, lte: period.periodEnd },
+          },
+          _sum: { value: true },
+        }),
+    adTotals(adAccounts, period),
+  ]);
+
+  const insightMap = new Map(
+    insightRows.map((row) => [row.metric.toLowerCase(), toNumber(row._sum.value)])
+  );
+  const saved = (names: string[]) => names.find((name) => insightMap.has(name));
+  const reachMetric = saved(REACH_METRICS);
+  const impressionsMetric = saved(IMPRESSION_METRICS);
+  const valueOf = (name: string | undefined) => (name ? (insightMap.get(name) ?? 0) : 0);
+  return {
+    metrics: {
+      publishedPosts: publishedPosts.length,
+      leads,
+      inboxThreads,
+      socialReach: valueOf(reachMetric),
+      socialImpressions: valueOf(impressionsMetric),
+      adSpend: showSpend ? ads.spend : null,
+      adImpressions: ads.impressions,
+      adClicks: ads.clicks,
+      adLeads: ads.leads,
+    },
+    reachMetric,
+    impressionsMetric,
+    hasAds: ads.hasRows,
+  };
+}
+
+/** Which numbers were saved for all of both months, so that one can be held against the other. */
+export interface Comparable {
+  /** Posts and leads: the client was already here on the first day. */
+  own: boolean;
+  ads: boolean;
+  /** Names of the daily metrics that every channel has for nearly every day. */
+  social: Set<string>;
+}
+
+/** Channels are read once a day and never for days that are over: a few may be missing. */
+const DAYS_MAY_MISS = 2;
+const dayOf = (date: Date) => date.toISOString().slice(0, 10);
+
+/** A metric counts when each channel that has it at all has it for nearly all days of both months. */
+export function fullMetrics(
+  months: { days: number; rows: { integrationId: string; metric: string; days: number }[] }[]
+): Set<string> {
+  const pairs = new Set(
+    months.flatMap(({ rows }) => rows.map((row) => `${row.metric}|${row.integrationId}`))
+  );
+  const names = new Set([...pairs].map((pair) => pair.split('|')[0]));
+  const isFull = (pair: string) =>
+    months.every(({ days, rows }) => {
+      const row = rows.find((one) => `${one.metric}|${one.integrationId}` === pair);
+      return (row?.days ?? 0) >= Math.max(1, days - DAYS_MAY_MISS);
+    });
+  return new Set(
+    [...names].filter((name) =>
+      [...pairs].every((pair) => !pair.startsWith(`${name}|`) || isFull(pair))
+    )
+  );
+}
+
+async function comparable(
+  client: Date,
+  integrationIds: string[],
+  adAccounts: { id: string; status: number; timezoneName: string }[],
+  { period, before }: { period: ReportPeriod; before: ReportPeriod },
+  timeZone: string
+): Promise<Comparable> {
+  const today = todayIn(timeZone);
+  const last = dayOf(period.periodEnd) < today ? dayOf(period.periodEnd) : today;
+  const daysIn = (from: Date, to: string) =>
+    Math.round((Date.parse(to) - Date.parse(dayOf(from))) / 86400000) + 1;
+  const savedDays = async (month: ReportPeriod, to: string) => ({
+    days: daysIn(month.periodStart, to),
+    rows: (integrationIds.length === 0
+      ? []
+      : await prisma.socialInsightDaily.groupBy({
+          by: ['integrationId', 'metric'],
+          where: {
+            integrationId: { in: integrationIds },
+            metric: { in: [...REACH_METRICS, ...IMPRESSION_METRICS] },
+            date: { gte: month.periodStart, lte: month.periodEnd },
+          },
+          _count: { date: true },
+        })
+    ).map((row) => ({
+      integrationId: row.integrationId,
+      metric: row.metric.toLowerCase(),
+      days: row._count.date,
+    })),
+  });
+  const [coverage, spent, ...months] = await Promise.all([
+    adsCoverage(adAccounts),
+    prisma.adInsightDaily.groupBy({
+      by: ['adAccountId'],
+      where: {
+        adAccountId: { in: adAccounts.map(({ id }) => id) },
+        level: 'campaign',
+        date: { gte: before.periodStart, lte: period.periodEnd },
+      },
+    }),
+    savedDays(period, last),
+    savedDays(before, dayOf(before.periodEnd)),
+  ]);
+  const first = dayOf(before.periodStart);
+  // An account that Meta closed and that spent nothing has nothing that could be missing.
+  const inUse = adAccounts.filter(
+    (account) => isRunningAccount(account) || spent.some((row) => row.adAccountId === account.id)
+  );
+  const since = allSince(inUse.flatMap(({ id }) => coverage.get(id) ?? []));
+  const readToTheEnd = inUse.every(({ id, timezoneName }) => {
+    const end = zonedDayRange(last, last, timezoneName || timeZone).lt.getTime();
+    // While the month is running its numbers may be a few hours old.
+    const needed = last === today ? Date.now() - 24 * 60 * 60 * 1000 : end;
+    return (coverage.get(id)?.readAt?.getTime() ?? 0) >= needed;
+  });
+  return {
+    own: todayIn(timeZone, client) <= first,
+    ads: since !== null && since <= first && readToTheEnd,
+    social: fullMetrics(months),
+  };
+}
+
+/**
+ * The month before for the comparison. Null when nothing at all can be compared, and null for a
+ * number that was not saved for all of both months: a hole must not read as a fall or a rise.
+ */
+export function previousMetrics(
+  { metrics, reachMetric, impressionsMetric, hasAds }: Awaited<ReturnType<typeof monthMetrics>>,
+  label: string,
+  full: Comparable
+): PreviousMonth | null {
+  const reach = reachMetric !== undefined && full.social.has(reachMetric);
+  const impressions = impressionsMetric !== undefined && full.social.has(impressionsMetric);
+  const ads = hasAds && full.ads;
+  const client = full.own;
+  const hasOwn = client && (metrics.publishedPosts > 0 || metrics.leads > 0);
+  if (!hasOwn && !reach && !impressions && !ads) return null;
+  return {
+    label,
+    publishedPosts: client ? metrics.publishedPosts : null,
+    leads: client ? metrics.leads : null,
+    // A thread counts in the month of its last message, so older months always look too small.
+    inboxThreads: null,
+    socialReach: reach ? metrics.socialReach : null,
+    socialImpressions: impressions ? metrics.socialImpressions : null,
+    adSpend: ads ? metrics.adSpend : null,
+    adImpressions: ads ? metrics.adImpressions : null,
+    adClicks: ads ? metrics.adClicks : null,
+    adLeads: ads ? metrics.adLeads : null,
+  };
+}
+
+function previousFacts(previous: PreviousMonth): string {
+  return [
+    previous.publishedPosts === null ? null : `published posts ${previous.publishedPosts}`,
+    previous.leads === null ? null : `leads ${previous.leads}`,
+    previous.socialReach === null ? null : `social reach ${previous.socialReach}`,
+    previous.socialImpressions === null ? null : `social impressions ${previous.socialImpressions}`,
+    previous.adSpend === null
+      ? null
+      : `ad spend ${formatMoneyParts(previous.adSpend).replaceAll('₹', 'Rs ')}`,
+    previous.adClicks === null ? null : `ad clicks ${previous.adClicks}`,
+    previous.adLeads === null ? null : `ad leads ${previous.adLeads}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
 }
 
 /**
@@ -619,14 +863,13 @@ export const reportService = {
         ? { periodStart: new Date(data.periodStart), periodEnd: new Date(data.periodEnd) }
         : previousCalendarMonth(timeZone);
     const { periodStart, periodEnd } = period;
-    const instants = periodInstants(period, timeZone);
     const scope: ClientScope = { organizationId, customerIds: [customerId] };
     const where = scopeWhere(scope);
 
     const [customer, organization, integrations, adAccounts] = await Promise.all([
       prisma.socialCustomer.findFirst({
         where: { id: customerId, organizationId, deletedAt: null },
-        select: { id: true, name: true, portalTabs: true },
+        select: { id: true, name: true, createdAt: true, portalTabs: true },
       }),
       prisma.organization.findUnique({
         where: { id: organizationId },
@@ -638,7 +881,7 @@ export const reportService = {
       }),
       prisma.adAccount.findMany({
         where: { ...where, isAgencyAccount: false },
-        select: { id: true, currency: true },
+        select: { id: true, currency: true, status: true, timezoneName: true },
       }),
     ]);
 
@@ -647,58 +890,22 @@ export const reportService = {
     }
 
     const integrationIds = integrations.map((row) => row.id);
-
-    const [publishedPosts, leads, inboxThreads, insightRows, ads] = await Promise.all([
-      // A post on two channels is two rows with the same group, and one post for the client.
-      prisma.socialPost.findMany({
-        where: {
-          ...where,
-          state: 'PUBLISHED',
-          parentPostId: null,
-          deletedAt: null,
-          publishDate: instants,
-        },
-        distinct: ['group'],
-        select: { group: true },
-      }),
-      countLeads(where, period, timeZone),
-      prisma.socialInboxThread.count({
-        where: { ...where, lastMessageAt: instants },
-      }),
-      integrationIds.length === 0
-        ? Promise.resolve([])
-        : prisma.socialInsightDaily.groupBy({
-            by: ['metric'],
-            where: {
-              integrationId: { in: integrationIds },
-              date: { gte: periodStart, lte: periodEnd },
-            },
-            _sum: { value: true },
-          }),
-      adTotals(adAccounts, period),
+    const metricsOf = (month: ReportPeriod) =>
+      monthMetrics({
+        where,
+        integrationIds,
+        adAccounts,
+        period: month,
+        timeZone,
+        showSpend: showsAdSpend(customer),
+      });
+    const before = monthBefore(period, todayIn(timeZone));
+    const [{ metrics }, earlier, full] = await Promise.all([
+      metricsOf(period),
+      metricsOf(before),
+      comparable(customer.createdAt, integrationIds, adAccounts, { period, before }, timeZone),
     ]);
-
-    const insightMap = new Map(
-      insightRows.map((row) => [row.metric.toLowerCase(), toNumber(row._sum.value)])
-    );
-    const socialReach = insightMap.get('reach') ?? insightMap.get('page_impressions_unique') ?? 0;
-    const socialImpressions =
-      insightMap.get('impressions') ??
-      insightMap.get('page_impressions') ??
-      insightMap.get('views') ??
-      0;
-
-    const metrics = {
-      publishedPosts: publishedPosts.length,
-      leads,
-      inboxThreads,
-      socialReach,
-      socialImpressions,
-      adSpend: showsAdSpend(customer) ? ads.spend : null,
-      adImpressions: ads.impressions,
-      adClicks: ads.clicks,
-      adLeads: ads.leads,
-    };
+    const previous = previousMetrics(earlier, daysLabel(before), full);
 
     // "Rs": this text goes into the PDF, whose font has no rupee sign.
     const adSpendText =
@@ -716,6 +923,7 @@ export const reportService = {
       `Ad impressions: ${metrics.adImpressions}`,
       `Ad clicks: ${metrics.adClicks}`,
       `Ad leads: ${metrics.adLeads}`,
+      ...(previous ? [`The month before (${previous.label}): ${previousFacts(previous)}`] : []),
     ].join('\n');
 
     let title = `Monthly report — ${customer.name}`;
@@ -747,6 +955,7 @@ export const reportService = {
       body,
       narrative,
       metrics,
+      previous,
     });
 
     const storage = getStorage();

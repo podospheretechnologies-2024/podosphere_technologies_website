@@ -11,6 +11,16 @@ export const MEDIA_ALLOWED_MIME_TYPES = [
   'video/mp4',
 ] as const;
 
+/**
+ * What the file window offers for a post. MOV and PDF can be picked too, only to be told what to do
+ * with them. HEIC is left out on purpose: without it an iPhone turns its photos into JPG by itself.
+ */
+export const POST_FILE_INPUT_TYPES = [
+  ...MEDIA_ALLOWED_MIME_TYPES,
+  'video/quicktime',
+  'application/pdf',
+].join(',');
+
 export type MediaMimeType = (typeof MEDIA_ALLOWED_MIME_TYPES)[number];
 
 const MB = 1024 * 1024;
@@ -24,6 +34,9 @@ export function getMediaMaxSize(mimeType: MediaMimeType): number {
 
 /** The description of a picture for people who cannot see it. One text for every platform. */
 export const MEDIA_ALT_TEXT_MAX_LENGTH = 500;
+
+/** Files in one go into the media library. */
+export const MEDIA_FILES_AT_ONCE = 30;
 
 export const MEDIA_FORMATS = ['post', 'reel', 'story'] as const;
 

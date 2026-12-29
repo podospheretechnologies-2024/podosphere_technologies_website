@@ -29,6 +29,7 @@ import { mediaRepository } from '../media/media.repository';
 import { thumbnailProblem } from '../media/thumbnail';
 import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
+import { postLinks } from '../post-sales/post-links';
 import { recurrenceService } from '../posts/recurrence.service';
 import { readMedia } from '../posts/post.service';
 import { getStorage } from '../storage/storage.factory';
@@ -131,13 +132,14 @@ async function publishFirstComment(
   }
 
   try {
+    const content = await postLinks.rewriteComment(post, message, provider);
     await provider.comment(
       {
         internalId: post.integration.internalId,
         accessToken: await integrationService.getAccessToken(post.integration),
       },
       { rootReleaseId: releaseId, parentReleaseId: releaseId },
-      { content: message, media: [] }
+      { content, media: [] }
     );
   } catch (error) {
     console.error(
@@ -175,7 +177,7 @@ async function publishToProvider(
     settings: integrationSettings(post.integration.additionalSettings),
     isLastAttempt,
   };
-  const item = await loadItem(provider, post);
+  const item = await postLinks.rewriteForPublish(post, await loadItem(provider, post), provider);
 
   if (!post.parentPostId) {
     return { target, item, result: await provider.post(target, item) };

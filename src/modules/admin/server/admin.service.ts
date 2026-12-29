@@ -4,6 +4,7 @@ import { requirePlatformAdmin } from '@/shared/server/access';
 import { cookies } from 'next/headers';
 import { logAudit } from '@/shared/server/audit.service';
 import { HttpError } from '@/shared/server/http-error';
+import { getFilesBackupState } from './files-backup.queue';
 
 export const adminService = {
   async listOrganizations() {
@@ -31,6 +32,11 @@ export const adminService = {
       orderBy: { failures: 'desc' },
       take: 100
     });
+  },
+
+  async getFilesBackup() {
+    await requirePlatformAdmin();
+    return getFilesBackupState();
   },
 
   async getAiUsage() {

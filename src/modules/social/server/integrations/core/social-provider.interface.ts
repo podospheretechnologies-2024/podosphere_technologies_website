@@ -55,6 +55,11 @@ export interface PublishMedia {
 
 export interface PublishItem {
   content: string;
+  /**
+   * Only set when links in `content` were swapped for tracked ones: the text as somebody wrote it.
+   * A title that is made from the text comes from here.
+   */
+  writtenContent?: string;
   media: PublishMedia[];
   /**
    * Channel options, only set on the first item of a thread and only when somebody filled any in.

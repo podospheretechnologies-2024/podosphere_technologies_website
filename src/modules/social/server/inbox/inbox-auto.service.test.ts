@@ -762,6 +762,17 @@ describe('inboxAutoService.recordEcho', () => {
     });
   });
 
+  it('keeps a photo sent from the app as a photo', async () => {
+    db.thread.mockResolvedValue(chat(60));
+    const media = [
+      { type: 'image' as const, url: 'https://scontent.xx.fbcdn.net/a.jpg', name: null },
+    ];
+    const body = `[Image] ${media[0].url}`;
+    await inboxAutoService.recordEcho({ ...echo, body, preview: '[Image]', media });
+    expect(db.messageCreate.mock.calls[0][0].data).toMatchObject({ body, media });
+    expect(db.threadUpdate.mock.calls[0][0].data.lastPreview).toBe('[Image]');
+  });
+
   it("does not take Meta's own instant reply for a person", async () => {
     db.thread.mockResolvedValue(chat(2));
     expect(await inboxAutoService.recordEcho(echo)).toBe('stored');

@@ -27,6 +27,7 @@ vi.mock('../tags/tag.service', () => ({ toTagItem: vi.fn() }));
 vi.mock('./post.repository', () => ({
   postRepository: {
     findGroup: vi.fn(),
+    findTakenDates: vi.fn(),
     replaceGroup: vi.fn(),
     createGroup: vi.fn(),
     reschedule: vi.fn(),
@@ -42,6 +43,21 @@ import { integrationRepository } from '../integrations/integration.repository';
 import { portalApprovalAlertService } from '../portal/portal-approval-alert.service';
 import { postRepository } from './post.repository';
 import { postService } from './post.service';
+
+describe('nextFreeSlot', () => {
+  it('skips scheduled posts and the times that the caller gave away itself', async () => {
+    vi.useFakeTimers({ now: new Date('2027-01-05T00:00:00Z') });
+    vi.mocked(integrationRepository.findManyByIds).mockResolvedValue([
+      { id: 'ig', postingTimes: [{ time: 600 }, { time: 660 }] },
+    ] as never);
+    vi.mocked(postRepository.findTakenDates).mockResolvedValue([new Date('2027-01-05T10:00:00Z')]);
+    const free = async (taken?: Date[]) =>
+      (await postService.nextFreeSlot('org-a', ['ig'], taken)).toISOString();
+    expect(await free()).toBe('2027-01-05T11:00:00.000Z');
+    expect(await free([new Date('2027-01-05T11:00:00Z')])).toBe('2027-01-06T10:00:00.000Z');
+    vi.useRealTimers();
+  });
+});
 
 describe('editing a draft', () => {
   it('keeps its media brief and its place in internal review', async () => {

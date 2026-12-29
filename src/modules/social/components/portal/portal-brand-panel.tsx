@@ -4,8 +4,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
-import { portalPdfHelp } from '../../lib/unsupported-file';
 import { PortalMediaTile, type PortalMediaTileItem } from './portal-media-tile';
+import { PortalMediaUpload } from './portal-media-upload';
 
 type BrandField = {
   key: string;
@@ -31,16 +31,15 @@ export function PortalBrandPanel({
   const [media, setMedia] = useState<BrandMedia[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  async function load() {
-    setLoading(true);
+  /** After an upload only the files are new; what is typed in the brand kit stays. */
+  async function load(filesOnly = false) {
     setError(null);
     try {
       const data = await apiFetch<BrandDto>('/api/portal/brand');
-      setFields(data.fields);
+      if (!filesOnly) setFields(data.fields);
       setMedia(data.media);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not load media library.');
@@ -76,32 +75,6 @@ export function PortalBrandPanel({
     }
   }
 
-  async function onUpload(file: File | null) {
-    if (!file || !canAct) return;
-    const pdfHelp = portalPdfHelp(file, chatOpen);
-    if (pdfHelp) {
-      setError(pdfHelp);
-      return;
-    }
-    setUploading(true);
-    setError(null);
-    try {
-      await apiFetch('/api/portal/brand/media', {
-        method: 'POST',
-        headers: {
-          'x-file-name': encodeURIComponent(file.name),
-          'Content-Type': file.type || 'application/octet-stream',
-        },
-        body: file,
-      });
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed');
-    } finally {
-      setUploading(false);
-    }
-  }
-
   if (loading) {
     return <p className="text-muted-foreground text-sm">Loading media…</p>;
   }
@@ -121,16 +94,7 @@ export function PortalBrandPanel({
         <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <h3 className="text-foreground text-lg font-semibold">Media library</h3>
           {canAct ? (
-            <label className="border-border bg-surface text-foreground hover:bg-surface-muted inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium sm:w-auto">
-              <input
-                type="file"
-                accept="image/*,video/mp4"
-                className="hidden"
-                disabled={uploading}
-                onChange={(event) => void onUpload(event.target.files?.[0] ?? null)}
-              />
-              {uploading ? 'Uploading…' : 'Upload'}
-            </label>
+            <PortalMediaUpload chatOpen={chatOpen} onUploaded={() => load(true)} />
           ) : (
             <button
               type="button"

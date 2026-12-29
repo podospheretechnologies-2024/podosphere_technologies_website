@@ -24,6 +24,7 @@ import { TodayTab, ReviewTab } from './growth-tasks';
 import { PerformanceTab } from './growth-performance';
 import { CampaignPlanTab } from './growth-campaign-plan';
 import { ContentTab } from './growth-content';
+import { CreatorsTab } from './growth-creators';
 import { BlogsTab } from './growth-blogs';
 import { ImagesTab } from './growth-images';
 import { WebsiteTab } from './growth-website';
@@ -31,6 +32,7 @@ import { IdeasTab, IdeaBoxTab } from './growth-ideas';
 import { ChangeLogTab } from './growth-changelog';
 import { ReportsTab } from './growth-reports';
 import { SettingsTab } from './growth-settings';
+import { ProductPostsTab } from './product-post/product-posts-tab';
 
 const PRESETS = [
   { id: '7d', label: 'Last 7 days' },
@@ -614,9 +616,11 @@ function ClientDesk({
       {tab === 'performance' && <PerformanceTab data={data} />}
       {tab === 'campaigns' && <CampaignPlanTab onChange={() => void mutate()} />}
       {tab === 'content' && <ContentTab canReview={data.canReview} />}
+      {tab === 'creators' && <CreatorsTab />}
       {tab === 'blogs' && (
         <BlogsTab onChange={() => void mutate()} storeConnected={data.store.connected} />
       )}
+      {tab === 'products' && <ProductPostsTab />}
       {tab === 'images' && <ImagesTab brand={data.client.name} />}
       {tab === 'website' && <WebsiteTab query={query} websiteMode={websiteMode} />}
       {tab === 'ideas' && <IdeasTab />}

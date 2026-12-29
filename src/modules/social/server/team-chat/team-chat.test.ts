@@ -423,6 +423,9 @@ describe('messages', () => {
     expect((await CHAT.POST(json({ files: [token] }), at(other))).status).toBe(400);
     expect((await CHAT.POST(json({ files: [token] }), at(group))).status).toBe(201);
     expect((await read(group)).messages.at(-1)!.files).toMatchObject([{ name: 'plan.pdf' }]);
+    const many = (count: number) => json({ files: Array<string>(count).fill(token) });
+    expect((await CHAT.POST(many(10), at(group))).status).toBe(201);
+    expect((await CHAT.POST(many(11), at(group))).status).toBe(400);
   });
 
   it('opens a file only for members, and only from its own chat', async () => {

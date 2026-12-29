@@ -48,6 +48,16 @@ export function useClientScopeKey(): string {
   return ctx?.scopeKey ?? 'all';
 }
 
+/**
+ * The client an upload is for: the one given, or else the client this screen shows. Uploads name it,
+ * because the server otherwise takes the client picked at that moment, and that may have been
+ * switched in another browser tab.
+ */
+export function useUploadClientId(clientId?: string | null): string | null {
+  const scopeKey = useClientScopeKey();
+  return clientId || (scopeKey === 'all' ? null : scopeKey);
+}
+
 export function useClientScopeState(fallback?: ClientScopeState | null) {
   return useSWR<ClientScopeState>(CLIENT_SCOPE_API_ROUTE, fetcher, {
     fallbackData: fallback ?? undefined,

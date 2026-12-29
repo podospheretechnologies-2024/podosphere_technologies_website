@@ -7,17 +7,22 @@ import { shopifyService } from './shopify.service';
 import { ga4Service } from './ga4.service';
 import { contentService } from './records.service';
 import { contentSheetDraftsService } from './content-sheet-drafts.service';
+import { postSalesService } from '../post-sales/post-sales.service';
 import { generateInsights } from './growth-ai.service';
+import { periodReportsService } from './period-report.service';
 import { workerScope } from './growth-scope';
 import { localDay } from './growth-metrics';
 
 const SYNC_STORES_EVERY_MS = 3 * 60 * 60 * 1000;
 const CONTENT_TASKS_EVERY_MS = 60 * 60 * 1000;
 const INSIGHTS_CHECK_EVERY_MS = 60 * 60 * 1000;
+const PERIOD_REPORTS_EVERY_MS = 60 * 60 * 1000;
 /** Insights run once per client per day, after this hour in India (data from the night sync is in). */
 const INSIGHTS_AFTER_HOUR_IST = 8;
 /** 07:15 in India, every day. */
 const SHEET_DRAFTS_PATTERN = '15 7 * * *';
+/** 04:50 in India, every day: between the store syncs, when no other job of this queue starts. */
+const POST_SALES_PATTERN = '50 4 * * *';
 
 async function syncAllStores() {
   const stores = await prisma.socialShopifyStore.findMany({ select: { id: true } });
@@ -103,6 +108,12 @@ function processJob(job: Job) {
       return dailyInsights();
     case GROWTH_JOB.sheetDrafts:
       return contentSheetDraftsService.runDaily();
+    case GROWTH_JOB.periodReports:
+      return periodReportsService.runDue();
+    case GROWTH_JOB.syncAllPostSales:
+      return postSalesService.syncAll();
+    case GROWTH_JOB.syncPostSales:
+      return postSalesService.syncStore(String((job.data as { storeId?: string }).storeId ?? ''));
     default:
       throw new Error(`Unknown job "${job.name}"`);
   }
@@ -118,6 +129,12 @@ export async function startGrowthWorker(): Promise<{ close(): Promise<void> }> {
     GROWTH_JOB.sheetDrafts,
     { pattern: SHEET_DRAFTS_PATTERN, tz: 'Asia/Kolkata' },
     { name: GROWTH_JOB.sheetDrafts }
+  );
+  await queue.upsertJobScheduler(GROWTH_JOB.periodReports, { every: PERIOD_REPORTS_EVERY_MS }, { name: GROWTH_JOB.periodReports });
+  await queue.upsertJobScheduler(
+    GROWTH_JOB.syncAllPostSales,
+    { pattern: POST_SALES_PATTERN, tz: 'Asia/Kolkata' },
+    { name: GROWTH_JOB.syncAllPostSales }
   );
 
   const worker = new Worker(GROWTH_QUEUE_NAME, processJob, {
