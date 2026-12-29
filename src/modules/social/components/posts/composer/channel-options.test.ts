@@ -32,13 +32,9 @@ const html = (channels: ChannelItem[]) =>
 
 describe('ChannelOptionsArea', () => {
   it('shows fields only for channels that have options, each with its own value', () => {
-    expect(html([channel('ig', 'instagram'), channel('g', 'google-business')])).toBe('');
-    const out = html([
-      channel('ig', 'instagram'),
-      channel('a', 'youtube'),
-      channel('b', 'youtube'),
-    ]);
-    expect(out).not.toContain('Channel ig');
+    expect(html([channel('fb', 'facebook'), channel('g', 'google-business')])).toBe('');
+    const out = html([channel('fb', 'facebook'), channel('a', 'youtube'), channel('b', 'youtube')]);
+    expect(out).not.toContain('Channel fb');
     expect(out.match(/Video title/g)).toHaveLength(2);
     expect(out.match(/value="Film of A"/g)).toHaveLength(1);
   });

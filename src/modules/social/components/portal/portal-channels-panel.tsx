@@ -53,14 +53,14 @@ export async function PortalChannelsPanel({
   return (
     <>
       {connected ? (
-        <div className="mb-6 rounded-lg border border-green-200 bg-green-50 p-4 text-sm font-medium text-green-800">
+        <div className="mb-6 rounded-lg border border-success/40 bg-success/10 p-4 text-sm font-medium text-success">
           Your account is connected.
         </div>
       ) : null}
       {connectError ? (
         <div
           role="alert"
-          className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-800"
+          className="mb-6 rounded-lg border border-danger/40 bg-danger/10 p-4 text-sm font-medium text-danger"
         >
           {connectError}
         </div>
@@ -69,7 +69,7 @@ export async function PortalChannelsPanel({
 
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h2 className="text-2xl font-bold">Integrations</h2>
+          <h2 className="text-2xl font-bold">Connected accounts</h2>
           <p className="mt-1 text-muted-foreground">
             {hasChannels
               ? 'These are the social accounts in your portal.'
@@ -164,14 +164,14 @@ function PortalChannelStatus({
   }
   if (!integration.refreshNeeded) {
     return (
-      <span className="inline-flex w-fit items-center rounded-full bg-green-100 px-3 py-1 text-xs font-medium text-green-800">
+      <span className="inline-flex w-fit items-center rounded-full bg-success/10 px-3 py-1 text-xs font-medium text-success">
         Connected
       </span>
     );
   }
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2">
-      <span className="inline-flex w-fit items-center rounded-full bg-red-100 px-3 py-1 text-xs font-medium text-red-800">
+      <span className="inline-flex w-fit items-center rounded-full bg-danger/10 px-3 py-1 text-xs font-medium text-danger">
         Needs reconnect
       </span>
       {canReconnect ? (

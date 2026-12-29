@@ -1,5 +1,36 @@
 /**
- * Ready-made presenters. They are drawings made for Podo Social, not pictures of anyone, so no
+ * Real-looking presenters: photos of people who do not exist, made with an open picture model
+ * (Z-Image-Turbo, Apache-2.0). No real person's consent is needed, and every video says it is AI.
+ */
+export interface AiPhotoPresenter {
+  id: string;
+  name: string;
+  description: string;
+  /** 9:16, face to the camera, mouth shut. */
+  photo: string;
+}
+
+export const AI_PHOTO_PRESENTERS = [
+  {
+    id: 'naina',
+    name: 'Naina',
+    description: 'Blue blazer, office',
+    photo: '/ai-presenters/naina.jpg',
+  },
+  {
+    id: 'arjun',
+    name: 'Arjun',
+    description: 'Grey blazer, office',
+    photo: '/ai-presenters/arjun.jpg',
+  },
+] as const satisfies readonly AiPhotoPresenter[];
+
+export function findPhotoPresenter(id: string): AiPhotoPresenter | undefined {
+  return AI_PHOTO_PRESENTERS.find((presenter) => presenter.id === id);
+}
+
+/**
+ * Drawn presenters, also for computers without a graphics card. They are drawings made for Podo Social, not pictures of anyone, so no
  * person's consent is needed to use them.
  */
 export interface AiPresenter {

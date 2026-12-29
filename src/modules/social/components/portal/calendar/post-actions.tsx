@@ -10,6 +10,7 @@ import {
   askForChange,
   decisionError,
   isChanged,
+  isGone,
   leaveNote,
   slideCount,
 } from '../../../lib/portal-content.client';
@@ -17,9 +18,13 @@ import type { PortalPostItem, PortalPostState } from '../../../types/portal-cont
 
 const NOTE_MAX_LENGTH = 2000;
 
+/** What stands in the place of the buttons, once there is nothing left to answer. */
 export interface Decision {
-  state: Extract<PortalPostState, 'approved' | 'changes_asked'>;
+  /** Missing when the agency took the post back: it is in none of the client's states. */
+  state?: Extract<PortalPostState, 'approved' | 'changes_asked'>;
   text: string;
+  /** What the client wrote, when it could not be sent any more. */
+  unsent?: string;
 }
 
 interface PostActionsProps {
@@ -64,7 +69,8 @@ export function PostActions({
       await action();
     } catch (caught) {
       const message = decisionError(caught);
-      setError(message);
+      if (isGone(caught)) onDecided({ text: message, unsent: writing ? text.trim() : '' });
+      else setError(message);
       stale = isChanged(caught);
       if (stale) onStale(message);
     } finally {

@@ -4,6 +4,7 @@ import type {
   InboxAutoTrigger,
   InboxAutoWhen,
   InboxKind,
+  InboxMediaType,
   InboxPlatform,
   InboxStatus,
 } from '../config/inbox';
@@ -45,10 +46,20 @@ export interface InboxThreadItem {
   foundText: string | null;
 }
 
+/** A picture, video or file in a chat. */
+export interface InboxMediaItem {
+  type: InboxMediaType;
+  /** Our own copy when the team sent it; Meta's address, which stops working later, otherwise. */
+  url: string;
+  name: string | null;
+}
+
 export interface InboxMessageItem {
   id: string;
   direction: string;
+  /** The text without the pictures and files, so it can be empty. */
   body: string;
+  media: InboxMediaItem[];
   /** Null on messages stored before this was recorded. */
   kind: InboxKind | null;
   /** 'team' | 'auto' | 'client'; null on older messages and on what the person wrote. */
@@ -73,10 +84,30 @@ export interface InboxThreadDetail extends InboxThreadItem {
   canReplyAs: InboxKind[];
   /** Why a direct message is not possible now, or null. */
   dmBlockedReason: string | null;
+  /** Why no photo, video or PDF can go with a direct message now, or null. */
+  filesBlockedReason: string | null;
   /** When the 24-hour reply window ends, if it is open. */
   dmWindowEndsAt: string | null;
   /** Who is writing, on a website chat; null on every other platform. */
   website: WebsiteVisitorInfo | null;
+}
+
+/** A file that is stored and ready to go out with the next reply in this chat. */
+export interface InboxUploadedFile {
+  /** Proves which file and which chat; the reply names the file by it. */
+  token: string;
+  file: InboxMediaItem;
+  /** Something the sender should know, such as a moving GIF that will stand still. */
+  note: string | null;
+}
+
+export interface InboxReplyResult extends InboxThreadItem {
+  /** The last of `messages`. */
+  message: InboxMessageItem;
+  /** Everything that went out: every file is a message of its own, the text comes last. */
+  messages: InboxMessageItem[];
+  /** What did not go out, when Meta refused a part on the way. Nothing in it was sent. */
+  unsent: { files: string[]; text: string; reason: string } | null;
 }
 
 export interface InboxSummary {
@@ -95,6 +126,8 @@ export interface InboxAutoRuleItem {
   source: InboxAutoSource;
   /** Null = both Instagram and Facebook. */
   platform: InboxPlatform | null;
+  /** Only for comments under this post (its id on Instagram or Facebook). Null = every post. */
+  postExternalId: string | null;
   trigger: InboxAutoTrigger;
   keywords: string[];
   when: InboxAutoWhen;
@@ -108,6 +141,17 @@ export interface InboxAutoRuleItem {
   /** After this reply a person takes over the chat. */
   handOver: boolean;
   priority: number;
+}
+
+/** A published post that a rule can be limited to. */
+export interface InboxAutoPost {
+  /** The post's id on Instagram or Facebook. */
+  externalId: string;
+  platform: InboxPlatform;
+  publishedAt: string;
+  /** The first words of the caption. */
+  text: string;
+  thumbnailUrl: string | null;
 }
 
 export type SaveInboxAutoRuleInput = Omit<InboxAutoRuleItem, 'id'>;
@@ -153,6 +197,8 @@ export interface InboxAutoOverview {
   canEdit: boolean;
   settings: InboxAutoSettings;
   rules: InboxAutoRuleItem[];
+  /** The latest posts, and older ones that a rule is limited to. */
+  posts: InboxAutoPost[];
   recent: InboxAutoLogItem[];
 }
 
@@ -161,6 +207,8 @@ export interface InboxAutoTestInput {
   kind: InboxKind;
   platform: InboxPlatform;
   firstMessage: boolean;
+  /** The post a comment stands under. Null = a post without its own rule. */
+  postExternalId: string | null;
 }
 
 /** What would happen. Nothing is sent. */

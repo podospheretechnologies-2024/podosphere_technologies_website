@@ -4,13 +4,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { isPortalAdSpendVisible } from '../../config/portal-tabs';
 import { getSettings, resolveRange } from '../growth/growth.service';
-import {
-  DEFAULT_TARGET_CPL,
-  localDay,
-  reportDue,
-  roas,
-  sessionsInRange,
-} from '../growth/growth-metrics';
+import { DEFAULT_TARGET_CPL, roas, sessionsInRange } from '../growth/growth-metrics';
 import { moneyParts, oneCurrency, type MoneyPart } from '../../lib/money-parts';
 import type { PortalSession } from '../approvals/approval.service';
 import { portalTabsService } from './portal-tabs.service';
@@ -33,10 +27,12 @@ export type PortalGrowthHero = {
   showSpend: boolean;
   /** Lead/website desk when Shopify is off and Meta leads (or ads) are the story. */
   websiteMode: boolean;
-  usingShopifyRoas: boolean;
-  targetRoas: number;
-  targetCpl: number;
+  /** The targets are null when ad spend is hidden: they say what a result may cost. */
+  targetRoas: number | null;
+  targetCpl: number | null;
   roas: number | null;
+  /** First day of `roas` when sales and ad spend are not both saved for the whole range. */
+  roasSince: string | null;
   cpl: number | null;
   onTarget: boolean | null;
   hasAds: boolean;
@@ -53,9 +49,7 @@ export type PortalGrowthHero = {
     leads: number;
     purchases: number;
     pendingCampaigns: number;
-    approvedCampaigns: number;
     draftBlogs: number;
-    reportDue: boolean;
   };
   shopify: PortalShopifySummary;
   website: PortalWebsiteSummary | null;
@@ -135,11 +129,9 @@ export const portalGrowthService = {
       settings,
       flags,
       metaAccounts,
-      postsCount,
+      publishedPosts,
       pendingAds,
-      approvedAds,
       draftBlogs,
-      lastReport,
       storeDays,
       websiteDays,
     ] = await Promise.all([
@@ -150,7 +142,8 @@ export const portalGrowthService = {
         where: { organizationId: org, customerId, isAgencyAccount: false },
         select: { id: true, currency: true },
       }),
-      prisma.socialPost.count({
+      // A post on two channels is two rows with the same group, and one post for the client.
+      prisma.socialPost.findMany({
         where: {
           organizationId: org,
           customerId,
@@ -159,20 +152,15 @@ export const portalGrowthService = {
           state: 'PUBLISHED',
           publishDate: { gte: window.fromAt, lt: window.until },
         },
+        distinct: ['group'],
+        select: { group: true },
       }),
       prisma.socialAdPlanItem.count({
         where: { organizationId: org, customerId, status: 'pending' },
       }),
-      prisma.socialAdPlanItem.count({
-        where: { organizationId: org, customerId, status: 'approved' },
-      }),
       prisma.socialBlog.count({
-        where: { organizationId: org, customerId, status: { in: ['draft', 'changes'] } },
-      }),
-      prisma.socialGrowthReport.findFirst({
-        where: { organizationId: org, customerId, sentAt: { not: null } },
-        orderBy: { createdAt: 'desc' },
-        select: { createdAt: true },
+        // Not the ones the client sent back, and not a draft that has no text yet.
+        where: { organizationId: org, customerId, status: 'draft', bodyHtml: { not: null } },
       }),
       prisma.shopifyDailyMetric.findMany({
         where: { organizationId: org, customerId, date },
@@ -188,7 +176,7 @@ export const portalGrowthService = {
     const storeConnected = sales.shopify.connected;
     const storeNote = storeConnected
       ? null
-      : 'Store not connected — showing ads and website analytics only.';
+      : 'Your store is not connected. You see ads and website numbers only.';
 
     const accountIds = metaAccounts.map((row) => row.id);
     const adCurrency = oneCurrency(metaAccounts);
@@ -270,6 +258,18 @@ export const portalGrowthService = {
       const nameBy = new Map(entities.map((e) => [e.externalId, e]));
 
       campaigns = byCampaign
+        // A campaign that ran is shown also when the client may not see what it cost.
+        .filter(
+          ({ _sum }) => Number(_sum.spend ?? 0) > 0 || (_sum.purchases ?? 0) + (_sum.leads ?? 0) > 0
+        )
+        .sort((a, b) =>
+          showSpend
+            ? Number(b._sum.spend ?? 0) - Number(a._sum.spend ?? 0)
+            : (b._sum.purchases ?? 0) +
+              (b._sum.leads ?? 0) -
+              ((a._sum.purchases ?? 0) + (a._sum.leads ?? 0))
+        )
+        .slice(0, 20)
         .map((row) => {
           const spend = Number(row._sum.spend ?? 0);
           const revenue = Number(row._sum.purchaseValue ?? 0);
@@ -286,10 +286,7 @@ export const portalGrowthService = {
             leads,
             roas: showSpend ? roas(revenue, spend) : null,
           };
-        })
-        .filter((c) => (c.spend ?? 0) > 0 || c.purchases > 0 || c.leads > 0)
-        .sort((a, b) => (b.spend ?? 0) - (a.spend ?? 0))
-        .slice(0, 20);
+        });
     }
 
     const hasAds = accountIds.length > 0;
@@ -306,12 +303,6 @@ export const portalGrowthService = {
         ? Math.round((metaSpend / adsLeads) * 100) / 100
         : null;
     const websiteMode = !storeConnected && (adsLeads > 0 || hasAds);
-    const usingShopifyRoas = storeConnected && sales.shopify.totals.roas != null;
-    const due = reportDue(
-      lastReport ? localDay(lastReport.createdAt, tz) : null,
-      localDay(new Date(), tz),
-      settings.reportEveryDays ?? 15
-    );
 
     const hero: PortalGrowthHero = {
       since: sales.shopify.since,
@@ -322,10 +313,10 @@ export const portalGrowthService = {
       storeNote,
       showSpend,
       websiteMode,
-      usingShopifyRoas,
-      targetRoas,
-      targetCpl,
+      targetRoas: showSpend ? targetRoas : null,
+      targetCpl: showSpend ? targetCpl : null,
       roas: heroRoas,
+      roasSince: storeConnected ? sales.shopify.totals.roasSince : null,
       cpl,
       onTarget: websiteMode
         ? cpl == null
@@ -336,7 +327,7 @@ export const portalGrowthService = {
           : heroRoas >= targetRoas,
       hasAds,
       kpis: {
-        posts: postsCount,
+        posts: publishedPosts.length,
         orders: storeConnected ? sales.shopify.totals.orders : null,
         sales: storeConnected ? sales.shopify.totals.sales : null,
         aov: storeConnected ? sales.shopify.totals.aov : null,
@@ -347,9 +338,7 @@ export const portalGrowthService = {
         leads: adsLeads,
         purchases: adsPurchases,
         pendingCampaigns: pendingAds,
-        approvedCampaigns: approvedAds,
         draftBlogs,
-        reportDue: due.due,
       },
       shopify: sales.shopify,
       website: sales.website,

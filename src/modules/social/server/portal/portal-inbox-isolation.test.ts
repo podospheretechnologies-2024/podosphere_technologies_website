@@ -28,12 +28,15 @@ vi.mock('@/shared/lib/prisma', () => {
   const model = () => ({
     findMany: vi.fn().mockResolvedValue([]),
     findFirst: vi.fn().mockResolvedValue(null),
+    findUnique: vi.fn().mockResolvedValue({ timeZone: 'Asia/Kolkata' }),
+    count: vi.fn().mockResolvedValue(0),
   });
   return {
     prisma: {
       socialIntegration: model(),
       socialInboxThread: model(),
       clientApprover: model(),
+      organization: model(),
     },
   };
 });
@@ -75,6 +78,7 @@ describe('portal inbox tenant isolation', () => {
     });
     expect(whereOf(db.socialInboxThread.findMany)).toEqual({
       organizationId: ORG,
+      hiddenAt: null,
       OR: [{ customerId: CLIENT_A }, { channelInternalId: { in: ['page-a'] }, customerId: null }],
     });
   });
@@ -136,6 +140,7 @@ describe('portal inbox tenant isolation', () => {
     expect(whereOf(db.socialInboxThread.findFirst)).toMatchObject({
       id: 'thread-b',
       organizationId: ORG,
+      hiddenAt: null,
       OR: [{ customerId: CLIENT_A }],
     });
   });
@@ -198,6 +203,35 @@ describe('portal inbox tenant isolation', () => {
     db.clientApprover.findFirst.mockReset().mockResolvedValue(null);
   });
 
+  it('shows pictures as pictures, and never loads one from an unknown host', async () => {
+    const own = '/api/social/media/files/2026/12/a.jpg';
+    const row = (id: string, body: string, media: unknown) => ({
+      id,
+      direction: 'inbound',
+      sentBy: null,
+      body,
+      media,
+      createdAt: new Date(),
+    });
+    db.socialInboxThread.findFirst.mockResolvedValueOnce({
+      id: 'thread-a',
+      platform: 'instagram',
+      kind: 'dm',
+      lastMessageAt: new Date(),
+      messages: [
+        row('new', '[Image]', [{ type: 'image', url: own, name: null }]),
+        row('old', '[Image] https://scontent.xx.fbcdn.net/a.jpg', null),
+        row('odd', '[Image] https://evil.test/a.jpg', null),
+      ],
+    });
+    const { messages } = await portalInboxService.getThread(sessionA, 'thread-a');
+    expect(messages.map(({ body, media }) => [body, media.map(({ url }) => url)])).toEqual([
+      ['', [own]],
+      ['', ['https://scontent.xx.fbcdn.net/a.jpg']],
+      ['[Image] https://evil.test/a.jpg', []],
+    ]);
+  });
+
   it('never uses another client id when building scope for reply', async () => {
     db.socialIntegration.findMany.mockResolvedValue([{ internalId: 'page-a' }]);
     db.socialInboxThread.findFirst.mockResolvedValueOnce({
@@ -232,9 +266,67 @@ describe('portal inbox tenant isolation', () => {
     const { select } = db.socialInboxThread.findFirst.mock.calls[0][0] as {
       select: Record<string, unknown>;
     };
-    for (const field of ['notes', 'labels', 'autoLogs', 'assignee', 'status']) {
+    for (const field of ['notes', 'labels', 'autoLogs', 'assignee']) {
       expect(select).not.toHaveProperty(field);
       expect(detail).not.toHaveProperty(field);
+    }
+  });
+});
+
+describe('which chats wait for an answer', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const thread = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    platform: 'instagram',
+    kind: 'dm',
+    contactName: null,
+    lastPreview: null,
+    lastMessageAt: new Date(),
+    lastDirection: 'inbound',
+    status: 'open',
+    closedAt: null,
+    messages: [{ direction: 'inbound', sentBy: null }],
+    ...over,
+  });
+
+  it('a closed chat and a deleted comment are closed and wait for nobody', async () => {
+    db.socialInboxThread.findMany.mockResolvedValueOnce([
+      thread('open'),
+      thread('settled', { status: 'closed' }),
+      thread('deleted', { closedAt: new Date() }),
+      thread('answered', { lastDirection: 'outbound' }),
+    ]);
+    const { threads } = await portalInboxService.listThreads(sessionA);
+    expect(threads.map((row) => [row.id, row.awaitingReply, row.unreadCount, row.closed])).toEqual([
+      ['open', true, 1, false],
+      ['settled', false, 0, true],
+      ['deleted', false, 0, true],
+      ['answered', false, 0, false],
+    ]);
+  });
+
+  it('every view and every count stays with the client and leaves hidden ones out', async () => {
+    db.socialIntegration.findMany.mockResolvedValueOnce([]);
+    db.socialInboxThread.count.mockImplementation(async ({ where }) =>
+      where.lastDirection ? 2 : where.NOT ? 1 : 5
+    );
+    const { counts } = await portalInboxService.listThreads(sessionA, 'waiting');
+    expect(counts).toEqual({ all: 5, waiting: 2, closed: 1 });
+    expect(whereOf(db.socialInboxThread.findMany)).toMatchObject({
+      status: 'open',
+      closedAt: null,
+      lastDirection: 'inbound',
+    });
+    for (const [{ where }] of [
+      ...db.socialInboxThread.findMany.mock.calls,
+      ...db.socialInboxThread.count.mock.calls,
+    ]) {
+      expect(where).toMatchObject({
+        organizationId: ORG,
+        hiddenAt: null,
+        OR: [{ customerId: CLIENT_A }],
+      });
     }
   });
 });

@@ -30,7 +30,11 @@ vi.mock('../portal/portal-guard', () => ({
   })),
 }));
 vi.mock('../storage/storage.factory', () => ({
-  getStorage: () => ({ save: async () => ({ key: 'k', url: '/api/social/media/files/k.pdf' }) }),
+  // No `save`: a chat file must never go to the public folder.
+  getStorage: () => ({
+    savePrivate: async () => ({ key: 'k.pdf' }),
+    readPrivate: async () => Buffer.from('file content'),
+  }),
 }));
 vi.mock('@/shared/lib/prisma', async () => ({
   prisma: (await import('./team-chat.fake-db')).prisma,
@@ -39,6 +43,9 @@ vi.mock('@/shared/lib/prisma', async () => ({
 import { GET as PORTAL_GET, POST as PORTAL_POST } from '@/app/api/portal/chat/route';
 import { GET as PORTAL_UNREAD } from '@/app/api/portal/chat/unread/route';
 import { POST as CLIENT_UPLOAD } from '@/app/api/social/client-chat/[clientId]/files/route';
+import { GET as PORTAL_FILE } from '@/app/api/portal/chat/files/[messageId]/[index]/route';
+import { GET as CLIENT_FILE } from '@/app/api/social/client-chat/[clientId]/files/[messageId]/[index]/route';
+import { GET as NOTE_FILE } from '@/app/api/social/client-chat/[clientId]/notes/files/[messageId]/[index]/route';
 import { POST as UPLOAD } from '@/app/api/social/client-chat/[clientId]/notes/files/route';
 import { DELETE as REMOVE } from '@/app/api/social/client-chat/[clientId]/notes/messages/[messageId]/route';
 import { POST as READ } from '@/app/api/social/client-chat/[clientId]/notes/read/route';
@@ -425,5 +432,28 @@ describe('the client', () => {
 
     expect((await NOTE(message(noteFile), at('client-a'))).status).toBe(201);
     expect((await SEND(message(clientFile), at('client-a'))).status).toBe(201);
+  });
+
+  it('cannot open the file of a note, not even with its message id', async () => {
+    signIn('asha');
+    const { token } = (await (await UPLOAD(pdf(), at('client-a'))).json()) as { token: string };
+    const sent = await NOTE(json({ files: [token] }), at('client-a'));
+    const { message } = (await sent.json()) as { message: TeamMessage };
+    const url = `/api/social/client-chat/client-a/notes/files/${message.id}/0`;
+    expect(message.files).toMatchObject([{ url, name: 'plan.pdf' }]);
+
+    const file = (clientId: string) =>
+      ({ params: Promise.resolve({ clientId, messageId: message.id, index: '0' }) }) as never;
+    const none = {} as NextRequest;
+    expect(await (await NOTE_FILE(none, file('client-a'))).text()).toBe('file content');
+    expect((await PORTAL_FILE(none, file('client-a'))).status).toBe(404);
+    expect((await CLIENT_FILE(none, file('client-a'))).status).toBe(404);
+    expect((await NOTE_FILE(none, file('client-b'))).status).toBe(404);
+
+    // Taken back: the file goes with the message.
+    store.socialTeamMessage!.at(-1)!.createdAt = new Date();
+    const row = { params: Promise.resolve({ clientId: 'client-a', messageId: message.id }) };
+    expect((await REMOVE(query(), row)).status).toBeLessThan(300);
+    expect((await NOTE_FILE(none, file('client-a'))).status).toBe(404);
   });
 });

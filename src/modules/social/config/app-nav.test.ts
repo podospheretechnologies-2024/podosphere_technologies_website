@@ -48,6 +48,7 @@ describe('social menu', () => {
         insights: 'insights',
         'client-chat': 'client-chat',
         trends: 'trends',
+        'ai-team': 'ai-team',
       }).map(([key, slug]) => [key, `${SOCIAL_BASE_PATH}/${slug}`])
     );
     expect(pages).toEqual(expected);
@@ -99,6 +100,7 @@ describe('social menu', () => {
     ['/client-chat?chat=abc', 'client-chat'],
     ['/analytics?tab=audience', 'analytics'],
     ['/ai', 'ai'],
+    ['/ai-team', 'ai-team'],
     ['/api', 'api'],
   ])('marks one item for %s', (address, key) => {
     expect(activeKey(address)).toBe(key);

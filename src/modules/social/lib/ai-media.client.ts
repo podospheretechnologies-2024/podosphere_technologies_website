@@ -1,6 +1,6 @@
 import { apiFetch } from '@/shared/lib/fetcher';
 import { AI_MEDIA_API_ROUTE, type AiSpokenLanguage } from '../config/ai-media';
-import type { AiMediaJobItem } from '../types/ai-media';
+import type { AiMediaJobItem, VoiceToRecord } from '../types/ai-media';
 import type { MediaItem } from '../types/media';
 import type { VideoShape } from './ai-video/draw-frame';
 
@@ -63,6 +63,36 @@ export function addConsent(
     },
     body: input.recording,
   });
+}
+
+export function startVoice(
+  clientId: string,
+  input: { personName: string; purpose: string }
+): Promise<VoiceToRecord> {
+  return sendJson(aiMediaUrl(clientId, '/voices'), 'POST', { ...input, adult: true });
+}
+
+export function sendVoiceRecording(
+  clientId: string,
+  id: string,
+  recording: Blob
+): Promise<unknown> {
+  return apiFetch(aiMediaUrl(clientId, `/voices/${id}/recording`), {
+    method: 'PUT',
+    headers: { 'Content-Type': recording.type || 'application/octet-stream' },
+    body: recording,
+  });
+}
+
+export function saveCopiedSpeech(
+  clientId: string,
+  voiceId: string,
+  input: { script: string; speech: Blob }
+): Promise<AiMediaJobItem> {
+  const body = new FormData();
+  body.set('script', input.script);
+  body.set('speech', input.speech, 'voice.wav');
+  return apiFetch(aiMediaUrl(clientId, `/voices/${voiceId}/speech`), { method: 'POST', body });
 }
 
 export function changeConsent(

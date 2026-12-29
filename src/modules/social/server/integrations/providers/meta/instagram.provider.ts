@@ -12,6 +12,8 @@ import {
   ensureInstagramPublishImage,
   isMetaPostImageMime,
 } from '../../../media/ensure-instagram-jpeg';
+import { INSTAGRAM_FULL_VOLUME, type InstagramOptions } from '../../../../config/channel-options';
+import { instagramSoundProblem } from '../../../../config/publish-rules/instagram';
 import type { GraphPage } from './graph-client';
 import { MetaProviderBase } from './meta.provider.base';
 
@@ -100,12 +102,18 @@ export class InstagramProvider extends MetaProviderBase {
       throw new BadBodyError(this.identifier, 'An Instagram story can have one image or video');
     }
 
+    const soundProblem = instagramSoundProblem(item);
+    if (soundProblem) {
+      throw new BadBodyError(this.identifier, soundProblem);
+    }
+
     let creationId: string;
     if (media.length === 1) {
       creationId = await this.createContainer(target, {
         ...this.singleParams(media[0], isStory),
         // Stories have no caption.
         caption: isStory ? undefined : item.content,
+        audio_configuration: this.soundParam(item.options?.instagram),
       });
     } else {
       const children: string[] = [];
@@ -171,6 +179,16 @@ export class InstagramProvider extends MetaProviderBase {
       return { ...source, media_type: 'REELS', share_to_feed: true };
     }
     return source;
+  }
+
+  private soundParam({
+    audioId,
+    audioVolume = INSTAGRAM_FULL_VOLUME,
+    videoVolume = INSTAGRAM_FULL_VOLUME,
+  }: InstagramOptions = {}): string | undefined {
+    return audioId
+      ? JSON.stringify({ audio_id: audioId, audio_volume: audioVolume, video_volume: videoVolume })
+      : undefined;
   }
 
   // Instagram processes containers asynchronously and rejects publishing one that

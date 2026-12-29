@@ -29,3 +29,19 @@ it.each([
     approvalStep,
   });
 });
+
+it('the list can show one tag of one channel, inside the scope', async () => {
+  vi.clearAllMocks();
+  const { state, tag, channel } = listPostsQuerySchema.parse({ tag: 'wedding', channel: 'ig' });
+  await postRepository.list({ organizationId: 'org-a', customerIds: ['client-a'] }, 1, state, {
+    integrationId: channel,
+    tagId: tag,
+  });
+  const where = vi.mocked(prisma.socialPost.findMany).mock.calls[0]?.[0]?.where;
+  expect(where).toMatchObject({
+    organizationId: 'org-a',
+    integrationId: 'ig',
+    integration: { customerId: { in: ['client-a'] } },
+    tags: { some: { tagId: 'wedding', tag: { deletedAt: null } } },
+  });
+});

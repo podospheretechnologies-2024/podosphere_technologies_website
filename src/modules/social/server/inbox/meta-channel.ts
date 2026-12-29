@@ -13,6 +13,8 @@ import {
 } from '../integrations/providers/meta/graph-client';
 import type { ChannelThread, InboxChannel, SentMessage } from './inbox-channels';
 
+/** Meta's "too fast" for messages: 613, and the hourly quotas of Instagram and Messenger. */
+const MESSAGING_RATE_CODES = new Set([613, 80002, 80006]);
 const MESSAGING_WINDOW_SUBCODES = new Set([2018278, 2534022, 2534014]);
 
 export function graphConfig(): GraphConfig {
@@ -43,7 +45,7 @@ function mapGraphError(error: unknown): never {
         'The Page token expired. Reconnect the Facebook or Instagram channel.'
       );
     }
-    if (error.isRateLimitError) {
+    if (error.isRateLimitError || MESSAGING_RATE_CODES.has(error.code ?? 0)) {
       throw new HttpError(429, 'Meta asked us to slow down. Try again in a few minutes.');
     }
     const msg = error.message.toLowerCase();
@@ -150,6 +152,26 @@ async function privateReplyToken(integration: SocialIntegration, pageId: string)
   return integrationService.getAccessToken(integration);
 }
 
+async function sendMessage(
+  scope: ClientScope,
+  thread: ChannelThread,
+  message: Record<string, unknown>
+): Promise<SentMessage> {
+  const integration = await resolveChannel(scope, thread);
+  const token = await integrationService.getAccessToken(integration);
+  const pageId = pageIdForIntegration(integration);
+  const created = await callGraph(
+    () =>
+      graphPost<{ message_id?: string }>(graphConfig(), `${pageId}/messages`, token, {
+        recipient: { id: thread.externalId },
+        messaging_type: 'RESPONSE',
+        message,
+      }),
+    integration.id
+  );
+  return { externalId: created.message_id ?? null, integration };
+}
+
 export const metaInboxChannel: InboxChannel = {
   async replyToComment(scope, thread, commentId, text): Promise<SentMessage> {
     const integration = await resolveChannel(scope, thread);
@@ -163,21 +185,12 @@ export const metaInboxChannel: InboxChannel = {
     return { externalId: created.id ?? null, integration };
   },
 
-  async sendDirect(scope, thread, text): Promise<SentMessage> {
-    const integration = await resolveChannel(scope, thread);
-    const token = await integrationService.getAccessToken(integration);
-    const pageId = pageIdForIntegration(integration);
-    const created = await callGraph(
-      () =>
-        graphPost<{ message_id?: string }>(graphConfig(), `${pageId}/messages`, token, {
-          recipient: { id: thread.externalId },
-          messaging_type: 'RESPONSE',
-          message: { text },
-        }),
-      integration.id
-    );
-    return { externalId: created.message_id ?? null, integration };
-  },
+  sendDirect: (scope, thread, text) => sendMessage(scope, thread, { text }),
+
+  // One file per message, though Meta also takes several pictures at once: then every file has its
+  // own id, so a send that stops half way can be told apart and the echoes are recognised.
+  sendFile: (scope, thread, { type, publicUrl }) =>
+    sendMessage(scope, thread, { attachment: { type, payload: { url: publicUrl } } }),
 
   async sendPrivateReply(scope, thread, commentId, text): Promise<SentMessage> {
     const integration = await resolveChannel(scope, thread);

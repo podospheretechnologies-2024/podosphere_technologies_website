@@ -98,6 +98,26 @@ export const AI_CONSENT_NAME_MAX_LENGTH = 120;
 export const AI_CONSENT_PURPOSE_MAX_LENGTH = 300;
 export const AI_CONSENT_MAX_BYTES = 40 * 1024 * 1024;
 
+/** A copied voice needs 10 to 20 seconds of clear speech; the consent below is at least that. */
+export const AI_VOICE_SAMPLE_MIN_SECONDS = 8;
+export const AI_VOICE_SAMPLE_MAX_SECONDS = 90;
+/** The recording has to follow soon after the code was shown. */
+export const AI_VOICE_RECORD_WITHIN_MS = 30 * 60 * 1000;
+/** Almost 3 minutes of WAV. */
+export const AI_SPEECH_MAX_BYTES = 8 * 1024 * 1024;
+export const COPIED_VOICE_MODEL = 'pocket-tts-hindi';
+
+/** What the owner of a voice reads out, with a code that is new every time. */
+export function voiceConsentSentence(input: {
+  personName: string;
+  clientName: string;
+  purpose: string;
+  code: string;
+  date: string;
+}): string {
+  return `Mera naam ${input.personName} hai aur main 18 saal se bada ya badi hoon. Main ${input.clientName} ko meri awaaz ki AI copy banane ki anumati deta ya deti hoon, sirf is kaam ke liye: ${input.purpose}. Aaj ki tareekh hai ${input.date}. Mera code hai ${[...input.code].join(' ')}. Main yeh anumati kabhi bhi wapas le sakta ya sakti hoon, aur tab meri recording aur awaaz delete ho jayegi.`;
+}
+
 /** What the person says in their recording. */
 export function consentSentence(clientName: string): string {
   return `Mera naam ___ hai, main 18 saal se bada/badi hoon. Main ${clientName || 'is brand'} ko meri photo se AI video banane aur social media par daalne ki anumati deta/deti hoon. Main yeh anumati kabhi bhi wapas le sakta/sakti hoon.`;

@@ -163,3 +163,49 @@ describe('api version', () => {
     expect(next[0].url).toContain('/v26/');
   });
 });
+
+describe('sync', () => {
+  /** One answer per customer: a customer row, or the reason Google refuses it with. */
+  function stubCustomers(customers: Record<string, object | string>) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        if (String(url).includes('listAccessibleCustomers')) {
+          const resourceNames = Object.keys(customers).map((id) => `customers/${id}`);
+          return new Response(JSON.stringify({ resourceNames }), { status: 200 });
+        }
+        const id = /customers\/(\d+)\//.exec(String(url))?.[1] ?? '';
+        const answer = customers[id];
+        if (typeof answer === 'string') {
+          return new Response(JSON.stringify({ error: { message: answer } }), { status: 403 });
+        }
+        return new Response(JSON.stringify([{ results: [{ customer: answer }] }]), { status: 200 });
+      })
+    );
+  }
+
+  beforeEach(() => {
+    prismaMock.socialGoogleAdsAccount.upsert.mockReset();
+    prismaMock.socialGoogleAdsAccount.deleteMany.mockReset();
+    prismaMock.socialGoogleAdsConnection.update.mockReset();
+  });
+
+  it('keeps the saved accounts and says why when Google refuses every one', async () => {
+    stubCustomers({ '111': 'Access level is too low', '222': 'Access level is too low' });
+    await googleAdsService.refresh('org-1');
+    expect(prismaMock.socialGoogleAdsAccount.deleteMany).not.toHaveBeenCalled();
+    const { data } = prismaMock.socialGoogleAdsConnection.update.mock.calls[0][0];
+    expect(data.lastError).toContain('Access level is too low');
+  });
+
+  it('keeps what is saved for a refused account when another one is read', async () => {
+    stubCustomers({ '111': { id: '111', descriptiveName: 'Shop' }, '222': 'No permission' });
+    await googleAdsService.refresh('org-1');
+    expect(prismaMock.socialGoogleAdsAccount.upsert).toHaveBeenCalledTimes(1);
+    const { where } = prismaMock.socialGoogleAdsAccount.deleteMany.mock.calls[0][0];
+    expect(where.googleCustomerId.notIn).toEqual(['111', '222']);
+    expect(where.OR).toEqual([{ loginCustomerId: null }, { loginCustomerId: { notIn: ['222'] } }]);
+    const { data } = prismaMock.socialGoogleAdsConnection.update.mock.calls[0][0];
+    expect(data.lastError).toBeNull();
+  });
+});

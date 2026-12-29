@@ -187,10 +187,10 @@ export async function setAdsEntityStatus(
   return { updated: json.updated ?? [], failed: json.failed ?? [] };
 }
 
-type AdsWriteKind = 'ad' | 'campaign' | 'adset';
+export type AdsWriteKind = 'ad' | 'campaign' | 'adset';
 
 /** Set it only behind a button that says what will change: the server refuses a call without it. */
-type Confirmed = { confirm: true };
+export type Confirmed = { confirm: true };
 
 function postAdsChange<T>(accountId: string, action: string, body: unknown): Promise<T> {
   return apiFetch<T>(`${ADS_ACCOUNTS_API_ROUTE}/${accountId}/${action}`, {
@@ -240,10 +240,11 @@ export interface AdsLeadCampaignInput extends Confirmed {
 export const createAdsLeadCampaign = (accountId: string, body: AdsLeadCampaignInput) =>
   postAdsChange<{ campaignId: string }>(accountId, 'lead-campaign', body);
 
-export function useAdsChangeLog(accountId: string) {
+/** `route` is the one of Meta or of Google Ads accounts. */
+export function useAdsChangeLog(accountId: string, route = ADS_ACCOUNTS_API_ROUTE) {
   const scopeKey = useClientScopeKey();
   return useSWR<{ changes: AdsChangeLogItem[] }>(
-    [`${ADS_ACCOUNTS_API_ROUTE}/${accountId}/change-log`, scopeKey],
+    [`${route}/${accountId}/change-log`, scopeKey],
     ([path]) => fetcher(path)
   );
 }

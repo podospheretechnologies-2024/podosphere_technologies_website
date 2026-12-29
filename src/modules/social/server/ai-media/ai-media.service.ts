@@ -78,7 +78,7 @@ async function closeStuckRuns(customerId: string): Promise<void> {
 
 type JobRow = SocialAiMediaJob & { consent?: { status: SocialAiConsentStatus } | null };
 
-function toJobItem(job: JobRow): AiMediaJobItem {
+export function toJobItem(job: JobRow): AiMediaJobItem {
   return {
     id: job.id,
     kind: job.kind === 'VOICE' ? 'voice' : 'clip',
@@ -96,9 +96,12 @@ function toJobItem(job: JobRow): AiMediaJobItem {
 function toConsentItem(consent: SocialAiConsent): AiConsentItem {
   return {
     id: consent.id,
+    kind: consent.kind === 'VOICE' ? 'voice' : 'photo',
     personName: consent.personName,
     purpose: consent.purpose,
     status: consent.status.toLowerCase() as AiConsentItem['status'],
+    hasRecording: consent.recordingKey !== null,
+    spokenCode: consent.spokenCode,
     createdAt: consent.createdAt.toISOString(),
   };
 }
@@ -199,6 +202,26 @@ async function findJob({ scope, customerId }: AiMediaClient, id: string) {
   return job;
 }
 
+async function checkVideoJobs(client: AiMediaClient, jobIds: string[]): Promise<void> {
+  const jobs = await prisma.socialAiMediaJob.findMany({
+    where: {
+      id: { in: jobIds },
+      organizationId: client.scope.organizationId,
+      customerId: client.customerId,
+      status: 'READY',
+      deletedAt: null,
+    },
+    select: { consent: { select: { status: true, personName: true } } },
+  });
+  if (jobs.length !== new Set(jobIds).size) {
+    throw new HttpError(404, 'The voice or clip of this video was not found.');
+  }
+  const blocked = jobs.find((job) => job.consent && job.consent.status !== 'APPROVED');
+  if (blocked) {
+    throw new HttpError(403, `${blocked.consent!.personName}’s consent is not approved any more.`);
+  }
+}
+
 export const aiMediaService = {
   async overview(client: AiMediaClient, canManage: boolean): Promise<AiMediaOverview> {
     const { scope, customerId } = client;
@@ -218,7 +241,12 @@ export const aiMediaService = {
         take: LIST_SIZE,
       }),
       prisma.socialAiConsent.findMany({
-        where: { organizationId: scope.organizationId, customerId },
+        where: {
+          organizationId: scope.organizationId,
+          customerId,
+          // A voice that was never recorded is nothing yet.
+          OR: [{ recordingKey: { not: null } }, { status: 'WITHDRAWN' }],
+        },
         orderBy: { createdAt: 'desc' },
       }),
     ]);
@@ -258,7 +286,7 @@ export const aiMediaService = {
     body: MakeClipBody
   ): Promise<AiMediaJobItem> {
     if (body.referenceMediaId) {
-      const media = await mediaRepository.findById(client.scope, body.referenceMediaId);
+      const media = await mediaRepository.findUsable(client.scope, body.referenceMediaId);
       if (!media || media.type !== 'IMAGE') {
         throw new HttpError(400, 'Pick a picture from this client’s library.');
       }
@@ -270,6 +298,7 @@ export const aiMediaService = {
           id: consentId,
           organizationId: client.scope.organizationId,
           customerId: client.customerId,
+          kind: 'PHOTO',
           status: 'APPROVED',
         },
         select: { id: true },
@@ -320,29 +349,21 @@ export const aiMediaService = {
     jobIds: string[],
     input: { fileName: string; body: ReadableStream<Uint8Array> | null; declaredSize?: number }
   ): Promise<MediaItem> {
-    const jobs = await prisma.socialAiMediaJob.findMany({
-      where: {
-        id: { in: jobIds },
-        organizationId: client.scope.organizationId,
-        customerId: client.customerId,
-        status: 'READY',
-        deletedAt: null,
-      },
-      select: { consent: { select: { status: true, personName: true } } },
-    });
-    if (jobs.length !== new Set(jobIds).size) {
-      throw new HttpError(404, 'The voice or clip of this video was not found.');
-    }
-    const blocked = jobs.find((job) => job.consent && job.consent.status !== 'APPROVED');
-    if (blocked) {
-      throw new HttpError(403, `${blocked.consent!.personName}’s consent is not approved any more.`);
-    }
-    return mediaService.upload({
+    await checkVideoJobs(client, jobIds);
+    const media = await mediaService.upload({
       scope: client.scope,
       format: 'reel',
       aiGenerated: true,
       ...input,
     });
+    try {
+      // The upload takes a while, and a consent can be taken back meanwhile.
+      await checkVideoJobs(client, jobIds);
+    } catch (error) {
+      await mediaService.remove(client.scope, media.id);
+      throw error;
+    }
+    return media;
   },
 
   async setLimit({ scope, customerId }: AiMediaClient, limitUsd: number): Promise<void> {
