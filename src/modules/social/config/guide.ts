@@ -46,6 +46,37 @@ export function visibleGuideEntries(role: Role, canViewAds = false): GuideEntry[
   );
 }
 
+/**
+ * The right on a client a member needs for a job, where the page has no button without it.
+ * 'publish' = without that right it still works, as a draft.
+ */
+const RIGHTS: Record<string, 'draft' | 'publish'> = {
+  'schedule-post': 'publish',
+  'repeat-post': 'publish',
+  'upload-reel': 'publish',
+  'import-csv': 'publish',
+  'change-post': 'draft',
+  'music-subtitles': 'draft',
+  'caption-ai': 'draft',
+  documents: 'draft',
+  'hashtags-signatures': 'draft',
+  'weekly-plan': 'draft',
+  'brand-kit': 'draft',
+  'ai-picture': 'draft',
+  'ai-video': 'draft',
+  'use-ai-team': 'draft',
+  'client-data': 'draft',
+  'add-competitor': 'draft',
+  'reel-like-this': 'draft',
+  'follow-reels': 'draft',
+  'add-creator': 'draft',
+  'make-product-post': 'draft',
+  'review-card': 'draft',
+  'make-bio-page': 'draft',
+};
+
+export const guideRight = (id: string): 'draft' | 'publish' | null => RIGHTS[id] ?? null;
+
 /** What "Open …" is called: the tab, or the name in the menu. */
 export function guidePlace(entry: GuideEntry): string {
   return entry.place ?? navItems.get(entry.nav)?.item.label ?? entry.nav;
@@ -106,7 +137,14 @@ const QUESTIONS: Record<string, readonly string[]> = {
     'failed-post',
   ],
   'ai-team': ['use-ai-team', 'ai-key', 'send-for-approval', 'ai-cost', 'page-research'],
-  research: ['add-competitor', 'follow-reels', 'use-ai-team', 'brand-kit', 'ai-key'],
+  research: [
+    'client-data',
+    'add-competitor',
+    'reel-like-this',
+    'use-ai-team',
+    'brand-kit',
+    'ai-key',
+  ],
   trends: ['follow-reels', 'add-competitor', 'schedule-post', 'page-research'],
   inbox: ['inbox-reply', 'auto-reply', 'saved-replies', 'website-chat', 'whatsapp-keyword'],
   'client-chat': ['send-for-approval', 'client-login', 'documents', 'portal-tabs'],
@@ -127,8 +165,8 @@ const QUESTIONS: Record<string, readonly string[]> = {
     'client-login',
     'client-approves',
     'portal-tabs',
-    'invite-member',
-    'connect-instagram',
+    'client-data',
+    'delete-client',
   ],
   ops: ['add-client', 'monthly-pdf', 'invite-member', 'client-login'],
   leads: ['work-leads', 'whatsapp-new-leads', 'whatsapp-broadcast', 'ads-numbers'],
@@ -149,7 +187,7 @@ const QUESTIONS: Record<string, readonly string[]> = {
   ],
   automation: ['auto-reply', 'import-csv', 'repeat-post', 'schedule-post'],
   bio: ['make-bio-page', 'review-card', 'make-product-post', 'shopify-connect'],
-  billing: ['ai-cost', 'ai-key', 'invite-member', 'add-client'],
+  billing: ['change-plan', 'ai-cost', 'ai-key', 'invite-member'],
   api: ['ai-key', 'website-chat', 'page-automation', 'page-billing'],
   settings: ['hashtags-signatures', 'invite-member', 'member-rights', 'theme', 'ai-key'],
 };

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { ChevronDown, Users } from 'lucide-react';
 import { useClientScope } from '../../hooks/use-client-scope';
+import { maySwitchClient } from '../../hooks/use-leave-warning';
 import { useWorkspaceRole } from './workspace-role-context';
 
 export function ClientSwitcher() {
@@ -13,7 +14,7 @@ export function ClientSwitcher() {
   const lockedClient =
     !allowAllClients && clients.length === 1
       ? clients[0]
-      : clients.find((client) => client.id === selectedClientId) ?? null;
+      : (clients.find((client) => client.id === selectedClientId) ?? null);
 
   if (!allowAllClients && clients.length <= 1) {
     return (
@@ -36,6 +37,7 @@ export function ClientSwitcher() {
         value={selectedClientId ?? ''}
         onChange={(event) => {
           const value = event.target.value;
+          if (!maySwitchClient()) return;
           setFailed(false);
           setSelectedClientId(value.length > 0 ? value : null).catch(() => setFailed(true));
         }}

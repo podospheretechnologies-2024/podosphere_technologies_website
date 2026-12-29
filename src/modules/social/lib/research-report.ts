@@ -45,9 +45,13 @@ export const startCalendar = (
   input: { from: string; weeks: number; perWeek: number; wish: string }
 ) => send(calendarUrl(clientId), 'POST', { ...input, wish: input.wish.trim() || undefined });
 
+/** What a person can change in a planned post. */
+export type PlanPostWords = Pick<PlanPost, 'day' | 'caption' | 'brief'>;
+
+/** `was` is what the change was made to; the server refuses it when that is no longer there. */
 export const editPlanPost = (
   clientId: string,
-  change: Pick<PlanPost, 'id' | 'day' | 'caption' | 'brief'>
+  change: Pick<PlanPost, 'id'> & PlanPostWords & { was: PlanPostWords }
 ) => send(calendarUrl(clientId), 'PATCH', change);
 
 export const makePlanDrafts = (clientId: string, ids: string[], integrationIds: string[]) =>

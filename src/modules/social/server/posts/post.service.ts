@@ -689,9 +689,10 @@ export const postService = {
   async create(
     scope: ClientScope,
     body: SavePostBody,
-    creationMethod: SocialCreationMethod = 'WEB'
+    creationMethod: SocialCreationMethod = 'WEB',
+    /** Chosen by a caller that wrote it down first, to find the post again after a crash. */
+    group: string = randomUUID()
   ): Promise<{ group: string; approvalStep: SocialApprovalStep | null }> {
-    const group = randomUUID();
     const { data, alert } = await withClientApproval(
       await buildGroupData(scope, group, body, creationMethod, {
         checkRules: creationMethod !== 'AUTOPOST',

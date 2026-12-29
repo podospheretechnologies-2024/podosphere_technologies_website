@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useReels } from '../../hooks/use-research-reels';
@@ -15,10 +16,11 @@ import { ReelList } from './reels/reel-list';
 const TAB_URL = `${SOCIAL_BASE_PATH}/research?tab=reels`;
 
 /** Reels taken apart shot by shot. One is open at a time, named in the address, so Back closes it. */
-export function ReelsTab({ clientId, canDraft, onOpen }: ResearchTabProps) {
+export function ReelsTab({ clientId, canDraft, onOpen, onUploading }: ResearchTabProps) {
   const router = useRouter();
   const openId = useSearchParams().get('reel');
   const { data, error, mutate } = useReels(clientId);
+  const [isUploading, setIsUploading] = useState(false);
   const open = (id: string) => router.push(`${TAB_URL}&reel=${encodeURIComponent(id)}`);
   const close = () => router.push(TAB_URL);
 
@@ -35,7 +37,8 @@ export function ReelsTab({ clientId, canDraft, onOpen }: ResearchTabProps) {
     );
   }
 
-  if (openId) {
+  // The address can still name a reel of another client, or one that was removed.
+  if (openId && data.studies.some(({ id }) => id === openId)) {
     return (
       <ReelDetail
         key={openId}
@@ -56,15 +59,16 @@ export function ReelsTab({ clientId, canDraft, onOpen }: ResearchTabProps) {
         <AddReel
           clientId={clientId}
           overview={data}
-          onAdded={async (id) => {
-            await mutate();
-            open(id);
+          onAdded={() => mutate()}
+          onUploading={(now) => {
+            setIsUploading(now);
+            onUploading?.(now);
           }}
           onOpenStudy={open}
           onOpenCompetitors={() => onOpen('competitors')}
         />
       )}
-      <ReelList studies={data.studies} onOpen={open} />
+      <ReelList studies={data.studies} disabled={isUploading} onOpen={open} />
     </div>
   );
 }

@@ -7,6 +7,15 @@ import { reelSubject, type TeamTenant } from '../../ai-team/team-jobs';
 
 const SUBJECT_START = reelSubject('');
 
+/**
+ * Kept with our version while a draft is made of it, so that a draft whose server stopped halfway is
+ * found again. `since` is there only while somebody works on it. Never sent to the browser.
+ */
+export interface DraftClaim {
+  group: string;
+  since?: string;
+}
+
 export const NO_VIDEO_LEFT = 'The video of this reel was deleted. Add the reel again first.';
 
 export async function findStudy(
@@ -57,7 +66,7 @@ export async function lastBreakdown(tenant: TeamTenant, studyId: string) {
 
 export async function lastVersion(tenant: TeamTenant, studyId: string) {
   const job = await lastDone(tenant, 'REEL_VERSION', studyId);
-  return job?.output
-    ? { id: job.id, updatedAt: job.updatedAt, version: job.output as unknown as ReelVersion }
-    : null;
+  if (!job?.output) return null;
+  const { saving, ...version } = job.output as unknown as ReelVersion & { saving?: DraftClaim };
+  return { id: job.id, updatedAt: job.updatedAt, version, saving: saving ?? null };
 }

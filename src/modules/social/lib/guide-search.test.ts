@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GUIDE_ENTRIES, visibleGuideEntries } from '../config/guide';
-import { buildGuideIndex, editDistance, searchGuide } from './guide-search';
+import { buildGuideIndex, editDistance, findGuide, searchGuide } from './guide-search';
 
 const index = buildGuideIndex(GUIDE_ENTRIES);
 const ids = (question: string, limit?: number) =>
@@ -99,6 +99,76 @@ describe('searchGuide', () => {
     const found = searchGuide(member, 'team member invite', 20).map(({ id }) => id);
     expect(found).not.toContain('invite-member');
     expect(searchGuide(member, 'google ads', 20).map(({ nav }) => nav)).not.toContain('google-ads');
+  });
+});
+
+describe('findGuide', () => {
+  /** Asked like this by the people who use the app. The first answer opens by itself. */
+  const ANSWERS: [question: string, id: string][] = [
+    ['where do I add client data', 'client-data'],
+    ['client ka data kaha dalu', 'client-data'],
+    ['client ka data kahan daalein', 'client-data'],
+    ['client ki file upload', 'client-data'],
+    ['content calendar', 'page-research-calendar-ideas'],
+    ['content calendar kaise banau', 'page-research-calendar-ideas'],
+    ['ai se calendar banao', 'page-research-calendar-ideas'],
+    ['competitor kaise add kare', 'add-competitor'],
+    ['add a competitor', 'add-competitor'],
+    ['reel breakdown kaise kare', 'page-research-reels'],
+    ['reel kaise banau aisi', 'reel-like-this'],
+    ['how do i make a reel like this', 'reel-like-this'],
+    ['reel upload karni hai', 'upload-reel'],
+    ['report download', 'monthly-pdf'],
+    ['report download kaise kare', 'monthly-pdf'],
+    ['research report kaise banau', 'page-research-report'],
+    ['post schedule kaise karu', 'schedule-post'],
+    ['post schedule', 'schedule-post'],
+    ['website kaise chalau', 'use-app'],
+    ['how do i use this app', 'use-app'],
+    ['client delete kaise kare', 'delete-client'],
+    ['delete a client', 'delete-client'],
+    ['team member ko nikalna hai', 'remove-member'],
+    ['remove a team member', 'remove-member'],
+    ['mera password bhul gaya', 'own-password'],
+    ['change my password', 'own-password'],
+    ['plan upgrade karna hai', 'change-plan'],
+    ['subscription cancel kaise kare', 'change-plan'],
+    ['account se bahar', 'log-out'],
+    ['post delete karna hai', 'change-post'],
+    ['ads data', 'ads-numbers'],
+  ];
+
+  it.each(ANSWERS)('is sure about "%s"', (question, id) => {
+    const { entries, fits } = findGuide(index, question);
+    expect(entries[0].id).toBe(id);
+    expect(fits).toBe(true);
+  });
+
+  it('leads to Research, client data', () => {
+    expect(findGuide(index, 'client ka data kaha dalu').entries[0].href).toBe(
+      '/dashboard/social/research?tab=data'
+    );
+  });
+
+  it.each([
+    ['weather report', 'daily-weekly-report'],
+    ['competitor hatana', 'add-competitor'],
+    ['leads download', 'work-leads'],
+    ['bio page delete', 'make-bio-page'],
+    ['nikalna', 'delete-client'],
+  ])('offers near ones for "%s" and does not say that one fits', (question, near) => {
+    const { entries, fits } = findGuide(index, question);
+    expect(fits).toBe(false);
+    expect(entries.map(({ id }) => id)).toContain(near);
+  });
+
+  it('does not take "nikalna" for logging out', () => {
+    expect(ids('nikalna')).not.toContain('log-out');
+    expect(ids('team member ko nikalna hai')).not.toContain('log-out');
+  });
+
+  it('is not sure when there is nothing', () => {
+    expect(findGuide(index, 'xyzzy qwert')).toEqual({ entries: [], fits: false });
   });
 });
 

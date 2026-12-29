@@ -8,14 +8,28 @@ import { guidePlace } from '../../config/guide';
 import type { GuideWords } from '../../lib/guide-words';
 import type { GuideEntry, GuideLanguage } from '../../types/guide';
 
-export function GuideSteps({ entry, language }: { entry: GuideEntry; language: GuideLanguage }) {
+interface GuideStepsProps {
+  entry: GuideEntry;
+  language: GuideLanguage;
+  /** The step a person is at, for steps that stay on the page. */
+  at?: number;
+}
+
+export function GuideSteps({ entry, language, at }: GuideStepsProps) {
   return (
     <ol className="space-y-1.5 text-sm">
       {entry.steps[language].map((step, index) => (
-        <li key={step} className="flex gap-2">
+        <li
+          key={step}
+          aria-current={index === at ? 'step' : undefined}
+          className={cn('flex gap-2', index === at && 'font-medium')}
+        >
           <span
             aria-hidden
-            className="bg-primary/10 text-primary mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold"
+            className={cn(
+              'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
+              index === at ? 'bg-primary text-primary-foreground' : 'bg-primary/10 text-primary'
+            )}
           >
             {index + 1}
           </span>
@@ -30,6 +44,8 @@ interface GuideAnswerItemProps {
   entry: GuideEntry;
   language: GuideLanguage;
   words: GuideWords;
+  /** A right this person lacks for it, in words. */
+  note?: string | null;
   isOpen: boolean;
   onToggle: () => void;
   /** The person goes to the page of this answer in this tab. */
@@ -41,6 +57,7 @@ export function GuideAnswerItem({
   entry,
   language,
   words,
+  note,
   isOpen,
   onToggle,
   onGo,
@@ -66,6 +83,7 @@ export function GuideAnswerItem({
       </button>
       <div id={id} hidden={!isOpen} className="space-y-3 px-3 pt-1 pb-3">
         <p className="text-muted-foreground text-sm">{entry.answer[language]}</p>
+        {note && <p className="text-warning text-sm">{note}</p>}
         <GuideSteps entry={entry} language={language} />
         <Link
           href={entry.href}

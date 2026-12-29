@@ -1,4 +1,5 @@
 import 'server-only';
+import { randomUUID } from 'node:crypto';
 import { prisma } from '@/shared/lib/prisma';
 import { fromLocal } from '@/shared/lib/zoned-time';
 import { logAudit } from '@/shared/server/audit.service';
@@ -28,7 +29,7 @@ import { addDays, weekdayOf } from './calendar.days';
 import { holdGaps } from './calendar.prompt';
 import { loadTakenDays, loadThemes, loadWindows, NO_FREE_DAY, tomorrowIn } from './calendar.run';
 import type { CalendarDraftsBody, CalendarEditBody, CalendarStartBody } from './calendar.schema';
-import { countOwnPosts, countReels } from './report.load';
+import { countOwnPosts, countReels, OWN_POSTS_LABEL } from './report.load';
 
 /** A saving that takes this long has lost its server. */
 const STALE_SAVE_MS = 10 * 60 * 1000;
@@ -37,14 +38,22 @@ const SAVE_ATTEMPTS = 8;
 const FARTHEST_START = 120;
 /** Gap between two posts that would go out on one channel at the same time. */
 const SAME_SLOT_MINUTES = 120;
+const DAY_MINUTES = 24 * 60;
+/** The full hours that are reached in such steps; midnight is not one of them. */
+const SLOTS_A_DAY = 23;
 
-/** `savingSince`: somebody is making a draft of it right now. Never sent to the browser. */
-type StoredPost = PlanPost & { savingSince?: string };
+/**
+ * `savingSince`: somebody is making a draft of it right now. `savingGroup`: the group of that draft,
+ * written down first, so that one whose server stopped halfway is found again. Never sent to the
+ * browser.
+ */
+type StoredPost = PlanPost & { savingSince?: string; savingGroup?: string };
 type StoredPlan = Omit<CalendarPlan, 'posts'> & { posts: StoredPost[] };
 
 function withoutClaim(post: StoredPost): PlanPost {
   const plain = { ...post };
   delete plain.savingSince;
+  delete plain.savingGroup;
   return plain;
 }
 
@@ -93,31 +102,53 @@ async function changePlan(
 }
 
 const PLAN_IS_GONE = 'There is a new plan. Load the page again.';
+const IS_DRAFT = 'This post is a draft already. Change it in the calendar.';
+
+/** A post with the group that its draft gets. */
+type ClaimedPost = PlanPost & { savingGroup: string };
 
 /** Marks the posts as being saved, so that of two people who press at once only one goes on. */
-async function claimPosts(tenant: TeamTenant, ids: readonly string[]): Promise<PlanPost[]> {
-  let claimed: PlanPost[] = [];
+async function claimPosts(tenant: TeamTenant, ids: readonly string[]): Promise<ClaimedPost[]> {
+  let claimed: ClaimedPost[] = [];
   const now = new Date();
   await changePlan(tenant, (posts) => {
     if (ids.some((id) => !posts.some((post) => post.id === id))) {
       throw new HttpError(409, PLAN_IS_GONE);
     }
-    claimed = posts.filter(
-      (post) => ids.includes(post.id) && !post.draftGroup && !isSaving(post, now.getTime())
-    );
+    claimed = posts
+      .filter((post) => ids.includes(post.id) && !post.draftGroup && !isSaving(post, now.getTime()))
+      .map((post) => ({ ...post, savingGroup: post.savingGroup ?? randomUUID() }));
     if (claimed.length === 0) return null;
-    const own = new Set(claimed.map((post) => post.id));
-    return posts.map((post) =>
-      own.has(post.id) ? { ...post, savingSince: now.toISOString() } : post
-    );
+    const own = new Map(claimed.map((post) => [post.id, post]));
+    return posts.map((post) => {
+      const mine = own.get(post.id);
+      return mine ? { ...mine, savingSince: now.toISOString() } : post;
+    });
   });
   return claimed;
 }
 
-async function endClaim(tenant: TeamTenant, id: string, group: string | null): Promise<void> {
+async function endClaim(tenant: TeamTenant, id: string, group: string): Promise<void> {
   await changePlan(tenant, (posts) =>
     posts.map((post) => (post.id === id ? { ...withoutClaim(post), draftGroup: group } : post))
   );
+}
+
+/** The post can be tried again at once. Its group stays: the draft may have been saved after all. */
+async function releaseClaim(tenant: TeamTenant, id: string): Promise<void> {
+  await changePlan(tenant, (posts) =>
+    posts.map((post) =>
+      post.id === id ? { ...withoutClaim(post), savingGroup: post.savingGroup } : post
+    )
+  );
+}
+
+async function draftIsThere(
+  { organizationId, customerId }: TeamTenant,
+  group: string
+): Promise<boolean> {
+  const where = { organizationId, customerId, group, deletedAt: null };
+  return (await prisma.socialPost.count({ where })) > 0;
 }
 
 async function loadBestHours(
@@ -174,7 +205,7 @@ export const calendarService = {
       willRead: [
         { label: 'Report', count: report ? 1 : 0 },
         { label: 'Ideas you ticked', count: ideas.length },
-        { label: 'Our own posts with numbers', count: posts },
+        { label: OWN_POSTS_LABEL, count: posts },
         { label: 'Reels taken apart', count: reels },
       ],
       startDay,
@@ -208,7 +239,7 @@ export const calendarService = {
       userId
     );
     if (!id) throw new HttpError(409, 'The plan is still being made.');
-    await startJobs([id]);
+    await startJobs([id], { isLong: true });
   },
 
   /** A person's own changes to one post of the plan. Nothing in the calendar changes. */
@@ -217,13 +248,18 @@ export const calendarService = {
     if (body.day < tomorrowIn(client.timeZone)) {
       throw new HttpError(400, 'Pick a day from tomorrow on.');
     }
+    const { day, caption, brief, was } = body;
+    const plan = (await loadLastPlan(client))?.output as unknown as StoredPlan | null | undefined;
+    // Its draft was saved, but the server stopped before that was written here.
+    const lost = plan?.posts.find((item) => item.id === body.id)?.savingGroup;
+    if (lost && (await draftIsThere(client, lost))) throw new HttpError(409, IS_DRAFT);
     await changePlan(client, (posts) => {
       const post = posts.find((item) => item.id === body.id);
       if (!post) throw new HttpError(409, PLAN_IS_GONE);
-      if (post.draftGroup || isSaving(post)) {
-        throw new HttpError(409, 'This post is a draft already. Change it in the calendar.');
+      if (post.draftGroup || isSaving(post)) throw new HttpError(409, IS_DRAFT);
+      if (was && (['day', 'caption', 'brief'] as const).some((key) => was[key] !== post[key])) {
+        throw new HttpError(409, 'Someone changed this post in the meantime. Look at it again.');
       }
-      const { day, caption, brief } = body;
       return posts
         .map((item) => (item.id === body.id ? { ...item, day, caption, brief } : item))
         .sort((a, b) => a.day.localeCompare(b.day));
@@ -278,40 +314,57 @@ export const calendarService = {
       ]);
       timing = { bestHours, taken: new Set(planned.map((row) => row.publishDate.getTime())) };
     } catch (error) {
-      for (const post of claimed) await endClaim(client, post.id, null);
+      for (const post of claimed) await releaseClaim(client, post.id);
       throw error;
     }
 
     for (const post of claimed) {
       if (post.day < earliest) {
         skipped.push(`${post.title}: its day is over. Pick a new day first.`);
-        await endClaim(client, post.id, null);
+        await releaseClaim(client, post.id);
         continue;
       }
-      let group: string;
+      let group = post.savingGroup;
       try {
-        ({ group } = await postService.create(
-          scope,
-          {
-            type: 'draft',
-            date: slotOf(post.day, timing, timeZone).toISOString(),
-            tagIds: [],
-            posts: channelIds.map((integrationId) => ({
-              integrationId,
-              values: [
-                {
-                  // A person may have left a gap open; such a draft cannot go out.
-                  content: holdGaps(captionWithTags(post)),
-                  mediaIds: [],
-                  delay: 0,
-                },
-              ],
-            })),
+        // There already when the server stopped halfway at an earlier press.
+        const isThere = await draftIsThere(client, group);
+        if (!isThere) {
+          ({ group } = await postService.create(
+            scope,
+            {
+              type: 'draft',
+              date: slotOf(post.day, timing, timeZone).toISOString(),
+              tagIds: [],
+              posts: channelIds.map((integrationId) => ({
+                integrationId,
+                values: [
+                  {
+                    // A person may have left a gap open; such a draft cannot go out.
+                    content: holdGaps(captionWithTags(post)),
+                    mediaIds: [],
+                    delay: 0,
+                  },
+                ],
+              })),
+            },
+            'AI',
+            group
+          ));
+        }
+        await prisma.socialPost.updateMany({
+          where: {
+            organizationId,
+            customerId,
+            group,
+            deletedAt: null,
+            // Somebody may have gone on with it in the calendar since.
+            ...(isThere ? { state: 'DRAFT' as const, approvalStep: null } : {}),
           },
-          'AI'
-        ));
+          // `description` is never published; it tells whoever makes the media what to make.
+          data: { approvalStep: 'INTERNAL', description: briefOf(post) },
+        });
       } catch (error) {
-        await endClaim(client, post.id, null);
+        await releaseClaim(client, post.id);
         if (!(error instanceof HttpError)) console.error('[research] draft not made', error);
         skipped.push(
           `${post.title}: ${error instanceof HttpError ? error.message : 'it could not be saved. Try again.'}`
@@ -319,15 +372,9 @@ export const calendarService = {
         continue;
       }
       made += 1;
-      // First of all, so that whatever fails after this cannot lead to a second draft.
       await endClaim(client, post.id, group).catch((error) =>
         console.error(`[research] draft ${group} is not marked in the plan`, error)
       );
-      await prisma.socialPost.updateMany({
-        where: { organizationId, customerId, group, deletedAt: null },
-        // `description` is never published; it tells whoever makes the media what to make.
-        data: { approvalStep: 'INTERNAL', description: briefOf(post) },
-      });
       await logAudit({
         action: 'research.make_draft',
         targetType: 'post_group',
@@ -345,14 +392,19 @@ function slotOf(
   { bestHours, taken }: { bestHours: BestHour[]; taken: Set<number> },
   timeZone: string
 ): Date {
-  let minute = postingMinute(weekdayOf(day), bestHours);
-  let slot = fromLocal(parseDay(day), minute, timeZone);
-  while (taken.has(slot.getTime())) {
+  const best = postingMinute(weekdayOf(day), bestHours);
+  const slotAt = (minute: number) => fromLocal(parseDay(day), minute, timeZone);
+  let minute = best;
+  for (let tries = 1; tries < SLOTS_A_DAY && taken.has(slotAt(minute).getTime()); tries += 1) {
     minute += SAME_SLOT_MINUTES;
     // Late in the evening it goes round to a free hour earlier on the same day.
-    if (minute >= 24 * 60) minute = (minute % (24 * 60)) + 60;
-    slot = fromLocal(parseDay(day), minute, timeZone);
+    if (minute >= DAY_MINUTES) minute = (minute % DAY_MINUTES) + 60;
   }
+  // Every one of them is taken: the next free minute after the best hour.
+  for (let later = 1; later < DAY_MINUTES && taken.has(slotAt(minute).getTime()); later += 1) {
+    minute = (best + later) % DAY_MINUTES;
+  }
+  const slot = slotAt(minute);
   taken.add(slot.getTime());
   return slot;
 }

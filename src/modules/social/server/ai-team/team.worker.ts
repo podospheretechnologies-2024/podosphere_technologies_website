@@ -3,8 +3,9 @@ import { Worker, type Job } from 'bullmq';
 import { createQueueConnection } from '@/shared/lib/queue';
 import { reelStudyService } from '../research/reels/study.service';
 import {
+  AI_TEAM_LONG_QUEUE_NAME,
   AI_TEAM_QUEUE_NAME,
-  closeAiTeamQueue,
+  closeAiTeamQueues,
   getAiTeamQueue,
   REEL_SWEEP_JOB,
   type AiTeamJobData,
@@ -28,18 +29,22 @@ export async function startAiTeamWorker(): Promise<{ close(): Promise<void> }> {
     { pattern: REEL_SWEEP_PATTERN, tz: 'UTC' },
     { name: REEL_SWEEP_JOB }
   );
-  // Two at a time: a month of posts is done in minutes, and one client's key is not flooded.
-  const worker = new Worker<AiTeamJobData>(AI_TEAM_QUEUE_NAME, processJob, {
-    connection: createQueueConnection(),
-    concurrency: 2,
-  });
-  worker.on('failed', (job, error) => {
-    console.error(`[ai-team-worker] ${job?.id} failed: ${error.message}`);
+  // Two at a time each: a month of posts is done in minutes, and one client's key is not flooded.
+  // Both take every kind of job, so long ones that an older version put into the first still run.
+  const workers = [AI_TEAM_QUEUE_NAME, AI_TEAM_LONG_QUEUE_NAME].map((name) => {
+    const worker = new Worker<AiTeamJobData>(name, processJob, {
+      connection: createQueueConnection(),
+      concurrency: 2,
+    });
+    worker.on('failed', (job, error) => {
+      console.error(`[ai-team-worker] ${job?.id} failed: ${error.message}`);
+    });
+    return worker;
   });
   return {
     async close() {
-      await worker.close();
-      await closeAiTeamQueue();
+      await Promise.all(workers.map((worker) => worker.close()));
+      await closeAiTeamQueues();
     },
   };
 }

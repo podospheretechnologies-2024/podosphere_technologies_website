@@ -8,6 +8,8 @@ vi.mock('./channel-mapping', () => ({
   countChannelRows: vi.fn(),
   moveChannelRows: vi.fn(),
 }));
+const removePrivate = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('../storage/storage.factory', () => ({ getStorage: () => ({ removePrivate }) }));
 vi.mock('../creators/creator-removal.service', () => ({
   creatorRemovalService: { forgetClient: vi.fn() },
 }));
@@ -35,6 +37,9 @@ vi.mock('@/shared/lib/prisma', () => {
     adAccount: model(),
     socialGoogleAdsAccount: model(),
     socialReviewCard: { deleteMany: vi.fn() },
+    socialResearchSource: { deleteMany: vi.fn() },
+    socialReelStudy: { findMany: vi.fn(), deleteMany: vi.fn() },
+    socialAiTeamJob: { deleteMany: vi.fn() },
   };
   prisma.$transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma));
   return { prisma };
@@ -203,9 +208,16 @@ describe('deleting a client', () => {
     vi.clearAllMocks();
     db.socialCustomer.findFirst.mockResolvedValue({ id: 'old', name: 'Francoleone' });
     db.socialIntegration.findMany.mockResolvedValue([]);
+    db.socialReelStudy.findMany.mockResolvedValue([{ fileKey: 'reels/a.mp4' }]);
     await customerService.softDeleteClient(ORG, 'old');
-    expect(db.socialReviewCard.deleteMany).toHaveBeenCalledExactlyOnceWith({
-      where: { organizationId: ORG, customerId: 'old' },
+    const where = { organizationId: ORG, customerId: 'old' };
+    expect(db.socialReviewCard.deleteMany).toHaveBeenCalledExactlyOnceWith({ where });
+    // And everything of the Research page, videos included.
+    expect(db.socialResearchSource.deleteMany).toHaveBeenCalledExactlyOnceWith({ where });
+    expect(db.socialReelStudy.deleteMany).toHaveBeenCalledExactlyOnceWith({ where });
+    expect(db.socialAiTeamJob.deleteMany).toHaveBeenCalledExactlyOnceWith({
+      where: { ...where, kind: { in: ['REPORT', 'REEL', 'REEL_VERSION', 'CALENDAR'] } },
     });
+    expect(removePrivate).toHaveBeenCalledExactlyOnceWith('reels/a.mp4');
   });
 });

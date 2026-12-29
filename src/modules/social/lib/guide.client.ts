@@ -43,6 +43,14 @@ export function readTrail(text: string): GuideTrail | null {
   return steps ? { kind: 'steps', id: steps[1] } : null;
 }
 
+/** Open dialogs in the order they were opened, so that the last one is in front. */
+export function openOrder<T>(before: readonly T[], open: readonly T[]): T[] {
+  return [
+    ...before.filter((dialog) => open.includes(dialog)),
+    ...open.filter((dialog) => !before.includes(dialog)),
+  ];
+}
+
 /**
  * One text in the storage of the browser that several components follow. When the storage is
  * blocked, it lasts as long as the page.

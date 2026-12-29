@@ -184,16 +184,37 @@ describe('changing', () => {
     await expect(sourceService.edit(TENANT, 's1', { text: 'Mine' })).rejects.toThrow(
       /Only the text/
     );
-    source.findFirst.mockResolvedValue({ ...row, kind: 'NOTE', url: null });
+    const updatedAt = new Date();
+    source.findFirst.mockResolvedValue({ ...row, kind: 'NOTE', url: null, updatedAt });
+    source.updateMany.mockResolvedValue({ count: 1 });
     await sourceService.edit(
       TENANT,
       's1',
       editSourceSchema.parse({ title: '', text: 'New words' })
     );
     expect(source.updateMany).toHaveBeenCalledWith({
-      where: { ...TENANT, id: 's1' },
+      where: { ...TENANT, id: 's1', updatedAt },
       data: { title: 'New words', text: 'New words' },
     });
+  });
+
+  it('does not write over what somebody else changed meanwhile', async () => {
+    const saved = { ...row, kind: 'NOTE', url: null, title: 'Tea', text: 'Words of a colleague' };
+    source.findFirst.mockResolvedValue(saved);
+    source.updateMany.mockResolvedValue({ count: 1 });
+    const edit = (text: string) =>
+      sourceService.edit(
+        TENANT,
+        's1',
+        editSourceSchema.parse({ text: 'Mine', was: { title: 'Tea', text } })
+      );
+    await expect(edit('Old words')).rejects.toMatchObject({ status: 409 });
+    expect(source.updateMany).not.toHaveBeenCalled();
+    await edit(saved.text);
+    expect(source.updateMany).toHaveBeenCalledOnce();
+    // Somebody was faster between the look and the write.
+    source.updateMany.mockResolvedValue({ count: 0 });
+    await expect(edit(saved.text)).rejects.toMatchObject({ status: 409 });
   });
 });
 
@@ -248,6 +269,7 @@ describe('loadSourceTexts', () => {
     const texts = await loadSourceTexts(TENANT, 205);
     expect(texts.map(({ id }) => id)).toEqual(['new', 'old']);
     expect(texts[1].text).toBe('short');
+    expect(texts.map(({ isCut }) => isCut)).toEqual([true, false]);
     expect(texts[0].text.length).toBeLessThanOrEqual(200);
     expect(source.findMany.mock.calls[0][0].where).toEqual(TENANT);
   });

@@ -1,6 +1,7 @@
 import 'server-only';
 import { HttpError } from '@/shared/server/http-error';
 import { SOURCE_FILE_TYPES, SOURCE_LIMITS } from '../../config/research';
+import { readPdfPages } from './pdf-text.process';
 
 /** Turns a file that a person chose into plain text. The file itself is never kept. */
 
@@ -11,10 +12,8 @@ export interface ReadText {
 }
 
 const PDF_MAX_PAGES = 200;
-/** Between two pages; one page alone cannot be stopped. */
-const PDF_MAX_MS = 20_000;
-/** Pages read at once, so that the text limit and the time limit are looked at in between. */
-const PDF_BATCH = 5;
+/** After this no more pages are begun; a single page that takes too long is stopped later. */
+const PDF_SOFT_MS = 12_000;
 /** Less than this on a page is a page number or nothing: the page is a picture. */
 const PAGE_MIN_LETTERS = 20;
 const FILE_MIN_LETTERS = 20;
@@ -111,62 +110,33 @@ export function wrongLetters(text: string): string | null {
 
 // ---------------------------------------------------------------------------------------- PDF
 
-async function openPdf(bytes: Uint8Array) {
-  // Large, and needed only when somebody adds a PDF.
-  const { extractText, getDocumentProxy } = await import('unpdf');
-  try {
-    // PDF.js takes the memory of what it is given, so it gets a copy.
-    return { extractText, pdf: await getDocumentProxy(bytes.slice()) };
-  } catch (error) {
-    if ((error as { name?: unknown }).name === 'PasswordException') {
-      throw new HttpError(422, 'This PDF has a password. Save a copy without one and add that.');
-    }
-    throw new HttpError(422, 'This PDF could not be opened. The file may be damaged.');
-  }
-}
+const PDF_PROBLEMS = {
+  password: 'This PDF has a password. Save a copy without one and add that.',
+  open: 'This PDF could not be opened. The file may be damaged.',
+  read: 'This PDF could not be read. The file may be damaged.',
+};
 
-/** `now` is a clock in milliseconds, for tests. */
-export async function readPdfText(
-  bytes: Uint8Array,
-  now: () => number = () => performance.now()
-): Promise<ReadText> {
-  const start = now();
-  const { extractText, pdf } = await openPdf(bytes);
-  try {
-    const total = pdf.numPages;
-    const last = Math.min(total, PDF_MAX_PAGES);
-    const pages: string[] = [];
-    let length = 0;
-    let isSlow = false;
-    while (pages.length < last && length <= SOURCE_LIMITS.text && !isSlow) {
-      const numbers = Array.from(
-        { length: Math.min(PDF_BATCH, last - pages.length) },
-        (_, index) => pages.length + index + 1
-      );
-      const { text } = await extractText(pdf, { pages: numbers, mergePages: false }).catch(() => {
-        throw new HttpError(422, 'This PDF could not be read. The file may be damaged.');
-      });
-      for (const page of text) {
-        pages.push(cleanText(page));
-        length += page.length;
-      }
-      isSlow = now() - start > PDF_MAX_MS;
-    }
-    const text = pages.filter(Boolean).join('\n\n');
-    if (lettersOf(text) < FILE_MIN_LETTERS) throw new HttpError(422, SCAN);
-    const wrong = wrongLetters(text);
-    if (wrong) throw new HttpError(422, wrong);
+export async function readPdfText(bytes: Uint8Array, softMs = PDF_SOFT_MS): Promise<ReadText> {
+  const read = await readPdfPages(bytes, {
+    maxPages: PDF_MAX_PAGES,
+    maxCharacters: SOURCE_LIMITS.text,
+    softMs,
+  });
+  if ('problem' in read) throw new HttpError(422, PDF_PROBLEMS[read.problem]);
+  const { total } = read;
+  const pages = read.pages.map(cleanText);
+  const text = pages.filter(Boolean).join('\n\n');
+  if (lettersOf(text) < FILE_MIN_LETTERS) throw new HttpError(422, SCAN);
+  const wrong = wrongLetters(text);
+  if (wrong) throw new HttpError(422, wrong);
 
-    const pictures = pages.filter((page) => lettersOf(page) < PAGE_MIN_LETTERS).length;
-    return keepWithinLimit(text, [
-      pages.length < total ? `Read up to page ${pages.length} of ${total}.` : null,
-      pictures > pages.length / 3
-        ? `${pictures} of ${pages.length} pages have almost no text, they may be pictures.`
-        : null,
-    ]);
-  } finally {
-    await pdf.loadingTask.destroy().catch(() => undefined);
-  }
+  const pictures = pages.filter((page) => lettersOf(page) < PAGE_MIN_LETTERS).length;
+  return keepWithinLimit(text, [
+    pages.length < total ? `Read up to page ${pages.length} of ${total}.` : null,
+    pictures > pages.length / 3
+      ? `${pictures} of ${pages.length} pages have almost no text, they may be pictures.`
+      : null,
+  ]);
 }
 
 // --------------------------------------------------------------------------------- text files

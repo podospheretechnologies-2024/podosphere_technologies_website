@@ -2,8 +2,10 @@
 
 import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { cn } from '@/shared/lib/cn';
 import { RESEARCH_LIMITS } from '../../config/research';
 import { useAction } from '../../hooks/use-ai-team';
+import { useLeaveWarning } from '../../hooks/use-leave-warning';
 import { useReport } from '../../hooks/use-research-report';
 import { isBusy } from '../../lib/ai-team.client';
 import { readTopics, reportText, startReport } from '../../lib/research-report';
@@ -11,6 +13,7 @@ import { trendDateLabel } from '../../lib/trends.client';
 import type { ReportOverview, ResearchReport } from '../../types/research';
 import { Panel } from '../growth/growth-ui';
 import { Problem, TextField } from '../ai-team/team-ui';
+import { PHONE_FIELD } from './data/add-source';
 import { JobState, LoadState, PressButton, ReadList } from './report/press-ui';
 import { ReportIdeas } from './report/report-ideas';
 import { FindingsPart, MixPart, NumbersPart } from './report/report-parts';
@@ -30,8 +33,8 @@ export function ReportTab({ clientId, canDraft, onOpen }: ResearchTabProps) {
     <div className="space-y-5">
       <Panel title="Make the report">
         <p className="text-muted-foreground text-sm">
-          The AI reads everything you collected and writes what stands out, what to post and why.
-          Nothing is posted.
+          The AI reads what you collected, up to a limit, and writes what stands out, what to post
+          and why. The report shows what was read. Nothing is posted.
         </p>
         <ReadList title="What it will read" items={data.willRead} />
         {canDraft && <StartForm clientId={clientId} overview={data} onStarted={mutate} />}
@@ -71,23 +74,22 @@ function StartForm({
 }) {
   const [typed, setTyped] = useState<string | null>(null);
   const [wish, setWish] = useState('');
+  /** What the last start took with it: typed, but not lost. */
+  const [sent, setSent] = useState('');
   const { busy, error, run } = useAction<'start'>();
-  const text = typed ?? overview.topics.join('\n');
+  const saved = overview.topics.join('\n');
+  const text = typed ?? saved;
   const { topics, problem } = readTopics(text);
   const working = isBusy(overview.job);
+  const input = text + wish;
+  useLeaveWarning(input !== saved && input !== sent);
   const hasNothing =
     topics.length === 0 && overview.willRead.every(({ count }) => count === null || count === 0);
 
   return (
     <form
-      className="border-border space-y-3 border-t pt-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void run('start', async () => {
-          await startReport(clientId, { topics, wish });
-          await onStarted();
-        });
-      }}
+      className={cn('border-border space-y-3 border-t pt-4', PHONE_FIELD)}
+      onSubmit={(event) => event.preventDefault()}
     >
       <TextField
         label="Topics to look up in the news"
@@ -131,6 +133,13 @@ function StartForm({
         busyLabel="Making the report…"
         isBusy={working || busy !== null}
         disabled={problem !== null || hasNothing}
+        onPress={() =>
+          void run('start', async () => {
+            await startReport(clientId, { topics, wish });
+            setSent(input);
+            await onStarted();
+          })
+        }
       />
       {overview.result && !working && (
         <p className="text-muted-foreground text-xs">

@@ -7,7 +7,7 @@ import type {
 } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { HttpError } from '@/shared/server/http-error';
 import type { AskImage, ResolvedAiConfig, StructuredAsk, StructuredResult } from './types';
-import { wrapTaskInput } from './shared';
+import { tookTooLong, wrapTaskInput } from './shared';
 
 const REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
 const LONG_TIMEOUT_MS = 4.5 * 60 * 1000;
@@ -58,17 +58,10 @@ function mapError(error: unknown): unknown {
   if (error instanceof Anthropic.BadRequestError) {
     return new HttpError(400, error.message);
   }
+  if (error instanceof Anthropic.APIConnectionTimeoutError) return tookTooLong();
   if (error instanceof Anthropic.APIError) {
     console.error('Claude API error', error.status, error.message);
     return new HttpError(502, 'The AI service is not available right now. Try again.');
-  }
-  // The answer came, but it was cut off or not in the format we asked for.
-  if (
-    error instanceof Anthropic.AnthropicError &&
-    error.message.startsWith('Failed to parse structured output')
-  ) {
-    console.error('Claude answer could not be read', error.message.slice(0, 200));
-    return new HttpError(502, 'The AI did not return a usable answer. Try again.');
   }
   return error;
 }
@@ -82,9 +75,11 @@ export async function anthropicStructured(
     .filter((turn) => turn.content.trim().length > 0)
     .map((turn) => ({ role: turn.role, content: turn.content }));
 
+  const format = betaZodOutputFormat(ask.schema);
   let message;
   try {
-    message = await client.beta.messages.parse(
+    // Not `parse`: it throws an answer that was cut off away, together with what it cost.
+    message = await client.beta.messages.create(
       {
         model: cfg.model,
         max_tokens: 16000,
@@ -93,12 +88,13 @@ export async function anthropicStructured(
           ...prior,
           { role: 'user', content: userContent(ask.task, ask.input, ask.images) },
         ],
-        output_config: { effort: ask.effort, format: betaZodOutputFormat(ask.schema) },
+        output_config: { effort: ask.effort, format },
         // If the model declines on policy grounds, the API retries on its default fallback model.
         fallbacks: 'default',
-        betas: ['server-side-fallback-2026-07-01'],
+        betas: ['server-side-fallback-2026-07-01', 'structured-outputs-2025-12-15'],
       },
-      ask.isLong ? { timeout: LONG_TIMEOUT_MS } : undefined
+      // A long answer that did not come in time was paid for; a second one would not be faster.
+      ask.isLong ? { timeout: LONG_TIMEOUT_MS, maxRetries: 0 } : undefined
     );
   } catch (error) {
     throw mapError(error);
@@ -114,8 +110,14 @@ export async function anthropicStructured(
   if (message.stop_reason === 'refusal') {
     return { model: message.model, usage, outcome: { kind: 'refusal' } };
   }
-  if (message.stop_reason === 'max_tokens' || !message.parsed_output) {
+  if (message.stop_reason === 'max_tokens') {
+    return { model: message.model, usage, outcome: { kind: 'too-long' } };
+  }
+  const text = message.content.find((block) => block.type === 'text')?.text ?? '';
+  try {
+    return { model: message.model, usage, outcome: { kind: 'ok', parsed: format.parse(text) } };
+  } catch (error) {
+    console.error('Claude answer could not be read', String(error).slice(0, 200));
     return { model: message.model, usage, outcome: { kind: 'empty' } };
   }
-  return { model: message.model, usage, outcome: { kind: 'ok', parsed: message.parsed_output } };
 }

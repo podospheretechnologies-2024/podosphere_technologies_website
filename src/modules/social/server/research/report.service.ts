@@ -17,7 +17,7 @@ import { loadTeamClient } from '../ai-team/team.service';
 import { aiSettingsService } from '../ai/ai-settings.service';
 import { brandKitService } from '../ai/brand-kit.service';
 import { planService } from '../billing/plan.service';
-import { countOwnPosts, countReels, loadOwnWebsite } from './report.load';
+import { countOwnPosts, countReels, loadOwnWebsite, OWN_POSTS_LABEL } from './report.load';
 import { topicsFrom } from './report.prompt';
 import type { ReportStartBody } from './report.schema';
 
@@ -52,7 +52,7 @@ export const reportService = {
       client: client.name,
       willRead: [
         { label: 'Texts in client data', count: counts.data },
-        { label: 'Our own posts with numbers', count: counts.posts },
+        { label: OWN_POSTS_LABEL, count: counts.posts },
         { label: 'Our own website', count: counts.website },
         { label: 'Reels taken apart', count: counts.reels },
         { label: 'Competitors on Instagram', count: counts.accounts },
@@ -84,7 +84,7 @@ export const reportService = {
       userId
     );
     if (!id) throw new HttpError(409, 'The report is still being made.');
-    await startJobs([id]);
+    await startJobs([id], { isLong: true });
   },
 
   /** Which ideas go to the planner and the maker. */

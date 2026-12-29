@@ -34,10 +34,12 @@ function mp4(seconds: number, brand = 'isom'): Uint8Array<ArrayBuffer> {
 }
 const streamOf = (bytes: Uint8Array<ArrayBuffer>) => new Blob([bytes]).stream();
 
+const GB = 1024 ** 3;
 let folder: string;
 beforeEach(async () => {
   folder = await mkdtemp(path.join(tmpdir(), 'reels-'));
   vi.spyOn(factory, 'getStorage').mockReturnValue(new LocalStorage(folder));
+  vi.spyOn(LocalStorage.prototype, 'freeBytes').mockResolvedValue(50 * GB);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(async () => {
@@ -75,6 +77,12 @@ describe('saveReelVideo', () => {
       });
     }
     await expect(saveReelVideo(null)).rejects.toMatchObject({ status: 400 });
+    expect(await files()).toEqual([]);
+  });
+
+  it('leaves the disk the room that the nightly copy needs', async () => {
+    vi.mocked(LocalStorage.prototype.freeBytes).mockResolvedValue(6 * GB);
+    await expect(saveReelVideo(streamOf(mp4(5)))).rejects.toMatchObject({ status: 507 });
     expect(await files()).toEqual([]);
   });
 

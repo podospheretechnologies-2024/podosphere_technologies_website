@@ -13,7 +13,7 @@ import {
   guidePlace,
   guideQuestions,
 } from '../../config/guide';
-import { buildGuideIndex, searchGuide } from '../../lib/guide-search';
+import { buildGuideIndex, findGuide } from '../../lib/guide-search';
 import type { GuideWords } from '../../lib/guide-words';
 import type { GuideAnswer, GuideEntry, GuideLanguage } from '../../types/guide';
 import { Disha, type DishaMood } from './disha';
@@ -30,6 +30,8 @@ export interface GuidePanelProps {
   language: GuideLanguage;
   words: GuideWords;
   titleId: string;
+  /** What to say about a right this person lacks, or null. */
+  noteOf: (entry: GuideEntry) => string | null;
   onLanguage: (language: GuideLanguage) => void;
   onGo: (entry: GuideEntry) => void;
   onTour: () => void;
@@ -45,6 +47,7 @@ export function GuidePanel({
   language,
   words,
   titleId,
+  noteOf,
   onLanguage,
   onGo,
   onTour,
@@ -57,13 +60,14 @@ export function GuidePanel({
   const [chosen, setChosen] = useState<string | null>(null);
   const index = useMemo(() => buildGuideIndex(entries), [entries]);
   const question = text.trim();
-  const found = useMemo(() => searchGuide(index, text), [index, text]);
+  const { entries: found, fits } = useMemo(() => findGuide(index, text), [index, text]);
   const answer = asked?.question === question ? asked.answer : null;
   const ready = guideQuestions(entries, page?.nav ?? null);
 
   const byAi = answer?.entryIds.flatMap((id) => entries.find((entry) => entry.id === id) ?? []);
   const shown = !question ? ready : answer?.found ? byAi! : found.length || !answer ? found : ready;
-  const openId = chosen ?? (question ? shown[0]?.id : null);
+  // Opened by itself only when it is the answer.
+  const openId = chosen ?? (question && (fits || answer?.found) ? shown[0]?.id : null);
   const mood: DishaMood = isBusy
     ? 'thinking'
     : !question
@@ -72,7 +76,7 @@ export function GuidePanel({
         ? answer.found
           ? 'found'
           : 'lost'
-        : found.length
+        : fits
           ? 'found'
           : 'lost';
 
@@ -180,7 +184,9 @@ export function GuidePanel({
               !isBusy &&
               !answer &&
               (found.length ? (
-                <p className="sr-only">{words.answers(found.length)}</p>
+                <p className={fits ? 'sr-only' : ''}>
+                  {fits ? words.answers(found.length) : words.nearAnswers}
+                </p>
               ) : (
                 <p className="text-muted-foreground">{words.noAnswers}</p>
               ))}
@@ -193,6 +199,7 @@ export function GuidePanel({
                   entry={entry}
                   language={language}
                   words={words}
+                  note={noteOf(entry)}
                   isOpen={entry.id === openId}
                   onToggle={() => setChosen(entry.id === openId ? '' : entry.id)}
                   onGo={onGo}

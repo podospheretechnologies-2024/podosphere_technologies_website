@@ -1,5 +1,9 @@
 import 'server-only';
 import { z } from 'zod';
+import { UnusableAnswerError } from '../unusable-answer';
+
+export const tookTooLong = () =>
+  new UnusableAnswerError(504, 'The AI took too long to respond. Try again.');
 
 /** User message body shared by the providers: task first, then the user content fenced as data. */
 export function wrapTaskInput(task: string, input: string): string {

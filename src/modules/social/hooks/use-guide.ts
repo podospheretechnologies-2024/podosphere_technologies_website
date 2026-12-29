@@ -5,7 +5,14 @@ import useSWR from 'swr';
 import { fetcher } from '@/shared/lib/fetcher';
 import { useWorkspaceRole } from '../components/shell/workspace-role-context';
 import { visibleGuideEntries } from '../config/guide';
-import { guideUrl, readTrail, storedText, writeTrail, type GuideTrail } from '../lib/guide.client';
+import {
+  guideUrl,
+  openOrder,
+  readTrail,
+  storedText,
+  writeTrail,
+  type GuideTrail,
+} from '../lib/guide.client';
 import type { GuideLanguage, GuideStatus } from '../types/guide';
 import { useCanViewAds } from './use-client-rights';
 
@@ -46,6 +53,43 @@ export function useGuideStatus(clientId: string | null) {
     revalidateOnFocus: false,
     shouldRetryOnError: false,
   });
+}
+
+/**
+ * A place at the top of the dialog in front, or null when none is open. It takes room there instead
+ * of lying over something, stays in view while the dialog scrolls, and takes no focus.
+ */
+export function useHostInDialog(): HTMLElement | null {
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const place = document.createElement('div');
+    place.dataset.guide = '';
+    place.className =
+      'border-border bg-surface text-foreground sticky top-0 z-20 max-h-[35dvh] overflow-y-auto border-b print:hidden';
+    let order: HTMLDialogElement[] = [];
+    function look() {
+      order = openOrder(order, [
+        ...document.querySelectorAll<HTMLDialogElement>('dialog[open]:not([data-guide])'),
+      ]);
+      const front = order.at(-1);
+      if (!front) place.remove();
+      else if (place.parentElement !== front) front.prepend(place);
+      setHost(front ? place : null);
+    }
+    const observer = new MutationObserver(look);
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['open'],
+    });
+    look();
+    return () => {
+      observer.disconnect();
+      place.remove();
+    };
+  }, []);
+  return host;
 }
 
 const TEXT_FIELD =

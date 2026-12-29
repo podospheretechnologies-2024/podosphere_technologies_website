@@ -16,6 +16,8 @@ const MAX_ROWS = 400;
 /** Shown without a ranking, when too few posts have numbers. */
 const RECENT_POSTS = 8;
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** Said before the press, with how many there are. */
+export const OWN_POSTS_LABEL = 'Our own posts with numbers. The best and weakest are read.';
 const REELS_LOOKED_AT = 30;
 const REELS = 6;
 
@@ -97,13 +99,13 @@ export async function loadOwnPosts(tenant: TeamTenant, timeZone: string): Promis
   ]);
 }
 
+/** Also of a reel that is being taken apart again: until that is done, the last one counts. */
 function doneReelJobs({ organizationId, customerId }: TeamTenant, studyIds: readonly string[]) {
   return {
     organizationId,
     customerId,
     kind: 'REEL' as const,
     status: { in: ['READY' as const, 'ACCEPTED' as const] },
-    activeKey: { not: null },
     subject: { in: studyIds.map(reelSubject) },
   };
 }
@@ -121,13 +123,14 @@ function loadStudies({ organizationId, customerId }: TeamTenant) {
 export async function countReels(tenant: TeamTenant): Promise<number> {
   const studies = await loadStudies(tenant);
   if (studies.length === 0) return 0;
-  const done = await prisma.socialAiTeamJob.count({
+  const done = await prisma.socialAiTeamJob.groupBy({
+    by: ['subject'],
     where: doneReelJobs(
       tenant,
       studies.map((study) => study.id)
     ),
   });
-  return Math.min(done, REELS);
+  return Math.min(done.length, REELS);
 }
 
 /** The newest finished breakdowns. */
@@ -139,8 +142,10 @@ export async function loadReelNotes(tenant: TeamTenant): Promise<ReelNote[]> {
       tenant,
       studies.map((study) => study.id)
     ),
+    orderBy: { createdAt: 'asc' },
     select: { subject: true, output: true },
   });
+  // The newest comes last and stays.
   const bySubject = new Map(jobs.map((job) => [job.subject, job.output]));
   return studies
     .flatMap((study): ReelNote[] => {

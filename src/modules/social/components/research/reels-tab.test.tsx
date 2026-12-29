@@ -117,6 +117,15 @@ describe('the list', () => {
   });
 });
 
+describe('a reel in the address that is not one of this client', () => {
+  it('shows the list', () => {
+    address.query = 'tab=reels&reel=other';
+    const page = render();
+    expect(page).toContain('Your reels (1)');
+    expect(page).not.toContain('All reels');
+  });
+});
+
 describe('one reel', () => {
   beforeEach(() => {
     address.query = 'tab=reels&reel=s1';

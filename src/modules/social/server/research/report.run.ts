@@ -15,7 +15,7 @@ import { brandKitText } from '../ai/campaign-theme.service';
 import { loadPlannedTopics, trendService } from '../trends/trend.service';
 import { loadCompare } from './compare.service';
 import { searchNews } from './news';
-import { loadOwnPosts, loadOwnWebsite, loadReelNotes } from './report.load';
+import { countOwnPosts, loadOwnPosts, loadOwnWebsite, loadReelNotes } from './report.load';
 import { INPUT_BUDGET, reportMaterial, type ReportMaterial } from './report.material';
 import { cleanReport, REPORT_TASK, ReportFormat } from './report.prompt';
 import { loadSourceTexts } from './source.service';
@@ -58,11 +58,12 @@ export async function prepareReport(job: SocialAiTeamJob): Promise<Prepared> {
     loadOwnWebsite(tenant),
   ]);
   const timeZone = resolveTimeZone(organization?.timeZone);
-  const [texts, compare, own, reels, trends, plannedTopics, news, ownSite, sites] =
+  const [texts, compare, own, ownCount, reels, trends, plannedTopics, news, ownSite, sites] =
     await Promise.all([
       orElse('client data', loadSourceTexts(tenant, INPUT_BUDGET / 2), []),
       orElse('competitors', loadCompare(tenant), null),
       orElse('own posts', loadOwnPosts(tenant, timeZone), []),
+      orElse('own posts', countOwnPosts(tenant), 0),
       orElse('reels', loadReelNotes(tenant), []),
       orElse('trends', trendService.list(scope), null),
       loadPlannedTopics({ ...tenant, name: customer?.name ?? '', timeZone }, now),
@@ -76,6 +77,7 @@ export async function prepareReport(job: SocialAiTeamJob): Promise<Prepared> {
     days: compare?.days ?? COMPARE_DAYS,
     texts,
     own,
+    ownCount,
     reels,
     accounts: compare?.accounts ?? [],
     ownSite,

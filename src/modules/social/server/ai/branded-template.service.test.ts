@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+const web = vi.hoisted(() => vi.fn());
 vi.mock('node:dns/promises', () => ({ lookup: vi.fn() }));
+vi.mock('@/shared/server/request-at', () => ({ requestAt: web }));
 vi.mock('@/shared/lib/prisma', () => ({ prisma: {} }));
 vi.mock('@/modules/auth/server/session', () => ({ getCurrentUser: vi.fn() }));
 vi.mock('@/shared/server/org-branding', () => ({ resolveOrgBranding: vi.fn().mockResolvedValue(null) }));
@@ -18,7 +20,6 @@ import { renderBrandedTemplatePng } from '../media/template-renderer';
 import { brandKitService } from './brand-kit.service';
 import { brandedTemplateService } from './branded-template.service';
 
-const web = vi.fn();
 
 async function logoFor(logoUrl: string): Promise<string | null | undefined> {
   vi.mocked(brandKitService.get).mockResolvedValue({ ...emptyBrandKit(), brand_name: 'Acme', logo_url: logoUrl });
@@ -36,14 +37,13 @@ function image(body: BodyInit, type = 'image/png') {
 describe('the logo of a branded template', () => {
   beforeEach(() => {
     vi.stubEnv('NODE_ENV', 'production');
-    vi.stubGlobal('fetch', web.mockReset());
+    web.mockReset();
     vi.mocked(lookup).mockImplementation((async (host: string) => [
       { address: host === 'acme.in' ? '93.184.216.34' : '169.254.169.254', family: 4 },
     ]) as never);
   });
   afterEach(() => {
     vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
   });
 
   it('is downloaded from a public address', async () => {

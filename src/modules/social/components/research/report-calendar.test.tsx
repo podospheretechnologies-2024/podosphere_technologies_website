@@ -193,6 +193,16 @@ describe('CalendarTab', () => {
     expect(html).toContain('Tick a post first.');
   });
 
+  it('has no submit button for the press that costs, so that Enter in a field is free', () => {
+    for (const [html, label] of [
+      [showCalendar(), 'Make a new plan'],
+      [showReport(), 'Make a new report'],
+    ]) {
+      expect(html).toMatch(new RegExp(`<button type="button"[^>]*>(?:(?!<button).)*${label}`));
+      expect(html).not.toContain('type="submit"');
+    }
+  });
+
   it('gives a person who may only look the plan without buttons', () => {
     const html = showCalendar({}, false);
     expect(html).not.toContain('Make a new plan');

@@ -8,6 +8,7 @@ vi.mock('@/shared/lib/prisma', () => {
     findUnique: vi.fn(async (): Promise<unknown> => null),
     count: vi.fn(async () => 0),
     updateMany: vi.fn(async () => ({ count: 1 })),
+    groupBy: vi.fn(async (): Promise<unknown[]> => []),
   });
   return {
     prisma: {
@@ -70,6 +71,7 @@ const note = {
   kind: 'NOTE' as const,
   url: null,
   text: 'We weave silk sarees in our own workshop.',
+  isCut: false,
 };
 
 beforeEach(() => {
@@ -114,7 +116,9 @@ describe('report.load', () => {
       { ...study, id: 'a', origin: 'COMPETITOR' },
       { ...study, id: 'b', origin: 'OWN' },
     ]);
+    // Taken apart twice; the second one counts, also while a third one runs.
     db.socialAiTeamJob.findMany.mockResolvedValueOnce([
+      { subject: 'reel:b', output: { summary: 'Older' } },
       { subject: 'reel:b', output: { summary: 'One take' } },
     ]);
     const notes = await loadReelNotes(tenant);
@@ -124,6 +128,9 @@ describe('report.load', () => {
       kind: 'REEL',
       subject: { in: ['reel:a', 'reel:b'] },
     });
+    const [query] = db.socialAiTeamJob.findMany.mock.calls.at(-1)!;
+    expect(query.where).not.toHaveProperty('activeKey');
+    expect(query.orderBy).toEqual({ createdAt: 'asc' });
   });
 
   it('uses the website given to the researcher before that of the shop', async () => {

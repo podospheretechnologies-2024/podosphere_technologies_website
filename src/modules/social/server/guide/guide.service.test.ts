@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientScope } from '@/shared/server/client-scope';
+import { HttpError } from '@/shared/server/http-error';
 
 const access = vi.hoisted(() => ({
   role: 'MEMBER',
@@ -8,7 +9,12 @@ const access = vi.hoisted(() => ({
   organization: { id: 'o1' },
   can: (permission: string) => permission === 'view',
 }));
-const settings = vi.hoisted(() => ({ isTextConfigured: vi.fn(), resolveTextConfig: vi.fn() }));
+const settings = vi.hoisted(() => ({
+  isTextConfigured: vi.fn(),
+  isClientOwnedTextConfigured: vi.fn(),
+  resolveTextConfig: vi.fn(),
+}));
+const assertFeature = vi.hoisted(() => vi.fn());
 const askAI = vi.hoisted(() => vi.fn());
 const assertRateLimitOf = vi.hoisted(() => vi.fn());
 
@@ -17,6 +23,7 @@ vi.mock('next/headers', () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock('@/shared/server/access', () => ({ getAccess: async () => access }));
 vi.mock('@/shared/server/rate-limit', () => ({ assertRateLimitOf }));
 vi.mock('../ai/ai-settings.service', () => ({ aiSettingsService: settings }));
+vi.mock('../billing/plan.service', () => ({ planService: { assertFeature } }));
 vi.mock('../ai/claude.client', () => ({
   askAI,
   costFromTokenSums: (_model: string, sum: { inputTokens: number }) => sum.inputTokens / 1_000_000,
@@ -35,6 +42,8 @@ const question = {
 beforeEach(() => {
   vi.clearAllMocks();
   settings.isTextConfigured.mockResolvedValue(true);
+  settings.isClientOwnedTextConfigured.mockResolvedValue(true);
+  assertFeature.mockReset().mockResolvedValue(undefined);
   settings.resolveTextConfig.mockResolvedValue({ model: 'some-model' });
   askAI.mockResolvedValue({ found: true, entryIds: ['schedule-post'], text: 'Calendar kholein.' });
 });
@@ -44,12 +53,19 @@ describe('status', () => {
     const status = await guideService.status(one);
     expect(status.aiReady).toBe(true);
     expect(status.askUsd).toBeGreaterThan(0);
+    expect(status.clientKey).toBe(true);
   });
 
   it('is off without one client or without a key', async () => {
-    expect(await guideService.status(all)).toEqual({ aiReady: false, askUsd: 0 });
-    settings.isTextConfigured.mockResolvedValue(false);
-    expect(await guideService.status(one)).toEqual({ aiReady: false, askUsd: 0 });
+    const off = { aiReady: false, askUsd: 0, clientKey: false };
+    expect(await guideService.status(all)).toEqual(off);
+    settings.isTextConfigured.mockResolvedValueOnce(false);
+    expect(await guideService.status(one)).toEqual(off);
+    // The plan of the workspace has no AI.
+    assertFeature.mockRejectedValue(new HttpError(402, 'ai is not included'));
+    expect(await guideService.status(one)).toEqual(off);
+    await expect(guideService.ask(one, question)).rejects.toMatchObject({ status: 402 });
+    expect(askAI).not.toHaveBeenCalled();
   });
 });
 

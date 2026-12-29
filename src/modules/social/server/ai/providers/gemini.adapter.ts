@@ -1,7 +1,13 @@
 import 'server-only';
 import { HttpError } from '@/shared/server/http-error';
-import type { AskImage, AskVideo, ResolvedAiConfig, StructuredAsk, StructuredResult } from './types';
-import { fetchWithTimeout, toGeminiSchema, wrapTaskInput } from './shared';
+import type {
+  AskImage,
+  AskVideo,
+  ResolvedAiConfig,
+  StructuredAsk,
+  StructuredResult,
+} from './types';
+import { fetchWithTimeout, toGeminiSchema, tookTooLong, wrapTaskInput } from './shared';
 
 const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 const REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
@@ -73,16 +79,6 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function googleErrorMessage(bodyText: string): string | null {
-  try {
-    const parsed = JSON.parse(bodyText) as { error?: { message?: string } };
-    const message = parsed.error?.message?.trim();
-    return message || null;
-  } catch {
-    return null;
-  }
-}
-
 function httpError(status: number, bodyText: string): HttpError {
   if (status === 400) return new HttpError(400, 'Gemini rejected the request.');
   if (status === 401 || status === 403) return new HttpError(503, 'The Gemini API key is invalid');
@@ -117,12 +113,10 @@ export async function geminiStructured(
   const contents: GeminiContent[] = [
     ...(ask.history ?? [])
       .filter((turn) => turn.content.trim().length > 0)
-      .map(
-        (turn): GeminiContent => ({
-          role: turn.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: turn.content }],
-        })
-      ),
+      .map((turn): GeminiContent => ({
+        role: turn.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: turn.content }],
+      })),
     { role: 'user', parts: userParts(ask.task, ask.input, ask.images, ask.video) },
   ];
 
@@ -155,7 +149,7 @@ export async function geminiStructured(
       );
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new HttpError(504, 'The AI took too long to respond. Try again.');
+        throw tookTooLong();
       }
       throw new HttpError(502, 'The AI service is not available right now. Try again.');
     }
@@ -196,7 +190,10 @@ export async function geminiStructured(
     .map((part) => part.text ?? '')
     .join('')
     .trim();
-  if (!text || candidate?.finishReason === 'MAX_TOKENS') {
+  if (candidate?.finishReason === 'MAX_TOKENS') {
+    return { model, usage, outcome: { kind: 'too-long' } };
+  }
+  if (!text) {
     return { model, usage, outcome: { kind: 'empty' } };
   }
 

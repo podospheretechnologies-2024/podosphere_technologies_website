@@ -1,8 +1,10 @@
 import { crc32, deflateSync } from 'node:zlib';
 import sharp from 'sharp';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+const fetchMock = vi.hoisted(() => vi.fn<(url: URL) => Promise<Response>>());
+vi.mock('@/shared/server/request-at', () => ({ requestAt: fetchMock }));
 vi.mock('node:dns/promises', () => ({
   lookup: vi.fn(async (host: string) => [
     { address: host === 'inside.test' ? '10.0.0.5' : '93.184.216.34' },
@@ -12,7 +14,6 @@ vi.mock('node:dns/promises', () => ({
 import { loadLogo, loadManifestColours, logoColours, rankLogos } from './brand-research.assets';
 
 const LOGO = { url: 'https://acme.in/logo.png', from: 'logo in the page header' };
-const fetchMock = vi.fn<typeof fetch>();
 
 function answer(body: Buffer | string, type = 'image/png', init: ResponseInit = {}) {
   const bytes = typeof body === 'string' ? body : new Uint8Array(body);
@@ -40,8 +41,9 @@ async function logo(
 }
 
 describe('brand research pictures', () => {
-  beforeEach(() => vi.stubGlobal('fetch', fetchMock.mockReset()));
-  afterEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    fetchMock.mockReset();
+  });
 
   it('reads the main colours of a logo, the strongest first', async () => {
     answer(

@@ -1,12 +1,13 @@
 'use client';
 
 import { Upload, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { cn } from '@/shared/lib/cn';
 import { REEL_LIMITS } from '../../../config/research';
 import { useFileDrop } from '../../../hooks/use-file-drop';
+import { useLeaveWarning } from '../../../hooks/use-leave-warning';
 import { errorText } from '../../../lib/ai-team.client';
 import { reelCode, reelFileProblem } from '../../../lib/research-reels';
 import { addReel, linkOfError, uploadReel } from '../../../lib/research-reels.client';
@@ -19,8 +20,10 @@ import { ReelChoices } from './reel-choices';
 interface AddReelProps {
   clientId: string;
   overview: ReelOverview;
-  onAdded: (id: string) => Promise<void>;
-  /** For a reel that is there already. */
+  /** The list has to be read again. */
+  onAdded: () => Promise<unknown>;
+  onUploading: (isUploading: boolean) => void;
+  /** For the reel that was added, and one that is there already. */
   onOpenStudy: (id: string) => void;
   onOpenCompetitors: () => void;
 }
@@ -29,11 +32,14 @@ interface AddReelProps {
 type Work =
   { kind: 'file'; name: string; progress: number } | { kind: 'link' | 'pick'; key: string };
 
+const UPLOAD_QUESTION = 'Stop the upload and leave?';
+
 /** Three ways to add a reel. None of them costs AI credit. */
 export function AddReel({
   clientId,
   overview,
   onAdded,
+  onUploading,
   onOpenStudy,
   onOpenCompetitors,
 }: AddReelProps) {
@@ -47,14 +53,33 @@ export function AddReel({
   const [error, setError] = useState<{ text: string; notKnown: boolean } | null>(null);
   const isFull = overview.studies.length >= REEL_LIMITS.count;
 
-  useEffect(() => () => upload.current?.abort(), []);
+  const isUploading = work?.kind === 'file';
+  useLeaveWarning(isUploading, { question: UPLOAD_QUESTION });
+
+  /** False when the person has gone to another tab, page or client. */
+  const isHere = useRef(true);
+  useEffect(() => {
+    isHere.current = true;
+    return () => {
+      isHere.current = false;
+      upload.current?.abort();
+    };
+  }, []);
+
+  const tellUploading = useEffectEvent(onUploading);
+  useEffect(() => {
+    if (!isUploading) return;
+    tellUploading(true);
+    return () => tellUploading(false);
+  }, [isUploading]);
 
   async function run(next: Work, add: () => Promise<{ id: string }>) {
     setWork(next);
     setError(null);
     try {
       const { id } = await add();
-      await onAdded(id);
+      await onAdded();
+      if (isHere.current) onOpenStudy(id);
     } catch (addError) {
       const about = linkOfError(addError);
       if (about) setMissing(about.link);
@@ -135,7 +160,7 @@ export function AddReel({
               </button>
             </p>
           )}
-          {work?.kind === 'file' ? (
+          {isUploading ? (
             <div className="space-y-2">
               <p className="truncate text-sm">{work.name}</p>
               <progress
@@ -152,6 +177,9 @@ export function AddReel({
                   Stop
                 </Button>
               </div>
+              <p className="text-muted-foreground text-xs">
+                The tabs and the other reels are off until the file is up, because leaving stops it.
+              </p>
             </div>
           ) : (
             <Button disabled={work !== null} onClick={() => picker.current?.click()}>
@@ -226,6 +254,7 @@ export function AddReel({
         studies={overview.studies}
         adding={work?.kind === 'pick' ? work.key : null}
         disabled={work !== null}
+        isUploading={isUploading}
         onPick={pick}
         onOpen={onOpenStudy}
       />

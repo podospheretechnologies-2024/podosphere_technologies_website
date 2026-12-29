@@ -1,7 +1,9 @@
 import 'server-only';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { SocialReelStudy } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
+import { redis } from '@/shared/lib/redis';
 import { logAudit } from '@/shared/server/audit.service';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
@@ -38,6 +40,7 @@ import { notificationService } from '../../notifications/notification.service';
 import { postService } from '../../posts/post.service';
 import { privateRangeResponse } from '../../storage/private-range-response';
 import { getStorage } from '../../storage/storage.factory';
+import { holdGaps } from '../calendar.prompt';
 import { reelUsd, versionUsd } from '../cost';
 import {
   findByLink,
@@ -48,13 +51,26 @@ import {
   type KnownReel,
 } from './instagram-reel';
 import { NO_WATCH_KEY, resolveWatcher } from './reel.run';
-import { findStudy, lastBreakdown, lastVersion, NO_VIDEO_LEFT, videoKey } from './reel.store';
+import {
+  findStudy,
+  lastBreakdown,
+  lastVersion,
+  NO_VIDEO_LEFT,
+  videoKey,
+  type DraftClaim,
+} from './reel.store';
 import { saveReelVideo, type SavedVideo } from './reel-video';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TITLE_LENGTH = 90;
 /** Meta counts the requests of all workspaces together, and publishing needs them too. */
 const INSTAGRAM_READS_PER_HOUR = 40;
+/** Files from phones and computers, per workspace. */
+const UPLOADS_PER_HOUR = 40;
+/** Longer than getting a video from Instagram may take. */
+const ADD_LOCK_SECONDS = 5 * 60;
+/** Saving a draft that takes this long has lost its server. */
+const STALE_SAVE_MS = 2 * 60 * 1000;
 const SWEEP_AT_ONCE = 200;
 
 const NOT_KNOWN =
@@ -133,7 +149,8 @@ async function draftIsThere({ organizationId, customerId }: TeamTenant, group: s
 
 // ------------------------------------------------------------------------------------ adding
 
-async function assertRoom({ organizationId, customerId }: TeamTenant): Promise<void> {
+/** `size`: bytes of the video that comes on top. */
+async function assertRoom({ organizationId, customerId }: TeamTenant, size = 0): Promise<void> {
   const [count, kept] = await Promise.all([
     prisma.socialReelStudy.count({ where: { organizationId, customerId } }),
     prisma.socialReelStudy.aggregate({
@@ -141,7 +158,7 @@ async function assertRoom({ organizationId, customerId }: TeamTenant): Promise<v
       _sum: { fileSize: true },
     }),
   ]);
-  if ((kept._sum.fileSize ?? 0) >= REEL_LIMITS.workspaceBytes) {
+  if ((kept._sum.fileSize ?? 0) + size >= REEL_LIMITS.workspaceBytes) {
     throw new HttpError(
       409,
       `The videos of all clients together take up all the room there is. They are deleted after ${REEL_LIMITS.keepDays} days, or remove a reel you do not need.`
@@ -165,6 +182,8 @@ async function createStudy(
 ): Promise<{ id: string }> {
   const { reel, link, title } = about;
   try {
+    // Looked at again: others may have added theirs while this one was on its way.
+    await assertRoom(tenant, video.size);
     return await prisma.socialReelStudy.create({
       data: {
         organizationId: tenant.organizationId,
@@ -194,6 +213,22 @@ const reelTitle = (reel: KnownReel) =>
 
 /** Gets a reel the app knows from Instagram, or opens the one that was added before. */
 async function addKnown(
+  tenant: TeamTenant,
+  reel: KnownReel,
+  userId: string
+): Promise<{ id: string }> {
+  const lock = `research:reel-add:${tenant.customerId}:${reel.link}`;
+  if (!(await redis.set(lock, '1', 'EX', ADD_LOCK_SECONDS, 'NX'))) {
+    throw new HttpError(409, 'This reel is being added already. Wait a moment.');
+  }
+  try {
+    return await fetchKnown(tenant, reel, userId);
+  } finally {
+    await redis.del(lock).catch(() => undefined);
+  }
+}
+
+async function fetchKnown(
   tenant: TeamTenant,
   reel: KnownReel,
   userId: string
@@ -228,6 +263,64 @@ async function addKnown(
     }
     throw error;
   }
+}
+
+async function sweepOld(now: Date): Promise<number> {
+  let removed = 0;
+  let after: string | undefined;
+  for (;;) {
+    const studies = await prisma.socialReelStudy.findMany({
+      where: {
+        fileKey: { not: null },
+        fileUntil: { lte: now },
+        ...(after ? { id: { gt: after } } : {}),
+      },
+      orderBy: { id: 'asc' },
+      take: SWEEP_AT_ONCE,
+      select: { id: true, fileKey: true },
+    });
+    for (const { id, fileKey } of studies) {
+      try {
+        await getStorage().removePrivate(fileKey!);
+        await prisma.socialReelStudy.updateMany({
+          where: { id },
+          data: { fileKey: null, fileSize: 0 },
+        });
+        removed += 1;
+      } catch (error) {
+        console.error(`[reels] the video of ${id} was not deleted, tried again tomorrow`, error);
+      }
+    }
+    if (studies.length < SWEEP_AT_ONCE) return removed;
+    after = studies.at(-1)!.id;
+  }
+}
+
+async function sweepLost(now: Date): Promise<number> {
+  const storage = getStorage();
+  // A day more than a video is kept, so that nothing that is still being saved can be meant.
+  const before = now.getTime() - (REEL_LIMITS.keepDays + 1) * DAY_MS;
+  const old = (await storage.listPrivate('reels')).filter(
+    ({ changedAt }) => changedAt.getTime() < before
+  );
+  let removed = 0;
+  for (let start = 0; start < old.length; start += SWEEP_AT_ONCE) {
+    const keys = old.slice(start, start + SWEEP_AT_ONCE).map(({ key }) => key);
+    const rows = await prisma.socialReelStudy.findMany({
+      where: { fileKey: { in: keys } },
+      select: { fileKey: true },
+    });
+    const known = new Set(rows.map(({ fileKey }) => fileKey));
+    for (const key of keys.filter((item) => !known.has(item))) {
+      try {
+        await storage.removePrivate(key);
+        removed += 1;
+      } catch (error) {
+        console.error(`[reels] ${key} was not deleted, tried again tomorrow`, error);
+      }
+    }
+  }
+  return removed;
 }
 
 /** For the agency only: nothing of this may be shown in the client portal. */
@@ -307,6 +400,12 @@ export const reelStudyService = {
   ): Promise<{ id: string }> {
     const client = await loadTeamClient(scope);
     await assertRoom(client);
+    await assertRateLimitOf(
+      `research:reel-files:${client.organizationId}`,
+      UPLOADS_PER_HOUR,
+      60 * 60,
+      'Many reels were added in the last hour. Try again later.'
+    );
     const link = input.link ? linkOf(input.link) : null;
     const reel = link ? findByLink(await loadKnownReels(client), link) : null;
     const video = await saveReelVideo(input.body, input.declaredSize);
@@ -346,7 +445,7 @@ export const reelStudyService = {
       userId
     );
     if (!job) throw new HttpError(409, 'This reel is being taken apart already.');
-    await startJobs([job]);
+    await startJobs([job], { isLong: true });
   },
 
   async startVersion(
@@ -398,49 +497,78 @@ export const reelStudyService = {
     if (done.updatedAt.getTime() !== new Date(body.version).getTime()) {
       throw new HttpError(409, CHANGED_MEANWHILE);
     }
+    // A draft of an earlier press whose server stopped halfway is finished, not made again.
+    const { saving, version } = done;
+    const isMade = saving !== null && (await draftIsThere(client, saving.group));
+    if (!isMade && saving?.since && Date.parse(saving.since) > Date.now() - STALE_SAVE_MS) {
+      throw new HttpError(409, 'A draft of this is being saved right now. Wait a moment.');
+    }
+    const claim: DraftClaim = { group: saving?.group ?? randomUUID() };
     // Of two people who press at the same time, only one goes on.
     const claimedAt = new Date();
-    if (!(await saveJob(done, { decidedAt: claimedAt, decidedById: userId }))) {
-      throw new HttpError(409, CHANGED_MEANWHILE);
-    }
+    const isClaimed = await saveJob(done, {
+      decidedAt: claimedAt,
+      decidedById: userId,
+      output: asJson({ ...version, saving: { ...claim, since: claimedAt.toISOString() } }),
+    });
+    if (!isClaimed) throw new HttpError(409, CHANGED_MEANWHILE);
     const claimed = { id: done.id, decidedAt: claimedAt };
-    let group: string;
+    let { group } = claim;
     try {
-      ({ group } = await postService.create(
-        client.scope,
-        {
-          type: 'draft',
-          date: body.date,
-          tagIds: [],
-          posts: [...new Set(body.integrationIds)].map((integrationId) => ({
-            integrationId,
-            values: [{ content: body.content, mediaIds: [], delay: 0 }],
-          })),
+      if (!isMade) {
+        ({ group } = await postService.create(
+          client.scope,
+          {
+            type: 'draft',
+            date: body.date,
+            tagIds: [],
+            posts: [...new Set(body.integrationIds)].map((integrationId) => ({
+              integrationId,
+              // A person may have left a gap open; such a draft cannot go out.
+              values: [{ content: holdGaps(body.content), mediaIds: [], delay: 0 }],
+            })),
+          },
+          'AI',
+          group
+        ));
+      }
+      const { script, sound, needs } = version;
+      await prisma.socialPost.updateMany({
+        where: {
+          organizationId,
+          customerId,
+          group,
+          deletedAt: null,
+          // Somebody may have gone on with it in the calendar since.
+          ...(isMade ? { state: 'DRAFT' as const, approvalStep: null } : {}),
         },
-        'AI'
-      ));
+        data: {
+          approvalStep: 'INTERNAL',
+          // Never published; it tells whoever films it what to do.
+          description: [
+            reelNotes(script),
+            ...(sound ? [`Sound: ${sound}`] : []),
+            ...(needs.length ? [`Needed: ${needs.join(', ')}`] : []),
+          ].join('\n'),
+        },
+      });
     } catch (error) {
+      // The group stays with the version: when the draft was saved after all, the next press finds it.
       await prisma.socialAiTeamJob
-        .updateMany({ where: claimed, data: { decidedAt: null, updatedAt: done.updatedAt } })
+        .updateMany({
+          where: claimed,
+          data: {
+            decidedAt: null,
+            updatedAt: done.updatedAt,
+            output: asJson({ ...version, saving: claim }),
+          },
+        })
         .catch((releaseError) => console.error('[reels] a claim was not released', releaseError));
       throw error;
     }
-    const { script, sound, needs } = done.version;
-    await prisma.socialPost.updateMany({
-      where: { organizationId, customerId, group, deletedAt: null },
-      data: {
-        approvalStep: 'INTERNAL',
-        // Never published; it tells whoever films it what to do.
-        description: [
-          reelNotes(script),
-          ...(sound ? [`Sound: ${sound}`] : []),
-          ...(needs.length ? [`Needed: ${needs.join(', ')}`] : []),
-        ].join('\n'),
-      },
-    });
     await prisma.socialAiTeamJob.updateMany({
       where: claimed,
-      data: { output: asJson({ ...done.version, draftGroup: group }) },
+      data: { output: asJson({ ...version, draftGroup: group }) },
     });
     await logAudit({
       action: 'research.reel_draft',
@@ -486,35 +614,11 @@ export const reelStudyService = {
     return privateRangeResponse({ key, mimeType: 'video/mp4' }, range);
   },
 
-  /** Every day, for all clients: private copies whose days are over. What was found stays. */
+  /**
+   * Every day, for all clients: private copies whose days are over, and files that no reel knows, e.g.
+   * of an upload that stopped halfway. What was found stays.
+   */
   async sweepVideos(now = new Date()): Promise<number> {
-    let removed = 0;
-    let after: string | undefined;
-    for (;;) {
-      const studies = await prisma.socialReelStudy.findMany({
-        where: {
-          fileKey: { not: null },
-          fileUntil: { lte: now },
-          ...(after ? { id: { gt: after } } : {}),
-        },
-        orderBy: { id: 'asc' },
-        take: SWEEP_AT_ONCE,
-        select: { id: true, fileKey: true },
-      });
-      for (const { id, fileKey } of studies) {
-        try {
-          await getStorage().removePrivate(fileKey!);
-          await prisma.socialReelStudy.updateMany({
-            where: { id },
-            data: { fileKey: null, fileSize: 0 },
-          });
-          removed += 1;
-        } catch (error) {
-          console.error(`[reels] the video of ${id} was not deleted, tried again tomorrow`, error);
-        }
-      }
-      if (studies.length < SWEEP_AT_ONCE) return removed;
-      after = studies.at(-1)!.id;
-    }
+    return (await sweepOld(now)) + (await sweepLost(now));
   },
 };

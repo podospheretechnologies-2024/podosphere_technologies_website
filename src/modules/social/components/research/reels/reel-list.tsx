@@ -24,9 +24,11 @@ function stateOf({ job }: ReelStudyItem): { label: string; tone: Tone } {
 
 export function ReelList({
   studies,
+  disabled = false,
   onOpen,
 }: {
   studies: readonly ReelStudyItem[];
+  disabled?: boolean;
   onOpen: (id: string) => void;
 }) {
   return (
@@ -47,8 +49,9 @@ export function ReelList({
               <li key={study.id}>
                 <button
                   type="button"
+                  disabled={disabled}
                   onClick={() => onOpen(study.id)}
-                  className="hover:bg-surface-muted focus-visible:outline-primary flex min-h-14 w-full items-center gap-3 px-3 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2"
+                  className="enabled:hover:bg-surface-muted focus-visible:outline-primary flex min-h-14 w-full items-center gap-3 px-3 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Film aria-hidden className="text-muted-foreground size-5 shrink-0" />
                   <span className="min-w-0 flex-1 text-sm">

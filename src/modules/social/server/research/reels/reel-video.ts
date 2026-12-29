@@ -13,6 +13,9 @@ export interface SavedVideo {
   seconds: number;
 }
 
+/** The nightly backup is packed on the same disk and needs about 4 GB. */
+const KEEP_FREE_BYTES = 6 * 1024 * 1024 * 1024;
+
 const tooLarge = () =>
   new HttpError(
     413,
@@ -88,6 +91,13 @@ export async function saveReelVideo(
   }
   const { stream, size } = limited(head.chunks, reader);
   const storage = getStorage();
+  const free = await storage.freeBytes();
+  if (free !== null && free - (declaredSize ?? REEL_LIMITS.bytes) < KEEP_FREE_BYTES) {
+    console.error(`[reels] a video was refused, only ${formatMegabytes(free)} are free`);
+    throw await refuse(
+      new HttpError(507, 'The server has too little room for a video right now. Tell your admin.')
+    );
+  }
   let key: string;
   try {
     ({ key } = await storage.savePrivate(stream, { ...detected, folder: 'reels' }));

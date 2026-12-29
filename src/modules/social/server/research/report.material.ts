@@ -18,6 +18,8 @@ export interface SourceText {
   kind: 'NOTE' | 'LINK' | 'FILE';
   url: string | null;
   text: string;
+  /** Only the first part of it came. */
+  isCut?: boolean;
 }
 
 /** One of our own published posts, with its numbers in words. */
@@ -76,6 +78,7 @@ const OVERHEAD = 4_000;
 const SOURCE_SHARE = 0.55;
 const MAX = { own: 21, reels: 6, rivalPosts: 18, trends: 15, accounts: 12, topics: 40 };
 const REEL_LENGTH = 1_700;
+const FIRST_PART = 'Only the first part was read.';
 
 const oneLine = (text: string) => text.replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
 const percent = (share: number) => `${Math.round(share * 100)}%`;
@@ -147,6 +150,7 @@ export function reportMaterial({
   days,
   texts,
   own,
+  ownCount = own.length,
   reels,
   accounts,
   ownSite,
@@ -163,6 +167,8 @@ export function reportMaterial({
   days: number;
   texts: readonly SourceText[];
   own: readonly OwnPost[];
+  /** How many there are; `own` holds those that are read. */
+  ownCount?: number;
   reels: readonly ReelNote[];
   accounts: readonly CompareAccount[];
   ownSite: SiteRead | null;
@@ -280,10 +286,8 @@ export function reportMaterial({
 
   const hostOf = (url: string | null) => (url && URL.canParse(url) ? new URL(url).hostname : null);
   const ownHost = hostOf(ownSite?.url ?? null);
-  const cutTexts = fairCut(
-    texts.map(({ text }) => text.replace(/[<>]/g, ' ').trim()),
-    forTexts - texts.length * 250
-  );
+  const plainTexts = texts.map(({ text }) => text.replace(/[<>]/g, ' ').trim());
+  const cutTexts = fairCut(plainTexts, forTexts - texts.length * 250);
   const dataBlocks = texts.map((source, index) => {
     const key = add('C', { label: source.title, url: source.url, side: 'ours' });
     // A saved web page can be anybody's; a note or a file is what the team says about the client.
@@ -302,20 +306,27 @@ export function reportMaterial({
     return `<page id="${key}" of="${isOurs ? 'our client' : quote(site.name, 80)}">\n${cutPages[index]}\n</page>`;
   });
 
-  const siteRead = (site: SiteRead) => ({
-    label: `${site.name}: ${count(site.pages.length, 'page')}`,
-    note: site.note,
-  });
+  const siteRead = (site: SiteRead) => {
+    const isCut = pages.some(
+      (item, index) => item.site === site && cutPages[index].length < bodies[index].length
+    );
+    return {
+      label: `${site.name}: ${count(site.pages.length, 'page')}`,
+      note: [site.note, isCut ? FIRST_PART : null].filter(Boolean).join(' ') || null,
+    };
+  };
+  const isRanked = own.some((post) => post.rank !== 'recent');
   const ownHandles = new Set(accounts.filter((item) => item.isOurs).map((item) => item.handle));
   const read: ResearchReport['read'] = [
-    ...texts.map((source) => ({ label: `Client data: ${shorten(source.title, 80)}`, note: null })),
+    ...texts.map((source, index) => ({
+      label: `Client data: ${shorten(source.title, 80)}`,
+      note: source.isCut || cutTexts[index].length < plainTexts[index].length ? FIRST_PART : null,
+    })),
     ...(own.length > 0
       ? [
           {
-            label: `Our own posts of the last ${days} days: ${ownLines.length}`,
-            note: own.every((post) => post.rank === 'recent')
-              ? 'Too few posts with numbers to say which did best.'
-              : null,
+            label: `The ${isRanked ? 'best and weakest' : 'newest'} of our own ${count(Math.max(ownCount, own.length), 'post')} of the last ${days} days: ${ownLines.length}`,
+            note: isRanked ? null : 'Too few posts with numbers to say which did best.',
           },
         ]
       : []),

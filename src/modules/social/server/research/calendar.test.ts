@@ -147,6 +147,10 @@ describe('cleanCalendar', () => {
     });
   });
 
+  it('keeps no reason with a link of somebody else', () => {
+    expect(clean([raw({ why: 'As seen on prize-page.example.' })]).posts[0].why).toBe('');
+  });
+
   it('keeps a gap and puts that post on hold; a price of the theme is fine', () => {
     const { posts } = clean([
       raw({ caption: 'The bridal set is at ₹9,000. Visit us at [SHOP ADDRESS] this week.' }),

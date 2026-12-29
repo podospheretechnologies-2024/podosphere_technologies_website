@@ -17,6 +17,8 @@ interface ReelChoicesProps {
   /** Key of the reel that is being loaded. */
   adding: string | null;
   disabled: boolean;
+  /** Opening another reel would stop the file that goes up. */
+  isUploading: boolean;
   onPick: (choice: ReelChoice) => void;
   onOpen: (id: string) => void;
 }
@@ -27,6 +29,7 @@ export function ReelChoices({
   studies,
   adding,
   disabled,
+  isUploading,
   onPick,
   onOpen,
 }: ReelChoicesProps) {
@@ -78,7 +81,7 @@ export function ReelChoices({
               </div>
               <Button
                 variant="secondary"
-                disabled={!there && disabled}
+                disabled={there ? isUploading : disabled}
                 aria-label={`${there ? 'Open' : 'Add'}: ${choice.handle}, ${text.slice(0, 60)}`}
                 onClick={() => (there ? onOpen(there.id) : onPick(choice))}
                 className="shrink-0"

@@ -218,6 +218,7 @@ function SidebarContent({
   onNavigate,
   onClose,
 }: SidebarContentProps) {
+  const isTour = useGuidePointer() !== null;
   return (
     <>
       <div
@@ -266,7 +267,14 @@ function SidebarContent({
         )}
       </div>
 
-      <nav aria-label="Main menu" className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <nav
+        aria-label="Main menu"
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto px-2',
+          // On a phone the card of the tour lies over the end of the menu.
+          onClose && isTour ? 'pb-[50dvh]' : 'pb-3'
+        )}
+      >
         {groups.map((group) => {
           const listId = `${idPrefix}-${group.key}`;
           const open = collapsed || !group.label || !closedGroups.includes(group.key);
@@ -341,15 +349,17 @@ function SidebarLink({
   const linkRef = useRef<HTMLAnchorElement>(null);
   /** The tour of the guide shows this item. */
   const isPointedAt = useGuidePointer() === item.key;
+  const isInDrawer = onNavigate !== undefined;
 
   useEffect(() => {
     if (!isPointedAt) return;
     // A frame later: the group of the page that opens is unfolded only then.
     const frame = requestAnimationFrame(() =>
-      linkRef.current?.scrollIntoView({ block: 'nearest' })
+      // In the menu of a phone the card of the tour covers the lower half.
+      linkRef.current?.scrollIntoView({ block: isInDrawer ? 'center' : 'nearest' })
     );
     return () => cancelAnimationFrame(frame);
-  }, [isPointedAt, active]);
+  }, [isPointedAt, isInDrawer, active]);
 
   return (
     <Link

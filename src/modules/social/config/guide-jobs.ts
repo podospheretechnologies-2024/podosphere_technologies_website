@@ -220,8 +220,8 @@ const POSTS: readonly GuideEntry[] = [
     words:
       'client approval on|approval setting|client approves posts|bina approval post na jaye|approval compulsory',
     answer: [
-      'Each client has a switch for this under “Portal control”.',
-      'Har client ke “Portal control” mein iska switch hai.',
+      'An owner or admin turns it on for each client under “Portal control”.',
+      'Owner ya admin har client ke “Portal control” mein ise on karte hain.',
     ],
     steps: [
       [
@@ -274,7 +274,7 @@ const POSTS: readonly GuideEntry[] = [
       'Video mein music ya subtitles kaise lagayein?',
     ],
     words:
-      'music|song|gaana|gana|audio|subtitles|captions on video|subtitle|awaaz|trending sound|म्यूजिक|गाना|सबटाइटल',
+      'music|song|gaana|gana|audio|subtitles|captions on video|subtitle|reel subtitles|reel me gaana|awaaz|trending sound|म्यूजिक|गाना|सबटाइटल',
     answer: [
       'A video in a post has a “Music & subtitles” button.',
       'Post ke video ke neeche “Music & subtitles” button hota hai.',
@@ -437,8 +437,8 @@ const SETUP: readonly GuideEntry[] = [
     ],
     steps: [
       [
-        'Open “Connect accounts” and press “Add channel” to see the list.',
-        '“Connect accounts” kholein aur list ke liye “Add channel” dabayein.',
+        'An owner or admin sees the list with “Add channel” under “Connect accounts”.',
+        'Owner ya admin “Connect accounts” mein “Add channel” se list dekhte hain.',
       ],
       ['WhatsApp is connected on its own page.', 'WhatsApp apne alag page par judta hai.'],
     ],
@@ -454,8 +454,8 @@ const SETUP: readonly GuideEntry[] = [
     words:
       'reconnect|expired|disconnected|token expire|account hat gaya|instagram band|login again|dobara jodna|दोबारा जोड़ना|कनेक्शन टूट गया',
     answer: [
-      'The access has ended. Sign in to that account once more.',
-      'Access khatam ho gaya hai. Us account mein ek baar phir sign in karein.',
+      'The access has ended. An owner or admin signs in to that account once more.',
+      'Access khatam ho gaya hai. Owner ya admin us account mein ek baar phir sign in karte hain.',
     ],
     steps: [
       ['Open “Connect accounts”.', '“Connect accounts” kholein.'],
@@ -493,7 +493,7 @@ const SETUP: readonly GuideEntry[] = [
     path: 'clients',
     title: ['How do I give a client a login?', 'Client ko login kaise dein?'],
     words:
-      'client login|client portal|client password|portal access|magic link|client ko id dena|portal link|forgot password|password bhul|क्लाइंट लॉगिन|क्लाइंट पोर्टल|पासवर्ड',
+      'client login|client portal|client password|portal access|magic link|client ko id dena|portal link|client ka password|क्लाइंट लॉगिन|क्लाइंट पोर्टल|पासवर्ड',
     answer: [
       'You make the login on the Clients page, under “Portal access”.',
       'Login Clients page par “Portal access” mein banta hai.',
@@ -704,7 +704,7 @@ const SETUP: readonly GuideEntry[] = [
     nav: 'overview',
     path: 'overview',
     title: ['How do I log out?', 'Log out kaise karein?'],
-    words: 'logout|sign out|signout|bahar nikalna|account se bahar|लॉग आउट|लॉगआउट',
+    words: 'logout|sign out|signout|account se bahar|app band karna|लॉग आउट|लॉगआउट',
     answer: [
       'The log out button is the last one at the top right.',
       'Log out ka button upar right mein sabse aakhri hai.',
@@ -745,6 +745,137 @@ const SETUP: readonly GuideEntry[] = [
       ],
     ],
   }),
+  job({
+    id: 'delete-client',
+    nav: 'clients',
+    path: 'clients',
+    title: ['How do I delete a client?', 'Client ko kaise hatayein?'],
+    words:
+      'delete client|remove client|client hatana|client delete|client nikalna|client band ho gaya|client left|क्लाइंट हटाना|क्लाइंट डिलीट',
+    answer: [
+      'An owner or admin deletes a client on the Clients page. It cannot be undone there.',
+      'Owner ya admin Clients page par client delete karte hain. Wahan yeh wapas nahi hota.',
+    ],
+    steps: [
+      [
+        'Open Clients, find the client and press “Delete”.',
+        'Clients kholein, client dhoondhein aur “Delete” dabayein.',
+      ],
+      [
+        'Read what goes: its portal logins stop, and what is kept about its creators is deleted.',
+        'Padhein ki kya jaata hai: portal logins band, aur creators ka data delete.',
+      ],
+      [
+        'Its accounts and ads stay in the workspace. Old posts are not wiped.',
+        'Uske accounts aur ads workspace mein rehte hain. Purane posts nahi mitte.',
+      ],
+    ],
+  }),
+  job({
+    id: 'remove-member',
+    nav: 'settings',
+    path: '/dashboard/team',
+    place: 'Team & access',
+    adminOnly: true,
+    title: ['How do I remove a team member?', 'Team member ko kaise hatayein?'],
+    words:
+      'remove team member|delete member|team se nikalna|employee chala gaya|staff hatana|member hatana|employee left|टीम से हटाना|कर्मचारी हटाना',
+    answer: [
+      'There is no button to delete a person yet. You can take all clients away from a member.',
+      'Kisi ko delete karne ka button abhi nahi hai. Aap member se sab clients le sakte hain.',
+    ],
+    steps: [
+      [
+        'Open Settings and press “Team & access”.',
+        'Settings kholein aur “Team & access” dabayein.',
+      ],
+      ['Press “Edit” on the member.', 'Member par “Edit” dabayein.'],
+      [
+        'Untick every client and press “Save access”. The member then sees no client.',
+        'Sab clients untick karein aur “Save access” dabayein. Phir member ko koi client nahi dikhta.',
+      ],
+      [
+        'The login itself stays, and an admin cannot be limited here. Ask Podo Social support.',
+        'Login rehta hai, aur admin ko yahan rok nahi sakte. Podo Social support se kahein.',
+      ],
+    ],
+  }),
+  job({
+    id: 'own-password',
+    nav: 'clients',
+    path: 'clients',
+    title: ['How do I change my own password?', 'Apna password kaise badlein?'],
+    words:
+      'my password|change password|own password|reset password|forgot password|password bhul|mera password|password badalna|password bhul gaya|password change|पासवर्ड बदलना|मेरा पासवर्ड',
+    answer: [
+      'The app has no page for this yet. You set your password once, with your invite link.',
+      'App mein iska page abhi nahi hai. Password ek hi baar, invite link se banta hai.',
+    ],
+    steps: [
+      [
+        'For your own login, ask on the Support page of the Podo Social website.',
+        'Apne login ke liye Podo Social website ke Support page par puchein.',
+      ],
+      [
+        'For a client’s login, open Clients, press “Portal access”, then “Send set-password link”.',
+        'Client ke login ke liye Clients mein “Portal access”, phir “Send set-password link” dabayein.',
+      ],
+    ],
+  }),
+  job({
+    id: 'change-plan',
+    nav: 'billing',
+    path: 'billing',
+    adminOnly: true,
+    title: [
+      'How do I change or pay for my plan?',
+      'Apna plan kaise badlein ya payment kaise karein?',
+    ],
+    words:
+      'plan change|upgrade|subscription|pay for podo social|plan badalna|plan lena|renew plan|cancel subscription|cancel plan|plan band karna|प्लान बदलना|सब्सक्रिप्शन',
+    answer: [
+      'An owner or admin picks the plan on the Billing page.',
+      'Owner ya admin Billing page par plan chunte hain.',
+    ],
+    steps: [
+      [
+        'Open Billing and save your GST details first, if you have them.',
+        'Billing kholein aur GST details hon to pehle save karein.',
+      ],
+      [
+        'Press “Choose” on a plan and pay in the window that opens.',
+        'Plan par “Choose” dabayein aur khulne wali window mein payment karein.',
+      ],
+      [
+        'There is no button to end a plan. Ask Podo Social support for that.',
+        'Plan band karne ka button nahi hai. Uske liye Podo Social support se kahein.',
+      ],
+    ],
+  }),
+  job({
+    id: 'use-app',
+    nav: 'overview',
+    path: 'overview',
+    title: ['How do I use Podo Social?', 'Podo Social kaise chalayein?'],
+    words:
+      'use this website|use the app|website chalana|app chalana|software chalana|how it works|getting started|start kaha se|shuru karna|sikhna|help tutorial|वेबसाइट चलाना|ऐप चलाना|शुरू करना',
+    answer: [
+      'Pick a client, connect its accounts, then make its posts in the Calendar.',
+      'Client chunein, uske accounts jodein, phir Calendar mein posts banayein.',
+    ],
+    steps: [
+      PICK_CLIENT,
+      [
+        'An owner or admin connects its Instagram and Facebook under “Connect accounts”.',
+        'Owner ya admin “Connect accounts” mein uska Instagram aur Facebook jodte hain.',
+      ],
+      OPEN_CREATE,
+      [
+        'For a tour of the pages, open this guide and press Show me around.',
+        'Pages ka tour chahiye to yeh guide kholein aur Mujhe app dikhayein dabayein.',
+      ],
+    ],
+  }),
 ];
 
 const TALK: readonly GuideEntry[] = [
@@ -781,8 +912,8 @@ const TALK: readonly GuideEntry[] = [
     words:
       'auto reply|automatic reply|comment demo|keyword reply instagram|apne aap jawab|dm automation|ऑटो रिप्लाई|अपने आप जवाब',
     answer: [
-      'A rule in the Inbox answers comments or messages with the words you choose.',
-      'Inbox ka ek rule aapke chune hue words wale comments ya messages ka jawab deta hai.',
+      'An owner or admin adds a rule in the Inbox. It answers comments or messages with your words.',
+      'Owner ya admin Inbox mein rule jodte hain. Woh aapke words wale comments ya messages ka jawab deta hai.',
     ],
     steps: [
       [
@@ -854,8 +985,8 @@ const TALK: readonly GuideEntry[] = [
     words:
       'connect whatsapp|whatsapp number add|whatsapp jodna|whatsapp business number|व्हाट्सएप जोड़ना|नंबर जोड़ना',
     answer: [
-      'You connect a client’s WhatsApp Business number on the WhatsApp page.',
-      'Client ka WhatsApp Business number WhatsApp page par judta hai.',
+      'An owner or admin connects a client’s WhatsApp Business number on the WhatsApp page.',
+      'Owner ya admin client ka WhatsApp Business number WhatsApp page par jodte hain.',
     ],
     steps: [
       PICK_CLIENT,
@@ -940,7 +1071,10 @@ const TALK: readonly GuideEntry[] = [
         'Write the word and the reply, then press “Create rule”.',
         'Word aur reply likhein, phir “Create rule” dabayein.',
       ],
-      ['Turn the replies on for this client.', 'Is client ke liye replies on karein.'],
+      [
+        'An owner or admin turns the replies on for this client.',
+        'Owner ya admin is client ke liye replies on karte hain.',
+      ],
     ],
   }),
   job({
@@ -1008,7 +1142,7 @@ const NUMBERS: readonly GuideEntry[] = [
     path: 'ads?platform=meta',
     title: ['Where do I see how much the ads cost?', 'Ads ka kharcha kahan dekhein?'],
     words:
-      'ad spend|ads numbers|ads kharcha|ads result|cost per lead|cpl|roas|ads performance|kitna paisa ads|ऐड का खर्च|विज्ञापन खर्च',
+      'ad spend|ads data|ads numbers|ads kharcha|ads result|cost per lead|cpl|roas|ads performance|kitna paisa ads|ऐड का खर्च|विज्ञापन खर्च',
     answer: [
       'Meta Ads shows spend, results and cost per result for each campaign.',
       'Meta Ads mein har campaign ka kharcha, results aur cost per result dikhta hai.',
@@ -1036,8 +1170,8 @@ const NUMBERS: readonly GuideEntry[] = [
     words:
       'pause campaign|stop ad|ad band karna|ad rokna|ad chalu karna|turn on ad|budget badhana|budget kam karna|daily budget change|ऐड बंद|बजट बदलना',
     answer: [
-      'You do it on the ads page, and it changes the real ad account.',
-      'Yeh ads page par hota hai, aur asli ad account mein badlav hota hai.',
+      'An owner or admin does it on the ads page, and it changes the real ad account.',
+      'Owner ya admin ads page par karte hain, aur asli ad account mein badlav hota hai.',
     ],
     steps: [
       [
@@ -1117,7 +1251,7 @@ const NUMBERS: readonly GuideEntry[] = [
       'Client ko monthly report kaise bhejein?',
     ],
     words:
-      'monthly report|pdf report|month end report|client ko report bhejna|mahine ki report|महीने की रिपोर्ट|रिपोर्ट भेजना',
+      'monthly report|pdf report|report download|download report|month end report|client ko report bhejna|mahine ki report|महीने की रिपोर्ट|रिपोर्ट भेजना',
     answer: [
       'The report of last month is made on the 1st and waits under Client reports.',
       'Pichhle mahine ki report 1 tareekh ko banti hai aur Client reports mein rukti hai.',
@@ -1188,6 +1322,65 @@ const NUMBERS: readonly GuideEntry[] = [
 ];
 
 const IDEAS: readonly GuideEntry[] = [
+  job({
+    id: 'client-data',
+    nav: 'research',
+    path: 'research?tab=data',
+    place: 'Research: Client data',
+    title: ['Where do I add a client’s data?', 'Client ka data kahan daalein?'],
+    words:
+      'client data|add client data|client ki jaankari|brand info|price list|client notes|client file upload|brand book|past data|data daalna|क्लाइंट का डेटा|डेटा डालना|जानकारी डालना',
+    answer: [
+      'On the Research page, in the tab “1. Client data”: notes, web links and files.',
+      'Research page ke tab “1. Client data” mein: notes, web links aur files.',
+    ],
+    steps: [
+      PICK_CLIENT,
+      [
+        'Open Research and press “1. Client data”.',
+        'Research kholein aur “1. Client data” dabayein.',
+      ],
+      [
+        'Press “Write a note”, “Add a link” or “Choose a file”.',
+        '“Write a note”, “Add a link” ya “Choose a file” dabayein.',
+      ],
+      [
+        'The report and the calendar ideas read it. Do not add passwords.',
+        'Report aur calendar ideas ise padhte hain. Password mat daalein.',
+      ],
+    ],
+  }),
+  job({
+    id: 'reel-like-this',
+    nav: 'research',
+    path: 'research?tab=reels',
+    place: 'Research: Reels',
+    title: ['How do I make a reel like one I saw?', 'Kisi reel jaisi apni reel kaise banayein?'],
+    words:
+      'reel like this|similar reel|aisi reel|reel jaisi|jaisi reel banana|same reel|reel copy|reel ka script|reel idea se reel|ऐसी रील|रील जैसी|रील बनाना',
+    answer: [
+      'Research takes the reel apart and writes your own version of it.',
+      'Research us reel ko shot by shot samjhata hai aur aapka apna version likhta hai.',
+    ],
+    steps: [
+      [
+        'Pick one client, open Research and press “3. Reels”.',
+        'Ek client chunein, Research kholein aur “3. Reels” dabayein.',
+      ],
+      [
+        'Add the reel as a video file or by its link, then press “Take it apart”.',
+        'Reel ki video file ya link daalein, phir “Take it apart” dabayein.',
+      ],
+      [
+        'Press “Make our own version”. The cost is shown before you press.',
+        '“Make our own version” dabayein. Kharcha dabane se pehle dikhta hai.',
+      ],
+      [
+        'Film it and press “Save as draft” to have it in the calendar.',
+        'Shoot karein, aur calendar mein rakhne ke liye “Save as draft” dabayein.',
+      ],
+    ],
+  }),
   job({
     id: 'add-competitor',
     nav: 'research',

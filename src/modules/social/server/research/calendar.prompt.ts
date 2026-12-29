@@ -9,7 +9,7 @@ import type { CalendarPlan, PlanPost, ResearchReport } from '../../types/researc
 import { cleanHashtags, textProblem, type TextChecks } from '../ai-team/make.prompt';
 import { copyFinder } from '../ai-team/research.prompt';
 import { campaignFact, isSameTopic, longDay, type PlanTheme } from '../ai/campaign-theme.prompt';
-import { plain } from '../ai/post-helper.prompt';
+import { hasNewContact, plain } from '../ai/post-helper.prompt';
 import { quote, shorten } from '../ai/weekly-plan.learning';
 import { namesOther } from '../trends/trend-ideas';
 import type { PlanWindow } from './calendar.days';
@@ -321,7 +321,10 @@ export function cleanCalendar(
       hashtags: cleanHashtags(raw.hashtags, checks),
       brief,
       why:
-        newNumbers(why).length === 0 && !namesOther(why, material.otherNames) && !isCopied(why)
+        newNumbers(why).length === 0 &&
+        !namesOther(why, material.otherNames) &&
+        !isCopied(why) &&
+        !hasNewContact(why, checks.known)
           ? why
           : '',
       sources: shownSources(sources),

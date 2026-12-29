@@ -17,6 +17,7 @@ import type {
   HistoryTurn,
   ResolvedAiConfig,
 } from './providers/types';
+import { UnusableAnswerError } from './unusable-answer';
 
 // Re-exported so existing callers keep importing these from the Claude client.
 export type { AskImage, ClaudeVisionMime };
@@ -484,8 +485,14 @@ export async function askAI<Schema extends z.ZodType>({
   if (result.outcome.kind === 'refusal') {
     throw new HttpError(422, 'The AI could not help with this request. Try rephrasing it.');
   }
+  if (result.outcome.kind === 'too-long') {
+    throw new UnusableAnswerError(
+      502,
+      'The answer of the AI was too long and was cut off. Ask for less and try again.'
+    );
+  }
   if (result.outcome.kind === 'empty') {
-    throw new HttpError(502, 'The AI did not return a usable answer. Try again.');
+    throw new UnusableAnswerError(502, 'The AI did not return a usable answer. Try again.');
   }
   return result.outcome.parsed as z.infer<Schema>;
 }

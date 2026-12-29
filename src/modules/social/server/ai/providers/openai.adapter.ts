@@ -2,7 +2,7 @@ import 'server-only';
 import OpenAI from 'openai';
 import { HttpError } from '@/shared/server/http-error';
 import type { AskImage, ResolvedAiConfig, StructuredAsk, StructuredResult } from './types';
-import { safeSchemaName, toOpenAiJsonSchema, wrapTaskInput } from './shared';
+import { safeSchemaName, tookTooLong, toOpenAiJsonSchema, wrapTaskInput } from './shared';
 
 const REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
 const MAX_OUTPUT_TOKENS = 8000;
@@ -37,6 +37,7 @@ function userContent(
 }
 
 function mapError(error: unknown): unknown {
+  if (error instanceof OpenAI.APIConnectionTimeoutError) return tookTooLong();
   if (error instanceof OpenAI.APIError) {
     if (error.status === 401) return new HttpError(503, 'The OpenAI API key is invalid');
     if (error.status === 429) {
@@ -78,7 +79,8 @@ export async function openaiStructured(
           },
         },
       },
-      ask.isLong ? { timeout: LONG_TIMEOUT_MS } : undefined
+      // A long answer that did not come in time was paid for; a second one would not be faster.
+      ask.isLong ? { timeout: LONG_TIMEOUT_MS, maxRetries: 0 } : undefined
     );
   } catch (error) {
     throw mapError(error);
@@ -97,7 +99,10 @@ export async function openaiStructured(
     return { model, usage, outcome: { kind: 'refusal' } };
   }
   const text = choice?.message?.content;
-  if (!text || choice?.finish_reason === 'length') {
+  if (choice?.finish_reason === 'length') {
+    return { model, usage, outcome: { kind: 'too-long' } };
+  }
+  if (!text) {
     return { model, usage, outcome: { kind: 'empty' } };
   }
 

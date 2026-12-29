@@ -121,22 +121,10 @@ describe('feeds of the agency', () => {
     expect(items.map((item) => item.title)).toEqual(['A & B C', 'D']);
   });
 
-  it('are never read from a private address, also not after a redirect', async () => {
-    const fetched = vi.fn();
-    vi.stubGlobal('fetch', fetched);
+  // After a redirect too, see public-fetch.test.ts.
+  it('are never read from a private address', async () => {
     lookup.mockResolvedValue([{ address: '169.254.169.254' }]);
     await expect(fetchFeed('https://feeds.example.com/x')).rejects.toThrow('private address');
-    expect(fetched).not.toHaveBeenCalled();
-
-    lookup.mockImplementation(async (host: string) => [
-      { address: host === 'public.example.com' ? '93.184.216.34' : '10.0.0.5' },
-    ]);
-    fetched.mockResolvedValue(
-      new Response(null, { status: 302, headers: { location: 'http://inside.example.com/' } })
-    );
-    await expect(fetchFeed('https://public.example.com/x')).rejects.toThrow('private address');
-    expect(fetched).toHaveBeenCalledTimes(1);
-    vi.unstubAllGlobals();
   });
 });
 

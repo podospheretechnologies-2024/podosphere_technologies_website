@@ -17,7 +17,8 @@ const db = vi.hoisted(() => {
     $transaction: vi.fn((work: Promise<unknown>[]) => Promise.all(work)),
   };
 });
-const storage = vi.hoisted(() => ({ removePrivate: vi.fn() }));
+const storage = vi.hoisted(() => ({ removePrivate: vi.fn(), listPrivate: vi.fn() }));
+const redis = vi.hoisted(() => ({ set: vi.fn(), del: vi.fn() }));
 const instagram = vi.hoisted(() => ({
   loadKnownReels: vi.fn(),
   reelVideoUrl: vi.fn(),
@@ -35,6 +36,7 @@ const resolveWatcher = vi.hoisted(() => vi.fn());
 const create = vi.hoisted(() => vi.fn());
 vi.mock('server-only', () => ({}));
 vi.mock('@/shared/lib/prisma', () => ({ prisma: db }));
+vi.mock('@/shared/lib/redis', () => ({ redis }));
 vi.mock('@/shared/server/audit.service', () => ({ logAudit: vi.fn() }));
 vi.mock('@/shared/server/rate-limit', () => ({ assertRateLimitOf: vi.fn() }));
 vi.mock('../../ai/ai-settings.service', () => ({ aiSettingsService: {} }));
@@ -67,6 +69,8 @@ vi.mock('./reel-video', () => ({ saveReelVideo }));
 
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { assertRateLimitOf } from '@/shared/server/rate-limit';
+import { REEL_LIMITS } from '../../../config/research';
 import { reelStudyService } from './study.service';
 
 const SCOPE: ClientScope = { organizationId: 'o1', customerIds: ['c1'] };
@@ -103,6 +107,9 @@ beforeEach(() => {
   instagram.loadKnownReels.mockResolvedValue([KNOWN]);
   instagram.openMetaVideo.mockResolvedValue({ body: 'body', size: 10 });
   saveReelVideo.mockResolvedValue(VIDEO);
+  storage.listPrivate.mockResolvedValue([]);
+  redis.set.mockResolvedValue('OK');
+  redis.del.mockResolvedValue(1);
 });
 
 describe('adding a reel by its link', () => {
@@ -138,6 +145,17 @@ describe('adding a reel by its link', () => {
     expect(instagram.openMetaVideo).not.toHaveBeenCalled();
   });
 
+  it('gets one video when two people press at once', async () => {
+    redis.set.mockResolvedValueOnce(null);
+    await expect(reelStudyService.add(SCOPE, { key: KNOWN.key }, 'u2')).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(instagram.openMetaVideo).not.toHaveBeenCalled();
+    expect(redis.del).not.toHaveBeenCalled();
+    await reelStudyService.add(SCOPE, { key: KNOWN.key }, 'u1');
+    expect(redis.del).toHaveBeenCalledWith(`research:reel-add:c1:${LINK}`);
+  });
+
   it('keeps the link when Instagram does not give the video', async () => {
     instagram.reelVideoUrl.mockRejectedValue(new HttpError(422, 'No video'));
     await expect(reelStudyService.add(SCOPE, { key: KNOWN.key }, 'u1')).rejects.toMatchObject({
@@ -167,6 +185,18 @@ describe('uploading a file', () => {
     });
   });
 
+  it('counts per workspace, and leaves no file when the room was used up meanwhile', async () => {
+    db.socialReelStudy.aggregate
+      .mockResolvedValueOnce({ _sum: { fileSize: 0 } })
+      .mockResolvedValueOnce({ _sum: { fileSize: REEL_LIMITS.workspaceBytes - 5 } });
+    await expect(upload()).rejects.toMatchObject({ status: 409 });
+    expect(storage.removePrivate).toHaveBeenCalledWith(VIDEO.key);
+    vi.mocked(assertRateLimitOf).mockRejectedValueOnce(new HttpError(429, 'Many reels'));
+    saveReelVideo.mockClear();
+    await expect(upload()).rejects.toMatchObject({ status: 429 });
+    expect(saveReelVideo).not.toHaveBeenCalled();
+  });
+
   it('leaves no file behind when it cannot be written down', async () => {
     db.socialReelStudy.create.mockRejectedValue(new Error('database away'));
     await expect(upload()).rejects.toThrow('database away');
@@ -185,7 +215,7 @@ describe('taking a reel apart', () => {
     resolveWatcher.mockResolvedValue({ config: {} });
     jobs.replaceJob.mockResolvedValueOnce('j1').mockResolvedValueOnce(null);
     await reelStudyService.start(SCOPE, 's1', 'u1');
-    expect(jobs.startJobs).toHaveBeenCalledWith(['j1']);
+    expect(jobs.startJobs).toHaveBeenCalledWith(['j1'], { isLong: true });
     await expect(reelStudyService.start(SCOPE, 's1', 'u2')).rejects.toMatchObject({ status: 409 });
     expect(jobs.startJobs).toHaveBeenCalledOnce();
   });
@@ -224,6 +254,23 @@ describe('removing', () => {
   });
 });
 
+describe('files that no reel knows', () => {
+  it('go when they are older than a video is kept, and only those', async () => {
+    const now = new Date('2026-12-29T00:00:00Z');
+    const file = (name: string, days: number) => ({
+      key: `reels/2026/12/${name}.mp4`,
+      changedAt: new Date(now.getTime() - days * 24 * 60 * 60 * 1000),
+    });
+    storage.listPrivate.mockResolvedValue([file('new', 7.5), file('lost', 9), file('known', 9)]);
+    db.socialReelStudy.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ fileKey: 'reels/2026/12/known.mp4' }]);
+    expect(await reelStudyService.sweepVideos(now)).toBe(1);
+    expect(storage.listPrivate).toHaveBeenCalledWith('reels');
+    expect(storage.removePrivate).toHaveBeenCalledExactlyOnceWith('reels/2026/12/lost.mp4');
+  });
+});
+
 describe('saving our version as a draft', () => {
   const updatedAt = new Date('2026-12-29T10:00:00.000Z');
   const version = {
@@ -243,7 +290,8 @@ describe('saving our version as a draft', () => {
     date: '2027-01-05T05:30:00.000Z',
   };
   beforeEach(() => {
-    store.lastVersion.mockResolvedValue({ id: 'j1', updatedAt, version });
+    store.lastVersion.mockResolvedValue({ id: 'j1', updatedAt, version, saving: null });
+    db.socialPost.count.mockResolvedValue(0);
     jobs.saveJob.mockResolvedValue(true);
     db.socialAiTeamJob.updateMany.mockResolvedValue({ count: 1 });
     create.mockResolvedValue({ group: 'g1' });
@@ -279,6 +327,7 @@ describe('saving our version as a draft', () => {
       id: 'j1',
       updatedAt,
       version: { ...version, draftGroup: 'g0' },
+      saving: null,
     });
     db.socialPost.count.mockResolvedValue(1);
     await expect(reelStudyService.makeDraft(SCOPE, 's1', body, 'u1')).rejects.toThrow(/already/);
@@ -290,9 +339,41 @@ describe('saving our version as a draft', () => {
     await expect(reelStudyService.makeDraft(SCOPE, 's1', body, 'u1')).rejects.toThrow(
       'Channel is gone'
     );
+    const { group } = jobs.saveJob.mock.calls[0][1].output.saving;
+    expect(create.mock.calls[0][3]).toBe(group);
     expect(db.socialAiTeamJob.updateMany.mock.calls[0][0].data).toEqual({
       decidedAt: null,
       updatedAt,
+      output: { ...version, saving: { group } },
     });
+  });
+
+  it('finishes the draft of a press that stopped halfway, and makes no second one', async () => {
+    const lost = (since: Date) =>
+      store.lastVersion.mockResolvedValue({
+        id: 'j1',
+        updatedAt,
+        version,
+        saving: { group: 'lost', since: since.toISOString() },
+      });
+    lost(new Date());
+    await expect(reelStudyService.makeDraft(SCOPE, 's1', body, 'u1')).rejects.toThrow(
+      'being saved right now'
+    );
+    lost(new Date(0));
+    db.socialPost.count.mockResolvedValue(1);
+    expect(await reelStudyService.makeDraft(SCOPE, 's1', body, 'u1')).toEqual({ group: 'lost' });
+    expect(create).not.toHaveBeenCalled();
+    expect(db.socialPost.updateMany.mock.calls[0][0]).toMatchObject({
+      where: { group: 'lost', state: 'DRAFT', approvalStep: null },
+      data: { approvalStep: 'INTERNAL' },
+    });
+  });
+
+  it('is on hold while a gap in brackets is open', async () => {
+    await reelStudyService.makeDraft(SCOPE, 's1', { ...body, content: 'Only [PRICE]' }, 'u1');
+    expect(create.mock.calls[0][1].posts[0].values[0].content).toMatch(
+      /^\[HOLD: fill in price\] Only/
+    );
   });
 });

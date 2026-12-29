@@ -41,7 +41,10 @@ function WorkFileLink() {
   );
 }
 
-/** The one button that starts an AI run, with its cost above it. */
+/**
+ * The one button that starts an AI run, with its cost above it. Not a submit button: Enter in a
+ * field must not spend money.
+ */
 export function PressButton({
   clientId,
   amount,
@@ -49,6 +52,7 @@ export function PressButton({
   busyLabel,
   isBusy,
   disabled,
+  onPress,
 }: {
   clientId: string;
   amount: (cost: ResearchCost) => number;
@@ -56,6 +60,7 @@ export function PressButton({
   busyLabel: string;
   isBusy: boolean;
   disabled?: boolean;
+  onPress: () => void;
 }) {
   const { data, error, isLoading } = useResearchCost(clientId);
   return (
@@ -70,7 +75,15 @@ export function PressButton({
         )}
       </p>
       {error && !data && <Problem>The cost is not known now: {errorText(error)}</Problem>}
-      <Button type="submit" variant="ai" disabled={disabled || isBusy || isLoading || !data}>
+      <Button
+        type="button"
+        variant="ai"
+        disabled={disabled || isBusy || isLoading || !data}
+        onClick={({ currentTarget: { form } }) => {
+          // The browser says which field is wrong, as it does for a submit button.
+          if (!form || form.reportValidity()) onPress();
+        }}
+      >
         <Sparkles aria-hidden className="size-4" />
         {isBusy ? busyLabel : label}
       </Button>

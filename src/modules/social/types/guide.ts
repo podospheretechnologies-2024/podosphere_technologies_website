@@ -30,6 +30,8 @@ export interface GuideStatus {
   aiReady: boolean;
   /** Estimate for one free question, in US dollars. 0 when `aiReady` is off. */
   askUsd: number;
+  /** False: the key of the workspace pays. */
+  clientKey: boolean;
 }
 
 export interface GuideAnswer {

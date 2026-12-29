@@ -27,6 +27,8 @@ export const calendarEditSchema = z.object({
     .min(1, 'Write the caption first')
     .max(POST_CONTENT_MAX_LENGTH, 'The caption is too long'),
   brief: z.string().trim().max(2000, 'The notes can have at most 2000 characters'),
+  /** What the person started from, to see that nobody changed it since. */
+  was: z.object({ day: z.string(), caption: z.string(), brief: z.string() }).optional(),
 });
 export type CalendarEditBody = z.infer<typeof calendarEditSchema>;
 

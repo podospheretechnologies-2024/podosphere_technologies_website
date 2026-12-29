@@ -50,6 +50,7 @@ import { prepareVersion, VERSION_SHAPE, versionResult } from '../research/reels/
 import {
   asJson,
   failJob,
+  isWorthAnotherTry,
   loadActiveJobs,
   replaceJob,
   startJobs,
@@ -624,9 +625,7 @@ export const teamRunService = {
       }
     } catch (error) {
       const expected = error instanceof HttpError;
-      // A busy or broken AI service may answer on the next try; everything else would end the same way.
-      const again = !expected || error.status >= 500 || error.status === 429;
-      if (again && !isLastTry) {
+      if (!isLastTry && isWorthAnotherTry(job.kind, error)) {
         await prisma.socialAiTeamJob.updateMany({
           where: { id, status: 'RUNNING' },
           data: { status: 'QUEUED' },

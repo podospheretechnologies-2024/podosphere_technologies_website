@@ -10,7 +10,7 @@ const STOP_WORDS = new Set(
   `a an and any are at be can could do does for from get give go have help how i if in is it its me my need
   of on or our please should so some that the their them then there they this to us want was we what when
   where which who why will with would you your
-  kaise kese kaisey kesey karu karun karoon karna karne kare karen karein karo krna krna kru kro kr kar
+  kaise kese kaisey kesey karni karo karu karun karoon karna karne kare karen karein karo krna krna kru kro kr kar
   karta karte karwana karwaye kiya kia hai hain h he ho hona hota hoti hote hoga tha the thi raha rahi rahe rha
   rhi kya kyu kyun kyon ka ki ke ko k se sey mein me main mai mere mera meri mujhe mjhe hum hume hame hamara
   hamare apna apne apni aur ya par pe pr kaha kahan kha kidhar yaha yahan waha jab tab to toh bhi hi na ne
@@ -25,7 +25,7 @@ const STOP_WORDS = new Set(
 
 /** Words with the same meaning here. The first one stands for all of them. */
 const SAME_WORDS = `
-  add added adding jodna jodu jodo jode joden jodne jodein dalna dalne daalna dalu daalu dale daale dalo daalo daalein lagana lagau lagaye lagaana lagayein insert जोड़ना जोड़ें जोड़ूं जोड़े डालना डालें डालूं लगाना लगाएं
+  add added adding jodna jodu jodo jode joden jodne jodein dalna dalne daalna dalu daalu dale daale dalo daalo daalein bharna bharu bharo bhare bharein lagana lagau lagaye lagaana lagayein insert जोड़ना जोड़ें जोड़ूं जोड़े डालना डालें डालूं लगाना लगाएं
   create make banana banao banaye banau banaana banayein banata banani banaani bnana bnao new naya nayi naye write likhna likho likhu likhwana generate बनाना बनाएं बनाऊं बनाये नया नई लिखना लिखें
   send bhejna bheju bhejo bheje bhejein bhejne bhejni bejna beju भेजना भेजें भेजूं भेजे
   see show view dekhna dekhu dekho dekhe dekhein dikhao dikhana dikhega dikhe dikhta find dhundhna देखना देखें देखूं दिखाओ दिखे ढूंढना
@@ -81,7 +81,10 @@ const SAME_WORDS = `
   dark black डार्क
   theme mode colour color rang थीम रंग
   fail failed error problem nahi nhi nahin nai not फेल एरर नहीं
-  number numbers nambar data नंबर आंकड़े
+  number numbers nambar stats नंबर आंकड़े
+  data info information details jaankari jankari डेटा जानकारी
+  use chalana chalau chalao chalaye chalayein chalaun istemal इस्तेमाल चलाना चलाएं चलाऊं
+  like similar jaisa jaisi jaise aisa aisi aise ऐसी ऐसा जैसी जैसा
   order orders ऑर्डर
   account accounts accont channel channels अकाउंट चैनल
   bulk many multiple saare sabko ढेर सबको
@@ -238,20 +241,33 @@ function matchesOf(typed: string, isLast: boolean, index: GuideIndex): Match[] {
 const KEEP_SHARE = 0.45;
 /** Share of what was asked that an entry has to be about. */
 const MIN_COVERAGE = 0.34;
+/** Words that need a thing: "delete" alone, or without the thing that is meant, asks nothing. */
+const ACTIONS = new Set(['add', 'create', 'send', 'see', 'change', 'delete', 'error', 'band']);
+/** So that "remove a competitor" is near to competitors, not to removing a client. */
+const ELSE_SHARE = 0.6;
+/** From this share on it is the answer, not only something near. */
+const FIT_COVERAGE = 0.66;
 /** What a word that is nowhere in the guide weighs, so that "weather report" is less about reports. */
 const UNKNOWN_WORD = 1.5;
 /** For typing just the name of a page. */
 const NAME_BONUS = 6;
 
-/** Best first; empty when nothing fits. */
-export function searchGuide(index: GuideIndex, question: string, limit = 5): GuideEntry[] {
+export interface GuideFinds {
+  /** Best first; empty when there is nothing near. */
+  entries: GuideEntry[];
+  /** The first one is about what was asked; else they are only near. */
+  fits: boolean;
+}
+
+export function findGuide(index: GuideIndex, question: string, limit = 5): GuideFinds {
   const typed = terms(question);
-  if (typed.length === 0) return [];
+  if (typed.length === 0) return { entries: [], fits: false };
   // While the last word is still being typed there is no space or mark behind it.
   const isOpen = /[\p{L}\p{M}\p{N}]$/u.test(question);
   const matches = typed.map((word, at) =>
     matchesOf(word, isOpen && at === typed.length - 1, index)
   );
+  const isOnlyAction = typed.every((term) => ACTIONS.has(term));
   const known = new Set(matches.flatMap((found) => found.map(({ term }) => term)));
   const asked = matches.reduce(
     (sum, found, at) =>
@@ -267,6 +283,8 @@ export function searchGuide(index: GuideIndex, question: string, limit = 5): Gui
   const scored = index.entries.flatMap(({ entry, weights, phrases, name }) => {
     let score = 0;
     let covered = 0;
+    /** Things that were named and are in the guide, but not in this entry. */
+    let isAboutElse = false;
     for (const found of matches) {
       let best = 0;
       let share = 0;
@@ -279,6 +297,7 @@ export function searchGuide(index: GuideIndex, question: string, limit = 5): Gui
       }
       score += best;
       covered += share;
+      if (!share && found.some(({ term }) => !ACTIONS.has(term))) isAboutElse = true;
     }
     const coverage = covered / asked;
     if (coverage < MIN_COVERAGE) return [];
@@ -292,12 +311,20 @@ export function searchGuide(index: GuideIndex, question: string, limit = 5): Gui
       score += NAME_BONUS;
     // One word asks what something is; more words ask how something is done.
     const kind = entry.isPage ? (typed.length === 1 ? 1.25 : 0.85) : 1;
-    return [{ entry, score: score * (0.5 + coverage / 2) * kind }];
+    const fits = coverage >= FIT_COVERAGE && !isAboutElse && !isOnlyAction;
+    if (isAboutElse) score *= ELSE_SHARE;
+    return [{ entry, fits, score: score * (0.5 + coverage / 2) * kind }];
   });
   scored.sort((a, b) => b.score - a.score);
   const [first] = scored;
-  return scored
-    .filter(({ score }) => score >= first.score * KEEP_SHARE)
-    .slice(0, limit)
-    .map(({ entry }) => entry);
+  return {
+    entries: scored
+      .filter(({ score }) => score >= first.score * KEEP_SHARE)
+      .slice(0, limit)
+      .map(({ entry }) => entry),
+    fits: first?.fits ?? false,
+  };
 }
+
+export const searchGuide = (index: GuideIndex, question: string, limit?: number): GuideEntry[] =>
+  findGuide(index, question, limit).entries;

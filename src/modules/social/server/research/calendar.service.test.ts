@@ -28,12 +28,20 @@ vi.mock('./calendar.run', () => ({
   loadWindows: vi.fn(),
   tomorrowIn: () => '2026-12-30',
 }));
-vi.mock('./report.load', () => ({ countOwnPosts: vi.fn(), countReels: vi.fn() }));
+vi.mock('./report.load', () => ({
+  OWN_POSTS_LABEL: 'Our own posts',
+  countOwnPosts: vi.fn(),
+  countReels: vi.fn(),
+}));
 vi.mock('../ai-team/team.queue', () => ({ enqueueTeamJobs: vi.fn() }));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialIntegration: { findMany: vi.fn() },
-    socialPost: { findMany: vi.fn(async () => []), updateMany: vi.fn() },
+    socialPost: {
+      findMany: vi.fn(async (): Promise<unknown[]> => []),
+      updateMany: vi.fn(),
+      count: vi.fn(async () => 0),
+    },
     socialAiTeamJob: {
       findFirst: vi.fn(async () => (store.job ? structuredClone(store.job) : null)),
       updateMany: vi.fn(async ({ where, data }) => {
@@ -175,6 +183,50 @@ describe('makeDrafts', () => {
     const dates = create.mock.calls.map(([, body]) => body.date);
     expect(new Set(dates).size).toBe(2);
   });
+
+  it('finds a free minute when every full hour of the day is taken', async () => {
+    const start = Date.parse('2027-01-03T18:30:00.000Z'); // Midnight in India
+    vi.mocked(prisma.socialPost.findMany).mockResolvedValueOnce(
+      Array.from({ length: 24 }, (_, hour) => ({
+        publishDate: new Date(start + hour * 3_600_000),
+      })) as never
+    );
+    expect(await save(['a'])).toMatchObject({ made: 1 });
+    // 18:01 in India
+    expect(create.mock.calls[0][1].date).toBe('2027-01-04T12:31:00.000Z');
+  });
+
+  it('finishes the draft of a press that stopped halfway, and makes no second one', async () => {
+    const lost = { savingSince: '2026-12-29T05:00:00Z', savingGroup: 'lost' };
+    vi.useFakeTimers({ now: new Date('2026-12-29T06:00:00Z'), toFake: ['Date'] });
+    put([{ ...planPost('a'), ...lost }]);
+    vi.mocked(prisma.socialPost.count).mockResolvedValueOnce(1);
+    expect(await save(['a'])).toEqual({ made: 1, skipped: [] });
+    vi.useRealTimers();
+    expect(create).not.toHaveBeenCalled();
+    expect(vi.mocked(prisma.socialPost.updateMany).mock.calls[0][0]).toMatchObject({
+      where: { group: 'lost', state: 'DRAFT', approvalStep: null },
+      data: { approvalStep: 'INTERNAL' },
+    });
+    expect(planned()).toEqual([planPost('a', { draftGroup: 'lost' })]);
+  });
+
+  it('writes the group down before the draft is made, and keeps it when that fails', async () => {
+    let written: unknown;
+    create.mockImplementationOnce(async (...args) => {
+      written = planned()[0];
+      expect(args[3]).toBe((written as { savingGroup: string }).savingGroup);
+      throw new Error('gone');
+    });
+    vi.spyOn(console, 'error').mockImplementationOnce(() => undefined);
+    await save(['a']);
+    expect(written).toMatchObject({ savingGroup: expect.any(String) });
+    // Saved after all: words that were changed now would be lost.
+    vi.mocked(prisma.socialPost.count).mockResolvedValueOnce(1);
+    await expect(
+      calendarService.edit(scope, { id: 'a', day: '2027-01-08', caption: 'Mine', brief: '' })
+    ).rejects.toThrow('a draft already');
+  });
 });
 
 describe('edit and start', () => {
@@ -190,6 +242,19 @@ describe('edit and start', () => {
     await expect(
       calendarService.edit(scope, { ...change, day: '2026-12-29' })
     ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('does not write over what somebody else changed meanwhile', async () => {
+    const change = { id: 'a', day: '2027-01-08', caption: 'Mine', brief: '' };
+    const was = { day: '2027-01-04', caption: 'Caption a', brief: 'Film the hands.' };
+    await expect(
+      calendarService.edit(scope, { ...change, was: { ...was, caption: 'Older words' } })
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'Someone changed this post in the meantime. Look at it again.',
+    });
+    await calendarService.edit(scope, { ...change, was });
+    expect(planned().find((post) => post.id === 'a')?.caption).toBe('Mine');
   });
 
   it('starts nothing for a day that is over or when no day is free', async () => {

@@ -3,8 +3,9 @@
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { cn } from '@/shared/lib/cn';
-import { guidePageEntry, guideTourStops } from '../../config/guide';
+import { guidePageEntry, guideRight, guideTourStops } from '../../config/guide';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
+import { usePostRights } from '../../hooks/use-client-rights';
 import { useClientScope } from '../../hooks/use-client-scope';
 import {
   setGuideTrail,
@@ -13,6 +14,7 @@ import {
   useGuideTrail,
   useIsWriting,
 } from '../../hooks/use-guide';
+import { mayLeave } from '../../hooks/use-leave-warning';
 import { GUIDE_LANG_TAG, GUIDE_WORDS } from '../../lib/guide-words';
 import type { GuideEntry } from '../../types/guide';
 import { Disha } from './disha';
@@ -41,6 +43,7 @@ export function Guide({ isMenuOpen, onMenu }: GuideProps) {
   const entries = useGuideEntries();
   const isWriting = useIsWriting();
   const { clients, scopeKey } = useClientScope();
+  const { canDraft, canPublish } = usePostRights();
   const [isOpen, setIsOpen] = useState(false);
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -52,6 +55,14 @@ export function Guide({ isMenuOpen, onMenu }: GuideProps) {
   const lang = GUIDE_LANG_TAG[language];
   const stops = guideTourStops(entries);
   const query = params.toString();
+  const isHigh = HAS_BOTTOM_BOX.test(pathname);
+
+  function noteOf(entry: GuideEntry): string | null {
+    const right = guideRight(entry.id);
+    if (!right || canPublish) return null;
+    if (!canDraft) return words.needsDraft;
+    return right === 'publish' ? words.needsPublish : null;
+  }
 
   useEffect(() => {
     const box = dialog.current;
@@ -78,12 +89,14 @@ export function Guide({ isMenuOpen, onMenu }: GuideProps) {
     setGuideTrail(null);
   }
 
-  function goToStop(step: number) {
+  /** False when the person stays to save what they typed. */
+  function goToStop(step: number): boolean {
     const stop = stops[step];
-    if (!stop) return;
+    if (!stop || !mayLeave()) return false;
     if (isMenuOpen) onMenu(false);
     setGuideTrail({ kind: 'tour', step, nav: stop.nav });
     router.push(stop.href);
+    return true;
   }
 
   /** At once: nothing on the page takes the focus while the panel is open. */
@@ -101,7 +114,7 @@ export function Guide({ isMenuOpen, onMenu }: GuideProps) {
   const tourStop = trail?.kind === 'tour' ? stops[trail.step] : undefined;
   const isTour = trail?.kind === 'tour' && tourStop?.nav === trail.nav;
   const pinned = trail?.kind === 'steps' ? entries.find((entry) => entry.id === trail.id) : null;
-  const card = { language, lang, words, isAside: isWriting, onClose: closeCard };
+  const card = { language, lang, words, isHigh, isAside: isWriting, onClose: closeCard };
 
   return (
     <>
@@ -115,7 +128,7 @@ export function Guide({ isMenuOpen, onMenu }: GuideProps) {
           onStep={goToStop}
         />
       ) : pinned ? (
-        <StepsCard {...card} entry={pinned} />
+        <StepsCard key={pinned.id} {...card} entry={pinned} note={noteOf(pinned)} />
       ) : (
         <button
           ref={button}
@@ -128,9 +141,7 @@ export function Guide({ isMenuOpen, onMenu }: GuideProps) {
           onClick={() => setIsOpen(true)}
           className={cn(
             'border-border bg-surface focus-visible:outline-primary fixed right-4 z-30 flex size-14 items-center justify-center rounded-full border shadow-lg transition hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 motion-safe:hover:-translate-y-0.5 print:hidden',
-            HAS_BOTTOM_BOX.test(pathname)
-              ? 'bottom-44'
-              : 'bottom-[max(1rem,env(safe-area-inset-bottom))]',
+            isHigh ? 'bottom-44' : 'bottom-[max(1rem,env(safe-area-inset-bottom))]',
             isWriting && 'max-md:hidden'
           )}
         >
@@ -158,11 +169,11 @@ export function Guide({ isMenuOpen, onMenu }: GuideProps) {
             language={language}
             words={words}
             titleId={titleId}
+            noteOf={noteOf}
             onLanguage={setLanguage}
             onGo={goToEntry}
             onTour={() => {
-              closePanel();
-              goToStop(0);
+              if (goToStop(0)) closePanel();
             }}
             onClose={closePanel}
           />

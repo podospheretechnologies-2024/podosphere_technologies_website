@@ -134,8 +134,8 @@ export const GUIDE_PAGES: readonly GuideEntry[] = [
         'Jo din chunein, uska kharcha aur results dekhein.',
       ],
       [
-        'Select a campaign to pause it, turn it on or change its daily budget.',
-        'Campaign select karke use pause ya on karein, ya daily budget badlein.',
+        'An owner or admin selects a campaign to pause it, turn it on or change its daily budget.',
+        'Owner ya admin campaign select karke pause ya on karte hain, ya daily budget badalte hain.',
       ],
       [
         'Open “Ads Reporting” for a table you can export.',
@@ -373,7 +373,7 @@ export const GUIDE_PAGES: readonly GuideEntry[] = [
     name: 'Research: Calendar ideas',
     isTab: true,
     words:
-      'calendar ideas content plan post ideas month plan research se|कंटेंट प्लान|पोस्ट आइडिया',
+      'calendar ideas content plan post ideas month plan research se|ai calendar|content calendar|कंटेंट प्लान|पोस्ट आइडिया',
     what: [
       'Calendar ideas plans posts from the research and from your past posts.',
       'Calendar ideas research aur purane posts se naye posts ka plan banata hai.',
@@ -520,8 +520,8 @@ export const GUIDE_PAGES: readonly GuideEntry[] = [
     ],
     things: [
       [
-        'Pick one client and connect its number first.',
-        'Pehle ek client chunein aur uska number jodein.',
+        'Pick one client. An owner or admin connects its number first.',
+        'Ek client chunein. Pehle owner ya admin uska number jodte hain.',
       ],
       ['Answer customers in the chat list.', 'Chat list mein customers ko jawab dein.'],
       [
@@ -774,12 +774,12 @@ export const GUIDE_PAGES: readonly GuideEntry[] = [
         '“Add feed” se feed jodein. Active feed apne aap post kar sakta hai.',
       ],
       [
-        'Connect Google Sheets with “Connect Google Account”.',
-        '“Connect Google Account” se Google Sheets jodein.',
+        'An owner or admin connects Google Sheets with “Connect Google Account”.',
+        'Owner ya admin “Connect Google Account” se Google Sheets jodte hain.',
       ],
       [
-        'Tell another app about new posts with “Add webhook”.',
-        '“Add webhook” se doosri app ko naye post ki khabar dein.',
+        'They can also tell another app about new posts with “Add webhook”.',
+        'Woh “Add webhook” se doosri app ko naye post ki khabar bhi de sakte hain.',
       ],
     ],
   }),

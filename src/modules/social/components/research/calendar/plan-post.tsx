@@ -11,11 +11,15 @@ import { SOCIAL_BASE_PATH } from '../../../config/navigation';
 import { POST_CONTENT_MAX_LENGTH } from '../../../config/posts';
 import { PLAN_FORMAT_LABELS } from '../../../config/research';
 import { useAction } from '../../../hooks/use-ai-team';
-import { editPlanPost, planDayLabel } from '../../../lib/research-report';
+import { useLeaveWarning } from '../../../hooks/use-leave-warning';
+import { editBase, isClash } from '../../../lib/edit-clash';
+import { editPlanPost, planDayLabel, type PlanPostWords } from '../../../lib/research-report';
 import type { PlanPost } from '../../../types/research';
 import { Pill } from '../../growth/growth-ui';
 import { Problem, TextField } from '../../ai-team/team-ui';
+import { PHONE_FIELD } from '../data/add-source';
 import { SourceList } from '../report/source-list';
+import { SavedNow } from '../saved-now';
 
 interface PlanPostCardProps {
   clientId: string;
@@ -25,8 +29,11 @@ interface PlanPostCardProps {
   /** Another post of this client is on that day. */
   isDayBusy: boolean;
   isTicked: boolean;
+  isEditing: boolean;
   canDraft: boolean;
   onTick: () => void;
+  /** Starts or ends a change. A post that is being changed is not ticked. */
+  onEdit: () => void;
   onChanged: () => Promise<unknown>;
 }
 
@@ -36,12 +43,14 @@ export function PlanPostCard({
   startDay,
   isDayBusy,
   isTicked,
+  isEditing,
   canDraft,
   onTick,
+  onEdit,
   onChanged,
 }: PlanPostCardProps) {
   const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [wasTicked, setWasTicked] = useState(false);
   const bodyId = useId();
   const isDraft = post.draftGroup !== null;
   const isOver = !isDraft && post.day < startDay;
@@ -54,7 +63,7 @@ export function PlanPostCard({
             <input
               type="checkbox"
               checked={isTicked}
-              disabled={isOver || editing}
+              disabled={isOver || isEditing}
               onChange={onTick}
               className="accent-primary size-5"
             />
@@ -90,13 +99,14 @@ export function PlanPostCard({
         hidden={!open}
         className="border-border space-y-3 border-t p-3 text-sm sm:px-4"
       >
-        {editing ? (
+        {isEditing ? (
           <EditForm
             clientId={clientId}
             post={post}
             startDay={startDay}
+            wasTicked={wasTicked}
             onChanged={onChanged}
-            onClose={() => setEditing(false)}
+            onClose={onEdit}
           />
         ) : (
           <>
@@ -135,7 +145,13 @@ export function PlanPostCard({
               </Link>
             ) : (
               canDraft && (
-                <Button variant="secondary" onClick={() => setEditing(true)}>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setWasTicked(isTicked);
+                    onEdit();
+                  }}
+                >
                   Change
                 </Button>
               )
@@ -151,27 +167,50 @@ function EditForm({
   clientId,
   post,
   startDay,
+  wasTicked,
   onChanged,
   onClose,
 }: Pick<PlanPostCardProps, 'clientId' | 'post' | 'startDay' | 'onChanged'> & {
+  /** Ticked until the change began. */
+  wasTicked: boolean;
   onClose: () => void;
 }) {
-  const [day, setDay] = useState(post.day);
-  const [caption, setCaption] = useState(post.caption);
-  const [brief, setBrief] = useState(post.brief);
+  const savedNow: PlanPostWords = { day: post.day, caption: post.caption, brief: post.brief };
+  const [started, setStarted] = useState(savedNow);
+  const [typed, setTyped] = useState(savedNow);
+  const [isRefused, setIsRefused] = useState(false);
   const { busy, error, run } = useAction<'save'>();
+  const { base, isNewer } = editBase(started, savedNow, isRefused);
+  const { day, caption, brief } = typed;
+  const set = (change: Partial<PlanPostWords>) => setTyped((now) => ({ ...now, ...change }));
+  useLeaveWarning(day !== base.day || caption !== base.caption || brief !== base.brief);
+
+  async function save() {
+    try {
+      await editPlanPost(clientId, { id: post.id, ...typed, was: base });
+    } catch (saveError) {
+      if (isClash(saveError)) {
+        await onChanged().catch(() => undefined);
+        setIsRefused(true);
+      }
+      throw saveError;
+    }
+    await onChanged();
+  }
+
   return (
     <form
-      className="space-y-3"
+      className={cn('space-y-3', PHONE_FIELD)}
       onSubmit={async (event) => {
         event.preventDefault();
-        const saved = await run('save', async () => {
-          await editPlanPost(clientId, { id: post.id, day, caption, brief });
-          await onChanged();
-        });
-        if (saved) onClose();
+        if (await run('save', save)) onClose();
       }}
     >
+      {wasTicked && (
+        <p className="text-warning">
+          This post is not ticked while you change it. Tick it again when you are done.
+        </p>
+      )}
       <label className="block space-y-1 font-medium">
         <span className="block">Day</span>
         <Input
@@ -179,14 +218,14 @@ function EditForm({
           value={day}
           min={startDay}
           required
-          onChange={(event) => setDay(event.target.value)}
+          onChange={(event) => set({ day: event.target.value })}
           className="font-normal sm:w-56"
         />
       </label>
       <TextField
         label="Caption"
         value={caption}
-        onChange={setCaption}
+        onChange={(next) => set({ caption: next })}
         rows={8}
         maxLength={POST_CONTENT_MAX_LENGTH}
         hint={
@@ -195,8 +234,27 @@ function EditForm({
             : undefined
         }
       />
-      <TextField label="What to make" value={brief} onChange={setBrief} rows={4} maxLength={2000} />
+      <TextField
+        label="What to make"
+        value={brief}
+        onChange={(next) => set({ brief: next })}
+        rows={4}
+        maxLength={2000}
+      />
       <Problem>{error}</Problem>
+      {isNewer && (
+        <SavedNow
+          parts={[
+            ['Day', planDayLabel(base.day)],
+            ['Caption', base.caption],
+            ['What to make', base.brief],
+          ]}
+          onTake={() => {
+            setStarted(base);
+            setTyped(base);
+          }}
+        />
+      )}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={busy !== null || !caption.trim() || !day}>
           {busy ? 'Saving…' : 'Save changes'}

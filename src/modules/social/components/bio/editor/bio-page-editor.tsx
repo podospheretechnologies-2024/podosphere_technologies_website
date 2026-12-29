@@ -98,7 +98,7 @@ export function BioPageEditor({
   const changed = hasChanges(draft, saved);
   const problem = changed ? saveProblem(draft) : null;
   const locked = busy !== null || !canEdit || otherClient;
-  useLeaveWarning(changed);
+  useLeaveWarning(changed, { outlivesClient: true });
 
   function set(patch: DraftPatch) {
     setDraft((current) => ({

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GUIDE_WORDS } from './guide-words';
-import { guideUrl, readTrail, shortUsd, storedText, writeTrail } from './guide.client';
+import { guideUrl, openOrder, readTrail, shortUsd, storedText, writeTrail } from './guide.client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -16,6 +16,14 @@ describe('trail of the guide', () => {
   it('is nothing when the storage holds something else', () => {
     for (const text of ['', 'tour', 'tour:x:calendar', 'steps:', 'steps:<b>', '{"step":1}'])
       expect(readTrail(text)).toBeNull();
+  });
+});
+
+describe('openOrder', () => {
+  it('keeps the dialog that was opened last in front, wherever it stands in the page', () => {
+    expect(openOrder([], ['composer'])).toEqual(['composer']);
+    expect(openOrder(['composer'], ['picker', 'composer'])).toEqual(['composer', 'picker']);
+    expect(openOrder(['composer', 'picker'], ['composer'])).toEqual(['composer']);
   });
 });
 

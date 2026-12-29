@@ -1,7 +1,9 @@
 import 'server-only';
+import type { LookupAddress } from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import { HttpError } from './http-error';
+import { requestAt } from './request-at';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_REDIRECTS = 3;
@@ -52,7 +54,11 @@ function isBlockedAddress(address: string): boolean {
   return blockedAddresses.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
 }
 
-export async function assertPublicUrl(url: URL, { allowPrivate = false } = {}) {
+/** Returns the addresses that were checked; null when nothing was (development only). */
+export async function assertPublicUrl(
+  url: URL,
+  { allowPrivate = false } = {}
+): Promise<LookupAddress[] | null> {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new HttpError(400, 'Only http(s) links can be used');
   }
@@ -60,7 +66,7 @@ export async function assertPublicUrl(url: URL, { allowPrivate = false } = {}) {
     throw new HttpError(400, 'Links with credentials cannot be used');
   }
 
-  if (allowPrivate && process.env.NODE_ENV !== 'production') return;
+  if (allowPrivate && process.env.NODE_ENV !== 'production') return null;
 
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   const addresses = await lookup(hostname, { all: true, verbatim: true }).catch(() => {
@@ -69,9 +75,10 @@ export async function assertPublicUrl(url: URL, { allowPrivate = false } = {}) {
   if (addresses.length === 0 || addresses.some(({ address }) => isBlockedAddress(address))) {
     throw new HttpError(400, 'This link points to a private address and cannot be used');
   }
+  return addresses;
 }
 
-// fetch for URLs typed in by users (pages, feeds, webhooks). Redirects are
+// A request to URLs typed in by users (pages, feeds, webhooks). Redirects are
 // followed by hand so every hop is checked against private addresses.
 export async function fetchPublicUrl(
   startUrl: string,
@@ -87,11 +94,10 @@ export async function fetchPublicUrl(
   let url = new URL(startUrl);
 
   for (let hop = 0; ; hop++) {
-    await assertPublicUrl(url, { allowPrivate });
-    const response = await fetch(url, {
+    const addresses = await assertPublicUrl(url, { allowPrivate });
+    const response = await requestAt(url, addresses, {
       method,
       body,
-      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
       headers: { 'User-Agent': USER_AGENT, ...headers },
     }).catch(() => {

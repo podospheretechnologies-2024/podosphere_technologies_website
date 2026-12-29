@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+vi.mock('../research/research-removal', () => ({ forgetResearch: vi.fn(async () => []) }));
 vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({ APP_URL: 'https://app.test' }) }));
 const { db, audit } = vi.hoisted(() => ({ db: {} as FakeDb, audit: vi.fn() }));
 vi.mock('@/shared/lib/prisma', () => ({

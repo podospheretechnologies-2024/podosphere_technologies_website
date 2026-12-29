@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
+import { cn } from '@/shared/lib/cn';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import {
   PLAN_MAX_POSTS,
@@ -13,6 +14,7 @@ import {
   RESEARCH_LIMITS,
 } from '../../config/research';
 import { useAction } from '../../hooks/use-ai-team';
+import { useLeaveWarning } from '../../hooks/use-leave-warning';
 import { useCalendarPlan } from '../../hooks/use-research-report';
 import { isBusy, plural } from '../../lib/ai-team.client';
 import { startCalendar } from '../../lib/research-report';
@@ -22,6 +24,7 @@ import { Panel } from '../growth/growth-ui';
 import { Problem, TextField } from '../ai-team/team-ui';
 import { PlanPostCard } from './calendar/plan-post';
 import { SaveDrafts } from './calendar/save-drafts';
+import { PHONE_FIELD } from './data/add-source';
 import { JobState, LoadState, PressButton, ReadList } from './report/press-ui';
 import type { ResearchTabProps } from './research-page';
 
@@ -106,24 +109,16 @@ function StartForm({
   const [weeks, setWeeks] = useState('2');
   const [perWeek, setPerWeek] = useState('3');
   const [wish, setWish] = useState('');
+  /** What the last start took with it: typed, but not lost. */
+  const [sent, setSent] = useState('');
   const { busy, error, run } = useAction<'start'>();
+  useLeaveWarning(wish.trim() !== '' && wish !== sent);
   const working = isBusy(overview.job);
   const posts = Math.min(PLAN_MAX_POSTS, Number(weeks) * Number(perWeek));
   return (
     <form
-      className="border-border space-y-4 border-t pt-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void run('start', async () => {
-          await startCalendar(clientId, {
-            from,
-            weeks: Number(weeks),
-            perWeek: Number(perWeek),
-            wish,
-          });
-          await onStarted();
-        });
-      }}
+      className={cn('border-border space-y-4 border-t pt-4', PHONE_FIELD)}
+      onSubmit={(event) => event.preventDefault()}
     >
       <label className="block space-y-1 text-sm font-medium">
         <span className="block">Start day</span>
@@ -174,6 +169,18 @@ function StartForm({
         busyLabel="Making the plan…"
         isBusy={working || busy !== null}
         disabled={!from}
+        onPress={() =>
+          void run('start', async () => {
+            await startCalendar(clientId, {
+              from,
+              weeks: Number(weeks),
+              perWeek: Number(perWeek),
+              wish,
+            });
+            setSent(wish);
+            await onStarted();
+          })
+        }
       />
       {overview.result && !working && (
         <p className="text-muted-foreground text-xs">
@@ -184,6 +191,9 @@ function StartForm({
     </form>
   );
 }
+
+const toggled = (ids: readonly string[], id: string) =>
+  ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id];
 
 function PlanList({
   clientId,
@@ -199,7 +209,11 @@ function PlanList({
   onChanged: () => Promise<unknown>;
 }) {
   const [ticked, setTicked] = useState<string[]>([]);
-  const open = plan.posts.filter((post) => !post.draftGroup && post.day >= overview.startDay);
+  /** Posts that are being changed. They would be saved with their old words, so none is ticked. */
+  const [editing, setEditing] = useState<string[]>([]);
+  const open = plan.posts.filter(
+    (post) => !post.draftGroup && post.day >= overview.startDay && !editing.includes(post.id)
+  );
   // A post that somebody saved or whose day is over is not ticked any more.
   const picked = open.filter((post) => ticked.includes(post.id));
   const allTicked = open.length > 0 && picked.length === open.length;
@@ -229,12 +243,13 @@ function PlanList({
             startDay={overview.startDay}
             isDayBusy={overview.busyDays.includes(post.day)}
             isTicked={picked.some((item) => item.id === post.id)}
+            isEditing={editing.includes(post.id)}
             canDraft={canDraft}
-            onTick={() =>
-              setTicked((now) =>
-                now.includes(post.id) ? now.filter((id) => id !== post.id) : [...now, post.id]
-              )
-            }
+            onTick={() => setTicked((now) => toggled(now, post.id))}
+            onEdit={() => {
+              setTicked((now) => now.filter((id) => id !== post.id));
+              setEditing((now) => toggled(now, post.id));
+            }}
             onChanged={onChanged}
           />
         ))}

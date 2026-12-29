@@ -24,6 +24,7 @@ const panel = (over: Partial<ComponentProps<typeof GuidePanel>> = {}) =>
       language="en"
       words={words}
       titleId="t"
+      noteOf={() => null}
       onLanguage={nothing}
       onGo={nothing}
       onTour={nothing}
@@ -70,6 +71,21 @@ describe('panel', () => {
 });
 
 describe('answer', () => {
+  it('says which right is missing', () => {
+    const html = renderToStaticMarkup(
+      <GuideAnswerItem
+        entry={entry}
+        language="en"
+        words={words}
+        note={words.needsDraft}
+        isOpen
+        onToggle={nothing}
+        onGo={nothing}
+      />
+    );
+    expect(html).toContain('You need the “Draft posts” right');
+  });
+
   it('has its steps and one link to a page of the app', () => {
     const html = renderToStaticMarkup(
       <GuideAnswerItem
@@ -90,15 +106,17 @@ describe('answer', () => {
 
 describe('free question', () => {
   it('says its cost below the button', () => {
-    const html = ask('c1', { aiReady: true, askUsd: 0.0042 });
+    const html = ask('c1', { aiReady: true, askUsd: 0.0042, clientKey: true });
     expect(html).toContain('Ask Disha');
-    expect(html).toContain('About $0.004');
+    expect(html).toContain('About $0.004, on the client’s own AI key.');
+    const shared = ask('c1', { aiReady: true, askUsd: 0.0042, clientKey: false });
+    expect(shared).toContain('on the AI key of your workspace.');
   });
 
   it('has no button without a client or a key, and says why', () => {
     expect(ask(null)).toContain('pick one client');
     expect(ask(null)).not.toContain('Ask Disha');
-    const html = ask('c1', { aiReady: false, askUsd: 0 });
+    const html = ask('c1', { aiReady: false, askUsd: 0, clientKey: false });
     expect(html).toContain('need an AI key');
     expect(html).not.toContain('Ask Disha');
   });
@@ -106,7 +124,14 @@ describe('free question', () => {
 
 describe('cards on the page', () => {
   const stops = guideTourStops(GUIDE_ENTRIES);
-  const card = { language: 'en', lang: 'en', words, isAside: false, onClose: nothing } as const;
+  const card = {
+    language: 'en',
+    lang: 'en',
+    words,
+    isHigh: false,
+    isAside: false,
+    onClose: nothing,
+  } as const;
   const tour = (step: number) =>
     renderToStaticMarkup(
       <TourCard
@@ -131,5 +156,8 @@ describe('cards on the page', () => {
     const html = renderToStaticMarkup(<StepsCard {...card} entry={entry} />);
     expect(html).toContain('Set the date and time.');
     expect(html).toContain('>Done<');
+    expect(html).toContain('aria-label="Fold"');
+    expect(html).toContain('data-guide-card="open"');
+    expect(html.match(/aria-current="step"/g)).toHaveLength(1);
   });
 });

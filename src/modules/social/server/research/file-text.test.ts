@@ -1,3 +1,4 @@
+import { deflateSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
@@ -15,17 +16,30 @@ import {
 
 /** The smallest PDF with one line of text on each page. */
 function makePdf(pages: readonly string[]): Uint8Array {
+  return pdfOf(
+    pages.map((text) => ({ stream: text ? `BT /F1 12 Tf 40 700 Td (${text}) Tj ET` : '' }))
+  );
+}
+
+/** 300 KB on the disk, two million words once it is open. */
+function bombPdf(): Uint8Array {
+  const words = Array.from(
+    { length: 100 },
+    (_, index) => `1 0 0 1 ${40 + (index % 50) * 9} ${700 - index * 3} Tm (ab) Tj `
+  ).join('');
+  const text = `BT /F1 12 Tf ${words.repeat(20_000)}ET`;
+  return pdfOf([{ stream: deflateSync(text).toString('latin1'), filter: '/Filter /FlateDecode' }]);
+}
+
+function pdfOf(pages: readonly { stream: string; filter?: string }[]): Uint8Array {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    ...pages.flatMap((text, i) => {
-      const stream = text ? `BT /F1 12 Tf 40 700 Td (${text}) Tj ET` : '';
-      return [
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents ${5 + i * 2} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
-        `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
-      ];
-    }),
+    ...pages.flatMap(({ stream, filter = '' }, i) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents ${5 + i * 2} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+      `<< /Length ${stream.length} ${filter} >>\nstream\n${stream}\nendstream`,
+    ]),
   ];
   let body = '%PDF-1.4\n';
   const offsets = objects.map((object, index) => {
@@ -37,7 +51,7 @@ function makePdf(pages: readonly string[]): Uint8Array {
   body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
   body += offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('');
   body += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  return new TextEncoder().encode(body);
+  return new Uint8Array(Buffer.from(body, 'latin1'));
 }
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -66,13 +80,30 @@ describe('readPdfText', () => {
   });
 
   it('stops when it takes too long and says how far it came', async () => {
-    let time = 0;
     const pages = Array.from({ length: 12 }, (_, index) => `${index + 1}. ${LINE}`);
-    const { text, note } = await readPdfText(makePdf(pages), () => (time += 25_000));
+    const { text, note } = await readPdfText(makePdf(pages), 0);
     expect(text).toContain('5. Loose');
     expect(text).not.toContain('6. Loose');
     expect(note).toBe('Read up to page 5 of 12.');
   });
+
+  it('refuses a small file that unpacks to a lot, and the website goes on meanwhile', async () => {
+    const pdf = bombPdf();
+    expect(pdf.byteLength).toBeLessThan(500_000);
+    let last = performance.now();
+    let longest = 0;
+    const clock = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last);
+      last = performance.now();
+    }, 10);
+    const reading = readPdfText(pdf);
+    // One at a time: a second one would need the same again.
+    await expect(readPdfText(makePdf([LINE]))).rejects.toMatchObject({ status: 503 });
+    await expect(reading).rejects.toThrow('too heavy');
+    clearInterval(clock);
+    expect(longest).toBeLessThan(1000);
+    expect((await readPdfText(makePdf([LINE]))).text).toBe(LINE);
+  }, 40_000);
 });
 
 describe('decodeText', () => {

@@ -2,8 +2,10 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type SocialAiTeamJob, type SocialAiTeamJobKind } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
+import { HttpError } from '@/shared/server/http-error';
 import type { ClientMessageLanguage, MadeFormat } from '../../config/ai-team';
 import type { TeamJobInfo, TeamJobState } from '../../types/ai-team';
+import { UnusableAnswerError } from '../ai/unusable-answer';
 import { enqueueTeamJobs } from './team.queue';
 
 /** What the person asked for, per kind of job. Stored as `request`. */
@@ -163,11 +165,29 @@ export async function replaceJob(
   }
 }
 
-/** Hands jobs to the worker. When the queue is down they say so, instead of waiting forever. */
-export async function startJobs(ids: readonly string[]): Promise<void> {
+/** Kinds that take minutes and cost the most. They have a queue of their own. */
+const LONG_KINDS: readonly SocialAiTeamJobKind[] = ['REPORT', 'CALENDAR', 'REEL'];
+
+/**
+ * A busy or broken AI service may answer on the next try; everything else would end the same way.
+ * Long work whose answer came too late or could not be used was paid for: a person decides again.
+ */
+export function isWorthAnotherTry(kind: SocialAiTeamJobKind, error: unknown): boolean {
+  if (LONG_KINDS.includes(kind) && error instanceof UnusableAnswerError) return false;
+  return !(error instanceof HttpError) || error.status >= 500 || error.status === 429;
+}
+
+/**
+ * Hands jobs to the worker. When the queue is down they say so, instead of waiting forever.
+ * `isLong`: for a report, a calendar or a reel.
+ */
+export async function startJobs(
+  ids: readonly string[],
+  { isLong = false }: { isLong?: boolean } = {}
+): Promise<void> {
   if (ids.length === 0) return;
   try {
-    await enqueueTeamJobs(ids);
+    await enqueueTeamJobs(ids, isLong);
   } catch (error) {
     for (const id of ids) await failJob(id, 'It could not start. Try again in a minute.');
     throw error;

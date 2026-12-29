@@ -1,7 +1,7 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream, openAsBlob } from 'node:fs';
-import { mkdir, open, readFile, rm } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -79,6 +79,35 @@ export class LocalStorage implements StorageProvider {
 
   async removePrivate(key: string): Promise<void> {
     await this.removeFrom(this.privateDirectory, key);
+  }
+
+  async listPrivate(folder: 'reels'): Promise<{ key: string; changedAt: Date }[]> {
+    const root = this.privateDirectory;
+    const entries = await readdir(/* turbopackIgnore: true */ path.join(root, folder), {
+      recursive: true,
+      withFileTypes: true,
+    }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []; // Nothing was ever saved there.
+      throw error;
+    });
+    const files: { key: string; changedAt: Date }[] = [];
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const filePath = path.join(entry.parentPath, entry.name);
+      const key = path.relative(root, filePath).split(path.sep).join('/');
+      const found = await stat(/* turbopackIgnore: true */ filePath).catch(() => null);
+      if (found && resolveLocalFilePath(root, key)) files.push({ key, changedAt: found.mtime });
+    }
+    return files;
+  }
+
+  async freeBytes(): Promise<number | null> {
+    try {
+      const { bavail, bsize } = await statfs(/* turbopackIgnore: true */ this.uploadDirectory);
+      return bavail * bsize;
+    } catch {
+      return null;
+    }
   }
 
   private get privateDirectory(): string {

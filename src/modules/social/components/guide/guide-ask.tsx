@@ -71,7 +71,9 @@ export function GuideAsk({
       >
         {busy ? words.thinking : words.askAi}
       </Button>
-      <p className="text-muted-foreground text-xs">{words.cost(shortUsd(status.askUsd))}</p>
+      <p className="text-muted-foreground text-xs">
+        {words.cost(shortUsd(status.askUsd), status.clientKey)}
+      </p>
       <Problem>{error}</Problem>
     </div>
   );

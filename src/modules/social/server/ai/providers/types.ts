@@ -59,7 +59,12 @@ export interface ProviderUsage {
 export interface StructuredResult {
   model: string;
   usage: ProviderUsage;
-  outcome: { kind: 'ok'; parsed: unknown } | { kind: 'refusal' } | { kind: 'empty' };
+  outcome:
+    | { kind: 'ok'; parsed: unknown }
+    | { kind: 'refusal' }
+    /** Cut off at the limit of what one answer can hold. */
+    | { kind: 'too-long' }
+    | { kind: 'empty' };
 }
 
 export type StructuredFn = (cfg: ResolvedAiConfig, ask: StructuredAsk) => Promise<StructuredResult>;

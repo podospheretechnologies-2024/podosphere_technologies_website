@@ -32,4 +32,8 @@ export interface StorageProvider {
   /** Like `open`, for a private file: a big video that is sent on or played in parts. */
   openPrivate(key: string): Promise<Blob>;
   removePrivate(key: string): Promise<void>;
+  /** Every file in a private folder, also what a stopped upload left there. */
+  listPrivate(folder: 'reels'): Promise<{ key: string; changedAt: Date }[]>;
+  /** Room left on the disk in bytes; null when that cannot be known. */
+  freeBytes(): Promise<number | null>;
 }

@@ -10,6 +10,8 @@ import { planService } from '../billing/plan.service';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { logAudit } from '@/shared/server/audit.service';
 import { creatorRemovalService } from '../creators/creator-removal.service';
+import { forgetResearch } from '../research/research-removal';
+import { getStorage } from '../storage/storage.factory';
 import { advanceOnboardingStep } from './onboarding-progress';
 import {
   CHANNEL_MAPPING_SELECT,
@@ -408,6 +410,7 @@ export const customerService = {
    * reassigned, and kill portal/magic-link access. Does NOT disconnect Meta/Google tokens or
    * wipe posts/media — those stay on the org as unlinked history.
    * What was agreed with creators is deleted: their contact details must not outlive the work.
+   * So is what was collected and made on the Research page.
    */
   async softDeleteClient(organizationId: string, customerId: string) {
     const customer = await prisma.socialCustomer.findFirst({
@@ -417,6 +420,7 @@ export const customerService = {
     if (!customer) throw new HttpError(404, 'Client not found');
 
     const now = new Date();
+    let videos: string[] = [];
     await prisma.$transaction(async (tx) => {
       // R6 unmap: the channels go back to Unassigned, and so do the rows that came from them.
       const channels = await tx.socialIntegration.findMany({
@@ -447,6 +451,7 @@ export const customerService = {
       await tx.socialReviewCard.deleteMany({ where: { organizationId, customerId } });
       // Other people's contact details and terms: with the client gone, nobody can see or delete them.
       await creatorRemovalService.forgetClient(tx, organizationId, customerId);
+      videos = await forgetResearch(tx, { organizationId, customerId });
       await tx.socialCustomer.update({
         where: { id: customerId },
         // Free the portal id so the Operations portal can link another client to it.
@@ -457,6 +462,12 @@ export const customerService = {
     await deleteClientVoices(customerId).catch((error: unknown) =>
       console.error('[clients] copied voices were not deleted', customerId, error)
     );
+    for (const key of videos) {
+      // The nightly clean-up takes what stays here.
+      await getStorage()
+        .removePrivate(key)
+        .catch((error: unknown) => console.error('[clients] a reel was not deleted', key, error));
+    }
 
     return { id: customer.id, name: customer.name, deletedAt: now.toISOString() };
   },

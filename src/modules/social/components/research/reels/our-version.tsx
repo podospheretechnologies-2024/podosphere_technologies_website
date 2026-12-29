@@ -7,6 +7,7 @@ import { Button } from '@/shared/components/ui/button';
 import { MADE_LIMITS } from '../../../config/ai-team';
 import { SOCIAL_BASE_PATH } from '../../../config/navigation';
 import { useAction } from '../../../hooks/use-ai-team';
+import { useLeaveWarning } from '../../../hooks/use-leave-warning';
 import { isBusy, keyOwner } from '../../../lib/ai-team.client';
 import { versionText } from '../../../lib/research-reels';
 import { makeVersion, stopVersion } from '../../../lib/research-reels.client';
@@ -29,6 +30,7 @@ export function OurVersion({ clientId, reel, overview, canDraft, onChanged }: Ou
   const [wish, setWish] = useState('');
   const [drafting, setDrafting] = useState(false);
   const { busy, error, run } = useAction<'make' | 'stop'>();
+  useLeaveWarning(wish.trim() !== '');
   const job = reel.version?.job ?? null;
   const result = reel.version?.result ?? null;
   const inFile = job?.state === 'NEEDS_ANSWER';

@@ -15,7 +15,9 @@ vi.mock('@/shared/lib/prisma', () => ({
 }));
 vi.mock('./team.queue', () => ({ enqueueTeamJobs: vi.fn() }));
 
-import { failJob } from './team-jobs';
+import { HttpError } from '@/shared/server/http-error';
+import { UnusableAnswerError } from '../ai/unusable-answer';
+import { failJob, isWorthAnotherTry } from './team-jobs';
 
 const job = {
   id: 'new',
@@ -72,5 +74,18 @@ describe('failJob', () => {
     jobs.updateMany.mockResolvedValue({ count: 0 });
     await failJob('new', 'Too late.');
     expect(jobs.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('isWorthAnotherTry', () => {
+  it('never pays twice by itself for a long answer that was too late or unusable', () => {
+    const late = new UnusableAnswerError(504, 'Too late');
+    const busy = new HttpError(503, 'Overloaded');
+    expect(isWorthAnotherTry('REPORT', late)).toBe(false);
+    expect(isWorthAnotherTry('REEL', new UnusableAnswerError(502, 'Cut off'))).toBe(false);
+    expect(isWorthAnotherTry('MAKE', late)).toBe(true);
+    expect(isWorthAnotherTry('CALENDAR', busy)).toBe(true);
+    expect(isWorthAnotherTry('REPORT', new Error('Database away'))).toBe(true);
+    expect(isWorthAnotherTry('MAKE', new HttpError(422, 'No'))).toBe(false);
   });
 });

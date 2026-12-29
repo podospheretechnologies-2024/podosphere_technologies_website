@@ -60,9 +60,16 @@ export const addSourceSchema = z.discriminatedUnion('kind', [
 export type AddSourceBody = z.infer<typeof addSourceSchema>;
 
 export const editSourceSchema = z
-  .object({ title: title.optional(), text: text.optional() })
+  .object({
+    title: title.optional(),
+    text: text.optional(),
+    /** What the person started from, to see that nobody changed it since. */
+    was: z.object({ title: z.string(), text: z.string() }).optional(),
+  })
   .refine((body) => body.title !== undefined || body.text !== undefined, 'Nothing was changed');
 export type EditSourceBody = z.infer<typeof editSourceSchema>;
+
+const CHANGED_MEANWHILE = 'Someone changed this in the meantime. Look at it again.';
 
 const ownedBy = ({ organizationId, customerId }: TeamTenant) => ({ organizationId, customerId });
 
@@ -80,6 +87,12 @@ async function assertRoom(tenant: TeamTenant) {
     409,
     `At most ${SOURCE_LIMITS.count} notes, links and files for one client. Remove one first.`
   );
+}
+
+async function findSource(tenant: TeamTenant, id: string) {
+  const row = await prisma.socialResearchSource.findFirst({ where: { ...ownedBy(tenant), id } });
+  if (!row) throw new HttpError(404, 'This is not there any more. Load the page again.');
+  return row;
 }
 
 function countRead({ organizationId }: TeamTenant) {
@@ -236,12 +249,8 @@ export const sourceService = {
   },
 
   async detail(tenant: TeamTenant, id: string): Promise<ResearchSourceDetail> {
-    const row = await prisma.socialResearchSource.findFirst({
-      where: { ...ownedBy(tenant), id },
-      select: { id: true, kind: true, title: true, url: true, text: true },
-    });
-    if (!row) throw new HttpError(404, 'This is not there any more. Load the page again.');
-    return row;
+    const { id: sourceId, kind, title: name, url, text: words } = await findSource(tenant, id);
+    return { id: sourceId, kind, title: name, url, text: words };
   },
 
   async add(tenant: TeamTenant, body: AddSourceBody, userId: string): Promise<void> {
@@ -311,9 +320,13 @@ export const sourceService = {
   },
 
   async edit(tenant: TeamTenant, id: string, body: EditSourceBody): Promise<void> {
-    const source = await this.detail(tenant, id);
+    const source = await findSource(tenant, id);
     if (body.text !== undefined && source.kind !== 'NOTE') {
       throw new HttpError(400, 'Only the text of a note can be changed');
+    }
+    const { was } = body;
+    if (was && (was.title !== source.title || was.text !== source.text)) {
+      throw new HttpError(409, CHANGED_MEANWHILE);
     }
     const kept = body.text === undefined ? null : keepWithinLimit(body.text);
     const name =
@@ -321,10 +334,11 @@ export const sourceService = {
         ? undefined
         : body.title ||
           (source.kind === 'NOTE' ? titleFrom(kept?.text ?? source.text) : source.title);
-    await prisma.socialResearchSource.updateMany({
-      where: { ...ownedBy(tenant), id },
+    const { count: changed } = await prisma.socialResearchSource.updateMany({
+      where: { ...ownedBy(tenant), id, updatedAt: source.updatedAt },
       data: { ...(name ? { title: name } : {}), ...(kept ? { text: kept.text } : {}) },
     });
+    if (changed === 0) throw new HttpError(409, CHANGED_MEANWHILE);
   },
 
   async remove(tenant: TeamTenant, id: string): Promise<void> {
@@ -340,6 +354,8 @@ export interface SourceText {
   kind: ResearchSourceItem['kind'];
   url: string | null;
   text: string;
+  /** Only the first part fitted. */
+  isCut: boolean;
 }
 
 /** Short texts stay whole, and what they leave is shared by the long ones. */
@@ -371,6 +387,10 @@ export async function loadSourceTexts(
     budget
   );
   return rows
-    .map((row, index) => ({ ...row, text: cutText(row.text, shares[index]) }))
+    .map((row, index) => ({
+      ...row,
+      text: cutText(row.text, shares[index]),
+      isCut: shares[index] < row.text.length,
+    }))
     .filter(({ text }) => text.length > 0);
 }

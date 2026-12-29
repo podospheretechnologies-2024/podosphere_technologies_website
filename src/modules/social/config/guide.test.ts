@@ -11,6 +11,7 @@ import {
   guidePageEntry,
   guidePlace,
   guideQuestions,
+  guideRight,
   guideTourStops,
   visibleGuideEntries,
 } from './guide';
@@ -128,6 +129,16 @@ describe('visibleGuideEntries', () => {
     expect(visibleGuideEntries('MEMBER', true).some(({ nav }) => nav === 'meta-ads')).toBe(true);
     expect(visibleGuideEntries('OWNER')).toHaveLength(GUIDE_ENTRIES.length);
     expect(visibleGuideEntries('ADMIN')).toHaveLength(GUIDE_ENTRIES.length);
+  });
+});
+
+describe('guideRight', () => {
+  it('knows which right a job needs', () => {
+    expect(guideRight('schedule-post')).toBe('publish');
+    expect(guideRight('client-data')).toBe('draft');
+    expect(guideRight('theme')).toBeNull();
+    // Every id in the list is an entry.
+    expect(GUIDE_ENTRIES.filter(({ id }) => guideRight(id))).toHaveLength(22);
   });
 });
 

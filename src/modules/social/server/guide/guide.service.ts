@@ -12,6 +12,7 @@ import { GUIDE_LIMITS, guidePageEntry, guidePlace, visibleGuideEntries } from '.
 import type { GuideAnswer, GuideStatus } from '../../types/guide';
 import { aiSettingsService } from '../ai/ai-settings.service';
 import { askAI, costFromTokenSums } from '../ai/claude.client';
+import { planService } from '../billing/plan.service';
 import {
   cleanGuideAnswer,
   GuideAnswerFormat,
@@ -44,22 +45,38 @@ function openPlace(path: string, entries: Parameters<typeof guidePageEntry>[0]):
   return entry && guidePlace(entry);
 }
 
+const planHasAi = (organizationId: string) =>
+  planService.assertFeature(organizationId, 'ai').then(
+    () => true,
+    (error) => {
+      if (error instanceof HttpError) return false;
+      throw error;
+    }
+  );
+
 export const guideService = {
   /** Free questions need a client, because its key and its budget pay for them. */
   async status(scope: ClientScope): Promise<GuideStatus> {
-    if (!singleAssignedCustomerId(scope) || !(await aiSettingsService.isTextConfigured(scope)))
-      return { aiReady: false, askUsd: 0 };
-    const [{ model }, { entries }] = await Promise.all([
+    if (
+      !singleAssignedCustomerId(scope) ||
+      !(await planHasAi(scope.organizationId)) ||
+      !(await aiSettingsService.isTextConfigured(scope))
+    ) {
+      return { aiReady: false, askUsd: 0, clientKey: false };
+    }
+    const [{ model }, { entries }, clientKey] = await Promise.all([
       aiSettingsService.resolveTextConfig(scope),
       entriesFor(scope),
+      aiSettingsService.isClientOwnedTextConfigured(scope),
     ]);
-    return { aiReady: true, askUsd: costFromTokenSums(model, guideTokens(entries)) };
+    return { aiReady: true, askUsd: costFromTokenSums(model, guideTokens(entries)), clientKey };
   },
 
   /** Nothing is stored but the usage row of `askAI`. */
   async ask(scope: ClientScope, { question, path, language }: GuideQuestion): Promise<GuideAnswer> {
     if (!singleAssignedCustomerId(scope))
       throw new HttpError(400, 'Pick one client at the top first. Then you can ask freely.');
+    await planService.assertFeature(scope.organizationId, 'ai');
     if (!(await aiSettingsService.isTextConfigured(scope)))
       throw new HttpError(
         409,

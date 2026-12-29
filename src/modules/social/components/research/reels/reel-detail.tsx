@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { SOCIAL_BASE_PATH } from '../../../config/navigation';
 import { useAction } from '../../../hooks/use-ai-team';
+import { mayLeave } from '../../../hooks/use-leave-warning';
 import { useReel } from '../../../hooks/use-research-reels';
 import { errorText, isBusy, keyOwner } from '../../../lib/ai-team.client';
 import { breakdownText, lengthLabel } from '../../../lib/research-reels';
@@ -53,7 +54,7 @@ export function ReelDetail({
       tabIndex={-1}
       className="scroll-mt-4 space-y-5 outline-none"
     >
-      <Button variant="ghost" onClick={onClose} className="-ml-2">
+      <Button variant="ghost" onClick={() => mayLeave() && onClose()} className="-ml-2">
         <ArrowLeft aria-hidden className="size-4" />
         All reels
       </Button>

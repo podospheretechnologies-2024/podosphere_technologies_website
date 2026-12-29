@@ -34,10 +34,11 @@ export function addFile(clientId: string, file: File, options?: UploadOptions): 
   return uploadFile(url(clientId, '/data/file'), file, headers, options);
 }
 
+/** `was` is what the change was made to; the server refuses it when that is no longer there. */
 export function editSource(
   clientId: string,
   id: string,
-  change: { title?: string; text?: string }
+  change: { title?: string; text?: string; was: { title: string; text: string } }
 ): Promise<void> {
   return send(sourceUrl(clientId, id), 'PATCH', change);
 }

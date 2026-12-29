@@ -80,7 +80,7 @@ function SocialShellBody({ children, userName, organizationName }: SocialShellPr
   return (
     <div
       className={cn(
-        'theme-social bg-background text-foreground relative flex min-h-screen flex-col p-3',
+        'theme-social bg-background text-foreground group/shell relative flex min-h-screen flex-col p-3',
         theme === 'light' && 'theme-social-light'
       )}
     >
@@ -175,7 +175,10 @@ function SocialShellBody({ children, userName, organizationName }: SocialShellPr
             {navItem?.showChannelsPanel && (
               <ChannelsPanel onCreatePost={canDraft ? () => setComposerOpen(true) : undefined} />
             )}
-            <main className="bg-surface min-w-0 flex-1 overflow-y-auto p-5 pb-24">{children}</main>
+            {/* Room at the end while a card of the guide lies over the page. */}
+            <main className="bg-surface min-w-0 flex-1 overflow-y-auto p-5 pb-24 group-has-[[data-guide-card=folded]]/shell:pb-36 group-has-[[data-guide-card=open]]/shell:pb-[55dvh] print:pb-24!">
+              {children}
+            </main>
           </div>
         </div>
       </div>

@@ -19,6 +19,7 @@ vi.mock('@/shared/lib/prisma', () => ({
   },
 }));
 
+import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { emptyBrandKit } from '../../config/brand-kit';
 import { brandKitService } from './brand-kit.service';
@@ -84,5 +85,20 @@ describe('a video', () => {
   it('is not even mentioned in a call without one', async () => {
     await askClaude({ ...ASK, brandKit: 'omit' });
     expect(vi.mocked(generateStructured).mock.calls[0][1]).not.toHaveProperty('video');
+  });
+});
+
+describe('an answer that cannot be used', () => {
+  it('is written down with its cost, and says in words what was wrong', async () => {
+    vi.mocked(prisma.socialAiUsage.create).mockClear();
+    vi.mocked(generateStructured).mockResolvedValueOnce({
+      model: 'claude-opus-5',
+      usage: { inputTokens: 5, outputTokens: 16000, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      outcome: { kind: 'too-long' },
+    });
+    await expect(askClaude({ ...ASK, brandKit: 'omit' })).rejects.toThrow('too long');
+    expect(vi.mocked(prisma.socialAiUsage.create).mock.calls[0][0].data).toMatchObject({
+      outputTokens: 16000,
+    });
   });
 });
