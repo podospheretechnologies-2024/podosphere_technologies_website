@@ -126,6 +126,9 @@ function customerAdAccounts(organizationId: string, customerId: string) {
   });
 }
 
+/** The job reads every account at least once a day. Numbers older than this lack days. */
+const GOOGLE_TOO_OLD_MS = 36 * 60 * 60_000;
+
 const NO_GOOGLE_ADS = {
   hasGoogleAds: false,
   currency: null as string | null,
@@ -146,8 +149,13 @@ function missingGoogleDays(
   to: string
 ): string | null {
   if (savedFrom) return savedOnlyFrom(savedFrom);
-  if (!readAt || to >= todayIn(account.timeZone)) return null;
-  if (new Date(readAt) >= zonedDayRange(from, to, account.timeZone).lt) return null;
+  if (!readAt) return null;
+  // A period that still runs is never complete, but the last days of it must not be missing.
+  const enough =
+    to >= todayIn(account.timeZone)
+      ? Date.now() - GOOGLE_TOO_OLD_MS
+      : +zonedDayRange(from, to, account.timeZone).lt;
+  if (+new Date(readAt) >= enough) return null;
   return `Google Ads was last read on ${instantDayLabel(readAt, account.timeZone)}, before these dates ended.`;
 }
 
@@ -177,12 +185,20 @@ async function googleAdsForDesk(
 
   try {
     const scope = organizationScope(organizationId, customerId);
-    const overview = await googleAdsService.overview(scope, accounts[0]!.googleCustomerId, {
-      mode: 'range',
-      since: from,
-      until: to,
-    });
-    const missing = missingGoogleDays(overview, from, to);
+    const read = (options?: { fresh: true }) =>
+      googleAdsService.overview(
+        scope,
+        accounts[0]!.googleCustomerId,
+        { mode: 'range', since: from, until: to },
+        options
+      );
+    let overview = await read();
+    let missing = missingGoogleDays(overview, from, to);
+    if (missing && !overview.savedFrom) {
+      // Only the end is missing, and nothing else may read it in time for an automatic report.
+      overview = await read({ fresh: true });
+      missing = missingGoogleDays(overview, from, to);
+    }
     if (missing) throw new HttpError(409, missing);
     const dailySpend = new Map<string, number>();
     for (const point of overview.daily) {

@@ -42,6 +42,18 @@ async function tokenOf(account: AccountRow): Promise<string | null> {
   return null;
 }
 
+function logStop(what: string, account: AccountRow, error: unknown): void {
+  if (error instanceof WaitUntilError) {
+    console.warn(
+      `[ads-worker] Limit of ${account.externalId} until ${error.until.toISOString()} (${what})`
+    );
+  } else if (error instanceof AdsAuthError) {
+    console.warn(`[ads-worker] Token invalid for ${account.externalId}; marked refreshNeeded`);
+  } else {
+    console.error(`[ads-worker] Failed to sync ${what} for ${account.externalId}`, error);
+  }
+}
+
 /** One account after the other. What goes wrong with one, a limit included, stops no other. */
 async function forEveryAccount(
   what: string,
@@ -55,18 +67,9 @@ async function forEveryAccount(
     try {
       const token = await tokenOf(account);
       const error = token && (await run(account, token));
-      if (!error) continue;
-      if (error instanceof WaitUntilError) {
-        console.warn(
-          `[ads-worker] Limit of ${account.externalId} until ${error.until.toISOString()} (${what})`
-        );
-      } else if (error instanceof AdsAuthError) {
-        console.warn(`[ads-worker] Token invalid for ${account.externalId}; marked refreshNeeded`);
-      } else {
-        console.error(`[ads-worker] Failed to sync ${what} for ${account.externalId}`, error);
-      }
+      if (error) logStop(what, account, error);
     } catch (error) {
-      console.error(`[ads-worker] Failed to sync ${what} for ${account.externalId}`, error);
+      logStop(what, account, error);
     }
   }
 }
@@ -93,7 +96,8 @@ export async function readOlderDays({ adAccountId, since }: AdsRangeJob): Promis
   });
   const token = account && (await tokenOf(account));
   if (!token) return;
-  await syncNumbersBack(account, token, since);
+  const error = await syncNumbersBack(account, token, since);
+  if (error) logStop('older days', account, error);
   await noteNumbersRead(account);
 }
 

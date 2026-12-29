@@ -139,6 +139,42 @@ describe('campaigns, ad sets and ads', () => {
     expect(entity('20').details).toMatchObject({ targeting: { locations: { length: 50 } } });
   });
 
+  it('cuts between two emojis, and saves the others when one row is refused', async () => {
+    const flags = '😀'.repeat(300);
+    meta.lists.ads[0].name = flags;
+    meta.lists.ads[0].creative = { title: `T${flags}`, body: `half ${flags.slice(0, 1)}` };
+    await syncStructure();
+    const { name, details } = entity('32') as { name: string; details: never };
+    expect(name).toBe('😀'.repeat(191));
+    const text = JSON.stringify(details);
+    expect(text).toContain(`"T${'😀'.repeat(254)}"`);
+    expect(text).not.toContain('\\ud83d');
+
+    const { updateMany } = db.adEntity;
+    vi.spyOn(db.adEntity, 'updateMany').mockImplementation(async (args) => {
+      if (args.where?.externalId === '32' && args.data.details) throw new Error('Incorrect string');
+      return updateMany.call(db.adEntity, args);
+    });
+    pass(HOUR);
+    meta.lists.ads[0].effective_status = 'ACTIVE';
+    await syncStructure();
+    expect(entity('31').readAt).toEqual(new Date());
+    // Still on the page, with what could be saved.
+    expect(entity('32')).toMatchObject({ status: 'ACTIVE', readAt: new Date() });
+    expect(saved('structure')).toMatchObject({ lastError: null });
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining('Could not save ad 32'),
+      expect.anything()
+    );
+    // No database at all: this read does not count.
+    vi.spyOn(db.adEntity, 'updateMany').mockRejectedValue(new Error('gone'));
+    const { listedAt } = saved('structure').payload as { listedAt: unknown };
+    pass(HOUR);
+    await syncStructure();
+    expect(saved('structure').payload).toEqual({ listedAt });
+    vi.restoreAllMocks();
+  });
+
   it('stores the learning state of an ad set only', async () => {
     learning({ status: 'LEARNING', last_sig_edit_ts: 1766534400, conversions: 3 });
     await syncStructure();
@@ -312,6 +348,10 @@ describe('the numbers per day', () => {
     reads();
     pass(HOUR);
     await syncInsights();
+    // What Meta refused is not asked every hour.
+    expect(reads()).toEqual(['2 to 2026-12-03']);
+    pass(5 * HOUR);
+    await syncInsights();
     expect(reads()).toEqual(['2 to 2026-12-03', '30 to 2026-10-04']);
     expect(state('ads.insights')).toMatchObject({ backfillDoneAt: new Date() });
   });
@@ -332,6 +372,167 @@ describe('the numbers per day', () => {
     expect(limits).toEqual(['500', '100', '500', '500']);
     expect(reads()).toEqual(['28 to 2026-12-04', '14 to 2026-12-04', '14 to 2026-11-20']);
     expect(numbers().longAt).toBe(new Date().toISOString());
+  });
+
+  it('asks for fewer days whatever way Meta says that it is too much', async () => {
+    await syncInsights();
+    for (const [code, subcode] of [
+      [100, 1487534],
+      [2, undefined],
+    ]) {
+      pass(25 * HOUR);
+      const fields: string[] = [];
+      meta.instead = ({ params }) => {
+        if (!params.time_range || params.level !== 'ad') return undefined;
+        fields.push(params.fields);
+        const { since, until } = JSON.parse(params.time_range);
+        return Date.parse(until) - Date.parse(since) > 13 * DAY
+          ? metaError(code!, 'Too much', undefined, subcode)
+          : undefined;
+      };
+      await syncInsights();
+      expect(numbers().newestAt).toBe(new Date().toISOString());
+      // It is no word about a field, so none is left out.
+      expect(fields.every((asked) => asked.includes('inline_link_clicks'))).toBe(true);
+    }
+  });
+
+  it('saves the levels that came when one is refused, and does not call that complete', async () => {
+    await syncInsights();
+    const before = { ...numbers() };
+    pass(HOUR);
+    meta.days = meta.days.map((row) => (row.day === '2026-12-03' ? { ...row, spend: 210 } : row));
+    let asked = 0;
+    meta.instead = ({ params }) => {
+      if (params.level !== 'ad') return undefined;
+      asked += 1;
+      return metaError(2, 'later');
+    };
+    await syncInsights();
+    const spend = (level: string) =>
+      db.adInsightDaily.rows.find(
+        (row) => row.level === level && +(row.date as Date) === Date.parse('2026-12-03')
+      )!.spend;
+    expect([spend('campaign'), spend('ad')]).toEqual(['210.00', '200.00']);
+    // Two days, then the newest one alone: there it ends.
+    expect(asked).toBe(2);
+    expect(numbers()).toEqual(before);
+    expect(saved('numbers').lastError).toContain('Meta');
+    expect(state('ads.insights')).toMatchObject({ lastSuccessAt: NOW });
+  });
+
+  it('does not halve for a limit or a broken login', async () => {
+    for (const code of [17, 190]) {
+      meta.calls.length = 0;
+      meta.instead = () => metaError(code, 'no');
+      await syncInsights();
+      expect(meta.calls).toHaveLength(4);
+      pass(HOUR);
+    }
+  });
+
+  it('counts the newest days when an old one is refused, today and after a new version', async () => {
+    const refuseOld = (from: string) => {
+      meta.instead = ({ params }) => {
+        if (!params.time_range) return undefined;
+        const { since, until } = JSON.parse(params.time_range);
+        return since <= from && until >= from ? metaError(100, 'No data for this day') : undefined;
+      };
+    };
+    // As the last version left it: read an hour ago, complete for 90 days, no "sync/numbers".
+    const done = new Date(Date.now() - 30 * DAY);
+    await db.socialSyncState.create({
+      data: {
+        organizationId: 'org',
+        adAccountId: '1',
+        kind: 'ads.insights',
+        lastSuccessAt: new Date(Date.now() - HOUR),
+        backfillDoneAt: done,
+      },
+    });
+    refuseOld('2026-10-20');
+    await syncInsights();
+    expect(numbers()).toMatchObject({ from: '2026-11-04', newestAt: NOW.toISOString() });
+    expect(state('ads.insights')).toMatchObject({ lastSuccessAt: NOW, backfillDoneAt: done });
+    expect(saved('numbers').lastError).toBeNull();
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to sync insights for act_1'),
+      expect.anything()
+    );
+    // Every hour goes on, and does not ask for the old days again.
+    reads();
+    pass(HOUR);
+    await syncInsights();
+    expect(reads()).toEqual(['2 to 2026-12-03']);
+    expect(state('ads.insights')).toMatchObject({ lastSuccessAt: new Date() });
+    // The same for a day inside the 28 of every day.
+    refuseOld('2026-11-20');
+    pass(DAY);
+    await syncInsights();
+    expect(reads()).toContain('2 to 2026-12-04');
+    expect(numbers().newestAt).toBe(new Date().toISOString());
+    expect(state('ads.insights')).toMatchObject({ lastSuccessAt: new Date() });
+  });
+
+  it('does not say "up to date" while days between the last version and this one are missing', async () => {
+    const before = new Date(Date.now() - 40 * DAY);
+    await db.socialSyncState.create({
+      data: {
+        organizationId: 'org',
+        adAccountId: '1',
+        kind: 'ads.insights',
+        lastSuccessAt: before,
+        backfillDoneAt: before,
+      },
+    });
+    meta.instead = ({ params }) =>
+      params.time_range?.includes('2026-11-03') ? metaError(2, 'later') : undefined;
+    await syncInsights();
+    expect(numbers().from).toBe('2026-11-04');
+    expect(state('ads.insights')).toMatchObject({ lastSuccessAt: before });
+  });
+
+  it('keeps link clicks when a later read comes without them, and falls back only for good', async () => {
+    await syncInsights();
+    const row = () =>
+      db.adInsightDaily.rows.find((one) => one.entityId === '32' && one.linkClicks === 90)!;
+    expect(row()).toMatchObject({ spend: '200.00' });
+    meta.days = meta.days.map((day) => (day.day === '2026-12-03' ? { ...day, spend: 210 } : day));
+    const plain: number[] = [];
+    const refuse = (code: number) => {
+      meta.instead = ({ params }) => {
+        if (params.level !== 'ad') return undefined;
+        if (params.fields.includes('video_p25')) return metaError(code, 'no');
+        plain.push(code);
+        return undefined;
+      };
+    };
+    refuse(2);
+    pass(HOUR);
+    await syncInsights();
+    expect(plain).toEqual([]);
+    for (const code of [100, 10]) {
+      refuse(code);
+      pass(HOUR);
+      await syncInsights();
+    }
+    expect(plain).toEqual([100, 10]);
+    expect(row()).toMatchObject({ spend: '210.00', linkClicks: 90, landingPageViews: 70 });
+  });
+
+  it('reads again 15 minutes after a restart in the middle of the first read', async () => {
+    // The process is gone: its answer never comes.
+    meta.instead = () => new Promise<never>(() => undefined);
+    void syncInsights();
+    await vi.waitFor(() => expect(meta.calls.length).toBeGreaterThan(0));
+    meta.instead = null;
+    reads();
+    pass(14 * 60_000);
+    await syncInsights();
+    expect(reads()).toEqual([]);
+    pass(2 * 60_000);
+    await syncInsights();
+    expect(numbers().from).toBe('2026-09-05');
   });
 
   it('still saves the old numbers when Meta refuses a new field', async () => {

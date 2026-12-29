@@ -127,6 +127,14 @@ describe('AdsManager', () => {
     expect(cells(null)).toBe(cells(0) + 1);
   });
 
+  it('shows dashes, never 0, for dates of which nothing is saved', () => {
+    const zero = { ...campaign('a', 0, 0), impressions: 0, clicks: 0, reach: null };
+    const totals = { spend: 0, impressions: 0, reach: null, clicks: 0, ctr: 0, cpc: 0, leads: 0 };
+    const over = { campaigns: [zero], totals: { ...totals, costPerLead: null } };
+    expect(page(over)).toContain('₹0.00');
+    expect(page({ ...over, savedFrom: '2026-12-27', notSaved: true })).not.toContain('₹0.00');
+  });
+
   it('says "in Meta" on the buttons that leave the app', () => {
     const html = page();
     expect(html).toContain('Create in Meta ↗');

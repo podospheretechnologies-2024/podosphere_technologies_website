@@ -305,6 +305,51 @@ describe('calls to Meta', () => {
     expect((await open(WEEK)).refreshing).toBe(false);
   });
 
+  it('shows no reach of other dates when the right one can not be read', async () => {
+    await synced(WEEK);
+    pass(25 * 60 * MINUTE);
+    meta.instead = ({ params }) =>
+      params.time_range && !params.time_increment ? metaError(2, 'later') : undefined;
+    const dash = { reach: null, notice: expect.stringContaining('reach of these dates') };
+    // While it is being read: the one of last night.
+    expect((await open(WEEK)).totals.reach).toBe(5200);
+    await runQueued();
+    const page = await open(WEEK);
+    expect({ reach: page.totals.reach, notice: page.notice }).toEqual(dash);
+    expect(page.ads[0]).toMatchObject({ reach: null, extra: { goalResults: null } });
+    const panel = await adsReads.entityHistory(SCOPE, 'act_1', 'ad', '31', WEEK, { later });
+    expect({ reach: panel.totals.reach, notice: panel.notice }).toEqual(dash);
+    // The login is gone: nobody will read it.
+    db.adAccount.rows[0].accessTokenEncrypted = null;
+    pass(6 * MINUTE);
+    expect((await open(WEEK)).totals.reach).toBeNull();
+  });
+
+  it('reads the reach of today again when it is 2 hours old and opened, and says from when it is', async () => {
+    await synced(WEEK, DATES);
+    pass(119 * MINUTE);
+    await open(WEEK);
+    await runQueued();
+    expect(meta.take()).toBe(0);
+    pass(2 * MINUTE);
+    await syncAccountNumbers(account(), TOKEN);
+    meta.take();
+    const page = await open(WEEK);
+    expect(page).toMatchObject({ refreshing: true, totals: { reach: 5200 } });
+    expect(page.notice).toContain(
+      'Reach, frequency and results by goal are from 3 Dec 2026, 10:00 am.'
+    );
+    const panel = await adsReads.entityHistory(SCOPE, 'act_1', 'ad', '31', WEEK, { later });
+    expect(panel.notice).toContain('are from 3 Dec 2026, 10:00 am');
+    await runQueued();
+    expect(meta.take()).toBe(4);
+    const after = await open(WEEK);
+    await runQueued();
+    expect(meta.take()).toBe(0);
+    expect(after.refreshing).toBe(false);
+    expect(after.notice).not.toContain('results by goal are from');
+  });
+
   it('makes reports of our rows, and saves the ones that Meta has to split', async () => {
     await synced(DATES);
     const report = (breakdown: 'none' | 'age', compare: boolean) =>
@@ -455,6 +500,47 @@ describe('days before the saved ones', () => {
     await runQueued();
     expect(queueRangeRead).toHaveBeenCalledWith('acc', '2026-08-01');
   });
+
+  it('knows no spend, not a spend of 0, when all of the dates are before the saved ones', async () => {
+    await synced();
+    const old = { mode: 'range', since: '2026-07-01', until: '2026-07-31' } as const;
+    const page = await open(old);
+    expect(page).toMatchObject({ savedFrom: '2026-09-05', notSaved: true });
+    expect(page.notice).toContain('before 5 Sept 2026');
+    const panel = await adsReads.entityHistory(SCOPE, 'act_1', 'ad', '31', old, { later });
+    expect(panel.notSaved).toBe(true);
+    const table = await adsReads.report(SCOPE, 'act_1', old, 'ad', 'none', false, { later });
+    expect(table).toMatchObject({ notSaved: true, rows: [] });
+    expect((await open()).notSaved).toBe(false);
+  });
+
+  it('stops looking again when the worker or its queue does not come', async () => {
+    await synced();
+    const far = { mode: 'range', since: '2026-05-01', until: '2026-12-03' } as const;
+    expect((await open(far)).refreshing).toBe(true);
+    await runQueued();
+    pass(9 * MINUTE);
+    expect((await open(far)).refreshing).toBe(true);
+    await runQueued();
+    pass(2 * MINUTE);
+    const page = await open(far);
+    expect(page).toMatchObject({ refreshing: false, savedFrom: '2026-09-05' });
+    // The worker works on it: worth looking again.
+    db.socialSavedAnswer.rows.find((row) => row.key === 'numbers')!.attemptAt = new Date();
+    expect((await open(far)).refreshing).toBe(true);
+  });
+
+  it('does not ask on and on for older days that Meta refuses, and calls the newest ones fresh', async () => {
+    meta.instead = ({ params }) =>
+      params.time_range?.includes('2026-10-04') ? metaError(2, 'later') : undefined;
+    await synced(DATES);
+    const page = await open({ mode: 'range', since: '2026-08-01', until: '2026-12-03' });
+    expect(page).toMatchObject({ savedFrom: '2026-10-05', refreshing: false });
+    expect(page.readAt).toBe(NOW.toISOString());
+    expect(page.notice).not.toContain('failed');
+    await runQueued();
+    expect(queueRangeRead).not.toHaveBeenCalled();
+  });
 });
 
 describe('changes made here', () => {
@@ -472,9 +558,33 @@ describe('changes made here', () => {
     const status = async () => (await open()).ads.find((ad) => ad.id === '31')?.status;
     expect(await status()).toBe('PAUSED');
     meta.instead = null;
+    // Read right after the change: the list of Meta can still be the old one.
     vi.setSystemTime(start + 10_000);
     await syncAccountStructure(account(), TOKEN);
+    expect(await status()).toBe('PAUSED');
+    vi.setSystemTime(start + 66_000);
+    await syncAccountStructure(account(), TOKEN);
     expect(await status()).toBe('ACTIVE');
+  });
+
+  it('takes at once what Meta knows more after an ad is turned on', async () => {
+    await synced(DATES);
+    const status = () => db.adEntity.rows.find((row) => row.externalId === '32')!.status;
+    const listed = async (effective_status: string) => {
+      meta.lists.ads[0].effective_status = effective_status;
+      pass(2000);
+      await syncAccountStructure(account(), TOKEN);
+    };
+    pass(MINUTE);
+    await entityChanged('acc', '32', { status: 'ACTIVE' });
+    await listed('PAUSED');
+    expect(status()).toBe('ACTIVE');
+    await listed('CAMPAIGN_PAUSED');
+    expect(status()).toBe('CAMPAIGN_PAUSED');
+    pass(2 * MINUTE);
+    await entityChanged('acc', '32', { status: 'PAUSED' });
+    await listed('CAMPAIGN_PAUSED');
+    expect(status()).toBe('PAUSED');
   });
 });
 

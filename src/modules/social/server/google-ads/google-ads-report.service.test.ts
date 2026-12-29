@@ -8,14 +8,14 @@ vi.mock('@/shared/lib/crypto', () => ({
 vi.mock('@/shared/lib/env', () => ({
   getServerEnv: () => ({ GOOGLE_ADS_CLIENT_ID: 'id', GOOGLE_ADS_CLIENT_SECRET: 's' }),
 }));
-vi.mock('@/shared/lib/redis', () => ({
-  redis: {
-    incr: async () => 1,
-    expire: async () => 1,
-    get: async () => null,
-    set: async () => 'OK',
-  },
+vi.mock('@/shared/server/org-time-zone', () => ({ orgTimeZone: async () => 'Asia/Kolkata' }));
+const redis = vi.hoisted(() => ({
+  incr: vi.fn(async () => 1),
+  expire: vi.fn(async () => 1),
+  get: vi.fn(async (): Promise<string | null> => null),
+  set: vi.fn(async (): Promise<string | null> => 'OK'),
 }));
+vi.mock('@/shared/lib/redis', () => ({ redis }));
 vi.mock('next/server', () => ({ after: vi.fn() }));
 const saved = await vi.hoisted(async () =>
   (await import('../saved-answers/saved-answer.fake')).fakeSavedAnswers()
@@ -371,6 +371,43 @@ describe('saved tables', () => {
     expect(saved.rows).toEqual([]);
     for (const spy of log) expect(spy).not.toHaveBeenCalled();
     vi.restoreAllMocks();
+  });
+
+  it('asks for the form answers again at most once a minute, and not after a limit', async () => {
+    await open('leads', { fresh: true });
+    expect(redis.set).toHaveBeenLastCalledWith('gads:leads:acc', '1', 'EX', 60, 'NX');
+    redis.set.mockResolvedValueOnce(null);
+    await expect(open('leads', { fresh: true })).rejects.toMatchObject({
+      status: 429,
+      message: 'Google was asked for them just now. Try again in a minute.',
+    });
+    expect(queries).toHaveLength(1);
+    // Nothing is saved, so whoever opens the tab still gets them.
+    redis.set.mockResolvedValueOnce(null);
+    await open('leads');
+    expect(queries).toHaveLength(2);
+
+    redis.get.mockResolvedValueOnce(new Date(Date.now() + 60_000).toISOString());
+    await expect(open('leads')).rejects.toMatchObject({ status: 429 });
+    expect(queries).toHaveLength(2);
+    // Without Redis there is no limit here.
+    redis.set.mockRejectedValueOnce(new Error('down'));
+    await open('leads', { fresh: true });
+    expect(queries).toHaveLength(3);
+  });
+
+  it('has other rows for "last 7 days" after midnight, and the same ones for the same dates', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-07T18:00:00.000Z') });
+    const week = () =>
+      googleAdsReport(scope, '1234567890', { mode: 'preset', datePreset: 'last_7d' }, 'keywords');
+    await week();
+    await open('keywords');
+    expect(queries).toHaveLength(1);
+    // Midnight in India.
+    vi.setSystemTime(new Date('2026-12-07T19:00:00.000Z'));
+    await week();
+    expect(queries[1]).toContain("BETWEEN '2026-12-02' AND '2026-12-08'");
+    vi.useRealTimers();
   });
 
   it('has one answer of the suggestions for all dates', async () => {

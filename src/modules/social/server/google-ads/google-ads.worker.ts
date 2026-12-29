@@ -10,6 +10,7 @@ import {
   hasRecentSpend,
   numbersRef,
   syncGoogleAccount,
+  wasRefused,
   type GoogleNumbers,
 } from './google-ads-sync';
 import {
@@ -23,17 +24,26 @@ const SYNC_EVERY_MS = 3 * 60 * 60 * 1000;
 /** A restart of the worker, or a Refresh just before, is not a reason to read again. */
 const READ_LATELY_MS = 2 * 60 * 60 * 1000;
 
-/** Accounts with spend every time. Quiet ones and closed ones once a day, after a day has ended. */
-async function isDue(
-  account: { id: string; status: string; timeZone: string },
-  saved: SavedAnswer<GoogleNumbers>
-): Promise<boolean> {
+interface DueAccount {
+  id: string;
+  organizationId: string;
+  status: string;
+  timeZone: string;
+  connection: { lastSyncedAt: Date | null };
+}
+
+/** Accounts with spend every time. Quiet, closed and refused ones once a day, after a day has ended. */
+async function isDue(account: DueAccount, saved: SavedAnswer<GoogleNumbers>): Promise<boolean> {
   const now = new Date();
   if (saved.attemptAt && +now - +saved.attemptAt < READ_LATELY_MS) return false;
   // Google refuses closed accounts: the last try counts, good or bad.
-  if (account.status !== 'ENABLED') return dayEndedSince(saved.attemptAt, account.timeZone, now);
-  if (dayEndedSince(saved.readAt, account.timeZone, now)) return true;
-  return hasRecentSpend(account.id, account.timeZone);
+  if (dayEndedSince(saved.attemptAt, account.timeZone, now)) return true;
+  if (account.status !== 'ENABLED') return false;
+  if (!dayEndedSince(saved.readAt, account.timeZone, now)) {
+    return hasRecentSpend(account.id, account.timeZone);
+  }
+  // Tried since the day ended, without numbers. Refused calls count too, so one try a day is enough.
+  return !(await wasRefused(numbersRef(account), account.connection));
 }
 
 /**
@@ -42,7 +52,14 @@ async function isDue(
  */
 export async function syncGoogleAds(): Promise<{ read: number; stopped: boolean }> {
   const accounts = await prisma.socialGoogleAdsAccount.findMany({
-    select: { id: true, organizationId: true, status: true, timeZone: true, customerId: true },
+    select: {
+      id: true,
+      organizationId: true,
+      status: true,
+      timeZone: true,
+      customerId: true,
+      connection: { select: { lastSyncedAt: true } },
+    },
   });
   const waiting = [];
   for (const account of accounts) {

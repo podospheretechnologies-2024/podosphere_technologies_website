@@ -209,5 +209,9 @@ export function fakeMeta(days: DayRow[] = DAYS) {
   return meta;
 }
 
-export const metaError = (code: number, message: string, headers?: Record<string, string>) =>
-  Response.json({ error: { code, message } }, { status: 400, headers });
+export const metaError = (
+  code: number,
+  message: string,
+  headers?: Record<string, string>,
+  error_subcode?: number
+) => Response.json({ error: { code, message, error_subcode } }, { status: 400, headers });

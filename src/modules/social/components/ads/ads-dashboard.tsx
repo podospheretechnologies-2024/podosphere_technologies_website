@@ -22,6 +22,7 @@ import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { AdsDetailPanel, type AdsDetailSelection } from './ads-detail-panel';
 import { AdsManager } from './ads-manager';
 import { GoogleAdsPanel } from './google-ads-panel';
+import { ReadError } from './read-error';
 
 function preferredAccount(accounts: AdAccountItem[]): string | null {
   const own = accounts.find((account) => /podosphere/i.test(account.name));
@@ -416,17 +417,11 @@ function MetaAdsDashboard() {
       )}
       {overview.error && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#FECACA] bg-[#FEF2F2] px-4 py-2 text-sm text-[#DC2626]">
-          <p role="alert" className="min-w-0 flex-1">
-            {overview.error.message}{' '}
-            <button
-              type="button"
-              className="underline"
-              disabled={overview.isValidating}
-              onClick={() => void overview.mutate()}
-            >
-              {overview.isValidating ? 'Loading…' : 'Try again'}
-            </button>
-          </p>
+          <ReadError
+            message={overview.error.message}
+            onRetry={() => overview.mutate()}
+            className="flex-1"
+          />
           {!isAdmin ? null : needsReconnect && oauthConfigured ? (
             <button
               type="button"

@@ -23,6 +23,7 @@ import {
   type AdsReportRow,
   type SavedInfo,
 } from '../../types/ads';
+import { shiftDay } from '../growth/growth-metrics';
 import {
   readSaved,
   REFRESH_COOLDOWN_MS,
@@ -66,9 +67,11 @@ import {
   type SavedSums,
 } from './ads-saved';
 import {
+  accountDay,
   accountToken,
   afterResponse,
   askMeta,
+  backFailedLately,
   metaRef,
   numbersRef,
   oldestDay,
@@ -105,6 +108,11 @@ const RETRY_AFTER_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 /** The worker reads every account at least once a day; older means that it does not. */
 const NOT_READ_MS = 26 * 60 * 60_000;
+/** Reach and results by goal of today or yesterday are read again after this time, when opened. */
+const PERIOD_STALE_MS = 2 * 60 * 60_000;
+/** A page looks again this long for older days; then the worker or its queue must be down. */
+const WAIT_FOR_OLDER_MS = 10 * 60_000;
+const ASK_AGAIN_MS = 60 * 60_000;
 
 /** The account inside the scope; throws 404 otherwise (no cross-client leak). */
 export async function scopedAccount(scope: ClientScope, accountId: string): Promise<AdAccount> {
@@ -153,10 +161,38 @@ const dayText = (day: string) =>
     timeZone: 'UTC',
   });
 
+/** "3 Dec 2026, 8:00 am". */
+const timeText = (at: Date, timeZone: string) =>
+  at.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone });
+
+const isFor = (payload: DateRange, range: DateRange) =>
+  payload.since === range.since && payload.until === range.until;
+
+/** Today or yesterday is in it, so its numbers still move. */
+const isRecent = (account: AdAccount, range: DateRange) =>
+  range.until >= shiftDay(accountDay(account), -1);
+
 const lines = (...parts: (string | null | false | undefined)[]) =>
   parts.filter(Boolean).join(' ') || null;
 
 // ─── Daily numbers ───────────────────────────────────────────────────────────
+
+/**
+ * Since when this server waits for older days, per ad account. In memory on purpose: with the queue
+ * down nothing else would tell, and after a restart a page only waits a little longer.
+ */
+const olderAsked = new Map<string, { since: string; at: number }>();
+
+/** True while it is worth looking again: just asked for, or the worker was busy with it lately. */
+function waitsForOlder(accountId: string, since: string, attemptAt: Date | null): boolean {
+  const now = Date.now();
+  const asked = olderAsked.get(accountId);
+  if (!asked || since < asked.since || now - asked.at > ASK_AGAIN_MS || now < asked.at) {
+    olderAsked.set(accountId, { since, at: now });
+    return true;
+  }
+  return now - Math.max(asked.at, attemptAt?.getTime() ?? 0) < WAIT_FOR_OLDER_MS;
+}
 
 interface Numbers {
   answer: SavedAnswer<NumbersSync>;
@@ -169,6 +205,8 @@ interface Numbers {
   until: string;
   /** Set when the first days of the page are not saved. */
   savedFrom: string | null;
+  /** None of the days is saved. */
+  notSaved: boolean;
   /** They are being read again, or older days are. */
   refreshing: boolean;
 }
@@ -251,7 +289,12 @@ async function numbersFor(
     .slice(0, 10);
   const wanted = first && firstDay < target ? firstDay : target;
   const readingBack =
-    from !== null && wanted < from && !answer.error && !answer.blockedUntil && token !== null;
+    from !== null &&
+    wanted < from &&
+    !answer.error &&
+    !answer.blockedUntil &&
+    !backFailedLately(answer.payload!) &&
+    token !== null;
   if (readingBack) later(() => queueRangeRead(account.id, wanted));
 
   return {
@@ -262,7 +305,11 @@ async function numbersFor(
     since: savedFrom ?? range.since,
     until: range.until,
     savedFrom,
-    refreshing: refreshing || answer.busy || (readingBack && savedFrom !== null),
+    notSaved: savedFrom !== null && savedFrom > range.until,
+    refreshing:
+      refreshing ||
+      answer.busy ||
+      (readingBack && savedFrom !== null && waitsForOlder(account.id, wanted, answer.attemptAt)),
   };
 }
 
@@ -335,18 +382,57 @@ async function savedForDates<T extends DateRange>(
   ref: SavedRef,
   range: DateRange,
   load: () => Promise<T>,
-  { fresh, later = afterResponse }: AdsReadOptions
-): Promise<{ payload: T; info: SavedInfo }> {
+  { fresh, later = afterResponse }: AdsReadOptions,
+  staleMs = STALE_AFTER_MS
+): Promise<{ payload: T; readAt: Date | null; info: SavedInfo }> {
   const { payload, readAt } = await readSaved<T>(ref);
-  const moved = payload && (payload.since !== range.since || payload.until !== range.until);
+  const moved = payload !== null && !isFor(payload, range);
   const settled = readAt && Date.parse(range.until) < +readAt - SETTLED_DAYS * DAY_MS;
   const { answer, info } = await savedOrLoad<T>(ref, load, {
     source: 'Meta',
-    maxAgeMs: moved ? 0 : settled ? null : STALE_AFTER_MS,
+    maxAgeMs: moved ? 0 : settled ? null : staleMs,
     fresh,
     later,
   });
-  return { payload: answer.payload, info };
+  return { payload: answer.payload, readAt: answer.readAt, info };
+}
+
+interface Period {
+  period: MetaPeriodAnswer | null;
+  refreshing: boolean;
+  notice: string | null;
+}
+
+/**
+ * What the page may show of a saved period. Of other dates (last night's "7 days") only while the
+ * right ones are being read. Said when it is older than the daily numbers next to it.
+ */
+async function shownPeriod(
+  account: AdAccount,
+  range: DateRange,
+  numbers: Numbers,
+  saved: { payload: MetaPeriodAnswer | null; readAt: Date | null; refreshing: boolean }
+): Promise<Period> {
+  const { payload, readAt, refreshing } = saved;
+  if (!payload || (!isFor(payload, range) && !refreshing)) {
+    return {
+      period: null,
+      refreshing,
+      notice: 'The reach of these dates is not known, so it shows a dash.',
+    };
+  }
+  const old =
+    isRecent(account, range) &&
+    readAt !== null &&
+    numbers.readAt !== null &&
+    +numbers.readAt - +readAt > PERIOD_STALE_MS;
+  return {
+    period: payload,
+    refreshing,
+    notice: old
+      ? `Reach, frequency and results by goal are from ${timeText(readAt, await orgTimeZone(account.organizationId))}.`
+      : null,
+  };
 }
 
 /** Reach and the like. The page works without it, so a failure is only a line on it. */
@@ -354,32 +440,31 @@ async function periodFor(
   account: AdAccount,
   date: AdsOverviewDateQuery,
   range: DateRange,
+  numbers: Numbers,
   options: AdsReadOptions
-): Promise<{ period: MetaPeriodAnswer | null; refreshing: boolean; notice: string | null }> {
+): Promise<Period> {
   const ref = metaRef(account, 'period', rangeKey(date));
-  const missing = 'The reach of these dates is not known, so it shows a dash.';
   const saved = await readSaved<MetaPeriodAnswer>(ref);
+  const show = (period: Parameters<typeof shownPeriod>[3]) =>
+    shownPeriod(account, range, numbers, period);
   const token = accountToken(account);
   const failedNow =
     saved.error && saved.attemptAt && Date.now() - +saved.attemptAt < RETRY_AFTER_MS;
   if (!token || (!saved.payload && (failedNow || saved.busy || saved.blockedUntil))) {
-    return {
-      period: saved.payload,
-      refreshing: saved.busy,
-      notice: saved.payload ? null : missing,
-    };
+    return show({ ...saved, refreshing: saved.busy });
   }
   try {
-    const { payload, info } = await savedForDates(
+    const { payload, readAt, info } = await savedForDates(
       ref,
       range,
       () => askMeta(account, () => readPeriod(account, token, range)),
-      { later: options.later }
+      { later: options.later },
+      isRecent(account, range) ? PERIOD_STALE_MS : STALE_AFTER_MS
     );
-    return { period: payload, refreshing: info.refreshing, notice: null };
+    return await show({ payload, readAt, refreshing: info.refreshing });
   } catch (error) {
     if (!(error instanceof HttpError)) console.error('[ads] period', error);
-    return { period: null, refreshing: false, notice: missing };
+    return show({ payload: null, readAt: null, refreshing: false });
   }
 }
 
@@ -539,7 +624,7 @@ async function overview(
       _sum: { spend: true, clicks: true },
       orderBy: { date: 'asc' },
     }),
-    periodFor(account, date, range, options),
+    periodFor(account, date, range, numbers, options),
     recommendationsFor(account, options),
   ]);
   const leads = await leadsFor(scope, entities, range);
@@ -563,6 +648,7 @@ async function overview(
     datePreset: date.mode === 'preset' ? date.datePreset : null,
     ...range,
     savedFrom: numbers.savedFrom,
+    notSaved: numbers.notSaved,
     ...page,
     ...numbersInfo(numbers, range, account, {
       refreshing: period.refreshing || recommendations.refreshing,
@@ -604,16 +690,21 @@ async function entityHistory(
     date: day.date.toISOString().slice(0, 10),
     sums: toSums(day),
   }));
-  const answer = period.payload;
+  // The page behind this panel reads the period again when that is due.
+  const answer = await shownPeriod(account, range, numbers, { ...period, refreshing: period.busy });
   return {
     kind,
     id: entityId,
+    notSaved: numbers.notSaved,
     totals: totalsFromSaved(
       addSums(byDay.map(({ sums }) => sums)),
-      answer ? (answer[kind][entityId] ?? null) : undefined
+      answer.period ? (answer.period[kind][entityId] ?? null) : undefined
     ),
     history: byDay.map((day) => historyPoint(day.date, day.sums)),
-    ...numbersInfo(numbers, range, account),
+    ...numbersInfo(numbers, range, account, {
+      refreshing: answer.refreshing,
+      notice: answer.notice,
+    }),
   };
 }
 
@@ -759,10 +850,11 @@ async function report(
       where: { adAccountId: account.id, level },
       select: { externalId: true, name: true },
     }),
-    periodFor(account, date, range, options),
+    periodFor(account, date, range, numbers, options),
   ]);
   return {
     ...base,
+    notSaved: numbers.notSaved,
     rows: reportFromSaved({
       level,
       current: current.of(level),

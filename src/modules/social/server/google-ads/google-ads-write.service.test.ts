@@ -499,6 +499,51 @@ describe('the saved numbers after a change', () => {
     expect(entity.mock.calls[0][0].data).toMatchObject({ budgetMicros: BigInt(300_000_000) });
   });
 
+  it('has what Google says after a change without a clear answer, and sends nothing again', async () => {
+    const budgetTo = (amount: number) =>
+      googleAdsWriteService.changeDailyBudget(scope, ID, 'u', {
+        id: '10',
+        amount,
+        expectedCurrent: 300,
+      });
+    onMutate = (validateOnly) => {
+      if (validateOnly) return json({});
+      campaign!.status = 'ENABLED';
+      budget.amountMicros = '310000000';
+      throw new Error('socket hang up');
+    };
+    const turnOn = { kind: 'campaign', id: '10', status: 'ACTIVE' } as const;
+    rows.mockResolvedValueOnce([{ id: 's1', payload: { rows: [{ id: '10', status: 'PAUSED' }] } }]);
+    await fail(googleAdsWriteService.setStatus(scope, ID, 'u', turnOn));
+    expect(entity.mock.calls[0][0].data).toMatchObject({ status: 'ENABLED' });
+    expect(updated.mock.calls[0][0].data.payload.rows).toEqual([{ id: '10', status: 'ACTIVE' }]);
+    budget.amountMicros = '300000000';
+    await fail(budgetTo(310));
+    expect(entity.mock.calls[1][0].data).toMatchObject({ budgetMicros: BigInt(310_000_000) });
+    expect(real()).toHaveLength(2);
+    expect(db.log.map((row) => row.result)).toEqual(['unsure', 'unsure']);
+
+    // The change did not go in: the old value, not the wanted one.
+    entity.mockClear();
+    budget.amountMicros = '300000000';
+    onMutate = (validateOnly) => (validateOnly ? json({}) : refusal('Internal error', 500));
+    await fail(budgetTo(320));
+    expect(entity.mock.calls[0][0].data).toMatchObject({ budgetMicros: BigInt(300_000_000) });
+  });
+
+  it('keeps the same error when Google cannot be read back either', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    onMutate = (validateOnly) => {
+      if (validateOnly) return json({});
+      vi.mocked(fetch).mockRejectedValue(new Error('socket hang up'));
+      throw new Error('socket hang up');
+    };
+    expect((await fail(pause('campaign', '10'))).message).toContain('may be in place');
+    expect(entity).not.toHaveBeenCalled();
+    expect(real()).toHaveLength(1);
+    expect(lastLog()).toMatchObject({ result: 'unsure' });
+  });
+
   it('marks the excluded term in the saved tables', async () => {
     const row = { term: 'free sweets', campaignId: '10', adGroupId: '20', status: 'NONE' };
     const other = { ...row, campaignId: '11' };

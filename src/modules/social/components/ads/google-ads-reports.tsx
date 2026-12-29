@@ -20,6 +20,7 @@ import {
   StatusPill,
   type GoogleAdsColumn,
 } from './google-ads-table';
+import { ReadError } from './read-error';
 import { SavedNote } from './saved-note';
 
 /** The tabs after the overview. Each one is read only when it is opened. */
@@ -326,20 +327,12 @@ export function GoogleAdsReportTab({
       )}
       {data && <SavedNote {...savedNoteProps(saved)} />}
       {error && !data && (
-        <p
-          role="alert"
+        <ReadError
+          key={view}
+          message={error.message}
+          onRetry={() => saved.mutate()}
           className="border-danger/40 bg-danger/10 text-danger rounded-xl border px-3 py-2.5 text-sm"
-        >
-          {error.message}{' '}
-          <button
-            type="button"
-            className="underline"
-            disabled={saved.isValidating}
-            onClick={() => void saved.mutate()}
-          >
-            {saved.isValidating ? 'Loading…' : 'Try again'}
-          </button>
-        </p>
+        />
       )}
       {!data && !error && (
         <p className="text-muted-foreground text-sm">

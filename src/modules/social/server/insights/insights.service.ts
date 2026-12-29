@@ -26,7 +26,6 @@ import { dayIn } from '../../lib/portal-calendar';
 import { mayBeLive } from '../../lib/publish-error';
 import type { Ga4EventRow, Ga4PageRow } from '../growth/ga4.client';
 import { dayToDate, roas, shiftDay } from '../growth/growth-metrics';
-import type { GoogleNumbers } from '../google-ads/google-ads-sync';
 import { sourceState } from './source-state';
 
 const NO_ROWS = 'No numbers saved for these dates yet.';
@@ -270,7 +269,7 @@ export async function insightsSummary(
             kind: 'sync',
             key: 'numbers',
           },
-          select: { accountId: true, readAt: true, payload: true },
+          select: { accountId: true, readAt: true },
         })
       : Promise.resolve([]),
     adAccountIds.length
@@ -404,8 +403,6 @@ export async function insightsSummary(
     }[state];
     const reads = linked.map((a) => googleReadByAccount.get(a.id));
     const readAt = reads.map((r) => r?.readAt ?? null);
-    const complete = reads.flatMap((r) => (r?.payload as GoogleNumbers | null)?.from ?? []);
-    const first = complete.sort().at(-1);
     return {
       state,
       reason,
@@ -416,7 +413,8 @@ export async function insightsSummary(
             .map((at) => at!.toISOString())
             .sort()
             .at(0) ?? null),
-      savedFrom: first && first > range.from ? first : null,
+      // The numbers come from the growth overview: it reads older days itself, or says what is missing.
+      savedFrom: null,
       accounts,
       currency: linked[0]?.currency ?? null,
     };

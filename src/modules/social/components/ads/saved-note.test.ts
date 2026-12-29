@@ -66,7 +66,7 @@ describe('SavedNote', () => {
 });
 
 describe('side panel of an ad', () => {
-  const panel = (reach: number | null) => {
+  const panel = (reach: number | null, notSaved = false) => {
     history.data = {
       kind: 'campaign',
       id: '1',
@@ -84,6 +84,7 @@ describe('side panel of an ad', () => {
         costPerLead: 10,
       },
       history: [],
+      notSaved,
     } satisfies AdsEntityHistory;
     return renderToStaticMarkup(
       createElement(AdsDetailPanel, {
@@ -123,5 +124,13 @@ describe('side panel of an ad', () => {
     expect(reachOf(panel(null))).toBe('—');
     expect(reachOf(panel(0))).toBe('0');
     expect(panel(null)).toContain('Updated ');
+  });
+
+  it('shows no number at all for dates of which nothing is saved', () => {
+    const numbers = (html: string) => html.match(/tabular-nums">[^<]*\d/g)?.length ?? 0;
+    expect(numbers(panel(null))).toBeGreaterThan(5);
+    expect(panel(null, true)).toContain('The numbers of these dates are not saved yet.');
+    // Only the cost per lead that this test gives the ad set and its history.
+    expect(numbers(panel(null, true))).toBe(3);
   });
 });

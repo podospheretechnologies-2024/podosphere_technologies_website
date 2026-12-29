@@ -199,7 +199,9 @@ export function AdsReportingPanel({
             <p className="text-[11px] font-semibold tracking-wide text-[#65676B] uppercase">
               {label}
             </p>
-            <p className="mt-1 text-lg font-semibold tabular-nums">{report.data ? value : '—'}</p>
+            <p className="mt-1 text-lg font-semibold tabular-nums">
+              {report.data && !report.data.notSaved ? value : '—'}
+            </p>
           </div>
         ))}
       </div>
@@ -214,7 +216,9 @@ export function AdsReportingPanel({
       )}
       {report.data && rows.length === 0 && (
         <p className="rounded-lg border border-[#DADDE1] bg-white p-6 text-sm text-[#65676B]">
-          No insight rows for this range.
+          {report.data.notSaved
+            ? 'The numbers of these dates are not saved yet.'
+            : 'No insight rows for this range.'}
         </p>
       )}
       {rows.length > 0 && (

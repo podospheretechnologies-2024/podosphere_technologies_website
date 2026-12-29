@@ -174,6 +174,34 @@ describe('Google Ads on the Growth desk', () => {
       'Google Ads was last read on 1 Dec 2026, before these dates ended.'
     );
   });
+
+  it('reads once more when only the end of the dates is missing', async () => {
+    saved();
+    const page = await google(GC.scope, '1', { mode: 'range', since: '', until: '' });
+    google.mockClear();
+    google.mockResolvedValueOnce({ ...page, readAt: '2026-12-01T18:00:00.000Z' });
+    const desk = await overview(GC, DAY);
+    expect(desk).toMatchObject({ googleError: null, totals: { googleSpend: 250.5 } });
+    expect(google.mock.calls.map((call) => call[3])).toEqual([undefined, { fresh: true }]);
+
+    // Older days are read by the overview itself: asking again would not bring them.
+    google.mockClear();
+    saved({ savedFrom: '2026-12-01' });
+    await overview(GC, { ...DAY, from: '2026-11-01' });
+    expect(google).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not take numbers of two days ago for the last 7 days', async () => {
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    const week = { preset: '7d', from: null, to: null };
+    saved({ readAt: hoursAgo(35) });
+    expect((await overview(GC, week)).googleError).toBeNull();
+    expect(google).toHaveBeenCalledTimes(1);
+    saved({ readAt: hoursAgo(37) });
+    const desk = await overview(GC, week);
+    expect(desk.googleError).toMatch(/^Google Ads was last read on .* before these dates ended\.$/);
+    expect(desk.totals.googleSpend).toBeNull();
+  });
 });
 
 describe('sessions of a range', () => {

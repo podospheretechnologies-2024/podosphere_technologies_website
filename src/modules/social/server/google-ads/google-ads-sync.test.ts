@@ -70,8 +70,10 @@ vi.mock('@/shared/lib/prisma', () => {
   };
 });
 
+import { after } from 'next/server';
 import type { FakeDay } from './google-ads.fake';
 import { googleAdsReport } from './google-ads-report.service';
+import { quotaWait } from './google-ads-limits';
 import { googleEntityChanged, type GoogleNumbers } from './google-ads-sync';
 import { googleAdsService } from './google-ads.service';
 import { syncGoogleAds } from './google-ads.worker';
@@ -370,6 +372,22 @@ describe('what it costs', () => {
     expect((await open()).refreshing).toBe(false);
   });
 
+  it('gives new numbers to several people who ask at once, for one read', async () => {
+    await open();
+    wait(25 * HOUR);
+    const now = new Date().toISOString();
+    // In the worker a background read starts right away: `after` only works for a page.
+    vi.mocked(after).mockImplementationOnce(() => {
+      throw new Error('outside a request');
+    });
+    const spent = await cost(async () => {
+      expect((await googleAdsService.overview(scope, ID, DATES)).readAt).toBe(NOW.toISOString());
+      const pages = await Promise.all([open(DATES, true), open(DATES, true)]);
+      expect(pages.map((page) => page.readAt)).toEqual([now, now]);
+    });
+    expect(spent).toBe(6);
+  });
+
   it('reads older days when they are opened, once', async () => {
     google.days.push(day('campaign', '11', '2026-05-10', [40, 100, 4, 1]));
     await open();
@@ -470,6 +488,40 @@ describe('limits and failures', () => {
     expect(store.get('gads:stop')).toBe(new Date(+NOW + 120_000).toISOString());
   });
 
+  it('waits 15 minutes when nothing says that the limit of the day is reached', async () => {
+    const wait = (...details: object[]) => {
+      const until = quotaWait(429, { error: { code: 429, details } }, NOW)?.until;
+      return (+until! - +NOW) / 60_000;
+    };
+    expect(quotaWait(429, null, NOW)?.until).toEqual(new Date(+NOW + 15 * 60_000));
+    expect(wait()).toBe(15);
+    expect(wait({ errors: [{ message: 'Slow down' }] })).toBe(15);
+    expect(wait({ retryDelay: '60s' })).toBe(1);
+    expect(wait({ errors: [{ errorCode: { quotaError: 'RESOURCE_EXHAUSTED' } }] })).toBe(90);
+    expect(quotaWait(403, { error: { code: 403 } }, NOW)).toBeNull();
+  });
+
+  it('asks a refused account once in 5 minutes, also when it was never read', async () => {
+    google.before = () =>
+      new Response(JSON.stringify({ error: { message: 'No permission' } }), { status: 403 });
+    const table = () => googleAdsReport(scope, ID, DATES, 'devices');
+    for (const work of [() => open(), () => open(DATES, true), table]) {
+      wait(HOUR);
+      expect(await cost(() => work().catch(() => {}))).toBeGreaterThan(0);
+      expect(await cost(() => expect(work()).rejects.toThrow('Google Ads: No permission'))).toBe(0);
+    }
+    wait(HOUR);
+    // A report opens several periods at once.
+    const all = [DATES, range('2026-11-01', '2026-11-30')].map((dates) => open(dates));
+    expect(await cost(() => Promise.allSettled(all))).toBe(6);
+    google.before = () => null;
+    wait(60_000);
+    expect(await cost(() => open().catch(() => {}))).toBe(0);
+    // Not after a new sign-in: that is what the reason may have asked for.
+    Object.assign(accounts.rows[0].connection as object, { lastSyncedAt: new Date() });
+    expect(await cost(() => open())).toBe(6);
+  });
+
   it('works without Redis', async () => {
     const get = vi.spyOn(redis, 'get').mockRejectedValue(new Error('down'));
     const incr = vi.spyOn(redis, 'incr').mockRejectedValue(new Error('down'));
@@ -562,6 +614,52 @@ describe('the job', () => {
     wait(3 * HOUR);
     await syncGoogleAds();
     expect(order).not.toContain('1');
+  });
+});
+
+describe('an open account that Google refuses', () => {
+  const refuse = (status = 403) => {
+    google.before = () => new Response('{}', { status });
+  };
+  /** The operations of the job in 24 hours. */
+  const oneDay = () =>
+    cost(async () => {
+      for (let i = 0; i < 8; i++) {
+        wait(3 * HOUR);
+        await syncGoogleAds();
+      }
+    });
+
+  it('is tried once a day, whether it was read before or not', async () => {
+    refuse();
+    await syncGoogleAds();
+    expect(await oneDay()).toBe(6);
+    google.before = () => null;
+    await oneDay();
+    expect(await oneDay()).toBe(36);
+    refuse();
+    // Until the day has ended it can still be something short.
+    await oneDay();
+    expect(await oneDay()).toBe(6);
+  });
+
+  it('is tried by the next job after a new sign-in', async () => {
+    refuse();
+    await syncGoogleAds();
+    wait(3 * HOUR);
+    expect(await cost(syncGoogleAds)).toBe(0);
+    google.before = () => null;
+    Object.assign(accounts.rows[0].connection as object, { lastSyncedAt: new Date() });
+    wait(3 * HOUR);
+    expect(await cost(syncGoogleAds)).toBe(6);
+  });
+
+  it('is read by the next job when only a limit stopped it', async () => {
+    google.before = () => refusal('RESOURCE_EXHAUSTED', '3600s');
+    await syncGoogleAds();
+    google.before = () => null;
+    wait(3 * HOUR);
+    expect(await cost(syncGoogleAds)).toBe(6);
   });
 });
 

@@ -33,6 +33,7 @@ import { AdsChangeDialog, type AdsChange, type AdsChangeRunner } from './ads-cha
 import { AdsChangeLog } from './ads-change-log';
 import { GOOGLE_ADS_TABS, GoogleAdsReportTab, type GoogleAdsTab } from './google-ads-reports';
 import { count, GoogleAdsTable, money, NameCell, StatusPill } from './google-ads-table';
+import { ReadError } from './read-error';
 import { SavedNote } from './saved-note';
 
 function GoogleMark({ className }: { className?: string }) {
@@ -662,20 +663,11 @@ export function GoogleAdsPanel() {
 
           {tab === 'overview' && overview.data && <SavedNote {...savedNoteProps(overview)} />}
           {tab === 'overview' && overview.error && !overview.data && (
-            <p
-              role="alert"
+            <ReadError
+              message={overview.error.message}
+              onRetry={() => overview.mutate()}
               className="border-danger/40 bg-danger/10 text-danger rounded-xl border px-3 py-2.5 text-sm"
-            >
-              {overview.error.message}{' '}
-              <button
-                type="button"
-                className="underline"
-                disabled={overview.isValidating}
-                onClick={() => void overview.mutate()}
-              >
-                {overview.isValidating ? 'Loading…' : 'Try again'}
-              </button>
-            </p>
+            />
           )}
           {tab === 'overview' && !overview.data && !overview.error && (
             <p className="text-muted-foreground text-sm">

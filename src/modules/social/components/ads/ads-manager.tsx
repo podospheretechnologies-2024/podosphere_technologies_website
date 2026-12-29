@@ -150,13 +150,14 @@ type ManagerRow = {
   status: string;
   deliveryLabel: string;
   recommendations: number;
-  results: number;
+  /** Null, like the spend: these days are not saved yet. */
+  results: number | null;
   resultsLabel: string;
   costPerResult: number | null;
   budgetLabel: string | null;
   budgetAmount: number | null;
   budgetType: 'daily' | 'lifetime' | null;
-  spend: number;
+  spend: number | null;
   impressions: number | null;
   reach: number | null;
   clicks: number | null;
@@ -416,6 +417,19 @@ function scheduleLabel(start: string | null | undefined, end: string | null | un
   if (end) return `Until ${end}`;
   return 'Ongoing';
 }
+
+/** For dates of which nothing is saved: every number is unknown, not 0. */
+const withoutNumbers = (row: ManagerRow): ManagerRow => ({
+  ...row,
+  results: null,
+  costPerResult: null,
+  spend: null,
+  impressions: null,
+  clicks: null,
+  ctr: null,
+  cpc: null,
+  landingPageViews: null,
+});
 
 /** Exported for its test. */
 export function campaignToRow(campaign: AdsCampaignItem): ManagerRow {
@@ -1477,12 +1491,14 @@ export function AdsManager({
   ]);
 
   const rows = useMemo<ManagerRow[]>(() => {
-    return level === 'campaigns'
-      ? filteredCampaigns.map(campaignToRow)
-      : level === 'adsets'
-        ? filteredAdSets.map(adsetToRow)
-        : filteredAds.map(adToRow);
-  }, [level, filteredCampaigns, filteredAdSets, filteredAds]);
+    const shown =
+      level === 'campaigns'
+        ? filteredCampaigns.map(campaignToRow)
+        : level === 'adsets'
+          ? filteredAdSets.map(adsetToRow)
+          : filteredAds.map(adToRow);
+    return data.notSaved ? shown.map(withoutNumbers) : shown;
+  }, [level, filteredCampaigns, filteredAdSets, filteredAds, data.notSaved]);
 
   // Sync rowSelection from level-specific selections when tab/data changes
   useEffect(() => {
@@ -1616,15 +1632,15 @@ export function AdsManager({
           );
         },
       }),
-      helper.accessor('results', {
+      helper.accessor((row) => row.results ?? undefined, {
         id: 'results',
         header: ({ column }) => <SortHeader label="Results" sorted={column.getIsSorted()} />,
         cell: ({ row }) => (
           <div className="text-right">
             <p className="text-[13px] text-[#050505] tabular-nums">
-              {row.original.results > 0 ? numberFmt.format(row.original.results) : '—'}
+              {row.original.results ? numberFmt.format(row.original.results) : '—'}
             </p>
-            {row.original.results > 0 && (
+            {Boolean(row.original.results) && (
               <p className="text-[11px] text-[#65676B]">{row.original.resultsLabel}</p>
             )}
           </div>
@@ -1659,14 +1675,15 @@ export function AdsManager({
         ),
         sortUndefined: 'last',
       }),
-      helper.accessor('spend', {
+      helper.accessor((row) => row.spend ?? undefined, {
         id: 'spend',
         header: ({ column }) => <SortHeader label="Amount spent" sorted={column.getIsSorted()} />,
         cell: ({ getValue }) => (
           <span className="block text-right text-[13px] text-[#050505] tabular-nums">
-            {money(getValue(), currency)}
+            {getValue() === undefined ? '—' : money(getValue() ?? 0, currency)}
           </span>
         ),
+        sortUndefined: 'last',
       }),
       helper.accessor((row) => row.impressions ?? undefined, {
         id: 'impressions',
@@ -1953,8 +1970,8 @@ export function AdsManager({
   }
 
   const totals = useMemo(() => {
-    const results = rows.reduce((sum, r) => sum + r.results, 0);
-    const spend = rows.reduce((sum, r) => sum + r.spend, 0);
+    const results = rows.reduce((sum, r) => sum + (r.results ?? 0), 0);
+    const spend = rows.reduce((sum, r) => sum + (r.spend ?? 0), 0);
     return {
       count: rows.length,
       results,
@@ -2430,7 +2447,7 @@ export function AdsManager({
                     {stat.label}
                   </p>
                   <p className="mt-2 text-2xl font-semibold text-[#050505] tabular-nums">
-                    {stat.value}
+                    {data.notSaved && stat.label !== 'Reach' ? '—' : stat.value}
                   </p>
                 </div>
               ))}
@@ -2934,7 +2951,9 @@ export function AdsManager({
                       .filter((c) => !['select', 'toggle', 'name'].includes(c.id))
                       .map((col) => {
                         let content: ReactNode = '';
-                        if (col.id === 'results')
+                        if (data.notSaved && ['results', 'spend', 'impressions'].includes(col.id))
+                          content = <span className="block text-right text-[#8A8D91]">—</span>;
+                        else if (col.id === 'results')
                           content = (
                             <span className="block text-right tabular-nums">
                               {numberFmt.format(totals.results)}

@@ -14,8 +14,11 @@ export const GOOGLE_ADS_BACKGROUND_OPS = Math.floor(GOOGLE_ADS_DAILY_OPS * 0.8);
 
 const GOOGLE_DAY = 'America/Los_Angeles';
 const STOP_KEY = 'gads:stop';
-/** For a limit that is not the one of the day, when Google does not say how long. */
+/** For a limit that Google Ads calls temporary, when it does not say how long. */
 const SHORT_WAIT_MS = 2 * 60_000;
+/** For a "too many requests" without a reason of Google Ads: that is not the limit of the day. */
+const UNKNOWN_WAIT_MS = 15 * 60_000;
+const LEADS_GAP_SECONDS = 60;
 const REDIS_WAIT_MS = 1_000;
 
 const opsKey = (now = new Date()) => `gads:ops:${todayIn(GOOGLE_DAY, now)}`;
@@ -61,6 +64,16 @@ export async function stopGoogleAds(until: Date): Promise<void> {
   const ms = Math.max(1_000, +until - Date.now());
   await quick(() => redis.set(STOP_KEY, until.toISOString(), 'PX', ms), null);
 }
+
+/**
+ * Form answers are not saved, so nothing else says when they were read. True when that was less than
+ * a minute ago for this account; never true without Redis.
+ */
+export const leadsReadLately = async (accountId: string) =>
+  (await quick(
+    () => redis.set(`gads:leads:${accountId}`, '1', 'EX', LEADS_GAP_SECONDS, 'NX'),
+    'OK'
+  )) === null;
 
 /** True when the jobs have to leave the rest of the day to people. */
 export async function backgroundMustStop(): Promise<boolean> {
@@ -109,9 +122,9 @@ export function quotaWait(
   return {
     until: seconds
       ? new Date(+now + seconds * 1_000)
-      : quota && quota !== 'RESOURCE_EXHAUSTED'
-        ? new Date(+now + SHORT_WAIT_MS)
-        : nextDay(),
+      : quota === 'RESOURCE_EXHAUSTED'
+        ? nextDay()
+        : new Date(+now + (quota ? SHORT_WAIT_MS : UNKNOWN_WAIT_MS)),
     everyAccount: !limits.some((limit) => limit?.rateScope === 'ACCOUNT'),
   };
 }

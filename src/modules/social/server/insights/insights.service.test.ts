@@ -165,7 +165,7 @@ describe('insightsSummary', () => {
     });
   });
 
-  it('says how old and how complete the saved Google numbers are', async () => {
+  it('says how old the saved Google numbers are, and nothing of days that are read when they are opened', async () => {
     withClients('a', 'b');
     db.socialGoogleAdsConnection.findUnique.mockResolvedValueOnce({ lastError: null });
     db.socialGoogleAdsAccount.findMany.mockResolvedValueOnce([
@@ -190,7 +190,7 @@ describe('insightsSummary', () => {
       state: 'ok',
       accounts: 2,
       lastSyncedAt: '2026-12-07T06:00:00.000Z',
-      savedFrom: '2026-12-03',
+      savedFrom: null,
     });
     // Never read yet.
     expect(clients[1].googleAds).toMatchObject({ lastSyncedAt: null, savedFrom: null });

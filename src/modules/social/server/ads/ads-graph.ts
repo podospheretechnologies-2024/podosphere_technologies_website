@@ -34,7 +34,8 @@ export class AdsGraphError extends HttpError {
     error: GraphApiError,
     token: string,
     readonly graphStatus = error.status,
-    readonly graphCode = error.code
+    readonly graphCode = error.code,
+    readonly graphSubcode = error.subcode
   ) {
     super(502, `Meta: ${withoutToken(error.userMessage || error.message, token)}`);
   }
@@ -57,9 +58,23 @@ export class AdsLimitError extends HttpError {
   }
 }
 
-/** Meta's code 1 comes with "Please reduce the amount of data you're asking for". */
+/** Graph "invalid parameter": the field itself is refused, not a passing failure. */
+export const INVALID_PARAMETER_CODE = 100;
+/** With this subcode the same code means "Please reduce the amount of data you're asking for". */
+const TOO_MUCH_SUBCODE = 1487534;
+
+/** Meta finds the question too big. It says so with code 1 as well. */
 export const isTooMuchError = (error: unknown) =>
-  error instanceof AdsGraphError && error.graphCode === 1;
+  error instanceof AdsGraphError &&
+  (error.graphCode === 1 ||
+    (error.graphCode === INVALID_PARAMETER_CODE && error.graphSubcode === TOO_MUCH_SUBCODE));
+
+/** Meta will never answer this field, or not to this login. */
+const isRefusedField = (error: HttpError) =>
+  error.status === 403 ||
+  (error instanceof AdsGraphError &&
+    error.graphCode === INVALID_PARAMETER_CODE &&
+    !isTooMuchError(error));
 
 /** Meta repeats a broken token in some of its messages. */
 function withoutToken(message: string, token: string): string {
@@ -77,17 +92,18 @@ export async function withExtraFields(
   fields: string,
   extra: string,
   load: (fields: string) => Promise<GraphInsight[]>,
-  /** False when the caller asks for fewer days or smaller pages itself. */
-  options: { alsoWhenTooMuch?: boolean } = {}
+  /** For numbers that are kept: a passing failure must not look like "Meta has no such count". */
+  options: { onlyWhenRefused?: boolean } = {}
 ): Promise<GraphInsight[]> {
   try {
     return await load(`${fields},${extra}`);
   } catch (error) {
-    if (options.alsoWhenTooMuch === false && isTooMuchError(error)) throw error;
-    if (error instanceof HttpError && (error.status === 502 || error.status === 403)) {
-      return load(fields);
-    }
-    throw error;
+    if (!(error instanceof HttpError)) throw error;
+    const again = options.onlyWhenRefused
+      ? isRefusedField(error)
+      : error.status === 502 || error.status === 403;
+    if (!again) throw error;
+    return load(fields);
   }
 }
 

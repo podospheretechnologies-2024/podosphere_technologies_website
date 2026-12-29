@@ -2,6 +2,7 @@ import 'server-only';
 import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
+import { HttpError } from '@/shared/server/http-error';
 import type {
   GoogleAdsReport,
   GoogleAdsReportRows,
@@ -10,7 +11,6 @@ import type {
 } from '../../types/google-ads';
 import { adsRange } from '../ads/ads-range';
 import type { AdsOverviewDateQuery } from '../ads/ads.schema';
-import { savedOrLoad } from '../saved-answers/saved-answer';
 import {
   findGoogleAdsAccount,
   GoogleAdsError,
@@ -23,6 +23,8 @@ import {
   type GoogleReadOptions,
   type Metrics,
 } from './google-ads-client';
+import { googleAdsStop, leadsReadLately } from './google-ads-limits';
+import { savedOrAsk } from './google-ads-sync';
 
 /*
  * The extra tables of a Google Ads account, one per call. The answer is saved, and Google is asked
@@ -380,25 +382,27 @@ export async function googleAdsReport<V extends GoogleAdsReportView>(
   { fresh, later }: GoogleReadOptions = {}
 ): Promise<GoogleAdsReport<V>> {
   if (view === 'leads') {
-    const { run } = await openGoogleAdsAccount(scope, googleCustomerId);
+    const { row, run } = await openGoogleAdsAccount(scope, googleCustomerId);
+    if (await googleAdsStop()) {
+      throw new HttpError(429, 'The limit of Google Ads is reached. Look at the answers later.');
+    }
+    if ((await leadsReadLately(row.id)) && fresh) {
+      throw new HttpError(429, 'Google was asked for them just now. Try again in a minute.');
+    }
     const table = await READERS[view](run, '');
     return { ...table, readAt: new Date().toISOString(), refreshing: false, notice: null };
   }
   const row = await findGoogleAdsAccount(scope, googleCustomerId);
-  const load = async () => {
-    const { since, until } = await adsRange(row.organizationId, date);
-    return readForSaving(row, (run) =>
+  const { since, until } = await adsRange(row.organizationId, date);
+  const load = () =>
+    readForSaving(row, (run) =>
       READERS[view](run, `segments.date BETWEEN '${since}' AND '${until}'`)
     );
-  };
-  // Suggestions are as they are now, whatever the dates.
-  const dates =
-    view === 'recommendations'
-      ? ''
-      : date.mode === 'range'
-        ? `${date.since}_${date.until}`
-        : date.datePreset;
-  const { answer, info } = await savedOrLoad<Table<V>>(
+  // The days themselves, so that "last 7 days" is another table tomorrow. Suggestions are as they
+  // are now, whatever the dates.
+  const dates = view === 'recommendations' ? '' : `${since}_${until}`;
+  const { answer, info } = await savedOrAsk<Table<V>>(
+    row,
     {
       organizationId: row.organizationId,
       provider: 'google_ads',
@@ -407,7 +411,7 @@ export async function googleAdsReport<V extends GoogleAdsReportView>(
       key: `${view}:${dates}`,
     },
     load,
-    { source: 'Google', fresh, later }
+    { fresh, later }
   );
   return { ...answer.payload, ...info };
 }

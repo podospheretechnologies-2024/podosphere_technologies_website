@@ -11,7 +11,7 @@ import type {
 } from '../../types/google-ads';
 import { adsRange } from '../ads/ads-range';
 import type { AdsOverviewDateQuery } from '../ads/ads.schema';
-import { readSaved, savedOrLoad } from '../saved-answers/saved-answer';
+import { readSaved } from '../saved-answers/saved-answer';
 import {
   adsRequest,
   findConnection,
@@ -32,6 +32,7 @@ import {
   numbersRef,
   readNumbers,
   readOlderDays,
+  savedOrAsk,
   savedOnlyFrom,
   type GoogleNumbers,
 } from './google-ads-sync';
@@ -349,13 +350,12 @@ export const googleAdsService = {
     const row = await findGoogleAdsAccount(scope, googleCustomerId);
     const { since, until } = await adsRange(row.organizationId, date);
     const numbers = () =>
-      savedOrLoad<GoogleNumbers>(numbersRef(row), () => readNumbers(row, { list: true }), {
-        source: 'Google',
+      savedOrAsk<GoogleNumbers>(row, numbersRef(row), () => readNumbers(row, { list: true }), {
         fresh,
         later,
       });
     const wasRead = (await readSaved<GoogleNumbers>(numbersRef(row))).payload !== null;
-    const { answer, info } = wasRead ? await numbers() : await inTurn(row.id, numbers);
+    const { answer, info } = wasRead && !fresh ? await numbers() : await inTurn(row.id, numbers);
     const { from, problem } = await readOlderDays(row, since, answer.payload.from);
     const missing = from > since;
     const extra = missing ? [savedOnlyFrom(from), problem] : [];

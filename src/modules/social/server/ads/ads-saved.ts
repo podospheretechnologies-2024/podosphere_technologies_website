@@ -56,7 +56,11 @@ export interface AdEntityDetails {
 
 const MAX_TARGETING_NAMES = 50;
 const MAX_URL = 2048;
-const cut = (text: string | null, length: number) => text?.slice(0, length) ?? null;
+/** By whole characters: half an emoji is no valid text, and MySQL refuses the row. */
+export const cutText = (text: string, length: number) =>
+  Array.from(text.toWellFormed()).slice(0, length).join('');
+const cut = (text: string | null, length: number) =>
+  typeof text === 'string' ? cutText(text, length) : null;
 
 /** An odd shape in one ad must not stop the sync of the whole account. */
 function orUndefined<T>(parse: () => T): T | undefined {
@@ -555,9 +559,12 @@ export function leadFromSaved(
 /** Names in this table are 191 characters at most; Meta allows more. */
 export const MAX_NAME = 191;
 
+/** After a change Meta's lists can still hold the old value for a while. */
+export const CHANGE_HOLDS_MS = 60_000;
+
 /**
- * A change made from here is done in Meta: the saved row says so at once. `readAt` keeps a read that
- * started before the change from putting the old value back.
+ * A change made from here is done in Meta: the saved row says so at once. Only a list that is read
+ * a minute later may change it again (`saveEntity` goes by `readAt`).
  */
 export async function entityChanged(
   adAccountId: string,
@@ -569,8 +576,8 @@ export async function entityChanged(
       where: { adAccountId, externalId },
       data: {
         ...change,
-        ...(change.name ? { name: change.name.slice(0, MAX_NAME) } : {}),
-        readAt: new Date(),
+        ...(change.name ? { name: cutText(change.name, MAX_NAME) } : {}),
+        readAt: new Date(Date.now() + CHANGE_HOLDS_MS),
       },
     });
   } catch (error) {

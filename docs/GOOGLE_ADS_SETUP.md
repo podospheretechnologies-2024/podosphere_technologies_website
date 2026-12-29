@@ -71,16 +71,21 @@ whatever the number of days, and 3 for the list of campaigns, ad groups and ads:
 | Job, every 6 hours: the list as well | + 3 |
 | **Refresh**, at most once in 5 minutes per account | 6 |
 | Days older than the saved ones, once per 180 days (Google keeps 37 months) | 3 |
-| Extra tab: first time, a day later, or **Refresh** (2 for search terms, places and campaign numbers) | 1 |
-| Form answers, every time they are opened | 1 |
+| Extra tab: first time for these days, a day later, or **Refresh** (2 for search terms, places and campaign numbers). "Last 7 days" is other days after midnight | 1 |
+| Growth desk or a report, when only the end of its dates was not read yet; at most once in 5 minutes per account | 6 |
+| Form answers, every time they are opened; **Refresh** there at most once a minute per account | 1 |
 | Pause, turn on or exclude a term (read, check, change) | 3 |
 | Change a budget | 4 |
+| Pause, turn on or budget, when Google gave no clear answer: read back once | + 1 |
 
 That is 36 calls a day for an account with spend and 6 for one without a cost in 7 days, or that Google
-closed: those are read once a day. Google counts a refused call too, and counts per Cloud project, so for
-all workspaces together. The job stops at 2,304 calls, 80% of the day, which is enough for about 60
-accounts with spend; the rest is for people. When Google says that a limit is reached, nothing is read
-until the time it gives, else until midnight in Los Angeles. The pages keep showing the saved numbers.
+closed or refuses: those are read once a day. An account that was read today and fails after that is still
+tried every 3 hours until the day has ended. After a new sign-in or **Sync accounts** the next job tries
+again. Google counts a refused call too, and counts per Cloud project, so for all workspaces together. The
+job stops at 2,304 calls, 80% of the day, which is enough for about 60 accounts with spend; the rest is
+for people. When Google says that a limit is reached, nothing is read until the time it gives. Without a
+time: until midnight in Los Angeles for the limit of the day, 2 minutes for one that Google Ads calls
+temporary, 15 minutes for a 429 without a reason. The pages keep showing the saved numbers.
 Changes are not stopped by this.
 
 Conversions are booked on the day of the click and can come up to 90 days later, which is why older days

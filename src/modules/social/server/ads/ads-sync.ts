@@ -24,7 +24,7 @@ import {
   AdsLimitError,
   getList,
   insightDateParams,
-  isTooMuchError,
+  INVALID_PARAMETER_CODE,
   mapPool,
   withExtraFields,
 } from './ads-graph';
@@ -33,6 +33,9 @@ import {
   adDetails,
   adSetDetails,
   campaignDetails,
+  CHANGE_HOLDS_MS,
+  cutText,
+  LATER_COUNTS,
   MAX_NAME,
   type AdEntityDetails,
   type MetaPeriodAnswer,
@@ -80,6 +83,8 @@ export interface NumbersSync {
   longAt: string | null;
   /** Start of the last read that had today in it. Reading older days does not make numbers newer. */
   newestAt: string | null;
+  /** Set while Meta does not give the days before `from`: when it was last asked for them. */
+  backFailedAt?: string;
 }
 
 type Refreshed<T> = Awaited<ReturnType<typeof refreshSaved<T>>>;
@@ -95,7 +100,10 @@ export const structureRef = (account: SyncAccount) => metaRef(account, 'sync', '
 export const numbersRef = (account: SyncAccount) => metaRef(account, 'sync', 'numbers');
 
 const DAY_MS = 86_400_000;
-const FIRST_READ_LOCK_MS = 60 * 60_000;
+/** Longer than one piece of 30 days takes; after a restart in the middle nobody waits longer. */
+const FIRST_READ_LOCK_MS = 15 * 60_000;
+/** Older days that Meta refused are asked again after this time, not every hour. */
+const BACK_AGAIN_MS = 6 * 60 * 60_000;
 /** Without a word from Meta about how long a limit lasts. */
 const LIMIT_WAIT_MS = 30 * 60_000;
 const PIECE_DAYS = 30;
@@ -109,7 +117,7 @@ const INSIGHTS_PAGE_SIZE = 500;
 const STRUCTURE_MAX_PAGES = 50;
 const AT_ONCE = 8;
 
-const accountDay = (account: SyncAccount, at = new Date()) =>
+export const accountDay = (account: SyncAccount, at = new Date()) =>
   localDay(at, account.timezoneName || DEFAULT_ORG_TIMEZONE);
 const daysFrom = (first: string, last: string) =>
   Math.round((Date.parse(last) - Date.parse(first)) / DAY_MS);
@@ -234,8 +242,6 @@ const AD_SET_FIELDS =
   'id,name,effective_status,campaign_id,daily_budget,lifetime_budget,start_time,end_time,bid_strategy,attribution_spec,targeting';
 const AD_FIELDS =
   'id,name,effective_status,adset_id,campaign_id,creative{id,name,title,body,thumbnail_url,image_url,object_story_spec,asset_feed_spec}';
-/** Graph "invalid parameter": the field itself is refused, not a passing failure. */
-const INVALID_PARAMETER_CODE = 100;
 
 interface LearningState {
   learningStatus: string | null;
@@ -291,29 +297,53 @@ interface EntityRow {
   learning?: LearningState;
 }
 
+const olderThan = (at: Date) => ({ OR: [{ readAt: null }, { readAt: { lt: at } }] });
+
 /** Only over a row that is older than this read: a change made here in the meantime stays. */
-async function saveEntity(adAccountId: string, startedAt: Date, row: EntityRow): Promise<void> {
+async function writeEntity(adAccountId: string, startedAt: Date, row: EntityRow): Promise<void> {
   const { externalId, learning, details, name, ...rest } = row;
   const data = {
     ...rest,
     ...learning,
-    name: name.slice(0, MAX_NAME),
+    name: cutText(name, MAX_NAME),
     details: JSON.parse(JSON.stringify(details)) as Prisma.InputJsonObject,
     readAt: startedAt,
   };
   const { count } = await prisma.adEntity.updateMany({
-    where: {
-      adAccountId,
-      externalId,
-      OR: [{ readAt: null }, { readAt: { lt: startedAt } }],
-    },
+    where: { adAccountId, externalId, ...olderThan(startedAt) },
     data,
   });
   if (count > 0) return;
-  await prisma.adEntity.createMany({
+  const created = await prisma.adEntity.createMany({
     data: [{ adAccountId, externalId, ...data }],
     skipDuplicates: true,
   });
+  if (created.count > 0 || row.status === 'PAUSED') return;
+  // Turned on here a moment ago, and Meta says more than on or off: "its campaign is paused",
+  // "in review". That is not the old value.
+  await prisma.adEntity.updateMany({
+    where: {
+      adAccountId,
+      externalId,
+      status: 'ACTIVE',
+      readAt: { gte: startedAt, lt: new Date(+startedAt + CHANGE_HOLDS_MS) },
+    },
+    data: { status: row.status },
+  });
+}
+
+/** One row that the database refuses must not stop the others, nor take the ad off the page. */
+async function saveEntity(adAccountId: string, startedAt: Date, row: EntityRow): Promise<void> {
+  try {
+    await writeEntity(adAccountId, startedAt, row);
+  } catch (error) {
+    console.error(`[ads] Could not save ${row.level} ${row.externalId}`, error);
+    // Fails as well when the database is gone: then nothing of this read counts.
+    await prisma.adEntity.updateMany({
+      where: { adAccountId, externalId: row.externalId, ...olderThan(startedAt) },
+      data: { status: row.status, readAt: startedAt },
+    });
+  }
 }
 
 async function readStructure(
@@ -445,6 +475,8 @@ interface DailyRow extends DailyValues {
   day: string;
 }
 
+const isLater = (column: string) => (LATER_COUNTS as readonly string[]).includes(column);
+
 const same = (a: unknown, b: unknown) =>
   a === null || b === null ? a === b : Number(a) === Number(b);
 
@@ -475,15 +507,22 @@ async function saveDaily(
   for (const { entityId, day, ...values } of rows) {
     const data = { ...values, adAccountId: account.id, fetchedAt: startedAt };
     const row = byKey.get(keyOf(entityId, day));
+    // A later count that was not asked this time keeps what an earlier read brought.
+    const news = Object.entries(values).filter(
+      ([column, value]) => value !== null || !isLater(column)
+    );
     if (!row) {
       created.push({ ...data, level, entityId, date: new Date(day) });
     } else if (
       row.adAccountId !== account.id ||
-      Object.entries(values).some(
-        ([column, value]) => !same(value, row[column as keyof typeof row])
-      )
+      news.some(([column, value]) => !same(value, row[column as keyof typeof row]))
     ) {
-      changed.push(prisma.adInsightDaily.update({ where: { id: row.id }, data }));
+      changed.push(
+        prisma.adInsightDaily.update({
+          where: { id: row.id },
+          data: { ...Object.fromEntries(news), adAccountId: account.id, fetchedAt: startedAt },
+        })
+      );
     } else {
       unchanged.push(row.id);
     }
@@ -527,7 +566,7 @@ async function readDailyLevel(
       if (!complete) throw new TooManyRowsError();
       return rows;
     },
-    { alsoWhenTooMuch: false }
+    { onlyWhenRefused: true }
   );
   return softParseGraphList(
     adInsightRowSchema,
@@ -544,31 +583,37 @@ async function readDailyLevel(
 /** The list was cut off: fewer days have to be asked at once. */
 class TooManyRowsError extends Error {}
 
-/** Reads and saves these days at every level. When Meta finds them too many, in two halves. */
-async function readDays(
+/**
+ * Reads and saves these days of one level. "Too much data" and timeouts of Meta have many codes, so
+ * after any refusal the days are asked in two halves. One day that fails ends it.
+ */
+async function syncLevel(
   account: SyncAccount,
   token: string,
-  range: { since: string; until: string }
+  level: DailyLevel,
+  range: DateRange
 ): Promise<void> {
   const startedAt = new Date();
-  let levels: DailyRow[][];
+  let rows: DailyRow[];
   try {
-    levels = await all(
-      DAILY_LEVELS.map((level) => readDailyLevel(account, token, level, range)) as [
-        Promise<DailyRow[]>,
-      ]
-    );
+    rows = await readDailyLevel(account, token, level, range);
   } catch (error) {
     const days = daysFrom(range.since, range.until) + 1;
-    if (days < 2 || !(isTooMuchError(error) || error instanceof TooManyRowsError)) throw error;
+    const refused = error instanceof AdsGraphError || error instanceof TooManyRowsError;
+    if (days < 2 || !refused) throw error;
     const middle = shiftDay(range.until, 1 - Math.floor(days / 2));
-    await readDays(account, token, { since: middle, until: range.until });
-    await readDays(account, token, { since: range.since, until: shiftDay(middle, -1) });
+    await syncLevel(account, token, level, { since: middle, until: range.until });
+    await syncLevel(account, token, level, { since: range.since, until: shiftDay(middle, -1) });
     return;
   }
-  for (const [index, level] of DAILY_LEVELS.entries()) {
-    await saveDaily(account, level, levels[index], range, startedAt);
-  }
+  await saveDaily(account, level, rows, range, startedAt);
+}
+
+/** Every level that came is saved. Fails when one did not: these days are not complete then. */
+async function readDays(account: SyncAccount, token: string, range: DateRange): Promise<void> {
+  await all(
+    DAILY_LEVELS.map((level) => syncLevel(account, token, level, range)) as [Promise<void>]
+  );
 }
 
 /** Four calls (account, campaigns, ad sets, ads) per 30 days, the newest days first. */
@@ -592,7 +637,10 @@ export function daysToRead(newestDay: string | null, today: string, usual: numbe
   return Math.min(Math.max(usual, missed), ECOMMERCE_BACKFILL_DAYS);
 }
 
-/** The newest days, inside a lock of "sync/numbers". The first read of all brings 30 days. */
+/**
+ * The newest days, inside a lock of "sync/numbers". The first read of all brings 30 days, the one of
+ * every day 28. When Meta refuses one of the older days in it, the newest ones alone still count.
+ */
 async function readNewest(
   account: SyncAccount,
   token: string,
@@ -601,20 +649,26 @@ async function readNewest(
 ): Promise<NumbersSync> {
   const today = accountDay(account, startedAt);
   const at = startedAt.toISOString();
-  if (!saved?.from) {
-    const from = shiftDay(today, 1 - PIECE_DAYS);
-    await syncDays(account, token, from, today);
-    return { from, longAt: at, newestAt: at };
+  const from = saved?.from ?? null;
+  const newestDay = from && saved?.newestAt ? accountDay(account, new Date(saved.newestAt)) : null;
+  const daysOf = (usual: number) => (from ? daysToRead(newestDay, today, usual) : usual);
+  const few = daysOf(USUAL_DAYS);
+  const days = from ? daysOf(isLongDue(saved!, startedAt) ? SETTLED_DAYS : USUAL_DAYS) : PIECE_DAYS;
+  let since = shiftDay(today, 1 - days);
+  try {
+    await syncDays(account, token, since, today);
+  } catch (error) {
+    if (few >= days || !(error instanceof AdsGraphError)) throw error;
+    console.error(`[ads] Older days of ${account.externalId} were refused`, error);
+    since = shiftDay(today, 1 - few);
+    await syncDays(account, token, since, today);
   }
-  const newestDay = saved.newestAt ? accountDay(account, new Date(saved.newestAt)) : null;
-  const usual = isLongDue(saved, startedAt) ? SETTLED_DAYS : USUAL_DAYS;
-  const days = daysToRead(newestDay, today, usual);
-  const since = shiftDay(today, 1 - days);
-  await syncDays(account, token, since, today);
   return {
+    ...saved,
     // A hole of more than 90 days stays a hole: what is before it does not count any more.
-    from: newestDay && since <= newestDay ? saved.from : since,
-    longAt: days >= SETTLED_DAYS ? at : saved.longAt,
+    from: from && newestDay && since <= newestDay ? from : since,
+    // Also when it was refused: the next try is tomorrow.
+    longAt: days >= SETTLED_DAYS ? at : (saved?.longAt ?? null),
     newestAt: at,
   };
 }
@@ -622,34 +676,46 @@ async function readNewest(
 const isLongDue = (saved: NumbersSync, now: Date) =>
   !saved.longAt || +now - Date.parse(saved.longAt) > DAY_MS;
 
+/** Meta refused the older days a while ago: asking again now would only cost calls. */
+export const backFailedLately = (saved: NumbersSync) =>
+  Boolean(saved.backFailedAt) && Date.now() - Date.parse(saved.backFailedAt!) < BACK_AGAIN_MS;
+
 /**
  * Reads 30 days at a time backwards from the first saved day to `since`. Every piece is saved, so a
- * stop in the middle loses nothing. False: it could not go on.
+ * stop in the middle loses nothing. Gives why it stopped, null when all is well. That is no error of
+ * "sync/numbers": the newest days are there, and the page must not say otherwise.
  */
 export async function syncNumbersBack(
   account: SyncAccount,
   token: string,
   since: string
-): Promise<boolean> {
+): Promise<unknown> {
   const target = latest(since, oldestDay(account));
   let { payload } = await readSaved<NumbersSync>(numbersRef(account));
+  let refused: unknown = null;
   while (payload?.from && payload.from > target) {
     const result: Refreshed<NumbersSync> = await refreshSaved<NumbersSync>(
       numbersRef(account),
-      (saved) =>
-        askMeta(account, async () => {
-          const from = saved!.from!;
-          if (from <= target) return saved!;
-          const start = latest(target, shiftDay(from, -PIECE_DAYS));
-          await syncDays(account, token, start, shiftDay(from, -1));
-          return { ...saved!, from: start };
-        }),
+      async (saved) => {
+        const from = saved!.from!;
+        if (from <= target) return saved!;
+        const start = latest(target, shiftDay(from, -PIECE_DAYS));
+        try {
+          await askMeta(account, () => syncDays(account, token, start, shiftDay(from, -1)));
+        } catch (error) {
+          // A limit holds for everything of the account, so that one is saved as the error.
+          if (error instanceof WaitUntilError) throw error;
+          refused = error;
+          return { ...saved!, backFailedAt: new Date().toISOString() };
+        }
+        return { ...saved!, from: start, backFailedAt: undefined };
+      },
       { lockMs: FIRST_READ_LOCK_MS }
     );
-    if (!result.ran || result.error) return false;
+    if (!result.ran || result.error || refused) return refused ?? result.error;
     payload = result.answer.payload;
   }
-  return Boolean(payload?.from);
+  return null;
 }
 
 const firstOfFull = (today: string) => shiftDay(today, 1 - ECOMMERCE_BACKFILL_DAYS);
@@ -706,12 +772,25 @@ async function markInsightsRead(account: SyncAccount, at: Date): Promise<void> {
   });
 }
 
-/** After a read of the newest days or of older ones. */
+/**
+ * After a read of the newest days or of older ones. When the last 90 days were complete before and
+ * no day was missed since, a good read of the newest days is all it takes to be up to date.
+ */
 export async function noteNumbersRead(account: SyncAccount): Promise<void> {
   const { payload } = await readSaved<NumbersSync>(numbersRef(account));
   if (!payload?.from || !payload.newestAt) return;
   const at = new Date(payload.newestAt);
-  if (payload.from <= firstOfFull(accountDay(account, at))) await markInsightsRead(account, at);
+  if (payload.from <= firstOfFull(accountDay(account, at))) return markInsightsRead(account, at);
+  const { id: adAccountId } = account;
+  const before = await prisma.socialSyncState.findUnique({
+    where: { adAccountId_kind: { adAccountId, kind: INSIGHTS_SYNC_KIND } },
+  });
+  if (!before?.backfillDoneAt || !before.lastSuccessAt || before.lastSuccessAt >= at) return;
+  if (payload.from > accountDay(account, before.lastSuccessAt)) return;
+  await prisma.socialSyncState.update({
+    where: { adAccountId_kind: { adAccountId, kind: INSIGHTS_SYNC_KIND } },
+    data: { lastRunAt: at, lastSuccessAt: at },
+  });
 }
 
 /** The hourly read of one account. Never throws; gives why it stopped, null when all is well. */
@@ -731,10 +810,15 @@ export async function syncAccountNumbers(account: SyncAccount, token: string): P
     );
     if (!result.ran || result.error) return result.error;
   }
-  await syncNumbersBack(account, token, firstOfFull(today));
+  // Before the older days: those can take long, or fail.
   await noteNumbersRead(account);
+  let error: unknown = null;
+  if (!payload || !backFailedLately(payload)) {
+    error = await syncNumbersBack(account, token, firstOfFull(today));
+    await noteNumbersRead(account);
+  }
   if (long) await syncOpenedPeriods(account, token);
-  return null;
+  return error;
 }
 
 // ─── Numbers of a whole period ───────────────────────────────────────────────

@@ -1,12 +1,15 @@
 import 'server-only';
+import { after } from 'next/server';
 import { dayLabel } from '@/shared/lib/day-label';
 import { todayIn } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
+import { HttpError } from '@/shared/server/http-error';
 import type { GoogleAdsWriteKind } from '../../types/google-ads';
 import {
   forgetSaved,
   readSaved,
   refreshSaved,
+  savedOrLoad,
   type SavedAnswer,
   type SavedRef,
 } from '../saved-answers/saved-answer';
@@ -16,6 +19,7 @@ import {
   type GaqlRow,
   type GoogleAdsAccountRow,
   type GoogleAdsRun,
+  type GoogleReadOptions,
 } from './google-ads-client';
 
 /*
@@ -367,6 +371,54 @@ export async function inTurn<T>(accountId: string, work: () => Promise<T>): Prom
   } finally {
     if (queues.get(accountId) === mine) queues.delete(accountId);
   }
+}
+
+/** After the response of a page; right away in the worker, which has none. */
+function inBackground(run: () => Promise<void>): void {
+  try {
+    after(run);
+  } catch {
+    run().catch((error) => console.error('[google-ads] background read', error));
+  }
+}
+
+/**
+ * True when the last try failed for another reason than a limit, for example because Google refused,
+ * and nobody signed in or synced the accounts after it.
+ */
+export async function wasRefused(
+  { provider, accountId, kind, key = '' }: SavedRef,
+  { lastSyncedAt }: { lastSyncedAt: Date | null }
+): Promise<boolean> {
+  const row = await prisma.socialSavedAnswer.findUnique({
+    where: { provider_accountId_kind_key: { provider, accountId, kind, key } },
+    select: { lastError: true, attemptAt: true, blockedUntil: true },
+  });
+  if (!row?.lastError || !row.attemptAt) return false;
+  // A limit always ends after the try that ran into it.
+  return ![row.blockedUntil, lastSyncedAt].some((at) => at && at > row.attemptAt!);
+}
+
+/**
+ * `savedOrLoad` for Google, where a refused call counts as well: what was never read is not asked
+ * again within 5 minutes of a refusal. A background read takes its turn, so that somebody who waits
+ * for new numbers gets the ones of that read.
+ */
+export async function savedOrAsk<T>(
+  row: GoogleAdsAccountRow,
+  ref: SavedRef,
+  load: () => Promise<T>,
+  { fresh, later = inBackground }: GoogleReadOptions
+) {
+  const { payload, error, attemptAt, busy } = await readSaved<T>(ref);
+  if (payload === null && error && !busy && +attemptAt! > Date.now() - RETRY_AFTER_MS) {
+    if (await wasRefused(ref, row.connection)) throw new HttpError(502, error);
+  }
+  return savedOrLoad<T>(ref, load, {
+    source: 'Google',
+    fresh,
+    later: (run) => later(() => inTurn(row.id, run)),
+  });
 }
 
 /** One account for the job: never throws because of Google, the reason is saved with the account. */
