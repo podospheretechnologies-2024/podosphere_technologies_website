@@ -17,7 +17,21 @@ export interface TeamRequests {
     month: string;
     wish: string | null;
   };
+  /** `topics`: what to look up in the news. */
+  REPORT: { topics: string[]; wish: string | null };
+  REEL: Record<string, never>;
+  REEL_VERSION: { wish: string | null };
+  /** `from` is 'YYYY-MM-DD'. */
+  CALENDAR: { from: string; weeks: number; perWeek: number; wish: string | null };
 }
+
+/** Every reel has its own jobs. */
+export const reelSubject = (studyId: string) => `reel:${studyId}`;
+export const REPORT_SUBJECT = 'report';
+export const CALENDAR_SUBJECT = 'calendar';
+
+/** A new try of these that fails brings the version from before back. */
+const KEEPS_VERSION: readonly SocialAiTeamJobKind[] = ['MAKE', 'REEL', 'REEL_VERSION'];
 
 export const RESEARCH_SUBJECT = 'research';
 export const MESSAGE_SUBJECT = 'client';
@@ -163,7 +177,7 @@ export async function startJobs(ids: readonly string[]): Promise<void> {
 const OPEN = ['QUEUED', 'RUNNING', 'NEEDS_ANSWER'] as const;
 
 /**
- * Ends a job with a reason for the screen. When the maker had made this post before, that version
+ * Ends a job with a reason for the screen. When the post or the reel had a version before, that one
  * comes back with everything a person changed in it: a new try that fails must not cost their work.
  */
 export async function failJob(id: string, reason: string): Promise<void> {
@@ -171,7 +185,7 @@ export async function failJob(id: string, reason: string): Promise<void> {
     const job = await tx.socialAiTeamJob.findUnique({ where: { id }, omit: { material: true } });
     if (!job || !OPEN.some((status) => status === job.status)) return;
     const before =
-      job.kind === 'MAKE' && job.activeKey
+      KEEPS_VERSION.includes(job.kind) && job.activeKey
         ? await tx.socialAiTeamJob.findFirst({
             where: {
               organizationId: job.organizationId,

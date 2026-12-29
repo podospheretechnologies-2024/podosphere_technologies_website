@@ -26,6 +26,7 @@ import {
   Settings,
   ShoppingBag,
   Sparkles,
+  Telescope,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -140,6 +141,7 @@ export const socialNavGroups: SocialNavGroup[] = [
         showChannelsPanel: true,
       }),
       navItem('ai-team', { key: 'ai-team', label: 'AI team', icon: Bot }),
+      navItem('research', { key: 'research', label: 'Research', icon: Telescope }),
       navItem('trends', { key: 'trends', label: 'Trends', icon: Radar }),
       navItem('inbox', { key: 'inbox', label: 'Inbox', icon: Inbox }),
       navItem('client-chat', { key: 'client-chat', label: 'Chat', icon: MessagesSquare }),

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { UNASSIGNED_CLIENT_SCOPE } from '@/shared/config/client-scope';
 import { Button } from '@/shared/components/ui/button';
 import { EmptyState } from '@/shared/components/ui/empty-state';
@@ -30,16 +30,31 @@ import { TeamStrip, WaitingPanel } from './team-strip';
 import { ConfirmDialog, goToSection, Problem, TeamSection } from './team-ui';
 import { WorkFilePanel } from './work-file-panel';
 
+interface TeamAccess {
+  clientId: string;
+  canDraft: boolean;
+}
+
 export function AiTeamPage() {
+  return (
+    <AiTeamGate pickText="The AI team works for one client at a time. Choose one at the top of the page.">
+      {(access) => <ClientTeam {...access} />}
+    </AiTeamGate>
+  );
+}
+
+/** Needs one client, and that an admin switched the AI team on for it. Research uses it too. */
+export function AiTeamGate({
+  pickText,
+  children,
+}: {
+  pickText: string;
+  children: (access: TeamAccess) => ReactNode;
+}) {
   const { selectedClientId, clients } = useClientScope();
   const { role } = useWorkspaceRole();
   if (!selectedClientId || selectedClientId === UNASSIGNED_CLIENT_SCOPE) {
-    return (
-      <EmptyState
-        title="Pick a client first"
-        description="The AI team works for one client at a time. Choose one at the top of the page."
-      />
-    );
+    return <EmptyState title="Pick a client first" description={pickText} />;
   }
   const rights = clients.find((client) => client.id === selectedClientId)?.rights;
   return (
@@ -49,7 +64,9 @@ export function AiTeamPage() {
       clientId={selectedClientId}
       isAdmin={role !== 'MEMBER'}
       canDraft={role !== 'MEMBER' || Boolean(rights?.draft)}
-    />
+    >
+      {children}
+    </TeamGate>
   );
 }
 
@@ -58,10 +75,10 @@ function TeamGate({
   clientId,
   isAdmin,
   canDraft,
-}: {
-  clientId: string;
+  children,
+}: TeamAccess & {
   isAdmin: boolean;
-  canDraft: boolean;
+  children: (access: TeamAccess) => ReactNode;
 }) {
   const { data, error: loadError, mutate } = useTeamSwitch(clientId);
   const { busy, error, run } = useAction<'switch'>();
@@ -109,7 +126,7 @@ function TeamGate({
 
   return (
     <div className="space-y-5">
-      <ClientTeam clientId={clientId} canDraft={canDraft} />
+      {children({ clientId, canDraft })}
       {isAdmin && (
         <Button size="sm" variant="ghost" onClick={() => setAsking(true)}>
           Switch the AI team off for {data.client}

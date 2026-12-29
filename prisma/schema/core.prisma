@@ -63,6 +63,8 @@ model Organization {
   socialPostSuggestions SocialPostSuggestion[]
   socialAiTeamJobs    SocialAiTeamJob[]
   socialCompetitorSites SocialCompetitorSite[]
+  socialResearchSources SocialResearchSource[]
+  socialReelStudies     SocialReelStudy[]
   socialTrendItems    SocialTrendItem[]
   socialTrendSources  SocialTrendSource[]
   socialTrendIdeaSets SocialTrendIdeaSet[]

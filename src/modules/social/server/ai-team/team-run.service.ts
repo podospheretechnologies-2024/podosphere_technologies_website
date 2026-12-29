@@ -43,6 +43,10 @@ import { loadIdeaLines } from './research.store';
 import { cleanReview, REVIEW_TASK, ReviewFormat, reviewInput, ruleFindings } from './review.prompt';
 import { slideProblems } from './slides/render-slide';
 import { AI_TEAM_IS_OFF, teamSwitchService } from './team-switch.service';
+import { CALENDAR_SHAPE, calendarResult, prepareCalendar } from '../research/calendar.run';
+import { prepareReport, REPORT_SHAPE, reportResult } from '../research/report.run';
+import { runReel } from '../research/reels/reel.run';
+import { prepareVersion, VERSION_SHAPE, versionResult } from '../research/reels/version.run';
 import {
   asJson,
   failJob,
@@ -70,21 +74,26 @@ const MAX_TRENDS = 15;
 const CHAT_MESSAGES = 20;
 
 /** What one job gives to the AI, and what must be stored to check the answer later. */
-interface Prepared {
+export interface Prepared {
   task: string;
   input: string;
   format: Parameters<typeof askAI>[0]['schema'];
   images?: AskImage[];
   brandKit?: 'include' | 'omit';
-  /** Only for research: the pages were read once and are not read again for the check. */
-  extra?: Omit<ResearchMaterial, 'input'> & { topics: string[] };
+  /** What was read once and is not read again for the check. Each kind knows its own shape. */
+  extra?: object;
 }
+type ResearchExtra = Omit<ResearchMaterial, 'input'> & { topics: string[] };
 
 const FEATURES = {
   RESEARCH: 'team-research',
   MAKE: 'team-make',
   REVIEW: 'team-review',
   MESSAGE: 'team-message',
+  REPORT: 'team-report',
+  REEL: 'team-reel',
+  REEL_VERSION: 'team-reel-version',
+  CALENDAR: 'team-calendar',
 } as const;
 
 const scopeOf = ({ organizationId, customerId }: TeamTenant): ClientScope => ({
@@ -268,7 +277,7 @@ async function prepareResearch(job: SocialAiTeamJob): Promise<Prepared> {
     format: ResearchFormat,
     // An empty kit falls back to the agency's own, whose facts must not end up in the client's ideas.
     brandKit: Object.values(kit).some((value) => value?.trim()) ? 'include' : 'omit',
-    extra: { ...extra, topics },
+    extra: { ...extra, topics } satisfies ResearchExtra,
   };
 }
 
@@ -342,11 +351,15 @@ async function prepareMessage(job: SocialAiTeamJob): Promise<Prepared> {
   };
 }
 
+/** A reel is not in here: it is watched, see `runReel`. */
 const PREPARE = {
   RESEARCH: prepareResearch,
   MAKE: prepareMake,
   REVIEW: prepareReview,
   MESSAGE: prepareMessage,
+  REPORT: prepareReport,
+  REEL_VERSION: prepareVersion,
+  CALENDAR: prepareCalendar,
 };
 
 /** What is stored of an answer; it is as untrusted from a model as from a file. */
@@ -374,7 +387,8 @@ async function resultOf(
     case 'REVIEW':
       return reviewResult(job, answer);
     case 'RESEARCH': {
-      if (!extra)
+      const pages = extra as ResearchExtra | undefined;
+      if (!pages)
         throw new HttpError(422, 'The pages that were read are gone. Start the research again.');
       const { wish } = job.request as unknown as TeamRequests['RESEARCH'];
       const kit = await brandKitService.get(scopeOf(job));
@@ -382,7 +396,7 @@ async function resultOf(
         known: [await brandKitText(scopeOf(job)), wish].filter(Boolean).join('\n'),
         avoid: kit.words_to_avoid ?? '',
       };
-      const research = cleanResearch(ResearchFormat.parse(answer), extra, checks, extra.topics);
+      const research = cleanResearch(ResearchFormat.parse(answer), pages, checks, pages.topics);
       if (research.ideas.length === 0 && research.findings.length === 0) {
         throw new HttpError(422, 'Nothing in the answer passed the checks. Try again.');
       }
@@ -400,6 +414,14 @@ async function resultOf(
       if (!text) throw new HttpError(422, 'The answer was empty. Try again.');
       return { output: { kind: 'reply', language, text } };
     }
+    case 'REPORT':
+      return { output: await reportResult(job, answer, extra) };
+    case 'REEL_VERSION':
+      return { output: await versionResult(job, answer, extra) };
+    case 'CALENDAR':
+      return { output: await calendarResult(job, answer, extra) };
+    case 'REEL':
+      throw new HttpError(422, 'A reel cannot be answered in a file. Start it again.');
   }
 }
 
@@ -528,6 +550,14 @@ function answerShape(job: SocialAiTeamJob): unknown {
       return { findings: [{ slide: 0, weight: 'must | look', problem: '', fix: '' }] };
     case 'MESSAGE':
       return { text: '' };
+    case 'REPORT':
+      return REPORT_SHAPE;
+    case 'REEL_VERSION':
+      return VERSION_SHAPE;
+    case 'CALENDAR':
+      return CALENDAR_SHAPE;
+    case 'REEL':
+      return null;
   }
 }
 
@@ -554,6 +584,10 @@ export const teamRunService = {
       // Switched off while it waited for its turn: it must not cost anything any more.
       if (!(await teamSwitchService.get(scopeOf(job))).enabled) {
         throw new HttpError(403, AI_TEAM_IS_OFF);
+      }
+      if (job.kind === 'REEL') {
+        await store(job, 'RUNNING', { output: await runReel(job) }, 'ai');
+        return;
       }
       const hasKey = await aiSettingsService.isTextConfigured(scopeOf(job));
       if (!hasKey && job.kind === 'REVIEW') {

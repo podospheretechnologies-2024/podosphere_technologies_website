@@ -158,6 +158,8 @@ model SocialCustomer {
   postSuggestions       SocialPostSuggestion[]
   teamJobs              SocialAiTeamJob[]
   competitorSites       SocialCompetitorSite[]
+  researchSources       SocialResearchSource[]
+  reelStudies           SocialReelStudy[]
   aiMediaJobs           SocialAiMediaJob[]
   aiConsents            SocialAiConsent[]
   trendItems            SocialTrendItem[]
@@ -734,6 +736,11 @@ enum SocialAiTeamJobKind {
   MAKE
   REVIEW
   MESSAGE
+  /// Research page (server/research): the report, one reel, our version of it, a calendar plan.
+  REPORT
+  REEL
+  REEL_VERSION
+  CALENDAR
 }
 
 enum SocialAiTeamJobStatus {
@@ -800,6 +807,80 @@ model SocialCompetitorSite {
   @@unique([customerId, host])
   @@index([organizationId])
   @@map("social_competitor_sites")
+}
+
+enum SocialResearchSourceKind {
+  NOTE
+  LINK
+  FILE
+}
+
+/// What a team gave the Research page about a client: a note, a web page or a file, as text. Agency
+/// only. The file itself is not kept.
+model SocialResearchSource {
+  id             String                   @id @default(uuid())
+  organizationId String
+  customerId     String
+  kind           SocialResearchSourceKind
+  title          String                   @db.VarChar(191)
+  /// Only for a link.
+  url            String?                  @db.VarChar(2048)
+  text           String                   @db.MediumText
+  /// Something the team should know, e.g. that only the first part was kept.
+  note           String?                  @db.VarChar(300)
+  createdById    String?
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, createdAt])
+  @@index([organizationId])
+  @@map("social_research_sources")
+}
+
+enum SocialReelOrigin {
+  /// A file the team chose.
+  UPLOAD
+  /// A reel of the client's own channel, read through Meta's API.
+  OWN
+  /// A reel of an account the client follows (SocialCompetitor), when Meta's API gives the video.
+  COMPETITOR
+}
+
+/// A reel the team wants to understand. What was found is in the REEL job "reel:<id>", our own version
+/// in the REEL_VERSION job. The video is a private copy that is deleted after a while; it is never in
+/// the media library, so nobody can post it.
+model SocialReelStudy {
+  id             String           @id @default(uuid())
+  organizationId String
+  customerId     String
+  origin         SocialReelOrigin
+  title          String           @db.VarChar(191)
+  /// "@name" for a reel from Instagram.
+  handle         String?          @db.VarChar(64)
+  link           String?          @db.VarChar(2048)
+  caption        String?          @db.Text
+  /// { views, likes, comments } as Instagram gave them.
+  numbers        Json?
+  /// Key of the private copy. Null once it is deleted.
+  fileKey        String?          @db.VarChar(191)
+  fileSize       Int              @default(0)
+  seconds        Float?
+  /// When the private copy is deleted.
+  fileUntil      DateTime?
+  createdById    String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, createdAt])
+  @@index([organizationId])
+  @@index([fileUntil])
+  @@map("social_reel_studies")
 }
 
 enum SocialWritingRuleStatus {
