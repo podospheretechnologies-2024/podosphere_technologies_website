@@ -208,7 +208,7 @@ export const shopifyService = {
       }
       const shop = await fetchShopInfo(shopDomain, accessToken);
       const scopes = grantedScope ? grantedScope.split(',') : await fetchGrantedScopes(shopDomain, accessToken);
-      if (scopes.length && !scopes.includes('read_orders')) {
+      if (scopes.length && !hasShopifyScope(scopes, 'read_orders')) {
         throw new HttpError(400, 'The app needs the read_orders permission. Add it in the app settings, reinstall, then connect again.');
       }
 
@@ -284,6 +284,13 @@ export const shopifyService = {
       throw new HttpError(400, 'APP_URL must be HTTPS in production for the Shopify login.');
     }
 
+    // Asked for only when this client's COD question may cancel orders.
+    const cancels = await prisma.socialWhatsAppOrderFlow.findFirst({
+      where: { organizationId, customerId, cancelOnNo: true },
+      select: { id: true },
+    });
+    const scopes = cancels ? [...SHOPIFY_PASTE_SCOPES, 'write_orders'] : SHOPIFY_PASTE_SCOPES;
+
     const state = randomToken(24);
     const pending: PendingOAuth = {
       organizationId,
@@ -296,7 +303,7 @@ export const shopifyService = {
     await redis.set(`${OAUTH_STATE_PREFIX}${state}`, JSON.stringify(pending), 'EX', OAUTH_STATE_TTL_SECONDS);
 
     return {
-      url: buildShopifyAuthorizeUrl({ shopDomain, clientId, scopes: SHOPIFY_PASTE_SCOPES, redirectUri, state }),
+      url: buildShopifyAuthorizeUrl({ shopDomain, clientId, scopes, redirectUri, state }),
       redirectUri,
     };
   },

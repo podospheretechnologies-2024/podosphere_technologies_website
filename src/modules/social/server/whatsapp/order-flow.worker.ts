@@ -8,6 +8,7 @@ import {
   type OrderFlowKey,
 } from '../../config/order-flows';
 import { sendDueOrderFlowMessage } from '../shopify/shopify-webhook.service';
+import { codReplyService } from './cod-reply.service';
 import {
   closeOrderFlowQueue,
   getOrderFlowQueue,
@@ -17,6 +18,7 @@ import {
 import { orderFlowRepository } from './order-flow.repository';
 
 const PROCESS_DUE_EVERY_MS = 5 * 60 * 1000;
+const COD_ANSWERS_EVERY_MS = 60 * 1000;
 
 /** Current hour (0–23) in Asia/Kolkata. */
 export function istHour(now = new Date()): number {
@@ -57,6 +59,8 @@ function processJob(job: Job) {
   switch (job.name) {
     case ORDER_FLOW_JOB.processDue:
       return processDueMessages();
+    case ORDER_FLOW_JOB.codAnswers:
+      return codReplyService.handleRecorded();
     default:
       throw new Error(`Unknown job "${job.name}"`);
   }
@@ -68,6 +72,11 @@ export async function startOrderFlowWorker(): Promise<{ close(): Promise<void> }
     ORDER_FLOW_JOB.processDue,
     { every: PROCESS_DUE_EVERY_MS },
     { name: ORDER_FLOW_JOB.processDue }
+  );
+  await queue.upsertJobScheduler(
+    ORDER_FLOW_JOB.codAnswers,
+    { every: COD_ANSWERS_EVERY_MS },
+    { name: ORDER_FLOW_JOB.codAnswers }
   );
 
   const worker = new Worker(ORDER_FLOW_QUEUE_NAME, processJob, {
