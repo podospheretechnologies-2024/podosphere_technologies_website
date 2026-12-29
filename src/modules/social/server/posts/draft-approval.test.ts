@@ -76,3 +76,21 @@ describe('contentKey with channel options', () => {
     expect(key({ boardId: 'b' })).not.toBe(key({ boardId: 'c' }));
   });
 });
+
+describe('an alt text', () => {
+  const described = (alt?: string | null): DraftThread[] => [
+    { ...thread('Sale'), values: [{ content: 'Sale', media: [{ id: 'm1', alt }] }] },
+  ];
+
+  it('is a new version when it changes, like the caption', () => {
+    expect(stepAfterDraftEdit('CLIENT', described('A vase'), described('A lamp'))).toBe('INTERNAL');
+    expect(stepAfterDraftEdit('CLIENT', described('A vase'), described(null))).toBe('INTERNAL');
+    expect(stepAfterDraftEdit('CLIENT', described(null), described('A vase'))).toBe('INTERNAL');
+  });
+
+  it('keeps what was agreed when it is the same, or was never there', () => {
+    expect(stepAfterDraftEdit('CLIENT', described('A vase'), described(' A vase '))).toBe('CLIENT');
+    expect(contentKey(described())).toBe(contentKey(described('')));
+    expect(contentKey(described(null))).toBe(contentKey([thread('Sale', ['m1'])]));
+  });
+});

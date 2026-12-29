@@ -1,13 +1,17 @@
 'use client';
 
 import { Calendar, ChevronDown, Clock, Repeat, Sparkles, Tag } from 'lucide-react';
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
 import { cn } from '@/shared/lib/cn';
 import { AI_PROMPT_MAX_LENGTH } from '../../../config/ai';
-import { optionsForProvider, type ChannelOptions } from '../../../config/channel-options';
+import {
+  optionsForProvider,
+  withoutLostTags,
+  type ChannelOptions,
+} from '../../../config/channel-options';
 import { isOtherKind, preferPages, supportsFirstComment } from '../../../config/channel-traits';
 import { DEFAULT_MEDIA_FORMAT } from '../../../config/media';
 import {
@@ -36,6 +40,7 @@ import {
   toDateTimeLocal,
 } from '../../../lib/posts.client';
 import { mediaInput, toPostMedia, withPostFormat } from '../../../lib/post-media';
+import { tagsAfterMediaChange } from '../../../lib/tag-pins';
 import type { CaptionTonePresetId } from '../../../server/ai/presets';
 import { contentKey } from '../../../server/posts/draft-approval';
 import type { AvailableProvider, ChannelItem } from '../../../types/integration';
@@ -67,10 +72,12 @@ import {
   toRecurrenceDraft,
   type RecurrenceDraft,
 } from './recurrence-picker';
+import { saveProblem } from './save-problem';
 import { SignatureSelect } from './signature-select';
 import { TagPicker } from './tag-picker';
 import { TemplateBar } from './template-bar';
 import { ThreadItemEditor, type ThreadItemDraft } from './thread-item-editor';
+import { UnfinishedFields } from './unfinished-fields';
 import { UtmShortLink } from './utm-short-link';
 
 function initialFirstComment(posts: PostGroup['posts'] | undefined): string {
@@ -115,6 +122,11 @@ function withSignature(item: ThreadItemDraft, signature: string): ThreadItemDraf
 
 function toggle(ids: string[], id: string): string[] {
   return ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id];
+}
+
+/** The picked time; without one the post goes out now. */
+function toSaveDate(date: string): string {
+  return new Date(date || Date.now()).toISOString();
 }
 
 export function PostComposer({
@@ -241,6 +253,12 @@ function ComposerForm({
   const [generatingAi, setGeneratingAi] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [videoLengths, setVideoLengths] = useState<Record<string, number>>({});
+  // Only read when somebody saves, so nothing has to be drawn again for it.
+  const unfinished = useRef(new Map<string, string>());
+  const reportUnfinished = useCallback((field: string, fieldProblem: string | null) => {
+    if (fieldProblem) unfinished.current.set(field, fieldProblem);
+    else unfinished.current.delete(field);
+  }, []);
   const content: ComposerContent = {
     selectedIds,
     items,
@@ -321,6 +339,12 @@ function ComposerForm({
     (channel) => channel.providerIdentifier === 'instagram'
   );
 
+  // Whatever took a picture out of the post, the people on it went with it.
+  const mainMediaIds = items[0]?.media.map((media) => media.id) ?? [];
+  const optionsHere: OptionsByChannel = Object.fromEntries(
+    Object.entries(options).map(([id, value]) => [id, withoutLostTags(value, mainMediaIds)])
+  );
+
   function commentFor(channelId: string): string {
     const channel = channels.find((entry) => entry.id === channelId);
     return channel && supportsFirstComment(channel.providerIdentifier) ? firstComment : '';
@@ -328,7 +352,7 @@ function ComposerForm({
 
   function optionsFor(channelId: string): ChannelOptions | undefined {
     const channel = channels.find((entry) => entry.id === channelId);
-    return channel && optionsForProvider(options[channelId], channel.providerIdentifier);
+    return channel && optionsForProvider(optionsHere[channelId], channel.providerIdentifier);
   }
 
   // The same rules the server checks, plus the length of a video, which only the browser knows.
@@ -438,6 +462,19 @@ function ComposerForm({
   }
 
   function updateItem(updated: ThreadItemDraft) {
+    const [main] = items;
+    if (main?.key === updated.key && main.media !== updated.media) {
+      setOptions((current) =>
+        Object.fromEntries(
+          Object.entries(current).map(([id, value]) => {
+            const tags = value?.instagram?.userTags;
+            if (!tags) return [id, value];
+            const userTags = tagsAfterMediaChange(tags, main.media, updated.media);
+            return [id, { ...value, instagram: { ...value.instagram, userTags } }];
+          })
+        )
+      );
+    }
     setItems((current) => current.map((item) => (item.key === updated.key ? updated : item)));
   }
 
@@ -486,6 +523,16 @@ function ComposerForm({
       next.splice(to, 0, moved);
       return next;
     });
+  }
+
+  /** The alt text is saved with this post. The library and other posts keep theirs. */
+  function setAlt(mediaId: string, alt: string) {
+    setItems((current) =>
+      current.map((item) => ({
+        ...item,
+        media: item.media.map((entry) => (entry.id === mediaId ? { ...entry, alt } : entry)),
+      }))
+    );
   }
 
   function insertSignature(signature: string) {
@@ -573,26 +620,22 @@ function ComposerForm({
   }
 
   async function submit(type: PostSaveType) {
-    if (selectedIds.length === 0) {
-      setError('Select at least one channel');
-      return;
-    }
-    if (type !== 'now' && !date) {
-      setError('Pick a date and time');
-      return;
-    }
-    if (type !== 'draft' && problem) {
-      setError(problem);
-      return;
-    }
+    const wrong = saveProblem({
+      type,
+      channels: selectedIds.length,
+      date,
+      unfinished: unfinished.current.values(),
+      refused: problem,
+    });
+    setError(wrong);
+    if (wrong) return;
 
-    setError(null);
     setSaving(type);
     try {
       await savePost(
         {
           type,
-          date: new Date(date || Date.now()).toISOString(),
+          date: toSaveDate(date),
           tagIds,
           recurrence: recurrenceDraftToPayload(recurrence),
           posts: selectedIds.map((integrationId) => ({
@@ -677,6 +720,7 @@ function ComposerForm({
                       onVideoLength={(mediaId, seconds) =>
                         setVideoLengths((current) => ({ ...current, [mediaId]: seconds }))
                       }
+                      onAlt={setAlt}
                       onMoveUp={() => moveItem(index, index - 1)}
                       onMoveDown={() => moveItem(index, index + 1)}
                       onRemove={
@@ -782,17 +826,7 @@ function ComposerForm({
                 setItems(([first, ...rest]) => [{ ...first, content }, ...rest])
               }
               onFirstComment={setFirstComment}
-              onAlt={(mediaId, alt) =>
-                setItems(([first, ...rest]) => [
-                  {
-                    ...first,
-                    media: first.media.map((entry) =>
-                      entry.id === mediaId ? { ...entry, alt } : entry
-                    ),
-                  },
-                  ...rest,
-                ])
-              }
+              onAlt={setAlt}
             />
 
             {showsFirstComment && (
@@ -820,13 +854,15 @@ function ComposerForm({
               </label>
             )}
 
-            <ChannelOptionsArea
-              channels={selectedChannels}
-              value={options}
-              onChange={(id, next) => setOptions((current) => ({ ...current, [id]: next }))}
-              media={items[0]?.media ?? []}
-              disabled={busy}
-            />
+            <UnfinishedFields value={reportUnfinished}>
+              <ChannelOptionsArea
+                channels={selectedChannels}
+                value={optionsHere}
+                onChange={(id, next) => setOptions((current) => ({ ...current, [id]: next }))}
+                media={items[0]?.media ?? []}
+                disabled={busy}
+              />
+            </UnfinishedFields>
           </section>
 
           {settingsChannel && (
@@ -880,6 +916,7 @@ function ComposerForm({
           channels={channels}
           selectedIds={selectedIds}
           items={items}
+          options={optionsHere}
           onSelectedIdsChange={setSelectedIds}
         />
       </div>

@@ -6,7 +6,16 @@ import { withPostFormat } from '../../lib/post-media';
 export interface DraftThread {
   integrationId: string;
   firstComment: string | null;
-  values: { content: string; media: { id: string; type?: string; format?: MediaFormat }[] }[];
+  values: {
+    content: string;
+    media: {
+      id: string;
+      type?: string;
+      format?: MediaFormat;
+      alt?: string | null;
+      ownAlt?: boolean;
+    }[];
+  }[];
   options?: ChannelOptions | null;
 }
 
@@ -21,7 +30,10 @@ export function contentKey(threads: DraftThread[]): string {
         thread.values.map((value) => [
           value.content.trim(),
           // A picture as a story is not the same post as that picture in the feed.
-          withPostFormat(value.media).map((item) => [item.id, item.format]),
+          withPostFormat(value.media).map((item) => {
+            const alt = item.alt?.trim();
+            return [item.id, item.format, ...(alt ? [alt] : [])];
+          }),
         ]),
         ...optionsPart(thread.options),
       ])
