@@ -18,6 +18,8 @@ export const GROWTH_JOB = {
   syncGa4Property: 'growth.ga4.syncProperty',
   /** Calendar drafts from the content sheet of every client that has it switched on (scheduler). */
   sheetDrafts: 'growth.contentSheet.drafts',
+  /** Missing daily and weekly report drafts of every client that has them switched on (scheduler). */
+  periodReports: 'growth.reports.period',
   /** Orders of every connected store matched to posts (scheduler). */
   syncAllPostSales: 'growth.postSales.syncAll',
   /** The same for one store that was not finished. data: { storeId } */
