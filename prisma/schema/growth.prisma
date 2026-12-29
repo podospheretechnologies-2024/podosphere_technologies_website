@@ -49,12 +49,23 @@ model SocialShopifyStore {
   consecutiveSendFailures Int     @default(0)
   orderFlowsPaused      Boolean   @default(false)
   orderFlowsPausedReason String?  @db.VarChar(255)
+  /// Swap links to this store for tracked ones when a post is published (changes published text).
+  postLinkTracking      Boolean   @default(false)
+  /// The newest orders are matched to posts, up to those that changed at this moment. Null = never read.
+  postSalesSyncedAt     DateTime?
+  /// Older orders that changed since then still have to be read: a first read, or a coupon code was
+  /// added or removed. Null = nothing left.
+  postSalesBackfillFrom DateTime?
+  /// "ok" | "codes_only" | "refused" | "capped"; null = never read.
+  postSalesState        String?   @db.VarChar(16)
+  postSalesError        String?   @db.VarChar(512)
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
   orderFlows            SocialWhatsAppOrderFlow[]
   shopifyEvents         SocialShopifyWebhookEvent[]
   orderMessages         SocialWhatsAppOrderMessage[]
+  postSales             SocialPostSale[]
 
   @@index([organizationId])
   @@map("social_shopify_stores")
@@ -81,6 +92,9 @@ model SocialWhatsAppOrderFlow {
   variableMap      Json?
   /// Stop conditions: { onOrderPlaced?: bool, onStopReply?: bool }
   stopIf           Json?
+  /// order_confirmed_cod only: a customer's NO cancels the unshipped, unpaid order in Shopify.
+  /// Off: the team gets an alert and cancels it themselves.
+  cancelOnNo       Boolean  @default(false)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -147,6 +161,14 @@ model SocialWhatsAppOrderMessage {
   recoveredAt    DateTime?
   recoveredTotal Decimal?  @db.Decimal(14, 2)
   resultLabel    String?   @db.VarChar(120)
+  /// The customer's answer to the COD question: yes | no | unclear
+  customerReply  String?   @db.VarChar(8)
+  /// When they wrote it, by WhatsApp's clock.
+  repliedAt      DateTime?
+  /// The WhatsApp message with the answer (whatsapp_messages.wamid).
+  replyWamid     String?   @db.VarChar(128)
+  /// Null while the answer still has to be acted on (team alert, cancel).
+  replyHandledAt DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -155,11 +177,191 @@ model SocialWhatsAppOrderMessage {
 
   @@unique([dedupeKey])
   @@index([status, dueAt])
+  @@index([replyHandledAt, repliedAt])
   @@index([organizationId, customerId, createdAt], map: "swom_org_customer_created_idx")
   @@index([storeId, flowKey, createdAt])
   @@index([checkoutToken])
   @@index([orderId])
   @@map("social_whatsapp_order_messages")
+}
+
+// A coupon code that was only used in one post, so orders with it count for that post.
+model SocialSalesCode {
+  id             String    @id @default(uuid())
+  organizationId String
+  customerId     String
+  /// Uppercase.
+  code           String    @db.VarChar(64)
+  postGroup      String
+  /// Not used. The codes of creators are in SocialCreatorCode.
+  ownerRef       String?   @db.VarChar(191)
+  createdAt      DateTime  @default(now())
+  deletedAt      DateTime?
+
+  @@unique([customerId, code, postGroup])
+  @@index([organizationId, customerId])
+  @@map("social_sales_codes")
+}
+
+// One row per Shopify order and the one post it counts for. Holds nothing about the customer: no
+// name, contact, address, order name, landing page or referrer. Goes away with the store.
+model SocialPostSale {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  storeId        String
+  /// sha256 of store id and Shopify's order id, only to know the order again.
+  orderKey       String   @db.Char(64)
+  orderedAt      DateTime
+  /// Day of the order in the store's time zone.
+  day            DateTime @db.Date
+  /// Current total, after edits and refunds.
+  total          Decimal  @db.Decimal(14, 2)
+  currency       String   @db.VarChar(3)
+  cancelled      Boolean  @default(false)
+  /// "code" | "last_click" | "first_click" | "channel" | "other" | "unknown"
+  match          String   @db.VarChar(16)
+  postGroup      String?
+  integrationId  String?
+  shortLinkId    String?
+  salesCodeId    String?
+  /// Base provider the visit came from, e.g. "instagram".
+  channel        String?  @db.VarChar(24)
+  /// Shopify told us where the customer came from.
+  journeyKnown   Boolean  @default(false)
+  /// The customer's first order in the store; null when not known.
+  firstOrder     Boolean?
+  /// A second label beside the post: the creator collaboration the order counts for. Never changes
+  /// what the post gets.
+  creatorCollabId String?
+  /// "code" | "last_click" | "first_click"; null with creatorCollabId.
+  creatorMatch   String?  @db.VarChar(16)
+  /// The coupon code behind "code", so the order is let go when that code is removed.
+  creatorCodeId  String?
+  updatedAt      DateTime @updatedAt
+
+  store SocialShopifyStore @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, orderKey])
+  @@index([organizationId, customerId, day])
+  @@index([customerId, postGroup])
+  @@index([customerId, creatorCollabId])
+  @@map("social_post_sales")
+}
+
+// Creator desk (Growth desk > Creators): people who make content for the agency's clients. One row
+// per person for the whole agency; what is agreed with a client is in SocialCreatorCollab. Nothing is
+// read from their profiles, sent to them or paid from here.
+model SocialCreator {
+  id             String   @id @default(uuid())
+  organizationId String
+  name           String   @db.VarChar(120)
+  /// Without "@".
+  instagram      String?  @db.VarChar(64)
+  youtube        String?  @db.VarChar(120)
+  /// Any other profile, as typed.
+  otherHandle    String?  @db.VarChar(120)
+  /// phone, email and notes are only shown to people who may draft for every client of the creator.
+  phone          String?  @db.VarChar(32)
+  email          String?  @db.VarChar(191)
+  city           String?  @db.VarChar(80)
+  notes          String?  @db.Text
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  collabs SocialCreatorCollab[]
+
+  @@index([organizationId, name])
+  @@map("social_creators")
+}
+
+// One piece of work with a creator for one client.
+model SocialCreatorCollab {
+  id                String   @id @default(uuid())
+  organizationId    String
+  customerId        String
+  creatorId         String
+  title             String   @db.VarChar(160)
+  /// to_contact | contacted | agreed | product_sent | content_received | posted | closed
+  stage             String   @default("to_contact") @db.VarChar(20)
+  stageChangedAt    DateTime @default(now())
+  /// paid | gifted | affiliate
+  dealType          String   @db.VarChar(16)
+  /// Typed by the team, in the store's currency. Only for the estimate: nothing is paid from here.
+  feeAmount         Decimal? @db.Decimal(12, 2)
+  commissionPercent Decimal? @db.Decimal(5, 2)
+  productValue      Decimal? @db.Decimal(12, 2)
+  agreedNote        String?  @db.Text
+  /// The tracked store link (SocialShortLink, kind "creator").
+  shortLinkId       String?
+  createdById       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  creator      SocialCreator              @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  deliverables SocialCreatorDeliverable[]
+  codes        SocialCreatorCode[]
+
+  @@index([organizationId, customerId, stage])
+  @@index([creatorId])
+  @@map("social_creator_collabs")
+}
+
+// One reel, post or story the creator owes or made.
+model SocialCreatorDeliverable {
+  id              String    @id @default(uuid())
+  collabId        String
+  organizationId  String
+  customerId      String
+  /// reel | post | story | video | other
+  kind            String    @db.VarChar(16)
+  dueDate         DateTime? @db.Date
+  /// due | received | posted
+  status          String    @default("due") @db.VarChar(16)
+  statusChangedAt DateTime  @default(now())
+  /// Where the creator posted it. https only, and never opened by the server.
+  postUrl         String?   @db.VarChar(2048)
+  postedAt        DateTime? @db.Date
+  /// Is the ad label on the post? seen | missing | not_checked, ticked by a person who looked.
+  disclosure      String    @default("not_checked") @db.VarChar(16)
+  /// The file the creator sent (SocialMedia of the same client).
+  mediaId         String?
+  /// The creator allowed the client to post the file itself: what for, how they said so, until when.
+  reuseAllowed    Boolean   @default(false)
+  reuseScope      String?   @db.VarChar(255)
+  reuseProof      String?   @db.VarChar(255)
+  reuseUntil      DateTime? @db.Date
+  /// Who wrote the permission down and when. Set by the server.
+  reuseById       String?
+  reuseAt         DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  collab SocialCreatorCollab @relation(fields: [collabId], references: [id], onDelete: Cascade)
+
+  @@index([collabId])
+  @@index([organizationId, customerId])
+  @@map("social_creator_deliverables")
+}
+
+// A coupon code only this creator gives out. A code belongs to one collaboration of a client.
+model SocialCreatorCode {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  collabId       String
+  /// Uppercase.
+  code           String   @db.VarChar(64)
+  /// Orders before this do not count for the creator.
+  startsAt       DateTime
+  createdAt      DateTime @default(now())
+
+  collab SocialCreatorCollab @relation(fields: [collabId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, code])
+  @@index([collabId])
+  @@map("social_creator_codes")
 }
 
 // One row per store per store-local day.
@@ -233,6 +435,9 @@ model SocialGrowthSettings {
   insightsEnabled Boolean  @default(true)
   /// Show "Ad suggestions" on the Growth desk and Meta Ads page. Suggestions only, agency side only.
   adAdviceEnabled Boolean  @default(false)
+  /// Make the daily / weekly report by itself as a draft for the team. Nothing is sent to anyone.
+  dailyReportAuto  Boolean @default(false)
+  weeklyReportAuto Boolean @default(false)
   lastInsightsAt  DateTime?
   updatedAt       DateTime @updatedAt
   createdAt       DateTime @default(now())
@@ -472,4 +677,34 @@ model SocialGrowthReport {
 
   @@index([organizationId, customerId, createdAt])
   @@map("social_growth_reports")
+}
+
+// Daily and weekly client report, made from saved numbers. The team reads, edits and approves it.
+model SocialPeriodReport {
+  id             String    @id @default(uuid())
+  organizationId String
+  customerId     String
+  /// daily | weekly
+  kind           String    @db.VarChar(8)
+  periodStart    DateTime  @db.Date
+  periodEnd      DateTime  @db.Date
+  headline       String    @db.VarChar(500)
+  /// ReportFacts in types/period-report.ts: the tables, never edited by hand.
+  facts          Json
+  /// ReportLines: short sentences the team can edit before approving.
+  lines          Json
+  /// Only for the team: string[].
+  teamNotes      Json
+  /// draft | approved
+  status         String    @default("draft") @db.VarChar(12)
+  approvedById   String?
+  approvedAt     DateTime?
+  /// When the numbers were read.
+  madeAt         DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([customerId, kind, periodStart])
+  @@index([organizationId, customerId, kind, periodEnd], map: "spr_org_customer_kind_end_idx")
+  @@map("social_period_reports")
 }

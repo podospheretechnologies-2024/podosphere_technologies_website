@@ -17,6 +17,7 @@ import { notificationService } from '../notifications/notification.service';
 import { portalApprovalAlertService } from '../portal/portal-approval-alert.service';
 import { postService } from '../posts/post.service';
 import { tagRepository } from '../tags/tag.repository';
+import { loadIdeaLines } from '../ai-team/research.store';
 import { aiService } from './ai.service';
 import { aiSettingsService } from './ai-settings.service';
 import { askClaude } from './claude.client';
@@ -579,6 +580,7 @@ export const weeklyPlanService = {
       integrations.map((row) => row.id)
     );
     const preferences = await writingRulesService.promptLines(scope);
+    const pickedIdeas = await loadIdeaLines({ organizationId, customerId });
     const target = run
       ? weekTarget(days, takenDays(planned, days))
       : { min: POSTS_PER_WEEK_MIN, max: Math.min(POSTS_PER_WEEK_MAX, freeDays(planned)) };
@@ -613,6 +615,9 @@ export const weeklyPlanService = {
           'Do not repeat the topics or the wording of the last published captions.',
           'Occasions are optional themes: use one only when it suits the brand, on its day or just before it. Never state the date of an occasion marked (approx.).',
           ...learningRules(history),
+          ...(pickedIdeas.length
+            ? ['Build one or two posts on the ideas the team picked from its research, when they fit.']
+            : []),
           'Use only the facts in the input.',
           ...preferences,
           ...(theme ? campaignTask(theme, { formats: !makeImages }) : []),
@@ -627,6 +632,9 @@ export const weeklyPlanService = {
             : []),
           `Posts already in the calendar for that week:\n${weekPostsFact(week, planned) || '(none)'}`,
           `Occasions in that week:\n${weekOccasionsFact(week) || '(none)'}`,
+          ...(pickedIdeas.length
+            ? [`Ideas the team picked from its research:\n${pickedIdeas.map((idea) => `- ${idea}`).join('\n')}`]
+            : []),
           `Last published captions:\n${published.map((text, index) => `${index + 1}. ${text}`).join('\n') || '(none)'}`,
           ...(edits ? [`Changes people made to earlier plan posts:\n${edits}`] : []),
           ...(rejections ? [`Why earlier posts were rejected:\n${rejections}`] : []),

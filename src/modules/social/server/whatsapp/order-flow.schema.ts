@@ -36,6 +36,7 @@ export const patchOrderFlowSchema = z
         onStopReply: z.boolean().optional(),
       })
       .optional(),
+    cancelOnNo: z.boolean().optional(),
   })
   .strict();
 

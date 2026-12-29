@@ -14,6 +14,7 @@ import {
   type OrderFlowVariableField,
 } from '../../config/order-flows';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
+import { useWorkspaceRole } from '../shell/workspace-role-context';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
 import { ORDER_FLOWS_API, patchOrderFlow, testOrderFlow } from '../../lib/order-flow.client';
 import type {
@@ -26,6 +27,8 @@ import type { WhatsAppTemplate } from '../../types/whatsapp';
 import { templateKey } from './lead-flow-card';
 
 const fieldClass = 'border-border bg-background h-10 w-full rounded-lg border px-3 text-sm';
+
+let visits = 0;
 
 const SAMPLE_VALUES: Record<OrderFlowVariableField, string> = {
   customer_first_name: 'Priya',
@@ -128,9 +131,12 @@ export function OrderFlowEditor({
   const whatsapp = useWhatsApp();
   const templates = orderFlowSendableTemplates(whatsapp.data?.templates);
 
+  const { role } = useWorkspaceRole();
+  // A key of its own for every visit: a form filled from an earlier copy would undo what changed since.
+  const [visit] = useState(() => (visits += 1));
   const { data: detail, error: loadError } = useSWR<OrderFlowDetail>(
-    scopeKey ? [`${ORDER_FLOWS_API}/${flowKey}`, scopeKey] : null,
-    ([url]: [string, string]) => fetcher(url),
+    scopeKey ? [`${ORDER_FLOWS_API}/${flowKey}`, scopeKey, visit] : null,
+    ([url]: [string, string, number]) => fetcher(url),
     { revalidateOnFocus: false }
   );
 
@@ -149,6 +155,7 @@ export function OrderFlowEditor({
     onOrderPlaced: true,
     onStopReply: true,
   });
+  const [cancelOnNo, setCancelOnNo] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [testPhone, setTestPhone] = useState('');
   const [saving, setSaving] = useState(false);
@@ -170,6 +177,7 @@ export function OrderFlowEditor({
       onOrderPlaced: detail.stopIf.onOrderPlaced !== false,
       onStopReply: detail.stopIf.onStopReply !== false,
     });
+    setCancelOnNo(detail.cancelOnNo);
     setHydrated(true);
   }, [detail, hydrated, definition.defaultDelay]);
 
@@ -236,6 +244,8 @@ export function OrderFlowEditor({
           : { minCartValue: null, paymentType: 'any' },
         variableMap,
         stopIf,
+        // Only a change is sent, so that saving another field never flips it.
+        cancelOnNo: cancelOnNo !== detail?.cancelOnNo ? cancelOnNo : undefined,
       });
       await onSaved();
       setMessage({ ok: true, text: 'Saved.' });
@@ -279,7 +289,7 @@ export function OrderFlowEditor({
     ? selected.variables.map((_, i) => String(i + 1))
     : Object.keys(variableMap).filter((k) => k !== 'button_url');
 
-  if (loadError && !detail) {
+  if (loadError && !hydrated) {
     return (
       <p className="text-danger text-sm">
         {loadError instanceof Error ? loadError.message : 'Could not load this flow'}
@@ -287,7 +297,7 @@ export function OrderFlowEditor({
     );
   }
 
-  if (!hydrated && !detail) {
+  if (!hydrated) {
     return <p className="text-muted-foreground text-sm">Loading flow…</p>;
   }
 
@@ -531,6 +541,28 @@ export function OrderFlowEditor({
               the customer replies STOP
             </label>
           </section>
+
+          {flowKey === 'order_confirmed_cod' && (
+            <section className="space-y-2">
+              <p className="text-sm font-medium">When the customer replies NO</p>
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4"
+                  checked={cancelOnNo}
+                  disabled={role === 'MEMBER'}
+                  onChange={(event) => setCancelOnNo(event.target.checked)}
+                />
+                Cancel the order in Shopify by itself
+              </label>
+              <p className="text-muted-foreground text-xs">
+                {cancelOnNo
+                  ? 'One minute after a plain NO. Only an order that Shopify shows as unpaid and not packed or shipped; for every other order, or an unclear answer, your team gets an alert. The stock goes back, and it cannot be undone. The template must ask to reply NO to cancel. The store’s Shopify app needs the write_orders permission: add it to the app, then connect the store again.'
+                  : 'Off: your team gets an alert and cancels the order in Shopify.'}{' '}
+                Only owners and admins can change this.
+              </p>
+            </section>
+          )}
 
           <section className="border-border space-y-2 border-t pt-4">
             <p className="text-sm font-medium">Send a test to my number</p>

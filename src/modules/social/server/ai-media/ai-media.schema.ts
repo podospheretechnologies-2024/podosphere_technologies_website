@@ -64,6 +64,18 @@ export const consentDetailsSchema = z.object({
 });
 export type ConsentDetails = z.infer<typeof consentDetailsSchema>;
 
+export const newVoiceSchema = z.object({
+  personName: consentDetailsSchema.shape.personName,
+  purpose: consentDetailsSchema.shape.purpose,
+  adult: z.literal(true, { error: 'Confirm that the person is 18 or older' }),
+});
+export type NewVoiceBody = z.infer<typeof newVoiceSchema>;
+
+export const copiedSpeechSchema = z.object({
+  script: makeVoiceSchema.shape.script,
+  speech: z.instanceof(Blob, { error: 'The voice is missing' }),
+});
+
 export const consentChangeSchema = z.object({ action: z.enum(['approve', 'withdraw']) });
 
 /** Runs a finished video was made from. */

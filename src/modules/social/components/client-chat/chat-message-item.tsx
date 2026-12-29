@@ -1,8 +1,6 @@
-import { FileText } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
-import { formatFileSize } from '../../lib/media.client';
-import { isSafeFileUrl } from '../../lib/safe-url';
-import type { ChatFile, ChatMessage } from '../../types/client-chat';
+import type { ChatMessage } from '../../types/client-chat';
+import { ChatFiles } from './chat-files';
 import { LinkedText } from './linked-text';
 
 function formatWhen(iso: string): string {
@@ -14,29 +12,6 @@ function formatWhen(iso: string): string {
   });
 }
 
-function ChatFileLink({ file }: { file: ChatFile }) {
-  if (!isSafeFileUrl(file.url)) return null;
-  return (
-    <a
-      href={file.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="border-border bg-surface text-foreground hover:bg-surface-muted block max-w-full overflow-hidden rounded-lg border"
-    >
-      {file.mimeType.startsWith('image/') ? (
-        // eslint-disable-next-line @next/next/no-img-element -- uploaded file
-        <img src={file.url} alt={file.name} className="max-h-48 max-w-full object-contain" />
-      ) : (
-        <span className="flex items-center gap-2 px-3 py-2 text-xs">
-          <FileText aria-hidden="true" className="size-4 shrink-0" />
-          <span className="min-w-0 truncate font-medium">{file.name}</span>
-          <span className="text-muted-foreground shrink-0">{formatFileSize(file.size)}</span>
-        </span>
-      )}
-    </a>
-  );
-}
-
 /** Which post or request a message is about. */
 export function ChatAboutLine({ about }: { about: ChatMessage['about'] }) {
   if (!about) return null;
@@ -45,17 +20,6 @@ export function ChatAboutLine({ about }: { about: ChatMessage['about'] }) {
       {about.kind === 'post' ? 'About a post: ' : 'About a request: '}
       {about.label}
     </p>
-  );
-}
-
-export function ChatFiles({ files }: { files: ChatFile[] }) {
-  if (files.length === 0) return null;
-  return (
-    <div className="flex flex-wrap gap-2">
-      {files.map((file) => (
-        <ChatFileLink key={file.url} file={file} />
-      ))}
-    </div>
   );
 }
 

@@ -268,6 +268,17 @@ describe('several images', () => {
     expect(lastBody().content).toEqual({ media: { id: 'urn:li:document:1', title: 'Lookbook' } });
   });
 
+  it('names the document after the text as written, not after its tracked links', async () => {
+    answers(started({ document: 'urn:li:document:1' }), [{}], [{ status: 'AVAILABLE' }], LIVE);
+    const content = 'https://app.test/l/abcd1234';
+    const written = { content, writtenContent: 'https://asha.in/diwali' };
+    await settle(
+      page.post(target, { ...carousel, ...written, options: { linkedin: { asDocument: true } } })
+    );
+    expect(lastBody().commentary).toContain('app.test');
+    expect(lastBody().content).toMatchObject({ media: { title: 'https://asha.in/diwali' } });
+  });
+
   it('says which image of the document is wrong, before anything is uploaded', async () => {
     vi.mocked(imagesToPdf).mockRejectedValueOnce(new ImagePageError('Image 2 is damaged'));
     await expect(settle(page.post(target, carousel))).rejects.toThrow(

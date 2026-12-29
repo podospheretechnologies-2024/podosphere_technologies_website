@@ -1,15 +1,15 @@
 import 'server-only';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import type { SocialShortLink } from '@/generated/prisma/client';
 import { getServerEnv } from '@/shared/lib/env';
 import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
-import { HttpError } from '@/shared/server/http-error';
 import {
   SHORT_LINK_CODE_BYTES,
   SHORT_LINK_CODE_MAX_ATTEMPTS,
 } from '../../config/short-links';
 import type { ShortLinkItem } from '../../types/short-link';
-import { shortLinkRepository } from './short-link.repository';
+import { TRACK_KEY_PARAM, TRACK_KEY_PREFIX } from '../post-sales/post-sales.match';
+import { shortLinkRepository, type ShortLinkCreateData } from './short-link.repository';
 import type { CreateShortLinkBody } from './short-link.schema';
 
 function optionalUtm(value: string | undefined): string | null {
@@ -17,7 +17,10 @@ function optionalUtm(value: string | undefined): string | null {
   return trimmed ? trimmed : null;
 }
 
-/** Append stored UTM params onto the target URL (existing query keys win). */
+/**
+ * Append stored UTM params onto the target URL (existing query keys win). A post's own link also
+ * carries its key: as utm_content, or beside a utm_content that is already there.
+ */
 export function buildDestinationUrl(link: {
   targetUrl: string;
   utmSource: string | null;
@@ -25,6 +28,7 @@ export function buildDestinationUrl(link: {
   utmCampaign: string | null;
   utmTerm: string | null;
   utmContent: string | null;
+  trackKey?: string | null;
 }): string {
   const url = new URL(link.targetUrl);
   const pairs: Array<[string, string | null]> = [
@@ -39,10 +43,14 @@ export function buildDestinationUrl(link: {
       url.searchParams.set(key, value);
     }
   }
+  if (link.trackKey) {
+    if (url.searchParams.has('utm_content')) url.searchParams.set(TRACK_KEY_PARAM, link.trackKey);
+    else url.searchParams.set('utm_content', `${TRACK_KEY_PREFIX}${link.trackKey}`);
+  }
   return url.toString();
 }
 
-function shortUrlFor(code: string): string {
+export function shortUrlFor(code: string): string {
   return new URL(`/l/${code}`, getServerEnv().APP_URL).toString();
 }
 
@@ -73,6 +81,34 @@ function generateCode(): string {
   return randomBytes(SHORT_LINK_CODE_BYTES).toString('base64url');
 }
 
+function generateTrackKey(): string {
+  return Array.from({ length: 12 }, () => randomInt(36).toString(36)).join('');
+}
+
+/** Saves a link under a new code; one that belongs to a post or a creator also gets its key. */
+export async function insertShortLink(
+  organizationId: string,
+  customerId: string | null,
+  data: Omit<ShortLinkCreateData, 'code' | 'trackKey'>
+): Promise<SocialShortLink> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await shortLinkRepository.create(organizationId, customerId, {
+        code: generateCode(),
+        ...data,
+        ...(data.postGroup || data.kind === 'creator' ? { trackKey: generateTrackKey() } : {}),
+      });
+    } catch (error) {
+      const isUnique =
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        (error as { code?: string }).code === 'P2002';
+      if (!isUnique || attempt >= SHORT_LINK_CODE_MAX_ATTEMPTS) throw error;
+    }
+  }
+}
+
 export const shortLinkService = {
   async list(scope: ClientScope): Promise<ShortLinkItem[]> {
     return (await shortLinkRepository.list(scope)).map(toItem);
@@ -80,32 +116,16 @@ export const shortLinkService = {
 
   async create(scope: ClientScope, body: CreateShortLinkBody): Promise<ShortLinkItem> {
     const customerId = customerIdForWrite(scope);
-    const payload = {
-      targetUrl: body.targetUrl,
-      utmSource: optionalUtm(body.utmSource),
-      utmMedium: optionalUtm(body.utmMedium),
-      utmCampaign: optionalUtm(body.utmCampaign),
-      utmTerm: optionalUtm(body.utmTerm),
-      utmContent: optionalUtm(body.utmContent),
-    };
-
-    for (let attempt = 0; attempt < SHORT_LINK_CODE_MAX_ATTEMPTS; attempt++) {
-      const code = generateCode();
-      try {
-        return toItem(await shortLinkRepository.create(scope.organizationId, customerId, { code, ...payload }));
-      } catch (error) {
-        const isUnique =
-          typeof error === 'object' &&
-          error !== null &&
-          'code' in error &&
-          (error as { code?: string }).code === 'P2002';
-        if (!isUnique || attempt === SHORT_LINK_CODE_MAX_ATTEMPTS - 1) {
-          throw error;
-        }
-      }
-    }
-
-    throw new HttpError(500, 'Could not create short link');
+    return toItem(
+      await insertShortLink(scope.organizationId, customerId, {
+        targetUrl: body.targetUrl,
+        utmSource: optionalUtm(body.utmSource),
+        utmMedium: optionalUtm(body.utmMedium),
+        utmCampaign: optionalUtm(body.utmCampaign),
+        utmTerm: optionalUtm(body.utmTerm),
+        utmContent: optionalUtm(body.utmContent),
+      })
+    );
   },
 
   /** Public lookup for /l/[code]. */

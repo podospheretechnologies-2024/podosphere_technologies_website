@@ -93,7 +93,7 @@ const MAX_LISTED = 30;
 const TAG = /^[\p{L}\p{M}\p{N}_]{2,50}$/u;
 
 /** Cut before anything else, because an answers file can hold a text of any length. */
-function plain(text: string): string {
+export function plain(text: string): string {
   return text
     .slice(0, POST_CONTENT_MAX_LENGTH)
     .replace(/\r\n?/g, '\n')
@@ -116,7 +116,7 @@ function linksOf(text: string): string[] {
 }
 
 /** Links and phone numbers that are not in `known`. The home page of a known link is fine. */
-function hasNewContact(text: string, known: string): boolean {
+export function hasNewContact(text: string, known: string): boolean {
   const links = linksOf(known);
   const allowed = new Set([...links, ...links.map((link) => link.split('/')[0])]);
   const digits = known.replace(/\D/g, '');
@@ -130,7 +130,7 @@ function hasNewContact(text: string, known: string): boolean {
 }
 
 /** Whole words only: "win" is not in "winter". */
-function hasAvoided(text: string, avoid: string): boolean {
+export function hasAvoided(text: string, avoid: string): boolean {
   const padded = (value: string) =>
     ` ${value
       .toLowerCase()

@@ -115,7 +115,6 @@ vi.mock('../../media/media.service', () => ({
         return { id };
       }
     ),
-    setAlt: vi.fn(),
     remove: vi.fn(async () => undefined),
   },
 }));
@@ -293,12 +292,16 @@ describe('saveDrafts', () => {
       'Only the first 3 products got a story.',
       'The pin shows the first 5 products.',
     ]);
-    expect(mediaService.setAlt).toHaveBeenCalledWith(scope, expect.any(String), 'Vase 6, ₹799');
+    expect(mediaService.upload).toHaveBeenCalledWith(
+      expect.objectContaining({ alt: 'Vase 6, ₹799' })
+    );
   });
 
-  it('never lets the AI look at its own pictures', async () => {
+  it('never lets the AI look at its own pictures: each comes with its text', async () => {
     await productPostService.saveDrafts(scope, body());
-    expect(mediaService.upload).toHaveBeenCalledWith(expect.objectContaining({ describe: false }));
+    for (const [input] of vi.mocked(mediaService.upload).mock.calls) {
+      expect(input.alt).toMatch(/, ₹/);
+    }
   });
 
   it('shows the client’s own name instead of the agency’s branding', async () => {
@@ -424,7 +427,9 @@ describe('saveDrafts', () => {
     expect(pin.threads[0].options).toMatchObject({
       pinterest: { title: 'Vase 1, Single', link, altText: 'Vase 1, Single, ₹799' },
     });
-    expect(mediaService.setAlt).toHaveBeenCalledWith(scope, 'm1', 'Vase 1, Single, ₹799');
+    expect(mediaService.upload).toHaveBeenCalledWith(
+      expect.objectContaining({ alt: 'Vase 1, Single, ₹799' })
+    );
     expect(vi.mocked(renderProductPicture).mock.calls[0][0]).toMatchObject({
       card: { product: 'Vase 1', variant: 'Single' },
       pictureName: 'Vase',
@@ -470,7 +475,9 @@ describe('saveDrafts', () => {
     );
     expect(vi.mocked(renderProductPicture).mock.calls[0][0].pictureName).toBe('Silk saree');
     // Everywhere else the product keeps its real name.
-    expect(mediaService.setAlt).toHaveBeenCalledWith(scope, 'm1', 'பட்டு சேலை, ₹799');
+    expect(mediaService.upload).toHaveBeenCalledWith(
+      expect.objectContaining({ alt: 'பட்டு சேலை, ₹799' })
+    );
   });
 
   it('gives the drafts of one save different times', async () => {
@@ -485,13 +492,6 @@ describe('saveDrafts', () => {
     const date = '2099-01-05T05:30:00.000Z';
     const planned = await productPostService.saveDrafts(scope, body({ date }));
     expect(planned.drafts.map((draft) => draft.date)).toEqual([date, date]);
-  });
-
-  it('takes a picture away that got no alt text', async () => {
-    vi.mocked(mediaService.setAlt).mockRejectedValueOnce(new Error('database'));
-    await expect(productPostService.saveDrafts(scope, body())).rejects.toThrow('database');
-    expect(mediaService.remove).toHaveBeenCalledWith(scope, 'm1');
-    expect(groups()).toHaveLength(0);
   });
 
   it('does not plan a draft in the past', async () => {

@@ -579,7 +579,7 @@ export function contentStage(post: { state: string; approvalStep: string | null 
   return 'draft';
 }
 
-function postTitle(post: { title: string | null; content: string }): string {
+export function postTitle(post: { title: string | null; content: string }): string {
   const raw =
     post.title?.trim() ||
     post.content
@@ -654,6 +654,7 @@ export const contentService = {
       return {
         id: p.id,
         group: p.group,
+        integrationId: p.integrationId,
         title: postTitle(p),
         stage: contentStage(p),
         late: !['posted', 'scheduled'].includes(contentStage(p)) && p.publishDate.getTime() < now,

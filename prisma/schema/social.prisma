@@ -133,6 +133,8 @@ model SocialCustomer {
   approvalReminderEnabled Boolean   @default(false) @map("approval_reminder_enabled")
   /// When the last such reminder was claimed. Setting it is the lock, so none is sent twice.
   approvalReminderLastAt  DateTime? @map("approval_reminder_last_at")
+  /// The AI team works for this client. Off = its page, its jobs and its costs do not exist here.
+  aiTeamEnabled           Boolean   @default(false) @map("ai_team_enabled")
   /// Off = the client's WhatsApp keyword rules answer nobody. The rules stay stored.
   whatsappAutoReplyEnabled Boolean @default(false) @map("whatsapp_auto_reply_enabled")
   /// Client id in the agency's Operations portal when the two are linked (unique per organization).
@@ -153,12 +155,15 @@ model SocialCustomer {
   writingRules          SocialWritingRule[]
   campaignThemes        SocialCampaignTheme[]
   postSuggestions       SocialPostSuggestion[]
+  teamJobs              SocialAiTeamJob[]
+  competitorSites       SocialCompetitorSite[]
   aiMediaJobs           SocialAiMediaJob[]
   aiConsents            SocialAiConsent[]
   trendItems            SocialTrendItem[]
   trendSources          SocialTrendSource[]
   trendMarks            SocialTrendMark[]
   trendIdeaSets         SocialTrendIdeaSet[]
+  youtubeTopic        SocialYouTubeTopic?
   aiSettings            SocialAiSettings[]
   inboxThreads          SocialInboxThread[]
   leads                 SocialLead[]
@@ -389,6 +394,14 @@ model SocialShortLink {
   utmTerm        String?   @db.VarChar(120)
   utmContent     String?   @db.VarChar(120)
   clicks         Int       @default(0)
+  /// Set on a link that belongs to one post (sales per post): `SocialPost.group` and the channel.
+  postGroup      String?
+  integrationId  String?
+  /// "post" (in the published text) | "bio" | "dm" | "creator" (Creator desk, without a post).
+  /// Null on a link made by hand.
+  kind           String?   @db.VarChar(8)
+  /// Goes to the store as utm_content=pp-<trackKey>, so an order can be matched to the post.
+  trackKey       String?   @unique @db.VarChar(12)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   deletedAt      DateTime?
@@ -398,6 +411,7 @@ model SocialShortLink {
 
   @@index([organizationId])
   @@index([organizationId, customerId])
+  @@index([postGroup, integrationId])
   @@map("social_short_links")
 }
 
@@ -656,6 +670,79 @@ model SocialPostSuggestion {
   @@map("social_post_suggestions")
 }
 
+enum SocialAiTeamJobKind {
+  RESEARCH
+  MAKE
+  REVIEW
+  MESSAGE
+}
+
+enum SocialAiTeamJobStatus {
+  QUEUED
+  RUNNING
+  /// No AI key: the material is in the next work file.
+  NEEDS_ANSWER
+  READY
+  ACCEPTED
+  FAILED
+}
+
+/// One piece of work of the AI team (server/ai-team). The newest job of a subject is the one on
+/// screen; it has the activeKey. Older ones stay as history.
+model SocialAiTeamJob {
+  id             String                @id @default(uuid())
+  organizationId String
+  customerId     String
+  kind           SocialAiTeamJobKind
+  /// Post group for MAKE and REVIEW, 'research' or 'client' for the others.
+  subject        String
+  status         SocialAiTeamJobStatus @default(QUEUED)
+  activeKey      String?               @unique @db.VarChar(255)
+  /// What the person asked for (types in server/ai-team/team-jobs.ts).
+  request        Json
+  /// Instructions and input as the AI gets them, so that a work file says the same.
+  material       Json?
+  /// MadePost, PostReview, TeamResearch or TeamMessage (types/ai-team.ts).
+  output         Json?
+  note           String?               @db.VarChar(500)
+  /// Hash of the text it was made for.
+  textKey        String?               @db.VarChar(16)
+  /// "ai", "file" or "rules".
+  source         String?               @db.VarChar(8)
+  createdById    String?
+  decidedById    String?
+  decidedAt      DateTime?
+  startedAt      DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([organizationId])
+  @@index([customerId, kind, status])
+  @@map("social_ai_team_jobs")
+}
+
+/// Website of a competitor that the AI team reads. Instagram names are in SocialCompetitor.
+model SocialCompetitorSite {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  name           String
+  url            String   @db.VarChar(500)
+  /// The host, so that a site is there once per client.
+  host           String
+  createdAt      DateTime @default(now())
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@unique([customerId, host])
+  @@index([organizationId])
+  @@map("social_competitor_sites")
+}
+
 enum SocialWritingRuleStatus {
   SUGGESTED
   APPROVED
@@ -894,6 +981,51 @@ model SocialTrendIdeaSet {
   @@map("social_trend_idea_sets")
 }
 
+// Public videos read from YouTube for the Trends page, shared by all clients. YouTube's rules: public
+// numbers may be kept for 30 days at most, so a row is read again daily and deleted after a week.
+model SocialYouTubeList {
+  id      String    @id @default(uuid())
+  /// 'chart:IN' or 'topic:<hash of the topic in lower case>'.
+  listKey String    @unique @db.VarChar(100)
+  /// YouTubeVideoItem[] (types/youtube-trend.ts), as YouTube gave them and in its order.
+  videos  Json
+  /// Last good read; null = none yet.
+  readAt  DateTime?
+  /// Last try, also a failed one.
+  triedAt DateTime
+  /// Why the last try failed.
+  note    String?   @db.VarChar(300)
+
+  @@index([triedAt])
+  @@map("social_youtube_lists")
+}
+
+// The topic a client's team follows on YouTube.
+model SocialYouTubeTopic {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String   @unique
+  topic          String   @db.VarChar(60)
+  updatedAt      DateTime @updatedAt
+
+  customer SocialCustomer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("social_youtube_topics")
+}
+
+// Searches done on YouTube per day. Google allows 100 a day for the whole app.
+model SocialYouTubeUsage {
+  /// 'YYYY-MM-DD' in US Pacific time, when Google's day starts.
+  day      String @db.VarChar(10)
+  /// 'job', 'people' (all workspaces together) or the id of one workspace.
+  who      String
+  searches Int    @default(0)
+
+  @@id([day, who])
+  @@map("social_youtube_usage")
+}
+
 // Per-client (or workspace default when customerId is null) AI provider + encrypted key.
 // Resolution order is client row -> workspace row -> .env; see ai-settings.service.ts.
 model SocialAiSettings {
@@ -966,7 +1098,7 @@ model SocialAiMediaJob {
   prompt         String              @db.Text
   /// Voice: { voiceId, style }. Clip: { seconds, shape, dialogue, dialogueLanguage, referenceMediaId }.
   options        Json
-  /// Set when the clip shows a real person; that consent must be approved.
+  /// Set when the clip shows a real person or the voice is a copy; that consent must be approved.
   consentId      String?
   /// Highest expected cost until the run is over, then the cost of what was made.
   costUsd        Decimal             @db.Decimal(10, 4)
@@ -996,14 +1128,24 @@ enum SocialAiConsentStatus {
   WITHDRAWN
 }
 
-// A real person's recorded yes to an AI video with their face. An admin listens to it first.
+enum SocialAiConsentKind {
+  PHOTO
+  VOICE
+}
+
+// A real person's recorded yes to an AI video with their face, or to a copy of their voice. An admin
+// listens to it first.
 model SocialAiConsent {
   id             String                @id @default(uuid())
+  kind           SocialAiConsentKind   @default(PHOTO)
   organizationId String
   customerId     String
   personName     String                @db.VarChar(120)
   purpose        String                @db.VarChar(300)
-  recordingKey   String                @db.VarChar(255)
+  /// A voice is copied from this same recording, so withdrawing a voice deletes the file.
+  recordingKey   String?               @db.VarChar(255)
+  /// Voice: four digits the person reads out, so an old recording cannot be used.
+  spokenCode     String?               @db.VarChar(4)
   status         SocialAiConsentStatus @default(WAITING)
   createdById    String?
   reviewedById   String?
@@ -1635,6 +1777,8 @@ model SocialCompetitor {
   name           String
   platform       String // "instagram" or "facebook"
   externalId     String // The public ID or Username of the competitor
+  /// Why the last read gave nothing, e.g. a personal account. Null after a good read.
+  lastReadError  String?  @db.VarChar(300)
   createdAt      DateTime @default(now())
 
   snapshots CompetitorSnapshot[]
@@ -1775,6 +1919,9 @@ model SocialInboxMessage {
   // Who wrote an outbound message: 'team' | 'auto' | 'client'. Null on inbound and old rows.
   sentBy     String?   @map("sent_by") @db.VarChar(16)
   senderName String?   @map("sender_name") @db.VarChar(120)
+  // Pictures, videos and files: InboxMediaItem[] (types/inbox.ts). Null = none, or an older row that
+  // only has "[Image] https://..." in its body.
+  media      Json?
   createdAt  DateTime  @default(now())
 
   thread SocialInboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)

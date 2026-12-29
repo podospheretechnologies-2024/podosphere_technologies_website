@@ -50,6 +50,7 @@ Instagram does not tell us when a comment is deleted or hidden in its own app. M
 ## Meta's limits
 
 - Direct message: within 24 hours of the person's last message.
+- Photos, videos and PDFs: only in a direct message, see `INBOX_FILES.md`.
 - Private message after a comment: one per comment, within 7 days. For Instagram it goes through the linked Facebook Page and needs `pages_messaging`, so connect the Page as well as the Instagram account.
 - Customers without a role on our Meta app need Advanced Access (App Review), see `META_APP_REVIEW.md`.
 - Replies typed in Messenger itself are only seen when the Page is subscribed to `message_echoes`. That field is not in `PAGE_WEBHOOK_FIELDS` yet.

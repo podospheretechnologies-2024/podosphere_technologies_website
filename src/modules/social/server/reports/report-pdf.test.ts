@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { formatMoney } from './report-pdf';
+import { beforeMoneyText, beforeText, formatMoney } from './report-pdf';
 
 const report = {
   clientName: 'Client A',
@@ -23,6 +23,18 @@ const report = {
     adClicks: 8,
     adLeads: 9,
   },
+  previous: {
+    label: 'December 2026',
+    publishedPosts: 2,
+    leads: 0,
+    inboxThreads: null,
+    socialReach: null,
+    socialImpressions: 4,
+    adSpend: [{ currency: 'INR', amount: 3 }],
+    adImpressions: 7,
+    adClicks: 4,
+    adLeads: 3,
+  },
 };
 
 describe('monthly report PDF', () => {
@@ -37,6 +49,23 @@ describe('monthly report PDF', () => {
     ];
     expect(formatMoney(both)).toBe('Rs 1,000 + USD 30');
     expect(formatMoney([])).toBe('Rs 0');
+  });
+
+  it('compares with the month before only where a number was saved', () => {
+    expect(beforeText(120, 100)).toBe('Month before: 100, +20%');
+    expect(beforeText(80, 100)).toBe('Month before: 100, -20%');
+    expect(beforeText(5, 0)).toBe('Month before: 0');
+    expect(beforeText(5, null)).toBeNull();
+    expect(beforeText(5, undefined)).toBeNull();
+  });
+
+  it('gives no percentage between two currencies', () => {
+    const rupees = [{ currency: 'INR', amount: 1500 }];
+    expect(beforeMoneyText(rupees, [{ currency: 'INR', amount: 1000 }])).toBe(
+      'Month before: Rs 1,000, +50%'
+    );
+    expect(beforeMoneyText(rupees, [{ currency: 'USD', amount: 30 }])).toBe('Month before: USD 30');
+    expect(beforeMoneyText(rupees, null)).toBeNull();
   });
 
   it('can be made with the options the worker runs with', () => {
