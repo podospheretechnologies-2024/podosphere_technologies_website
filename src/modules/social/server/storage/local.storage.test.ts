@@ -26,3 +26,17 @@ it('opens a saved file without reading it into memory first', async () => {
   expect(await file.slice(2).text()).toBe('lm');
   await expect(storage.open('../secret')).rejects.toThrow(/Invalid storage key/);
 });
+
+it('opens a private file only as a private one', async () => {
+  const storage = new LocalStorage(folder);
+  const { key } = await storage.savePrivate(new Blob(['secret film']).stream(), {
+    extension: 'mp4',
+    mimeType: 'video/mp4',
+  });
+  const file = await storage.openPrivate(key);
+  expect(file.size).toBe(11);
+  expect(await file.slice(7, 11).text()).toBe('film');
+  await expect(storage.open(key)).rejects.toThrow();
+  await expect(storage.open(`.private/${key}`)).rejects.toThrow(/Invalid storage key/);
+  await expect(storage.openPrivate('../secret')).rejects.toThrow(/Invalid storage key/);
+});

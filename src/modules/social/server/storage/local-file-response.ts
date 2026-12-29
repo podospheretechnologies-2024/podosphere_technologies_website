@@ -28,7 +28,8 @@ function notFound(): Response {
   return new Response('Not found', { status: 404 });
 }
 
-function parseRange(header: string, size: number): { start: number; end: number } | null {
+/** The part of a file a browser asks for; null when there is no such part. */
+export function parseRange(header: string, size: number): { start: number; end: number } | null {
   const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
   if (!match || (!match[1] && !match[2])) {
     return null;

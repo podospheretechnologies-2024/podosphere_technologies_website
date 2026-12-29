@@ -20,6 +20,15 @@ export interface AskImage {
   data: Buffer;
 }
 
+/** A video that is stored with Google already. Only Gemini can watch one. */
+export interface AskVideo {
+  /** Address of the file in the Gemini Files API. */
+  uri: string;
+  mimeType: string;
+  /** Pictures per second the model looks at. */
+  fps: number;
+}
+
 export type HistoryTurn = { role: 'user' | 'assistant'; content: string };
 
 /** Everything a provider adapter needs for one structured call. `system` parts join for
@@ -29,6 +38,7 @@ export interface StructuredAsk {
   task: string;
   input: string;
   images?: AskImage[];
+  video?: AskVideo;
   history?: HistoryTurn[];
   effort: 'low' | 'medium' | 'high';
   schema: z.ZodType;

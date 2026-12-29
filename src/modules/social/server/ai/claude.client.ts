@@ -10,7 +10,13 @@ import { singleAssignedCustomerId, organizationScope, type ClientScope } from '@
 import { brandKitService } from './brand-kit.service';
 import { aiSettingsService } from './ai-settings.service';
 import { generateStructured, type AiProvider } from './providers';
-import type { AskImage, ClaudeVisionMime, HistoryTurn } from './providers/types';
+import type {
+  AskImage,
+  AskVideo,
+  ClaudeVisionMime,
+  HistoryTurn,
+  ResolvedAiConfig,
+} from './providers/types';
 
 // Re-exported so existing callers keep importing these from the Claude client.
 export type { AskImage, ClaudeVisionMime };
@@ -394,6 +400,10 @@ export interface AskOptions<Schema extends z.ZodType> {
   input: string;
   /** Optional images for vision (e.g. media-vision alt/captions). */
   images?: AskImage[];
+  /** A video to watch and listen to. Needs a `config` of Gemini; no other provider can. */
+  video?: AskVideo;
+  /** Provider, key and model for this call, instead of those chosen for the client. */
+  config?: ResolvedAiConfig;
   /** Prior turns (append-only). Sent before the current user message. */
   history?: ClaudeHistoryTurn[];
   effort?: 'low' | 'medium' | 'high';
@@ -421,6 +431,8 @@ export async function askAI<Schema extends z.ZodType>({
   task,
   input,
   images,
+  video,
+  config: givenConfig,
   history = [],
   effort = 'medium',
   brandKit: brandKitMode = 'include',
@@ -428,7 +440,11 @@ export async function askAI<Schema extends z.ZodType>({
 }: AskOptions<Schema>): Promise<z.infer<Schema>> {
   const organizationId = scope.organizationId;
   const customerId = customerIdFromScope(scope);
-  const config = await aiSettingsService.resolveTextConfig(scope, { clientOwnedOnly });
+  const config =
+    givenConfig ?? (await aiSettingsService.resolveTextConfig(scope, { clientOwnedOnly }));
+  if (video && config.provider !== 'gemini') {
+    throw new HttpError(422, 'Only Gemini can watch a video. Add a Gemini key for this client.');
+  }
   await ensureWithinBudget(scope);
   const brandKit = brandKitMode === 'omit' ? emptyBrandKit() : await resolveBrandKit(scope);
 
@@ -437,6 +453,7 @@ export async function askAI<Schema extends z.ZodType>({
     task,
     input,
     images,
+    ...(video ? { video } : {}),
     history,
     effort,
     schema,

@@ -3,6 +3,8 @@ import { createQueueConnection } from '@/shared/lib/queue';
 
 export const AI_TEAM_QUEUE_NAME = 'social-ai-team-queue';
 export const AI_TEAM_JOB = 'ai-team.run';
+/** Daily: private copies of reels whose days are over (server/research/reels). */
+export const REEL_SWEEP_JOB = 'research.sweep-reels';
 
 export interface AiTeamJobData {
   /** Id of the SocialAiTeamJob. */

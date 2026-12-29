@@ -13,6 +13,7 @@ import {
   type SocialNavItem,
 } from '../../config/app-nav';
 import { useCanViewAds } from '../../hooks/use-client-rights';
+import { useGuidePointer } from '../../hooks/use-guide';
 import { useChatUnread } from '../../hooks/use-team-chat';
 import { RailBadge } from './icon-rail';
 import { SectionBackendPanel } from './section-backend-panel';
@@ -337,8 +338,23 @@ function SidebarLink({
   onNavigate?: () => void;
 }) {
   const Icon = item.icon;
+  const linkRef = useRef<HTMLAnchorElement>(null);
+  /** The tour of the guide shows this item. */
+  const isPointedAt = useGuidePointer() === item.key;
+
+  useEffect(() => {
+    if (!isPointedAt) return;
+    // A frame later: the group of the page that opens is unfolded only then.
+    const frame = requestAnimationFrame(() =>
+      linkRef.current?.scrollIntoView({ block: 'nearest' })
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [isPointedAt, active]);
+
   return (
     <Link
+      ref={linkRef}
+      data-guide-nav={item.key}
       href={item.href}
       prefetch={false}
       onClick={onNavigate}
@@ -349,7 +365,8 @@ function SidebarLink({
         collapsed ? 'justify-center px-0' : 'px-3',
         active
           ? 'bg-foreground text-background'
-          : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
+          : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground',
+        isPointedAt && 'ring-ai ring-3 ring-inset'
       )}
     >
       <span className="relative shrink-0">

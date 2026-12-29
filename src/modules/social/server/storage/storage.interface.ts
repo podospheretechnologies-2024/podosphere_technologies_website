@@ -27,5 +27,7 @@ export interface StorageProvider {
    */
   savePrivate(body: ReadableStream<Uint8Array>, options: SaveFileOptions): Promise<{ key: string }>;
   readPrivate(key: string): Promise<Buffer>;
+  /** Like `open`, for a private file: a big video that is sent on or played in parts. */
+  openPrivate(key: string): Promise<Blob>;
   removePrivate(key: string): Promise<void>;
 }

@@ -60,3 +60,29 @@ describe('brand kit in the system prompt', () => {
     expect(system()).not.toContain('The agency');
   });
 });
+
+describe('a video', () => {
+  const video = { uri: 'https://example.com/files/1', mimeType: 'video/mp4', fps: 2 };
+  const gemini = { provider: 'gemini' as const, apiKey: 'key', model: 'gemini-test' };
+
+  beforeEach(() => vi.mocked(generateStructured).mockClear());
+
+  it('goes to the Gemini key of this call, not to the provider of the client', async () => {
+    await askClaude({ ...ASK, brandKit: 'omit', video, config: gemini });
+    const [config, ask] = vi.mocked(generateStructured).mock.calls[0];
+    expect(config).toBe(gemini);
+    expect(ask.video).toBe(video);
+  });
+
+  it('is refused by every other provider, before anything is asked', async () => {
+    await expect(askClaude({ ...ASK, brandKit: 'omit', video })).rejects.toMatchObject({
+      status: 422,
+    });
+    expect(generateStructured).not.toHaveBeenCalled();
+  });
+
+  it('is not even mentioned in a call without one', async () => {
+    await askClaude({ ...ASK, brandKit: 'omit' });
+    expect(vi.mocked(generateStructured).mock.calls[0][1]).not.toHaveProperty('video');
+  });
+});

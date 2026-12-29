@@ -11,6 +11,7 @@ import { usePostRights } from '../../hooks/use-client-rights';
 import type { ClientScopeState } from '../../hooks/use-client-scope';
 import { useChatUnread } from '../../hooks/use-team-chat';
 import { revalidatePosts } from '../../lib/posts.client';
+import { Guide } from '../guide/guide';
 import { PostComposer } from '../posts/composer/post-composer';
 import { AppSidebar } from './app-sidebar';
 import { ChannelsPanel } from './channels-panel';
@@ -174,12 +175,13 @@ function SocialShellBody({ children, userName, organizationName }: SocialShellPr
             {navItem?.showChannelsPanel && (
               <ChannelsPanel onCreatePost={canDraft ? () => setComposerOpen(true) : undefined} />
             )}
-            <main className="bg-surface min-w-0 flex-1 overflow-y-auto p-5">{children}</main>
+            <main className="bg-surface min-w-0 flex-1 overflow-y-auto p-5 pb-24">{children}</main>
           </div>
         </div>
       </div>
 
       {toast && <SuccessToast message={toast} />}
+      <Guide isMenuOpen={menuOpen} onMenu={(open) => (open ? setMenuOpen(true) : closeMenu())} />
 
       {canDraft ? (
         <PostComposer

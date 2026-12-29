@@ -1,12 +1,19 @@
 import 'server-only';
 import { HttpError } from '@/shared/server/http-error';
-import type { AskImage, ResolvedAiConfig, StructuredAsk, StructuredResult } from './types';
+import type { AskImage, AskVideo, ResolvedAiConfig, StructuredAsk, StructuredResult } from './types';
 import { fetchWithTimeout, toGeminiSchema, wrapTaskInput } from './shared';
 
 const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 const REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
+// Node's fetch gives up on an answer that has not started after 5 minutes.
+const VIDEO_TIMEOUT_MS = 4.5 * 60 * 1000;
 
-type GeminiPart = { text?: string; inlineData?: { mimeType: string; data: string } };
+type GeminiPart = {
+  text?: string;
+  inlineData?: { mimeType: string; data: string };
+  fileData?: { mimeType: string; fileUri: string };
+  videoMetadata?: { fps: number };
+};
 type GeminiContent = { role: 'user' | 'model'; parts: GeminiPart[] };
 
 interface GeminiResponse {
@@ -22,10 +29,21 @@ interface GeminiResponse {
   modelVersion?: string;
 }
 
-function userParts(task: string, input: string, images: AskImage[] | undefined): GeminiPart[] {
+function userParts(
+  task: string,
+  input: string,
+  images: AskImage[] | undefined,
+  video: AskVideo | undefined
+): GeminiPart[] {
   const parts: GeminiPart[] = (images ?? []).map((image) => ({
     inlineData: { mimeType: image.mimeType, data: image.data.toString('base64') },
   }));
+  if (video) {
+    parts.push({
+      fileData: { mimeType: video.mimeType, fileUri: video.uri },
+      videoMetadata: { fps: video.fps },
+    });
+  }
   parts.push({ text: wrapTaskInput(task, input) });
   return parts;
 }
@@ -45,7 +63,8 @@ const GEMINI_MODEL_ALIASES: Record<string, string> = {
   'gemini-flash-latest': DEFAULT_GEMINI_MODEL,
 };
 
-function resolveGeminiModel(model: string): string {
+/** The model that is really asked, for a price said before the press. */
+export function resolveGeminiModel(model: string): string {
   const trimmed = model.trim();
   return GEMINI_MODEL_ALIASES[trimmed] ?? trimmed;
 }
@@ -104,7 +123,7 @@ export async function geminiStructured(
           parts: [{ text: turn.content }],
         })
       ),
-    { role: 'user', parts: userParts(ask.task, ask.input, ask.images) },
+    { role: 'user', parts: userParts(ask.task, ask.input, ask.images, ask.video) },
   ];
 
   const body = {
@@ -113,6 +132,8 @@ export async function geminiStructured(
     generationConfig: {
       responseMimeType: 'application/json',
       responseSchema: toGeminiSchema(ask.schema),
+      // Small words on the screen cannot be read otherwise.
+      ...(ask.video ? { mediaResolution: 'MEDIA_RESOLUTION_HIGH' } : {}),
     },
   };
 
@@ -127,7 +148,11 @@ export async function geminiStructured(
   let lastBody = '';
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      response = await fetchWithTimeout(url, init, REQUEST_TIMEOUT_MS);
+      response = await fetchWithTimeout(
+        url,
+        init,
+        ask.video ? VIDEO_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+      );
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         throw new HttpError(504, 'The AI took too long to respond. Try again.');

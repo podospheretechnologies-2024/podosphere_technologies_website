@@ -58,11 +58,7 @@ export class LocalStorage implements StorageProvider {
   }
 
   async open(key: string): Promise<Blob> {
-    const filePath = resolveLocalFilePath(this.uploadDirectory, key);
-    if (!filePath) {
-      throw new Error(`Invalid storage key: ${key}`);
-    }
-    return openAsBlob(/* turbopackIgnore: true */ filePath);
+    return this.openFrom(this.uploadDirectory, key);
   }
 
   async remove(key: string): Promise<void> {
@@ -75,6 +71,10 @@ export class LocalStorage implements StorageProvider {
 
   async readPrivate(key: string): Promise<Buffer> {
     return this.readFrom(this.privateDirectory, key);
+  }
+
+  async openPrivate(key: string): Promise<Blob> {
+    return this.openFrom(this.privateDirectory, key);
   }
 
   async removePrivate(key: string): Promise<void> {
@@ -120,6 +120,14 @@ export class LocalStorage implements StorageProvider {
     }
     // Uploads are runtime data, not part of the build output.
     return readFile(/* turbopackIgnore: true */ filePath);
+  }
+
+  private async openFrom(directory: string, key: string): Promise<Blob> {
+    const filePath = resolveLocalFilePath(directory, key);
+    if (!filePath) {
+      throw new Error(`Invalid storage key: ${key}`);
+    }
+    return openAsBlob(/* turbopackIgnore: true */ filePath);
   }
 
   private async removeFrom(directory: string, key: string): Promise<void> {

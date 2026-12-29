@@ -26,6 +26,20 @@ export interface KnownFact {
   href: string;
 }
 
+export interface ResearchDataOverview {
+  sources: ResearchSourceItem[];
+  known: KnownFact[];
+}
+
+/** One source with all of its text, to read it or to change a note. */
+export interface ResearchSourceDetail {
+  id: string;
+  kind: ResearchSourceItem['kind'];
+  title: string;
+  url: string | null;
+  text: string;
+}
+
 // -------------------------------------------------------------------------------- competitors
 
 export interface AccountNumbers {
@@ -44,6 +58,8 @@ export interface AccountNumbers {
   bestKind: 'reel' | 'carousel' | 'picture' | null;
   /** In the workspace's time zone; null with too few posts. */
   bestDay: string | null;
+  /** Posts whose likes the account hides. They are not part of `usual` and what follows from it. */
+  hiddenLikes?: number;
 }
 
 export interface ComparePost {
@@ -129,6 +145,8 @@ export interface ReelVersion {
   caption: string;
   hashtags: string[];
   leftOut: string[];
+  /** Group of the draft that was made from it. */
+  draftGroup: string | null;
 }
 
 export interface ReelNumbers {
@@ -153,6 +171,8 @@ export interface ReelStudyItem {
 
 export interface ReelStudyDetail extends ReelStudyItem {
   caption: string | null;
+  /** What taking this reel apart costs about. */
+  usd: number;
   breakdown: ReelBreakdown | null;
   version: { job: TeamJobInfo; result: ReelVersion | null } | null;
 }
@@ -175,8 +195,15 @@ export interface ReelOverview {
   choices: ReelChoice[];
   /** A Gemini key is there; only Gemini can watch and listen. */
   canWatch: boolean;
+  /** False: the Gemini key of the workspace pays for watching. */
+  watchKeyIsClients: boolean;
   /** What a breakdown of 30 seconds costs about. */
   usd30: number;
+  /** Our own version is text only, so any AI key can write it. False: it goes into the work file. */
+  aiReady: boolean;
+  /** False: the key of the workspace pays for our own version. */
+  clientKey: boolean;
+  versionUsd: number;
 }
 
 // ------------------------------------------------------------------------------------- report
@@ -217,7 +244,17 @@ export interface ResearchReport {
   leftOut: number;
 }
 
+/** Something the AI will read, before the press. */
+export interface WillRead {
+  label: string;
+  /** Null when it is known only after looking. */
+  count: number | null;
+}
+
 export interface ReportOverview {
+  /** Name of the client. */
+  client: string;
+  willRead: WillRead[];
   job: TeamJobInfo | null;
   result: ResearchReport | null;
   readAt: string | null;
@@ -251,6 +288,13 @@ export interface CalendarPlan {
 }
 
 export interface CalendarOverview {
+  willRead: WillRead[];
+  /** The first day that can get a post: tomorrow in the workspace's time zone. */
+  startDay: string;
+  /** Titles of the campaign themes in use now and in the next month. */
+  themes: string[];
+  /** Days of the plan that already have another post of this client. */
+  busyDays: string[];
   job: TeamJobInfo | null;
   result: CalendarPlan | null;
   madeAt: string | null;
