@@ -123,8 +123,11 @@ async function removeFiles(scope: ClientScope, all: string[]): Promise<string[]>
     try {
       await mediaService.remove(scope, id);
     } catch (error) {
-      // Somebody deleted it before.
-      if (!(error instanceof HttpError && error.status === 404)) throw error;
+      if (!(error instanceof HttpError)) throw error;
+      // Put into a post a moment ago: it stays, like the others.
+      if (error.status === 409) used.add(id);
+      // 404: somebody deleted it before.
+      else if (error.status !== 404) throw error;
     }
   }
   if (used.size === 0) return [];

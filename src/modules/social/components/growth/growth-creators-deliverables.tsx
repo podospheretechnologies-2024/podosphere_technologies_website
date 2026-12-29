@@ -11,7 +11,7 @@ import {
   kindLabel,
 } from '../../config/creators';
 import type { MediaFormat } from '../../config/media';
-import { useMediaUpload } from '../../hooks/use-media-upload';
+import { revalidateMediaLibrary, uploadMediaFile, validateMediaFile } from '../../lib/media.client';
 import type { CreatorDeliverable } from '../../types/creators';
 import { dayText, useAction, useEdits } from './creators-shared';
 import { growthCall } from './growth-api';
@@ -206,7 +206,7 @@ function DeliverableCard({
   );
   const [isPermissionUnsaved, setIsPermissionUnsaved] = useState(false);
   const { isBusy, error, run } = useAction(onChanged);
-  const { uploadFiles, progress } = useMediaUpload();
+  const [isUploading, setIsUploading] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<{ channel: string } | null>(null);
   const path = `/creators/deliverables/${row.id}`;
@@ -219,9 +219,17 @@ function DeliverableCard({
   };
   const upload = (chosen: File) =>
     run(async () => {
-      const { uploaded, errors } = await uploadFiles([chosen], formatOf(form.kind, chosen));
-      if (!uploaded[0]) throw new Error(errors[0] ?? 'The upload did not work');
-      await patch({ mediaId: uploaded[0].id });
+      const format = formatOf(form.kind, chosen);
+      const problem = validateMediaFile(chosen, format);
+      if (problem) throw new Error(problem);
+      setIsUploading(true);
+      try {
+        const { id } = await uploadMediaFile(chosen, format);
+        await revalidateMediaLibrary();
+        await patch({ mediaId: id });
+      } finally {
+        setIsUploading(false);
+      }
     });
   const makeDraft = () =>
     run(async () => setDraft(await growthCall<{ channel: string }>(`${path}/draft`, 'POST')));
@@ -373,7 +381,7 @@ function DeliverableCard({
               disabled={isBusy}
               onClick={() => picker.current?.click()}
             >
-              {progress ? 'Uploading…' : file ? 'Replace' : 'Upload'}
+              {isUploading ? 'Uploading…' : file ? 'Replace' : 'Upload'}
             </Button>
             {reuse.allowed && (
               <span className="text-muted-foreground text-xs">

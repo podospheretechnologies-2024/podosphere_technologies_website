@@ -8,11 +8,24 @@ const plain = (value: unknown) => (value instanceof Date ? value.getTime() : (va
 
 function fits(value: unknown, filter: unknown): boolean {
   if (!isObject(filter)) return plain(value) === plain(filter);
+  if (typeof filter.path === 'string') {
+    const { path, ...rest } = filter;
+    const keys = String(path).replace(/^\$\./, '').split('.');
+    return fits(
+      keys.reduce<unknown>((at, key) => (isObject(at) ? at[key] : undefined), value),
+      rest
+    );
+  }
   return Object.entries(filter).every(([op, wanted]) => {
     const [a, b] = [plain(value), plain(wanted)];
     if (op === 'in') return (wanted as unknown[]).map(plain).includes(a);
     if (op === 'not') return a !== b;
+    if (op === 'equals') return a === b;
     if (a === null || b === null) return false;
+    if (op === 'array_contains')
+      return (wanted as Row[]).every((part) =>
+        (value as Row[]).some((item) => Object.entries(part).every(([k, v]) => item[k] === v))
+      );
     if (op === 'contains') return String(a).toLowerCase().includes(String(b).toLowerCase());
     if (op === 'gte') return a >= b;
     if (op === 'gt') return a > b;
