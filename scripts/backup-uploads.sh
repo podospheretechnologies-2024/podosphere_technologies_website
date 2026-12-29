@@ -2,6 +2,9 @@
 # Copy the uploaded files (pictures, videos and the clients' PDFs in uploads/.private) to a folder
 # of the day outside the app, so that a wrong delete or a broken deploy does not lose them.
 #
+# Private copies of reels (.private/reels) are left out: they are deleted after a few days, and a
+# copy here would keep them longer than people are told.
+#
 # Files that did not change are hard links to the copy of the day before: they take no extra space.
 # Only the first copy is as big as the uploads folder; after that a day costs what was added.
 # This stays on the same disk. It does not help when the server itself is lost: for that, take a
@@ -45,10 +48,17 @@ mb_of() {
   du -sm "$1" | cut -f1
 }
 
+# Runs find in folder $1 over the files that belong in a copy.
+find_files() {
+  local folder="$1"
+  shift
+  (cd "$folder" && find . -path ./.private/reels -prune -o -type f "$@")
+}
+
 # MB of files that are not in the last copy yet (all of them when there is none).
 new_mb() {
   local previous="$1"
-  (cd "$UPLOADS" && find . -type f -printf '%s %P\n') | while read -r size name; do
+  find_files "$UPLOADS" -printf '%s %P\n' | while read -r size name; do
     [[ -n "$previous" && -f "$previous/$name" ]] || echo "$size"
   done | awk '{ sum += $1 } END { printf "%d\n", (sum + 1048575) / 1048576 }'
 }
@@ -85,7 +95,7 @@ WORK="$BACKUP_DIR/.unfinished"
 rm -rf "${WORK:?}"
 
 count_files() {
-  find "$1" -type f -printf '.' | wc -c
+  find_files "$1" -printf '.' | wc -c
 }
 # An empty uploads folder is a fault of the server, not a reason to let the good copies go.
 if [[ -n "$PREVIOUS" ]] && (($(count_files "$UPLOADS") == 0 && $(count_files "$PREVIOUS") > 0)); then
@@ -101,7 +111,8 @@ FREE_MB="$(free_mb)"
 if [[ -n "$PREVIOUS" ]]; then cp -al "$PREVIOUS" "$WORK"; else mkdir "$WORK"; fi
 # --remove-destination: a changed file gets its own place, the older copies keep the old one.
 # --update skips files that are already there. Uploads never change under the same name.
-cp -a --update --remove-destination "$UPLOADS/." "$WORK/"
+find_files "$UPLOADS" -print0 |
+  (cd "$UPLOADS" && xargs -0 -r cp -a --update --remove-destination --parents -t "$WORK")
 
 # A file deleted in the app leaves the copies after KEEP_DAYS, not at once. Clients can ask us to
 # delete their files, so they must not stay here for ever.
@@ -110,7 +121,7 @@ cp -a --update --remove-destination "$UPLOADS/." "$WORK/"
 done
 
 # A file deleted while this runs is not missing, a file of another size was cut off.
-MISSING="$( (cd "$UPLOADS" && find . -type f -mmin +5 -printf '%P\0') |
+MISSING="$(find_files "$UPLOADS" -mmin +5 -printf '%P\0' |
   while IFS= read -r -d '' name; do
     [[ ! -e "$UPLOADS/$name" ]] ||
       [[ "$(stat -c %s -- "$UPLOADS/$name")" = "$(stat -c %s -- "$WORK/$name" 2>/dev/null)" ]] || printf .

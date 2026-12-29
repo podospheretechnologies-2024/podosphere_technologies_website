@@ -5,6 +5,7 @@ const db = vi.hoisted(() => {
     findMany: vi.fn(),
     findFirst: vi.fn(),
     count: vi.fn(),
+    aggregate: vi.fn(),
     create: vi.fn(),
     updateMany: vi.fn(),
     deleteMany: vi.fn(),
@@ -95,6 +96,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   db.$transaction.mockImplementation((work: Promise<unknown>[]) => Promise.all(work));
   db.socialReelStudy.count.mockResolvedValue(0);
+  db.socialReelStudy.aggregate.mockResolvedValue({ _sum: { fileSize: 0 } });
   db.socialReelStudy.findMany.mockResolvedValue([]);
   db.socialReelStudy.create.mockResolvedValue({ id: 's1' });
   db.socialReelStudy.findFirst.mockResolvedValue(study());

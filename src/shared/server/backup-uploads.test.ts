@@ -44,6 +44,15 @@ it('copies every file, the private ones too, for this user only', () => {
   expect(statSync(at('copies')).mode & 0o077).toBe(0);
 });
 
+it('leaves out the videos of reels, which people are told are deleted soon', () => {
+  mkdirSync(at('app/uploads/.private/reels/2026/12'), { recursive: true });
+  writeFileSync(at('app/uploads/.private/reels/2026/12/other.mp4'), 'other');
+  expect(backup().status).toBe(0);
+  const [day] = days();
+  expect(existsSync(at('copies', day!, '.private/reels'))).toBe(false);
+  expect(existsSync(at('copies', day!, '.private/client plan.pdf'))).toBe(true);
+});
+
 it('keeps yesterday whole and stores an unchanged file once', () => {
   backup();
   renameSync(at('copies', days()[0]!), at('copies/2026-12-01'));

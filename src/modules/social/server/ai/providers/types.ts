@@ -39,6 +39,8 @@ export interface StructuredAsk {
   input: string;
   images?: AskImage[];
   video?: AskVideo;
+  /** A long answer is expected (a report, a month of posts), so it gets more time and room. */
+  isLong?: boolean;
   history?: HistoryTurn[];
   effort: 'low' | 'medium' | 'high';
   schema: z.ZodType;

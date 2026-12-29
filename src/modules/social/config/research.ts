@@ -45,9 +45,11 @@ export const REEL_LIMITS = {
   /** Kept per client. The oldest has to be removed by hand before a new one. */
   count: 60,
   seconds: 180,
-  bytes: 200 * 1024 * 1024,
+  bytes: 100 * 1024 * 1024,
   /** Private copies are deleted after this many days; the breakdown stays. */
-  keepDays: 14,
+  keepDays: 7,
+  /** Private copies of all clients of a workspace together; the server's disk is small. */
+  workspaceBytes: 2 * 1024 * 1024 * 1024,
   shots: 40,
 } as const;
 

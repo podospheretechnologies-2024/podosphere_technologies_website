@@ -6,7 +6,7 @@ import { fetchWithTimeout, toGeminiSchema, wrapTaskInput } from './shared';
 const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 const REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
 // Node's fetch gives up on an answer that has not started after 5 minutes.
-const VIDEO_TIMEOUT_MS = 4.5 * 60 * 1000;
+const LONG_TIMEOUT_MS = 4.5 * 60 * 1000;
 
 type GeminiPart = {
   text?: string;
@@ -151,7 +151,7 @@ export async function geminiStructured(
       response = await fetchWithTimeout(
         url,
         init,
-        ask.video ? VIDEO_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+        ask.video || ask.isLong ? LONG_TIMEOUT_MS : REQUEST_TIMEOUT_MS
       );
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {

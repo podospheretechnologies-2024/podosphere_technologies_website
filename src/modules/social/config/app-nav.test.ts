@@ -49,6 +49,7 @@ describe('social menu', () => {
         'client-chat': 'client-chat',
         trends: 'trends',
         'ai-team': 'ai-team',
+        research: 'research',
       }).map(([key, slug]) => [key, `${SOCIAL_BASE_PATH}/${slug}`])
     );
     expect(pages).toEqual(expected);

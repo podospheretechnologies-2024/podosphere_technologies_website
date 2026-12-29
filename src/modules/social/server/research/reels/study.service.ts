@@ -134,7 +134,19 @@ async function draftIsThere({ organizationId, customerId }: TeamTenant, group: s
 // ------------------------------------------------------------------------------------ adding
 
 async function assertRoom({ organizationId, customerId }: TeamTenant): Promise<void> {
-  const count = await prisma.socialReelStudy.count({ where: { organizationId, customerId } });
+  const [count, kept] = await Promise.all([
+    prisma.socialReelStudy.count({ where: { organizationId, customerId } }),
+    prisma.socialReelStudy.aggregate({
+      where: { organizationId, fileKey: { not: null } },
+      _sum: { fileSize: true },
+    }),
+  ]);
+  if ((kept._sum.fileSize ?? 0) >= REEL_LIMITS.workspaceBytes) {
+    throw new HttpError(
+      409,
+      `The videos of all clients together take up all the room there is. They are deleted after ${REEL_LIMITS.keepDays} days, or remove a reel you do not need.`
+    );
+  }
   if (count >= REEL_LIMITS.count) {
     throw new HttpError(409, `At most ${REEL_LIMITS.count} reels per client. Remove one first.`);
   }

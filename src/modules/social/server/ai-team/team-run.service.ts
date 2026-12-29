@@ -617,6 +617,7 @@ export const teamRunService = {
         images: prepared.images,
         brandKit: prepared.brandKit,
         effort: job.kind === 'REVIEW' || job.kind === 'MESSAGE' ? 'low' : 'medium',
+        isLong: job.kind === 'REPORT' || job.kind === 'CALENDAR',
       });
       if (await store(job, 'RUNNING', await resultOf(job, answer, prepared.extra), 'ai')) {
         await reviewAfterMake(job);

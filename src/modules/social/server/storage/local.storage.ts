@@ -91,7 +91,8 @@ export class LocalStorage implements StorageProvider {
     options: SaveFileOptions
   ): Promise<string> {
     const now = new Date();
-    const folder = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    const month = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    const folder = options.folder ? `${options.folder}/${month}` : month;
     const key = `${folder}/${randomUUID()}.${options.extension}`;
     const filePath = resolveLocalFilePath(directory, key);
     if (!filePath) {

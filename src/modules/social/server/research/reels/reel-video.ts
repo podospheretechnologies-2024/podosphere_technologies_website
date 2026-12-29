@@ -90,7 +90,7 @@ export async function saveReelVideo(
   const storage = getStorage();
   let key: string;
   try {
-    ({ key } = await storage.savePrivate(stream, detected));
+    ({ key } = await storage.savePrivate(stream, { ...detected, folder: 'reels' }));
   } catch (error) {
     if (error instanceof HttpError) throw await refuse(error);
     console.error('[reels] a video could not be saved', error);

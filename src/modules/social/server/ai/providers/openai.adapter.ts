@@ -6,6 +6,8 @@ import { safeSchemaName, toOpenAiJsonSchema, wrapTaskInput } from './shared';
 
 const REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
 const MAX_OUTPUT_TOKENS = 8000;
+const LONG_TIMEOUT_MS = 4.5 * 60 * 1000;
+const LONG_OUTPUT_TOKENS = 16000;
 
 const clients = new Map<string, OpenAI>();
 
@@ -62,19 +64,22 @@ export async function openaiStructured(
 
   let completion: OpenAI.Chat.Completions.ChatCompletion;
   try {
-    completion = await client.chat.completions.create({
-      model: cfg.model,
-      max_completion_tokens: MAX_OUTPUT_TOKENS,
-      messages,
-      response_format: {
-        type: 'json_schema',
-        json_schema: {
-          name: safeSchemaName(ask.schemaName),
-          schema: toOpenAiJsonSchema(ask.schema),
-          strict: true,
+    completion = await client.chat.completions.create(
+      {
+        model: cfg.model,
+        max_completion_tokens: ask.isLong ? LONG_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS,
+        messages,
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: safeSchemaName(ask.schemaName),
+            schema: toOpenAiJsonSchema(ask.schema),
+            strict: true,
+          },
         },
       },
-    });
+      ask.isLong ? { timeout: LONG_TIMEOUT_MS } : undefined
+    );
   } catch (error) {
     throw mapError(error);
   }

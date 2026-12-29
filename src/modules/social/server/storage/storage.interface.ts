@@ -3,6 +3,8 @@ import 'server-only';
 export interface SaveFileOptions {
   extension: string;
   mimeType: string;
+  /** Only for private files. 'reels' is left out of the nightly copy, see scripts/backup-uploads.sh. */
+  folder?: 'reels';
 }
 
 export interface StoredFile {

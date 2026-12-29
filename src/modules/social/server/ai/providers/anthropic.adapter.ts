@@ -10,6 +10,7 @@ import type { AskImage, ResolvedAiConfig, StructuredAsk, StructuredResult } from
 import { wrapTaskInput } from './shared';
 
 const REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
+const LONG_TIMEOUT_MS = 4.5 * 60 * 1000;
 
 // One client per key: keys vary per client/workspace, so we can't keep a single module singleton.
 const clients = new Map<string, Anthropic>();
@@ -83,16 +84,22 @@ export async function anthropicStructured(
 
   let message;
   try {
-    message = await client.beta.messages.parse({
-      model: cfg.model,
-      max_tokens: 16000,
-      system: systemBlocks(ask.system),
-      messages: [...prior, { role: 'user', content: userContent(ask.task, ask.input, ask.images) }],
-      output_config: { effort: ask.effort, format: betaZodOutputFormat(ask.schema) },
-      // If the model declines on policy grounds, the API retries on its default fallback model.
-      fallbacks: 'default',
-      betas: ['server-side-fallback-2026-07-01'],
-    });
+    message = await client.beta.messages.parse(
+      {
+        model: cfg.model,
+        max_tokens: 16000,
+        system: systemBlocks(ask.system),
+        messages: [
+          ...prior,
+          { role: 'user', content: userContent(ask.task, ask.input, ask.images) },
+        ],
+        output_config: { effort: ask.effort, format: betaZodOutputFormat(ask.schema) },
+        // If the model declines on policy grounds, the API retries on its default fallback model.
+        fallbacks: 'default',
+        betas: ['server-side-fallback-2026-07-01'],
+      },
+      ask.isLong ? { timeout: LONG_TIMEOUT_MS } : undefined
+    );
   } catch (error) {
     throw mapError(error);
   }

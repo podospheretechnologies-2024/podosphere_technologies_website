@@ -407,6 +407,8 @@ export interface AskOptions<Schema extends z.ZodType> {
   /** Prior turns (append-only). Sent before the current user message. */
   history?: ClaudeHistoryTurn[];
   effort?: 'low' | 'medium' | 'high';
+  /** A long answer is expected, so it gets more time and room. */
+  isLong?: boolean;
   /**
    * 'omit' leaves the brand kit out of the system prompt. For research about a client: an empty kit
    * falls back to the agency's own, whose facts must not end up in the client's.
@@ -435,6 +437,7 @@ export async function askAI<Schema extends z.ZodType>({
   config: givenConfig,
   history = [],
   effort = 'medium',
+  isLong = false,
   brandKit: brandKitMode = 'include',
   clientOwnedOnly = false,
 }: AskOptions<Schema>): Promise<z.infer<Schema>> {
@@ -454,6 +457,7 @@ export async function askAI<Schema extends z.ZodType>({
     input,
     images,
     ...(video ? { video } : {}),
+    ...(isLong ? { isLong } : {}),
     history,
     effort,
     schema,
