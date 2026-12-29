@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { EmptyState } from '@/shared/components/ui/empty-state';
 import { Input } from '@/shared/components/ui/input';
@@ -41,8 +41,10 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [uploadFormat, setUploadFormat] = useState<MediaFormat>(DEFAULT_MEDIA_FORMAT);
   const { selectedClientId, clients, scopeKey } = useClientScope();
+  const client = clients.find((entry) => entry.id === selectedClientId);
   const [uploadClientId, setUploadClientId] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
+  const errorsRef = useRef<HTMLDivElement>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState<MediaItem | null>(null);
 
@@ -67,6 +69,9 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
     return () => clearTimeout(timeout);
   }, [searchInput]);
 
+  // The button that failed can be far below the messages.
+  useEffect(() => errorsRef.current?.scrollIntoView({ block: 'nearest' }), [errors]);
+
   function handleFilterChange(value: MediaFilter) {
     setFilter(value);
     setPage(1);
@@ -80,6 +85,7 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
       return;
     }
 
+    setErrors([]);
     setDeletingId(media.id);
     try {
       await deleteMediaItem(media.id);
@@ -166,6 +172,7 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
 
       {errors.length > 0 && (
         <div
+          ref={errorsRef}
           role="alert"
           className="border-danger/40 bg-danger/10 text-danger rounded-lg border p-4 text-sm"
         >
@@ -198,15 +205,17 @@ export function MediaLibrary({ accountName }: MediaLibraryProps) {
               media={media}
               accountName={accountName}
               clientLabel={
-                selectedClientId
-                  ? undefined
-                  : media.customerId
-                    ? (clients.find((client) => client.id === media.customerId)?.name ?? 'Other client')
-                    : 'Agency-shared'
+                !media.customerId
+                  ? 'Agency-shared'
+                  : selectedClientId
+                    ? undefined
+                    : (clients.find((client) => client.id === media.customerId)?.name ??
+                      'Other client')
               }
               deleting={deletingId === media.id}
               onPreview={setPreviewing}
-              onDelete={handleDelete}
+              // Other clients use a shared file too, so it is deleted under "All clients" only.
+              onDelete={client && !media.customerId ? undefined : handleDelete}
             />
           ))}
         </div>

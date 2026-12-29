@@ -71,6 +71,11 @@ function listFilter(filter: PostListFilter): {
       return { where: { state: 'QUEUE' }, orderBy: 'asc' };
     case 'draft':
       return { where: { state: 'DRAFT' }, orderBy: 'asc' };
+    // No date: a post keeps waiting, also when its planned time has passed.
+    case 'with_client':
+      return { where: { state: 'DRAFT', approvalStep: 'CLIENT' }, orderBy: 'asc' };
+    case 'change_asked':
+      return { where: { state: 'DRAFT', approvalStep: 'REJECTED' }, orderBy: 'asc' };
     case 'published':
       return { where: { state: 'PUBLISHED' }, orderBy: 'desc' };
     case 'error':
@@ -142,7 +147,12 @@ async function createThreads(tx: Prisma.TransactionClient, data: CreateGroupData
 }
 
 export const postRepository = {
-  async list(scope: ClientScope, page: number, filter: PostListFilter, integrationId?: string) {
+  async list(
+    scope: ClientScope,
+    page: number,
+    filter: PostListFilter,
+    { integrationId, tagId }: { integrationId?: string; tagId?: string } = {}
+  ) {
     const { organizationId, customerIds } = scope;
     const { where: filterWhere, orderBy } = listFilter(filter);
     const where: Prisma.SocialPostWhereInput = {
@@ -154,6 +164,7 @@ export const postRepository = {
         customerId: customerIdFilter(customerIds),
       },
       ...(integrationId ? { integrationId } : {}),
+      ...(tagId ? { tags: { some: { tagId, tag: { deletedAt: null } } } } : {}),
       ...filterWhere,
     };
 

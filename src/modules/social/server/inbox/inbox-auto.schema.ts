@@ -27,6 +27,8 @@ const optionalText = (max: number) =>
     .nullable()
     .transform((value) => value || null);
 
+const postExternalId = z.string().trim().min(1).max(191).nullable();
+
 /** Instagram counts bytes, and Hindi takes three per letter. */
 const INSTAGRAM_DM_BYTES = 1000;
 const fitsInstagram = (text: string) => new TextEncoder().encode(text).length <= INSTAGRAM_DM_BYTES;
@@ -56,6 +58,7 @@ export const saveInboxAutoRuleSchema = z
     active: z.boolean(),
     source: z.enum(INBOX_AUTO_SOURCES),
     platform: z.enum(INBOX_PLATFORMS).nullable(),
+    postExternalId,
     trigger: z.enum(INBOX_AUTO_TRIGGERS),
     keywords,
     when: z.enum(INBOX_AUTO_WHEN),
@@ -75,6 +78,13 @@ export const saveInboxAutoRuleSchema = z
         code: 'custom',
         message: 'A greeting works on direct messages, not on comments',
         path: ['trigger'],
+      });
+    }
+    if (rule.postExternalId && rule.source !== 'comment') {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'A rule for one post answers comments only',
+        path: ['source'],
       });
     }
     if (rule.dmText && rule.platform !== 'facebook' && !fitsInstagram(rule.dmText)) {
@@ -99,4 +109,5 @@ export const testInboxAutoSchema = z.object({
   kind: z.enum(INBOX_KINDS),
   platform: z.enum(INBOX_PLATFORMS),
   firstMessage: z.boolean(),
+  postExternalId,
 });

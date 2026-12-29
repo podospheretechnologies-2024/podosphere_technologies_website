@@ -67,6 +67,22 @@ function limitedStream(
   });
 }
 
+/** Off until an admin gives the client a monthly limit, like the paid voices, though it is free. */
+async function requireSwitchedOn({ scope, customerId }: AiMediaClient): Promise<{ name: string }> {
+  const customer = await prisma.socialCustomer.findFirst({
+    where: { id: customerId, organizationId: scope.organizationId, deletedAt: null },
+    select: { name: true, aiMediaMonthlyLimitUsd: true },
+  });
+  if (!customer) throw new HttpError(404, 'Not found');
+  if (customer.aiMediaMonthlyLimitUsd.toNumber() <= 0) {
+    throw new HttpError(
+      403,
+      'AI voice and video are off for this client. An admin sets a monthly limit first.'
+    );
+  }
+  return customer;
+}
+
 async function findConsent({ scope, customerId }: AiMediaClient, id: string) {
   const consent = await prisma.socialAiConsent.findFirst({
     where: { id, organizationId: scope.organizationId, customerId },
@@ -126,15 +142,12 @@ export const aiConsentService = {
 
   /** First step of a copied voice: the sentence its owner reads out, with a new code in it. */
   async startVoice(
-    { scope, customerId }: AiMediaClient,
+    client: AiMediaClient,
     userId: string,
     { personName, purpose }: NewVoiceBody
   ): Promise<VoiceToRecord> {
-    const customer = await prisma.socialCustomer.findFirst({
-      where: { id: customerId, organizationId: scope.organizationId, deletedAt: null },
-      select: { name: true },
-    });
-    if (!customer) throw new HttpError(404, 'Not found');
+    const { scope, customerId } = client;
+    const customer = await requireSwitchedOn(client);
     // Codes that were never used leave no name behind.
     await prisma.socialAiConsent.deleteMany({
       where: {
@@ -180,6 +193,7 @@ export const aiConsentService = {
     id: string,
     body: ReadableStream<Uint8Array> | null
   ): Promise<void> {
+    await requireSwitchedOn(client);
     const consent = await findConsent(client, id);
     if (
       consent.kind !== 'VOICE' ||
@@ -216,6 +230,7 @@ export const aiConsentService = {
     script: string,
     wav: Buffer
   ): Promise<AiMediaJobItem> {
+    await requireSwitchedOn(client);
     const consent = await findConsent(client, id);
     if (consent.kind !== 'VOICE' || consent.status !== 'APPROVED') {
       throw new HttpError(403, 'This person’s consent is not approved.');
@@ -276,6 +291,8 @@ export const aiConsentService = {
     if (action === 'approve' && !consent.recordingKey) {
       throw new HttpError(409, 'There is no recording to approve yet.');
     }
+    // Taking a yes back works always, also where this is switched off.
+    if (action === 'approve' && consent.kind === 'VOICE') await requireSwitchedOn(client);
     const voiceLeft = consent.kind === 'VOICE' && consent.recordingKey !== null;
     const { count } = await prisma.socialAiConsent.updateMany({
       where: {

@@ -11,6 +11,7 @@ import { startAlertWorker } from '@/modules/social/server/alerts/alert.worker';
 import { startReportWorker } from '@/modules/social/server/reports/report.worker';
 import { startAiMediaWorker } from '@/modules/social/server/ai-media/ai-media.worker';
 import { startWeeklyPlanWorker } from '@/modules/social/server/ai/weekly-plan.worker';
+import { startTrendWorker } from '@/modules/social/server/trends/trend.worker';
 import { startGrowthWorker } from '@/modules/social/server/growth/growth.worker';
 import { startOrderFlowWorker } from '@/modules/social/server/whatsapp/order-flow.worker';
 import { startGoogleSheetsWorker } from '@/modules/social/server/google-sheets/google-sheets.worker';
@@ -20,7 +21,7 @@ import { startPodoCrmPingWorker } from '@/modules/social/server/podocrm/podocrm-
 // starts its workers here.
 async function main() {
   const workers = [
-    await startPublishWorker(), 
+    await startPublishWorker(),
     await startAutomationWorker(),
     await startAdsWorker(),
     await startAnalyticsWorker(),
@@ -35,6 +36,7 @@ async function main() {
     await startPodoCrmPingWorker(), // PodoCRM link keep-alive ping, daily
     await startInboxWorker(), // auto replies to Instagram and Facebook chats
     await startMetaEventWorker(), // Meta webhook events every 5 min, missed leads every 6 h
+    await startTrendWorker(), // Trends page: feeds, Google searches, posts above usual, daily
     await startOpsPortalWorker(), // signed webhooks to the Operations portal
   ];
   console.log('[worker] started');

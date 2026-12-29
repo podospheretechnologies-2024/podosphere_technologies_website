@@ -73,6 +73,7 @@ type Finished = { blob: Blob; url: string; plan: VideoPlan; jobIds: string[] };
 
 export function VideoBuilder({
   clientId,
+  photoPresenters,
   brand,
   voiceJob,
   clipJob,
@@ -80,6 +81,8 @@ export function VideoBuilder({
   onClearClip,
 }: {
   clientId: string;
+  /** Off for a client without a monthly limit. */
+  photoPresenters: boolean;
   brand: AiMediaOverview['brand'];
   voiceJob: AiMediaJobItem | null;
   clipJob: AiMediaJobItem | null;
@@ -87,7 +90,9 @@ export function VideoBuilder({
   onClearClip: () => void;
 }) {
   const [shape, setShape] = useState<VideoShape>('portrait');
-  const [presenterId, setPresenterId] = useState<string>(AI_PHOTO_PRESENTERS[0].id);
+  const [presenterId, setPresenterId] = useState<string>(
+    (photoPresenters ? AI_PHOTO_PRESENTERS : AI_PRESENTERS)[0].id
+  );
   const [headline, setHeadline] = useState('');
   const [closing, setClosing] = useState('');
   const [showCaptions, setShowCaptions] = useState(true);
@@ -332,7 +337,9 @@ export function VideoBuilder({
         <p className="mb-1 text-xs font-medium">Presenter</p>
         <SegmentedControl
           label="Presenter"
-          options={clipJob ? DRAWN_OPTIONS : [...PHOTO_OPTIONS, ...DRAWN_OPTIONS]}
+          options={
+            clipJob || !photoPresenters ? DRAWN_OPTIONS : [...PHOTO_OPTIONS, ...DRAWN_OPTIONS]
+          }
           value={shownPresenterId}
           onChange={setPresenterId}
         />
@@ -448,7 +455,8 @@ export function VideoBuilder({
 
       <MediaPicker
         open={pickerOpen}
-        alreadySelected={0}
+        alreadySelected={[]}
+        onePictureFor="the background"
         onClose={() => setPickerOpen(false)}
         onInsert={(media) => {
           const found = media.find((entry) => entry.type === 'image');

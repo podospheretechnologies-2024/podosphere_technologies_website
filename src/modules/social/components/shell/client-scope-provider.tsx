@@ -58,8 +58,9 @@ export function ClientScopeProvider({
           body: JSON.stringify({ clientId }),
         });
         await mutate(next, { revalidate: false });
-        // A channel belongs to one client, so the choice does not carry over to the next one.
+        // A channel and a tag belong to one client, so they do not carry over to the next one.
         replaceQueryParam('channel', null);
+        replaceQueryParam('tag', null);
         // Only the new scope's keys; other scopes' caches are left alone.
         void globalMutate(isKeyForScope(next.selectedClientId ?? 'all'));
       } finally {

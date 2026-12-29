@@ -19,6 +19,7 @@ vi.mock('../publishing/publish.queue', () => ({
 vi.mock('@/shared/lib/prisma', () => {
   const model = () => ({
     findMany: vi.fn().mockResolvedValue([]),
+    findFirst: vi.fn().mockResolvedValue(null),
     findUnique: vi.fn().mockResolvedValue(null),
     update: vi.fn().mockResolvedValue({}),
     updateMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -55,7 +56,7 @@ describe('portal client notes tenant isolation', () => {
     db.socialPost.findMany.mockResolvedValueOnce([]);
     await expect(
       approvalService.portalAddNote(session, 'group-b', 'Please revise')
-    ).rejects.toThrow(/not found/);
+    ).rejects.toThrow(/The team took this post back/);
     expect(whereOf(db.socialPost.findMany)).toEqual({
       organizationId: ORG,
       customerId: CLIENT_A,

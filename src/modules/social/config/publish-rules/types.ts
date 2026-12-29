@@ -4,8 +4,15 @@ import type { MediaFormat } from '../media';
 export interface PublishRuleMedia {
   type: 'image' | 'video';
   format?: MediaFormat;
-  /** Left out when unknown; the file type is then not checked. */
+  /** Everything below is left out when unknown; it is then not checked. */
   mimeType?: string | null;
+  /** Pixels. */
+  width?: number | null;
+  height?: number | null;
+  /** Bytes. */
+  fileSize?: number;
+  /** Known in the browser, and on the server when the file itself was read. */
+  durationSeconds?: number;
 }
 
 export interface PublishRuleItem {
@@ -14,7 +21,7 @@ export interface PublishRuleItem {
   /** Only on the first item of a thread, and only what belongs to the channel. */
   options?: ChannelOptions;
   /** The file behind `options.youtube.thumbnailMediaId`. */
-  thumbnail?: Pick<PublishRuleMedia, 'mimeType'> & { fileSize?: number };
+  thumbnail?: Pick<PublishRuleMedia, 'mimeType' | 'fileSize'>;
 }
 
 /** Why this item cannot be published on the platform, or null when nothing is known to be wrong. */

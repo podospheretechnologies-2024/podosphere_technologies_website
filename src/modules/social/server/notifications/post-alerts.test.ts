@@ -110,11 +110,11 @@ describe('alerts about a post', () => {
       () => notificationService.clientNote('org', client),
       `Example Client left a note on ${LABEL}.`,
     ],
-  ])('name the post and its day after %s', async (_, send, content) => {
+  ])('name the post and its day, and open it, after %s', async (_, send, content) => {
     await send();
     expect(last()).toMatchObject({
       content,
-      link: '/dashboard/social/calendar?day=2027-01-26&client=c1',
+      link: `/dashboard/social/calendar?post=${GROUP}&client=c1`,
     });
   });
 
@@ -133,7 +133,7 @@ describe('alerts about a post', () => {
     await notificationService.approvalNeeded('org', 'c1', GROUP, 'INTERNAL');
     expect(last()).toMatchObject({
       content: 'A post is waiting for internal review.',
-      link: '/dashboard/social/calendar?client=c1',
+      link: `/dashboard/social/calendar?post=${GROUP}&client=c1`,
     });
   });
 });

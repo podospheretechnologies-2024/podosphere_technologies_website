@@ -21,6 +21,24 @@ describe('stepAfterDraftEdit', () => {
     );
   });
 
+  it('counts another format or order as a new version, but not what a carousel ignores', () => {
+    const media = (...files: DraftThread['values'][0]['media']): DraftThread[] => [
+      { ...thread('Sale'), values: [{ content: 'Sale', media: files }] },
+    ];
+    const story = { id: 'm1', type: 'image', format: 'story' as const };
+    const picture = { id: 'm1', type: 'image', format: 'post' as const };
+    const second = { id: 'm2', type: 'image', format: 'post' as const };
+    expect(stepAfterDraftEdit('CLIENT', media(picture), media(story))).toBe('INTERNAL');
+    expect(stepAfterDraftEdit('CLIENT', media(picture, second), media(second, picture))).toBe(
+      'INTERNAL'
+    );
+    expect(stepAfterDraftEdit('CLIENT', media(story, second), media(picture, second))).toBe(
+      'CLIENT'
+    );
+    // Posts from before the format was kept.
+    expect(stepAfterDraftEdit('CLIENT', media({ id: 'm1' }), media(picture))).toBe('CLIENT');
+  });
+
   it('keeps internal review and leaves plain drafts alone', () => {
     expect(stepAfterDraftEdit('INTERNAL', [thread('a')], [thread('b')])).toBe('INTERNAL');
     expect(stepAfterDraftEdit(null, [thread('a')], [thread('b')])).toBeNull();
@@ -29,8 +47,8 @@ describe('stepAfterDraftEdit', () => {
 });
 
 describe('contentKey with channel options', () => {
-  it('is what it was for a post without options, so old approvals still count', () => {
-    const stored = '[["ig",null,[["Sale",["m1"]]]]]';
+  it('has no place for options in a post without any, so old approvals still count', () => {
+    const stored = '[["ig",null,[["Sale",[["m1","post"]]]]]]';
     const plain = thread('Sale', ['m1']);
     expect(contentKey([plain])).toBe(stored);
     for (const options of [undefined, null, {}, { youtube: {} }, { youtube: { title: ' ' } }]) {

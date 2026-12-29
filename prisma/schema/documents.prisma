@@ -1,0 +1,76 @@
+/// PDFs an agency sends to a client for a yes: a month plan, a brochure, a carousel draft.
+/// A document is never a post. Its files are private: they are served only through a route that
+/// checks the session and the client, never through the public media route.
+
+enum SocialClientDocumentKind {
+  CONTENT_PLAN
+  BROCHURE
+  CAROUSEL_DRAFT
+  OTHER
+}
+
+/// Where the newest version that was sent stands. A newer version that waits inside the agency does
+/// not change it.
+enum SocialClientDocumentStatus {
+  DRAFT
+  WITH_CLIENT
+  APPROVED
+  CHANGE_ASKED
+}
+
+enum SocialClientDocumentDecision {
+  APPROVED
+  CHANGE_ASKED
+}
+
+model SocialClientDocument {
+  id              String                     @id @default(uuid())
+  organizationId  String
+  customerId      String
+  title           String                     @db.VarChar(150)
+  kind            SocialClientDocumentKind   @default(OTHER)
+  status          SocialClientDocumentStatus @default(DRAFT)
+  /// The version the client is asked about. Null = the client never got this document.
+  sentVersionId   String?
+  /// No relation, so removing a user keeps the document.
+  createdByUserId String?
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
+  deletedAt       DateTime?
+
+  organization Organization                  @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer                @relation(fields: [customerId], references: [id])
+  versions     SocialClientDocumentVersion[]
+
+  @@index([organizationId])
+  @@index([customerId, deletedAt, updatedAt])
+  @@map("social_client_documents")
+}
+
+model SocialClientDocumentVersion {
+  id                  String                        @id @default(uuid())
+  documentId          String
+  /// 1, 2, 3 … inside the agency. The client never sees the number: it would tell how many versions
+  /// they were not sent.
+  number              Int
+  /// Key in the private part of the storage. Never leaves the server.
+  fileKey             String                        @db.VarChar(255)
+  fileName            String                        @db.VarChar(255)
+  size                Int
+  uploadedByUserId    String?
+  createdAt           DateTime                      @default(now())
+  sentAt              DateTime?
+  sentByUserId        String?
+  decision            SocialClientDocumentDecision?
+  decidedAt           DateTime?
+  /// What the client wrote with the decision, at most 2000 characters.
+  note                String?                       @db.Text
+  decidedByApproverId String?
+  /// Name at the time of the decision.
+  decidedByName       String?                       @db.VarChar(191)
+
+  document SocialClientDocument @relation(fields: [documentId], references: [id])
+
+  @@unique([documentId, number])
+  @@map("social_client_document_versions")
+}

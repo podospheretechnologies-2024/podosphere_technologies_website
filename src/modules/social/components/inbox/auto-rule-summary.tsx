@@ -4,8 +4,8 @@ import type {
   InboxAutoTrigger,
   InboxAutoWhen,
 } from '../../config/inbox';
-import { platformName } from '../../lib/inbox.client';
-import type { InboxAutoRuleItem } from '../../types/inbox';
+import { autoPostLabel, platformName } from '../../lib/inbox.client';
+import type { InboxAutoPost, InboxAutoRuleItem } from '../../types/inbox';
 
 export const TRIGGER_LABELS: Record<InboxAutoTrigger, string> = {
   keyword: 'When someone writes one of these words',
@@ -32,7 +32,14 @@ export const REPLY_WITH_LABELS: Record<InboxAutoReplyWith, string> = {
 };
 
 /** A rule in plain words: what starts it, where, and what it answers. */
-export function AutoRuleSummary({ rule }: { rule: InboxAutoRuleItem }) {
+export function AutoRuleSummary({
+  rule,
+  posts,
+}: {
+  rule: InboxAutoRuleItem;
+  posts: InboxAutoPost[];
+}) {
+  const post = posts.find((item) => item.externalId === rule.postExternalId);
   const where = [
     SOURCE_LABELS[rule.source],
     rule.platform ? platformName(rule.platform) : 'Instagram and Facebook',
@@ -46,6 +53,9 @@ export function AutoRuleSummary({ rule }: { rule: InboxAutoRuleItem }) {
         {rule.trigger === 'keyword' && `: ${rule.keywords.join(', ')}`}
       </p>
       <p>{where}</p>
+      {rule.postExternalId && (
+        <p>Only under this post: {post ? autoPostLabel(post) : 'not in the list any more'}</p>
+      )}
       <p className="text-foreground">
         {rule.replyWith === 'text'
           ? [

@@ -286,7 +286,7 @@ export const aiMediaService = {
     body: MakeClipBody
   ): Promise<AiMediaJobItem> {
     if (body.referenceMediaId) {
-      const media = await mediaRepository.findById(client.scope, body.referenceMediaId);
+      const media = await mediaRepository.findUsable(client.scope, body.referenceMediaId);
       if (!media || media.type !== 'IMAGE') {
         throw new HttpError(400, 'Pick a picture from this client’s library.');
       }

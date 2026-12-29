@@ -63,10 +63,11 @@ function ClientStudio({ clientId }: { clientId: string }) {
 
   const refresh = () => void mutate();
   const leftUsd = Math.max(0, data.limitUsd - data.spentUsd);
+  const on = data.limitUsd > 0;
+  const voices = data.consents.filter((consent) => consent.kind === 'voice');
   const ready = (id: string | null) =>
-    data.jobs.find(
-      (job) => job.id === id && job.status === 'ready' && !job.consentWithdrawn
-    ) ?? null;
+    data.jobs.find((job) => job.id === id && job.status === 'ready' && !job.consentWithdrawn) ??
+    null;
   const startedVoice = (id: string) => {
     setVoiceJobId(id);
     refresh();
@@ -105,9 +106,7 @@ function ClientStudio({ clientId }: { clientId: string }) {
                 clientId={clientId}
                 canMake={data.payer !== null}
                 leftUsd={leftUsd}
-                copiedVoices={data.consents.filter(
-                  (consent) => consent.kind === 'voice' && consent.status === 'approved'
-                )}
+                copiedVoices={on ? voices.filter((voice) => voice.status === 'approved') : []}
                 onStarted={startedVoice}
               />
             </div>
@@ -134,7 +133,10 @@ function ClientStudio({ clientId }: { clientId: string }) {
           />
         </div>
         <VideoBuilder
+          // The presenters to pick from depend on it.
+          key={on ? 'on' : 'off'}
           clientId={clientId}
+          photoPresenters={on}
           brand={data.brand}
           voiceJob={ready(voiceJobId)}
           clipJob={ready(clipJobId)}
@@ -144,12 +146,15 @@ function ClientStudio({ clientId }: { clientId: string }) {
       </div>
 
       <div className="grid gap-5 xl:grid-cols-2">
-        <VoicesCard
-          clientId={clientId}
-          voices={data.consents.filter((consent) => consent.kind === 'voice')}
-          canApprove={data.canManage}
-          onChanged={refresh}
-        />
+        {(on || voices.length > 0) && (
+          <VoicesCard
+            clientId={clientId}
+            voices={voices}
+            on={on}
+            canApprove={data.canManage}
+            onChanged={refresh}
+          />
+        )}
         <ConsentsCard
           clientId={clientId}
           clientName={data.clientName}

@@ -50,7 +50,10 @@ const speech = async () =>
 
 beforeEach(() => {
   vi.clearAllMocks();
-  db.socialCustomer.findFirst.mockResolvedValue({ name: 'Podosphere' });
+  db.socialCustomer.findFirst.mockResolvedValue({
+    name: 'Podosphere',
+    aiMediaMonthlyLimitUsd: { toNumber: () => 1 },
+  });
   consents.findFirst.mockResolvedValue(voice);
   consents.create.mockResolvedValue({ id: 'v1' });
   consents.findUniqueOrThrow.mockResolvedValue({ recordingKey: 'r.webm' });
@@ -74,6 +77,26 @@ describe('a copied voice', () => {
     for (const part of ['Ravi Kumar', 'Podosphere', 'Instagram reels', [...code].join(' ')]) {
       expect(sentence).toContain(part);
     }
+  });
+
+  it('is off for a client without a monthly limit, except for taking a yes back', async () => {
+    db.socialCustomer.findFirst.mockResolvedValue({
+      name: 'Other brand',
+      aiMediaMonthlyLimitUsd: { toNumber: () => 0 },
+    });
+    const recorded = { ...voice, recordingKey: 'r.webm' };
+    consents.findFirst.mockResolvedValue(recorded);
+    const details = { personName: 'Ravi Kumar', purpose: 'Instagram reels', adult: true } as const;
+    await expect(aiConsentService.startVoice(client, 'u', details)).rejects.toThrow(/are off/);
+    await expect(aiConsentService.recordVoice(client, 'v1', webm())).rejects.toThrow(/are off/);
+    await expect(aiConsentService.change(client, 'u', 'v1', 'approve')).rejects.toThrow(/are off/);
+    consents.findFirst.mockResolvedValue({ ...recorded, status: 'APPROVED' });
+    await expect(
+      aiConsentService.saveSpeech(client, 'u', 'v1', 'नमस्ते', await speech())
+    ).rejects.toThrow(/are off/);
+    expect(storage.save).not.toHaveBeenCalled();
+    await aiConsentService.change(client, 'u', 'v1', 'withdraw');
+    expect(consents.updateMany.mock.calls[0][0].data.status).toBe('WITHDRAWN');
   });
 
   it('takes one recording, soon after the code was shown', async () => {

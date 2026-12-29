@@ -19,11 +19,14 @@ import { VoiceRecorder } from './voice-recorder';
 export function VoicesCard({
   clientId,
   voices,
+  on,
   canApprove,
   onChanged,
 }: {
   clientId: string;
   voices: AiConsentItem[];
+  /** Without a monthly limit a voice can only be taken back. */
+  on: boolean;
   canApprove: boolean;
   onChanged: () => void;
 }) {
@@ -80,7 +83,7 @@ export function VoicesCard({
           key={voice.id}
           clientId={clientId}
           consent={voice}
-          canApprove={canApprove}
+          canApprove={canApprove && on}
           busy={busy}
           onChange={(action) =>
             void run(async () => {
@@ -91,103 +94,105 @@ export function VoicesCard({
         />
       ))}
 
-      <details className="border-border rounded-lg border p-3">
-        <summary className="cursor-pointer text-sm font-medium">Add a voice</summary>
-        {toRecord ? (
-          <div className="mt-3 space-y-3">
-            <p className="bg-surface-muted rounded-lg p-3 text-sm">“{toRecord.sentence}”</p>
-            <p className="text-muted-foreground text-xs">
-              {name.trim()} reads this out, in a quiet room and close to the microphone. The code
-              works for 30 minutes.
-            </p>
-            <VoiceRecorder
-              disabled={busy}
-              onError={setError}
-              onRecorded={(blob) =>
-                void run(async () => {
-                  setRecording(null);
-                  const { duration } = await decodeRecording(blob);
-                  if (duration < AI_VOICE_SAMPLE_MIN_SECONDS) {
-                    throw new Error('That was too short. Read the whole sentence.');
-                  }
-                  setRecording({ blob, url: URL.createObjectURL(blob) });
-                })
-              }
-            />
-            {recording && <audio controls src={recording.url} className="w-full" />}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                disabled={busy || !recording}
-                onClick={() =>
-                  void run(async () => {
-                    if (!recording) return;
-                    await sendVoiceRecording(clientId, toRecord.id, recording.blob);
-                    startAgain();
-                    setName('');
-                    setPurpose('');
-                    setAdult(false);
-                    onChanged();
-                  })
-                }
-              >
-                {busy ? 'Saving…' : 'Save my voice'}
-              </Button>
-              <Button variant="ghost" disabled={busy} onClick={startAgain}>
-                New code
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <label className="text-xs font-medium">
-              Your name
-              <input
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                maxLength={AI_CONSENT_NAME_MAX_LENGTH}
-                className={cn(inputClass, 'mt-1')}
-              />
-            </label>
-            <label className="text-xs font-medium">
-              What your voice may be used for
-              <input
-                value={purpose}
-                onChange={(event) => setPurpose(event.target.value)}
-                maxLength={AI_CONSENT_PURPOSE_MAX_LENGTH}
-                placeholder="e.g. Instagram reels of this brand"
-                className={cn(inputClass, 'mt-1')}
-              />
-            </label>
-            <label className="flex items-start gap-2 text-sm sm:col-span-2">
-              <input
-                type="checkbox"
-                checked={adult}
-                onChange={(event) => setAdult(event.target.checked)}
-                className="mt-1"
-              />
-              This is my own voice and I am 18 or older.
-            </label>
-            <div>
-              <Button
-                disabled={busy || !adult || name.trim().length < 2 || purpose.trim().length < 3}
-                onClick={() =>
+      {on && (
+        <details className="border-border rounded-lg border p-3">
+          <summary className="cursor-pointer text-sm font-medium">Add a voice</summary>
+          {toRecord ? (
+            <div className="mt-3 space-y-3">
+              <p className="bg-surface-muted rounded-lg p-3 text-sm">“{toRecord.sentence}”</p>
+              <p className="text-muted-foreground text-xs">
+                {name.trim()} reads this out, in a quiet room and close to the microphone. The code
+                works for 30 minutes.
+              </p>
+              <VoiceRecorder
+                disabled={busy}
+                onError={setError}
+                onRecorded={(blob) =>
                   void run(async () => {
                     setRecording(null);
-                    setToRecord(
-                      await startVoice(clientId, {
-                        personName: name.trim(),
-                        purpose: purpose.trim(),
-                      })
-                    );
+                    const { duration } = await decodeRecording(blob);
+                    if (duration < AI_VOICE_SAMPLE_MIN_SECONDS) {
+                      throw new Error('That was too short. Read the whole sentence.');
+                    }
+                    setRecording({ blob, url: URL.createObjectURL(blob) });
                   })
                 }
-              >
-                Show the sentence
-              </Button>
+              />
+              {recording && <audio controls src={recording.url} className="w-full" />}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  disabled={busy || !recording}
+                  onClick={() =>
+                    void run(async () => {
+                      if (!recording) return;
+                      await sendVoiceRecording(clientId, toRecord.id, recording.blob);
+                      startAgain();
+                      setName('');
+                      setPurpose('');
+                      setAdult(false);
+                      onChanged();
+                    })
+                  }
+                >
+                  {busy ? 'Saving…' : 'Save my voice'}
+                </Button>
+                <Button variant="ghost" disabled={busy} onClick={startAgain}>
+                  New code
+                </Button>
+              </div>
             </div>
-          </div>
-        )}
-      </details>
+          ) : (
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className="text-xs font-medium">
+                Your name
+                <input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  maxLength={AI_CONSENT_NAME_MAX_LENGTH}
+                  className={cn(inputClass, 'mt-1')}
+                />
+              </label>
+              <label className="text-xs font-medium">
+                What your voice may be used for
+                <input
+                  value={purpose}
+                  onChange={(event) => setPurpose(event.target.value)}
+                  maxLength={AI_CONSENT_PURPOSE_MAX_LENGTH}
+                  placeholder="e.g. Instagram reels of this brand"
+                  className={cn(inputClass, 'mt-1')}
+                />
+              </label>
+              <label className="flex items-start gap-2 text-sm sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={adult}
+                  onChange={(event) => setAdult(event.target.checked)}
+                  className="mt-1"
+                />
+                This is my own voice and I am 18 or older.
+              </label>
+              <div>
+                <Button
+                  disabled={busy || !adult || name.trim().length < 2 || purpose.trim().length < 3}
+                  onClick={() =>
+                    void run(async () => {
+                      setRecording(null);
+                      setToRecord(
+                        await startVoice(clientId, {
+                          personName: name.trim(),
+                          purpose: purpose.trim(),
+                        })
+                      );
+                    })
+                  }
+                >
+                  Show the sentence
+                </Button>
+              </div>
+            </div>
+          )}
+        </details>
+      )}
       <p className="text-muted-foreground text-xs">
         Voice maker: Pocket TTS Hindi by Saryps Labs, CC BY 4.0. It runs on this computer.
       </p>

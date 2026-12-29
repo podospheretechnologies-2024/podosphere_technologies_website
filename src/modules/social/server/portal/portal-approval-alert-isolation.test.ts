@@ -93,4 +93,22 @@ describe('portal approval alert tenant isolation', () => {
     expect(sendNotificationEmail).not.toHaveBeenCalled();
     expect(agencyWhatsAppService.sendApprovalAlert).toHaveBeenCalledWith('org-a', 'client-b', []);
   });
+
+  it.each([false, true])(
+    'never asks for an approval in the email about a document, as the client may only be able to read it (new version: %s)',
+    async (newVersion) => {
+      db.clientApprover.findMany.mockResolvedValue([
+        { id: 'a', email: 'a@client.test', phone: null, passwordHash: 'hash' },
+      ]);
+      db.socialCustomer.findFirst.mockResolvedValueOnce({ name: 'Client A' });
+      await portalApprovalAlertService.emailDocument('org-a', 'client-a', {
+        id: 'doc-1',
+        title: 'January plan',
+        newVersion,
+      });
+      const mail = vi.mocked(sendNotificationEmail).mock.calls[0]![0];
+      expect(mail.body).toContain('"January plan" for Client A is ready for you to check.');
+      expect(JSON.stringify(mail)).not.toMatch(/approv/i);
+    }
+  );
 });

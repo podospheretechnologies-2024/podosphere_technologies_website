@@ -50,7 +50,7 @@ function SendStatus({ report }: { report: Report }) {
 /** `canSend`: OWNER/ADMIN. The API checks it again. */
 export function ReportsPanel({ canSend }: { canSend: boolean }) {
   const scopeKey = useClientScopeKey();
-  const { clients } = useClientScope();
+  const { clients, selectedClientId } = useClientScope();
   const [customerId, setCustomerId] = useState('');
   const [month, setMonth] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -153,21 +153,24 @@ export function ReportsPanel({ canSend }: { canSend: boolean }) {
         email and in their portal, only after an owner or admin sends it.
       </p>
       <div className="flex flex-wrap items-end gap-3">
-        <label className="text-xs">
-          <span className="text-muted-foreground mb-1 block font-medium">Client</span>
-          <select
-            value={customerId}
-            onChange={(event) => setCustomerId(event.target.value)}
-            className="border-border bg-surface h-9 rounded-lg border px-2 text-sm"
-          >
-            <option value="">Current scope</option>
-            {clients.map((client) => (
-              <option key={client.id} value={client.id}>
-                {client.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {/* With one client picked at the top, only their reports are here. */}
+        {!selectedClientId && (
+          <label className="text-xs">
+            <span className="text-muted-foreground mb-1 block font-medium">Client</span>
+            <select
+              value={customerId}
+              onChange={(event) => setCustomerId(event.target.value)}
+              className="border-border bg-surface h-9 rounded-lg border px-2 text-sm"
+            >
+              <option value="">All clients</option>
+              {clients.map((client) => (
+                <option key={client.id} value={client.id}>
+                  {client.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="text-xs">
           <span className="text-muted-foreground mb-1 block font-medium">Month</span>
           <input
@@ -185,8 +188,8 @@ export function ReportsPanel({ canSend }: { canSend: boolean }) {
       {loadError && <p className="text-danger text-sm">Could not load the reports: {loadError}</p>}
       {loaded && !loadError && reports.length === 0 && !queuedHint && (
         <p className="text-muted-foreground text-sm">
-          No reports yet{customerId || month ? ' for this client and month' : ''}. Pick a client and
-          month, then generate one.
+          {customerId || month ? 'No reports match.' : 'No reports yet.'} Pick a{' '}
+          {selectedClientId ? 'month' : 'client and a month'}, then generate one.
         </p>
       )}
       {queuedHint && <p className="text-muted-foreground text-sm">{queuedHint}</p>}
@@ -232,7 +235,7 @@ export function ReportsPanel({ canSend }: { canSend: boolean }) {
           {report.narrative && (
             <div className="border-border mt-3 rounded-xl border border-dashed p-3">
               <p className="text-foreground mb-1 text-xs font-semibold tracking-wide uppercase">
-                AI narrative
+                Summary
               </p>
               <pre className="text-muted-foreground text-sm whitespace-pre-wrap">
                 {report.narrative}
