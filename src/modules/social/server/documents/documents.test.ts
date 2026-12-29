@@ -527,6 +527,8 @@ describe('the client answers', () => {
     expect(store.socialClientDocument![0]!.status).toBe('WITH_CLIENT');
 
     store.socialCustomer![0]!.clientApprovalSince = null;
+    const change = { action: 'change', versionId, note: 'Other colour' };
+    expect((await answer(document.id, change)).status).toBe(403);
     expect((await answer(document.id, { action: 'approve', versionId })).status).toBe(200);
     expect(store.socialClientDocumentVersion![0]!.decidedByName).toBe(
       'The agency, viewing as the client'

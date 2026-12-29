@@ -7,9 +7,16 @@ import { EmptyState } from '@/shared/components/ui/empty-state';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { cn } from '@/shared/lib/cn';
 import type { AiTeamRole } from '../../config/ai-team';
-import { useAiTeam } from '../../hooks/use-ai-team';
+import { useAction, useAiTeam, useTeamSwitch } from '../../hooks/use-ai-team';
 import { useClientScope } from '../../hooks/use-client-scope';
-import { errorText, keyOwner, matchesFilter, usd, type PostFilter } from '../../lib/ai-team.client';
+import {
+  errorText,
+  keyOwner,
+  matchesFilter,
+  switchTeam,
+  usd,
+  type PostFilter,
+} from '../../lib/ai-team.client';
 import { campaignMonthLabel } from '../../lib/campaign-themes.client';
 import { Empty } from '../growth/growth-ui';
 import { useWorkspaceRole } from '../shell/workspace-role-context';
@@ -20,7 +27,7 @@ import { PostsSection } from './posts-section';
 import { PromptsPanel } from './prompts-panel';
 import { ResearcherSection } from './researcher-section';
 import { TeamStrip, WaitingPanel } from './team-strip';
-import { goToSection, Problem, TeamSection } from './team-ui';
+import { ConfirmDialog, goToSection, Problem, TeamSection } from './team-ui';
 import { WorkFilePanel } from './work-file-panel';
 
 export function AiTeamPage() {
@@ -36,12 +43,93 @@ export function AiTeamPage() {
   }
   const rights = clients.find((client) => client.id === selectedClientId)?.rights;
   return (
-    <ClientTeam
+    <TeamGate
       // Another client starts with closed panels and empty fields.
       key={selectedClientId}
       clientId={selectedClientId}
+      isAdmin={role !== 'MEMBER'}
       canDraft={role !== 'MEMBER' || Boolean(rights?.draft)}
     />
+  );
+}
+
+/** The team is off for a client until an admin switches it on. */
+function TeamGate({
+  clientId,
+  isAdmin,
+  canDraft,
+}: {
+  clientId: string;
+  isAdmin: boolean;
+  canDraft: boolean;
+}) {
+  const { data, error: loadError, mutate } = useTeamSwitch(clientId);
+  const { busy, error, run } = useAction<'switch'>();
+  const [asking, setAsking] = useState(false);
+
+  if (!data) {
+    return loadError ? (
+      <div className="flex flex-wrap items-center gap-3">
+        <Problem>{errorText(loadError)}</Problem>
+        <Button size="sm" variant="secondary" onClick={() => void mutate()}>
+          Try again
+        </Button>
+      </div>
+    ) : (
+      <Empty>Loading the AI team…</Empty>
+    );
+  }
+
+  const set = async (enabled: boolean) => {
+    await mutate(await switchTeam(clientId, enabled), { revalidate: false });
+  };
+
+  if (!data.enabled) {
+    return (
+      <div className="space-y-3">
+        <EmptyState
+          title={`The AI team is off for ${data.client}`}
+          description={
+            isAdmin
+              ? 'Switched on, it can research, make carousels, check posts and write messages for this client. It works only when somebody presses a button, and it sends nothing by itself.'
+              : 'An admin of your workspace can switch it on here.'
+          }
+        />
+        {isAdmin && (
+          <div className="flex flex-col items-center gap-2">
+            <Button disabled={busy !== null} onClick={() => void run('switch', () => set(true))}>
+              {busy ? 'Switching on…' : `Switch on for ${data.client}`}
+            </Button>
+            <Problem>{error}</Problem>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <ClientTeam clientId={clientId} canDraft={canDraft} />
+      {isAdmin && (
+        <Button size="sm" variant="ghost" onClick={() => setAsking(true)}>
+          Switch the AI team off for {data.client}
+        </Button>
+      )}
+      {asking && (
+        <ConfirmDialog
+          title={`Switch the AI team off for ${data.client}?`}
+          confirmLabel="Switch off"
+          busyLabel="Switching off…"
+          onConfirm={() => set(false)}
+          onClose={() => setAsking(false)}
+        >
+          <p>
+            Posts on the calendar stay as they are. What the team made comes back when you switch it
+            on again.
+          </p>
+        </ConfirmDialog>
+      )}
+    </div>
   );
 }
 

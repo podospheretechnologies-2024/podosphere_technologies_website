@@ -1,4 +1,5 @@
 import 'server-only';
+import { assertClientSession } from '../approvals/client-session';
 import { prisma } from '@/shared/lib/prisma';
 import type { PortalSession } from '../approvals/approval.service';
 
@@ -42,6 +43,7 @@ export const portalGrowthIdeasService = {
     session: PortalSession,
     input: { ask: string; area?: string }
   ): Promise<PortalGrowthIdeaItem> {
+    assertClientSession(session, 'Only they can send an idea.');
     const ask = input.ask.trim().slice(0, 4000);
     const area = (input.area?.trim() || PORTAL_IDEA_AREA).slice(0, 40);
     const row = await prisma.socialBrief.create({

@@ -1,11 +1,22 @@
 import { useState } from 'react';
 import useSWR from 'swr';
 import { fetcher } from '@/shared/lib/fetcher';
-import { aiTeamUrl, errorText, isBusy, isTeamBusy, postDetailUrl } from '../lib/ai-team.client';
-import type { AiTeamOverview, AiTeamPrompt, TeamPostDetail } from '../types/ai-team';
+import {
+  aiTeamUrl,
+  errorText,
+  isBusy,
+  isTeamBusy,
+  postDetailUrl,
+  teamSwitchUrl,
+} from '../lib/ai-team.client';
+import type { AiTeamOverview, AiTeamPrompt, AiTeamSwitch, TeamPostDetail } from '../types/ai-team';
 
 /** Only while something is being made; else the page asks once and stays quiet. */
 const WORKING_REFRESH_MS = 4000;
+
+export function useTeamSwitch(clientId: string) {
+  return useSWR<AiTeamSwitch>(teamSwitchUrl(clientId), fetcher);
+}
 
 /** `month` null = the one the server picks. */
 export function useAiTeam(clientId: string, month: string | null) {

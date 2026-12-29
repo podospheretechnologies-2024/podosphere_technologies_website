@@ -241,3 +241,9 @@ export interface AiTeamPrompt {
   title: string;
   text: string;
 }
+
+export interface AiTeamSwitch {
+  /** Name of the client. */
+  client: string;
+  enabled: boolean;
+}

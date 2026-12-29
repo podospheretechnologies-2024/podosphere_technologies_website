@@ -3,6 +3,7 @@ import type { PortalAccessLevel } from '../config/portal-tabs';
 export type ChatSide = 'AGENCY' | 'CLIENT';
 
 export interface ChatFile {
+  /** A route that checks who asks. Files from before that have the address of the public file. */
   url: string;
   name: string;
   mimeType: string;
@@ -12,7 +13,7 @@ export interface ChatFile {
 /** Answer of the upload route. The token is what a message sends, never a URL. */
 export interface UploadedChatFile {
   token: string;
-  file: ChatFile;
+  file: Omit<ChatFile, 'url'>;
 }
 
 export interface ChatMessage {

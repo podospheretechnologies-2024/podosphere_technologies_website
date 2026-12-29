@@ -52,6 +52,7 @@ import {
   type TeamTenant,
 } from './team-jobs';
 import { loadLastResearch } from './research.store';
+import { AI_TEAM_IS_OFF } from './team-switch.service';
 import { currentMade, loadTeamPosts, reviewSubject, subjectKey, type TeamPost } from './team-posts';
 import { startReview } from './team-run.service';
 import type { EditMadeBody } from './team.schema';
@@ -65,7 +66,7 @@ interface TeamClient extends TeamTenant {
   scope: ClientScope;
 }
 
-/** The team always works for one client, whoever asks. */
+/** The team always works for one client, whoever asks, and only where an admin switched it on. */
 export async function loadTeamClient(scope: ClientScope): Promise<TeamClient> {
   const { organizationId } = scope;
   const customerId = singleAssignedCustomerId(scope);
@@ -73,11 +74,12 @@ export async function loadTeamClient(scope: ClientScope): Promise<TeamClient> {
   const [customer, organization] = await Promise.all([
     prisma.socialCustomer.findFirst({
       where: { id: customerId, organizationId, deletedAt: null },
-      select: { name: true, portalTabs: true },
+      select: { name: true, portalTabs: true, aiTeamEnabled: true },
     }),
     prisma.organization.findUnique({ where: { id: organizationId }, select: { timeZone: true } }),
   ]);
   if (!customer) throw new HttpError(404, 'Client not found');
+  if (!customer.aiTeamEnabled) throw new HttpError(403, AI_TEAM_IS_OFF);
   return {
     organizationId,
     customerId,

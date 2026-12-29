@@ -1,3 +1,6 @@
+-- AlterTable: the AI team is off for every client until an admin switches it on.
+ALTER TABLE `social_customers` ADD COLUMN `ai_team_enabled` BOOLEAN NOT NULL DEFAULT false;
+
 -- CreateTable
 CREATE TABLE `social_ai_team_jobs` (
     `id` VARCHAR(191) NOT NULL,

@@ -52,10 +52,12 @@ export function isChanged(error: unknown): boolean {
   return error instanceof ApiError && error.status === 412;
 }
 
+/** There is nothing left to answer: the agency took the post back, or it already has a yes. */
+export function isGone(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 || error.status === 409);
+}
+
 export function decisionError(error: unknown): string {
-  if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
-    return 'This post is no longer waiting for you. The calendar now shows where it stands.';
-  }
   return error instanceof ApiError ? error.message : 'That did not work. Please try again.';
 }
 

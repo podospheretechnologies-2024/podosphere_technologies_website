@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ClientRights } from '@/shared/config/client-scope';
 import { AI_TEAM_ROLES } from '../../config/ai-team';
 import { ClientScopeContext, type ClientScopeContextValue } from '../../hooks/use-client-scope';
-import { aiTeamUrl, EMPTY_SLIDE, postDetailUrl } from '../../lib/ai-team.client';
+import { aiTeamUrl, EMPTY_SLIDE, postDetailUrl, teamSwitchUrl } from '../../lib/ai-team.client';
 import type {
   AiTeamOverview,
   TeamJobInfo,
@@ -63,7 +63,7 @@ const overview = (over: Partial<AiTeamOverview> = {}): AiTeamOverview => ({
 function render(
   element: ReactElement,
   fallback: Record<string, unknown>,
-  { client = 'c1' as string | null, draft = true } = {}
+  { client = 'c1' as string | null, draft = true, role = 'MEMBER' as 'MEMBER' | 'ADMIN' } = {}
 ): string {
   const rights = { draft, publish: false, approve: false, adsView: false } as ClientRights;
   const scope: ClientScopeContextValue = {
@@ -78,19 +78,34 @@ function render(
   return renderToStaticMarkup(
     <SWRConfig value={{ fallback }}>
       <ClientScopeContext.Provider value={scope}>
-        <WorkspaceRoleProvider role="MEMBER">{element}</WorkspaceRoleProvider>
+        <WorkspaceRoleProvider role={role}>{element}</WorkspaceRoleProvider>
       </ClientScopeContext.Provider>
     </SWRConfig>
   );
 }
 
 const page = (over: Partial<AiTeamOverview>, options?: Parameters<typeof render>[2]) =>
-  render(<AiTeamPage />, { [aiTeamUrl('c1')]: overview(over) }, options);
+  render(
+    <AiTeamPage />,
+    {
+      [aiTeamUrl('c1')]: overview(over),
+      [teamSwitchUrl('c1')]: { client: 'Aroma', enabled: true },
+    },
+    options
+  );
 
 describe('AI team page', () => {
   it('asks for a client, and says that it loads', () => {
     expect(render(<AiTeamPage />, {}, { client: null })).toContain('Pick a client first');
     expect(render(<AiTeamPage />, {})).toContain('Loading the AI team');
+  });
+
+  it('is off until an admin switches it on', () => {
+    const off = { [teamSwitchUrl('c1')]: { client: 'Aroma', enabled: false } };
+    const member = render(<AiTeamPage />, off);
+    expect(member).toContain('The AI team is off for Aroma');
+    expect(member).not.toContain('Switch on for');
+    expect(render(<AiTeamPage />, off, { role: 'ADMIN' })).toContain('Switch on for Aroma');
   });
 
   it('says plainly when nothing waits and nothing is there', () => {

@@ -226,7 +226,7 @@ export class YouTubeProvider extends SocialProviderBase {
     if (problem) throw new BadBodyError(this.identifier, problem);
 
     const file = await openFile(video);
-    const metadata = youtubeVideo(item.content, item.options?.youtube);
+    const metadata = youtubeVideo(item.content, item.options?.youtube, item.writtenContent);
     const init = await this.fetch(
       'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
       {

@@ -22,6 +22,14 @@ describe('login page', () => {
     expect(page).toContain('Log in to portal');
   });
 
+  it('starts on the client login for a link into the portal, and only for that', () => {
+    expect(open('next=%2Fportal%2Fchat')).toContain('Log in to portal');
+    // The button of a reminder.
+    expect(open('next=%2Fportal%2Fcontent%3Fshow%3Dwaiting')).toContain('Log in to portal');
+    expect(open('next=%2Fdashboard%2Fsocial')).not.toContain('Log in to portal');
+    expect(open('next=%2F%2Fevil.test%2Fportal')).not.toContain('Log in to portal');
+  });
+
   it('starts on the team login without a message', () => {
     const page = open('');
     expect(page).not.toContain('role="alert"');

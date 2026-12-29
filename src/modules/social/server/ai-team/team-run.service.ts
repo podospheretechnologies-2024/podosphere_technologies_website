@@ -42,6 +42,7 @@ import { readSite } from './research.site';
 import { loadIdeaLines } from './research.store';
 import { cleanReview, REVIEW_TASK, ReviewFormat, reviewInput, ruleFindings } from './review.prompt';
 import { slideProblems } from './slides/render-slide';
+import { AI_TEAM_IS_OFF, teamSwitchService } from './team-switch.service';
 import {
   asJson,
   failJob,
@@ -549,6 +550,10 @@ export const teamRunService = {
     const job = await prisma.socialAiTeamJob.findUniqueOrThrow({ where: { id } });
     try {
       await planService.assertFeature(job.organizationId, 'ai');
+      // Switched off while it waited for its turn: it must not cost anything any more.
+      if (!(await teamSwitchService.get(scopeOf(job))).enabled) {
+        throw new HttpError(403, AI_TEAM_IS_OFF);
+      }
       const hasKey = await aiSettingsService.isTextConfigured(scopeOf(job));
       if (!hasKey && job.kind === 'REVIEW') {
         await store(job, 'RUNNING', await reviewResult(job, null), 'rules');

@@ -320,7 +320,53 @@ describe('client says yes', () => {
   });
 });
 
+describe('a post that no longer waits for the client', () => {
+  const answer = (action: 'approve' | 'reject') =>
+    approvalService.portalDecide(session, 'group-1', action, 'Other photo', { version: 'v' });
+
+  beforeEach(() => approval(true));
+
+  it('says that the team took it back, or that it has a yes already', async () => {
+    await expect(answer('reject')).rejects.toMatchObject({
+      status: 409,
+      message: 'The team took this post back. You have nothing to do.',
+    });
+    expect(db.socialPost!.findFirst!.mock.calls[0]?.[0].where).toMatchObject({
+      organizationId: 'org-a',
+      customerId: 'client-a',
+      group: 'group-1',
+    });
+    db.socialPost!.findFirst!.mockResolvedValueOnce({ approvalStep: 'INTERNAL' });
+    await expect(answer('approve')).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('The team is changing this post'),
+    });
+    db.socialPost!.findFirst!.mockResolvedValue({ approvalStep: 'APPROVED' });
+    await expect(answer('approve')).rejects.toMatchObject({
+      status: 409,
+      message: 'This post is already approved.',
+    });
+  });
+});
+
 describe('client asks for a change', () => {
+  it('does not take one, or a note, from the agency in "login as client"', async () => {
+    db.socialPost!.findMany!.mockResolvedValue([row({ approvalStep: 'CLIENT' })]);
+    const preview = { ...session, agencyPreview: true };
+    // Also while the client does not approve posts: the words would still stand as theirs.
+    for (const on of [true, false]) {
+      approval(on);
+      await expect(
+        approvalService.portalDecide(preview, 'group-1', 'reject', 'Other photo')
+      ).rejects.toMatchObject({ status: 403 });
+      await expect(approvalService.portalAddNote(preview, 'group-1', 'Nice')).rejects.toMatchObject(
+        { status: 403 }
+      );
+    }
+    expect(db.socialPost!.updateMany).not.toHaveBeenCalled();
+    expect(db.socialPost!.update).not.toHaveBeenCalled();
+  });
+
   it('keeps which slide a change is about, and refuses a slide that is not there', async () => {
     const media = [{ id: 'a' }, { id: 'b' }];
     db.socialPost!.findMany!.mockResolvedValue([row({ approvalStep: 'CLIENT', media })]);
@@ -401,7 +447,7 @@ describe('portalApproveMany', () => {
       at('mine'),
     ]);
     expect(results).toEqual([
-      { group: 'theirs', ok: false, error: 'Post not found or not waiting for client approval' },
+      { group: 'theirs', ok: false, error: expect.stringMatching(/^The team took this post back/) },
       { group: 'mine', ok: true, publishDate: future.toISOString() },
     ]);
     expect(db.socialPost!.updateMany).toHaveBeenCalledTimes(1);

@@ -12,6 +12,7 @@ import {
 import type {
   AiTeamOverview,
   AiTeamRoleState,
+  AiTeamSwitch,
   AiTeamWorkImport,
   MadePost,
   ReviewFinding,
@@ -52,6 +53,17 @@ export const postDetailUrl = (clientId: string, group: string) =>
 /** The picture of a saved slide, from 1. The version makes the browser load a changed one again. */
 export function slideImageUrl(clientId: string, group: string, slide: number, version: string) {
   return aiTeamUrl(clientId, `${postPath(group)}/slides/${slide}`, { v: version });
+}
+
+export const teamSwitchUrl = (clientId: string) => aiTeamUrl(clientId, '/switch');
+
+/** Admins only. It starts no work by itself. */
+export function switchTeam(clientId: string, enabled: boolean): Promise<AiTeamSwitch> {
+  return apiFetch(teamSwitchUrl(clientId), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
 }
 
 export function addCompetitor(clientId: string, url: string): Promise<void> {
