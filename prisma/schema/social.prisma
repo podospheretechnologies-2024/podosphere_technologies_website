@@ -1870,6 +1870,9 @@ model SocialInboxMessage {
   // Who wrote an outbound message: 'team' | 'auto' | 'client'. Null on inbound and old rows.
   sentBy     String?   @map("sent_by") @db.VarChar(16)
   senderName String?   @map("sender_name") @db.VarChar(120)
+  // Pictures, videos and files: InboxMediaItem[] (types/inbox.ts). Null = none, or an older row that
+  // only has "[Image] https://..." in its body.
+  media      Json?
   createdAt  DateTime  @default(now())
 
   thread SocialInboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)

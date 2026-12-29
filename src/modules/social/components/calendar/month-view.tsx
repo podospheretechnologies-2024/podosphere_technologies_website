@@ -19,6 +19,7 @@ interface MonthViewProps {
   onDelete?: (post: PostListItem) => void;
   onMove?: (post: DraggedPost, date: Dayjs) => void;
   onCreate?: (date: Dayjs) => void;
+  onDropFiles?: (files: File[], date: Dayjs) => void;
   onShowDay: (day: Dayjs) => void;
   /** False for a post: its chip is view only (no drag, edit or delete). */
   canChange: (post: PostListItem) => boolean;
@@ -33,6 +34,7 @@ export function MonthView({
   onDelete,
   onMove,
   onCreate,
+  onDropFiles,
   onShowDay,
   canChange,
 }: MonthViewProps) {
@@ -73,6 +75,9 @@ export function MonthView({
                 onMove ? (post) => onMove(post, moveToSlot(post.publishDate, day)) : undefined
               }
               onCreate={onCreate ? () => onCreate(defaultSlot(day)) : undefined}
+              onDropFiles={
+                onDropFiles ? (files) => onDropFiles(files, defaultSlot(day)) : undefined
+              }
               className={cn(
                 'border-border group/cell relative flex min-h-36 flex-col gap-1.5 border-r border-b p-2 [&:nth-child(7n)]:border-r-0',
                 outsideMonth &&

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   INBOX_FILTER_PLATFORMS,
+  INBOX_FILES_MAX,
   INBOX_KINDS,
   INBOX_LABEL_MAX,
   INBOX_LABELS_PER_THREAD,
@@ -61,6 +62,18 @@ export const replyThreadSchema = z.object({
   /** Public answer under the comment, or a direct message. Default: the way the person wrote. */
   as: z.enum(INBOX_KINDS).optional(),
 });
+
+/** The team's reply: text, files, or both. The client portal keeps the text-only one above. */
+export const teamReplySchema = replyThreadSchema
+  .extend({
+    text: z.string().trim().max(8000).default(''),
+    /** Tokens from POST /api/social/inbox/{id}/files. */
+    files: z
+      .array(z.string().min(1).max(4000))
+      .max(INBOX_FILES_MAX, `Up to ${INBOX_FILES_MAX} files in one reply`)
+      .default([]),
+  })
+  .refine(({ text, files }) => text || files.length > 0, 'Reply text is required');
 
 export const triageThreadSchema = z.object({
   /** When false, classify only (no draftReply). Default true. */

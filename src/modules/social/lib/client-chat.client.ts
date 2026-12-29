@@ -1,6 +1,8 @@
 import { apiFetch } from '@/shared/lib/fetcher';
+import { uploadFile, type UploadOptions } from '@/shared/lib/upload';
 import { CHAT_FILE_MAX_SIZE, CHAT_FILE_TYPES } from '../config/client-chat';
 import type { ChatMessage, ChatPage, SendChatInput, UploadedChatFile } from '../types/client-chat';
+import { UNSUPPORTED_FILE_HELP, unsupportedByName } from './unsupported-file';
 
 export const PORTAL_CHAT_ROUTE = '/api/portal/chat';
 export const PORTAL_CHAT_UNREAD_ROUTE = `${PORTAL_CHAT_ROUTE}/unread`;
@@ -25,19 +27,22 @@ export function loadOlderChat<T = ChatPage>(route: string, before: string): Prom
   return apiFetch<T>(`${route}?before=${encodeURIComponent(before)}`);
 }
 
-export function uploadChatFile(route: string, file: File): Promise<UploadedChatFile> {
-  return apiFetch<UploadedChatFile>(`${route}/files`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': file.type || 'application/octet-stream',
-      'X-File-Name': encodeURIComponent(file.name),
-    },
-    body: file,
-  });
+export function uploadChatFile(
+  route: string,
+  file: File,
+  options?: UploadOptions
+): Promise<UploadedChatFile> {
+  return uploadFile<UploadedChatFile>(
+    `${route}/files`,
+    file,
+    { 'X-File-Name': encodeURIComponent(file.name.toWellFormed()) },
+    options
+  );
 }
 
 /** Quick feedback in the browser; the server checks the real file content. */
 export function chatFileProblem(file: File): string | null {
+  if (unsupportedByName(file) === 'heic') return `${file.name}: ${UNSUPPORTED_FILE_HELP.heic}`;
   if (!(CHAT_FILE_TYPES as readonly string[]).includes(file.type)) {
     return `${file.name}: only images and PDF files can be sent.`;
   }

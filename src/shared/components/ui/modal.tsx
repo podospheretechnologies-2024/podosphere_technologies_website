@@ -4,12 +4,16 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode, type SyntheticEv
 import { cn } from '@/shared/lib/cn';
 import { Button } from './button';
 
-type ModalSize = 'md' | 'lg' | 'xl';
+type ModalSize = 'md' | 'lg' | 'xl' | 'full';
+
+const BOX = 'm-auto max-h-[90vh] w-full rounded-xl border';
 
 const sizeClasses: Record<ModalSize, string> = {
-  md: 'max-w-lg',
-  lg: 'max-w-3xl',
-  xl: 'max-w-7xl',
+  md: `${BOX} max-w-lg`,
+  lg: `${BOX} max-w-3xl`,
+  xl: `${BOX} max-w-7xl`,
+  // The whole screen of a phone. The content fills the height and scrolls by itself.
+  full: 'm-0 h-dvh max-h-none w-screen max-w-none sm:m-auto sm:h-[92vh] sm:w-[94vw] sm:max-w-5xl sm:rounded-xl sm:border',
 };
 
 interface ModalProps {
@@ -71,6 +75,7 @@ export function Modal({
   children,
 }: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const isFull = size === 'full';
   const handlers = closeHandlers({ open, onClose, mayClose });
 
   useEffect(() => {
@@ -92,14 +97,14 @@ export function Modal({
       onClick={handlers.onClick}
       onKeyDown={handlers.onKeyDown}
       className={cn(
-        'border-border bg-surface text-foreground m-auto max-h-[90vh] w-full rounded-xl border p-0 backdrop:bg-black/50',
+        'border-border bg-surface text-foreground p-0 backdrop:bg-black/50',
         sizeClasses[size]
       )}
     >
-      <div className="p-6">
-        <div className="mb-5 flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">{title}</h2>
+      <div className={isFull ? 'flex h-full flex-col p-3 sm:p-5' : 'p-6'}>
+        <div className={cn('flex items-start justify-between gap-4', isFull ? 'mb-3' : 'mb-5')}>
+          <div className="min-w-0">
+            <h2 className={cn('text-lg font-semibold', isFull && 'truncate')}>{title}</h2>
             {description && <p className="text-muted-foreground mt-1 text-sm">{description}</p>}
           </div>
           <Button

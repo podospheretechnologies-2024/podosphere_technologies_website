@@ -1,73 +1,84 @@
 'use client';
 
-import { useRef, useState, type ChangeEvent } from 'react';
+import { Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
-import { getAllowedMimeTypes, MEDIA_FORMAT_OPTIONS } from '../../config/media';
+import { getAllowedMimeTypes, MEDIA_FILES_AT_ONCE, MEDIA_FORMAT_OPTIONS } from '../../config/media';
+import { useUploadClientId } from '../../hooks/use-client-scope';
+import { useFileDrop } from '../../hooks/use-file-drop';
 import { uploadMediaFile, validateMediaFile } from '../../lib/media.client';
-import type { MediaFormat } from '../../types/media';
+import type { MediaFormat, MediaItem } from '../../types/media';
+import { DropOverlay } from '../upload/drop-overlay';
+import { UploadTray } from '../upload/upload-tray';
 
 interface MediaUploadButtonProps {
   format: MediaFormat;
   /** Tag uploads to this client (used under "All clients"). */
   clientId?: string | null;
   onUploaded: (format: MediaFormat) => void;
-  onErrors: (errors: string[]) => void;
 }
 
-export function MediaUploadButton({ format, clientId, onUploaded, onErrors }: MediaUploadButtonProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
-  const formatLabel = MEDIA_FORMAT_OPTIONS.find((option) => option.value === format)?.label;
+/** Many files for the media library. Nothing is uploaded before the button in the tray. */
+export function MediaUploadButton({ format, clientId, onUploaded }: MediaUploadButtonProps) {
+  const area = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const uploaded = useRef(0);
+  const uploadFor = useUploadClientId(clientId);
+  const [files, setFiles] = useState<File[] | null>(null);
+  const dropping = useFileDrop({ area, enabled: !files, onFiles: open });
+  const accept = getAllowedMimeTypes(format).join(',');
+  const label = MEDIA_FORMAT_OPTIONS.find((option) => option.value === format)?.label ?? 'Media';
 
-  async function handleChange(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = '';
-    if (files.length === 0) {
-      return;
-    }
-
-    const errors: string[] = [];
-    let uploaded = 0;
-
-    for (const [index, file] of files.entries()) {
-      setProgress({ current: index + 1, total: files.length });
-
-      const validationError = validateMediaFile(file, format);
-      if (validationError) {
-        errors.push(validationError);
-        continue;
-      }
-
-      try {
-        await uploadMediaFile(file, format, clientId);
-        uploaded += 1;
-      } catch (error) {
-        errors.push(`${file.name}: ${error instanceof Error ? error.message : 'upload failed'}`);
-      }
-    }
-
-    setProgress(null);
-    onErrors(errors);
-    if (uploaded > 0) {
-      onUploaded(format);
-    }
+  function open(picked: File[]) {
+    uploaded.current = 0;
+    setFiles(picked);
   }
 
   return (
-    <>
+    <div ref={area}>
       <input
-        ref={inputRef}
+        ref={input}
         type="file"
         multiple
-        accept={getAllowedMimeTypes(format).join(',')}
-        className="hidden"
-        onChange={handleChange}
+        hidden
+        aria-label="Files to upload"
+        accept={accept}
+        onChange={(event) => {
+          const picked = Array.from(event.target.files ?? []);
+          event.target.value = '';
+          if (picked.length > 0) open(picked);
+        }}
       />
-      <Button onClick={() => inputRef.current?.click()} disabled={progress !== null}>
-        {progress
-          ? `Uploading ${progress.current} of ${progress.total}…`
-          : `Upload ${formatLabel?.toLowerCase() ?? 'media'}`}
+      <Button onClick={() => input.current?.click()}>
+        <Upload aria-hidden className="size-4" />
+        Upload {label.toLowerCase()}
       </Button>
-    </>
+      <DropOverlay
+        shown={dropping}
+        text={`Drop files here to upload them as ${label.toLowerCase()}`}
+      />
+      {files && (
+        <UploadTray<MediaItem>
+          title={`Upload to the media library as ${label.toLowerCase()}`}
+          initialFiles={files}
+          accept={accept}
+          startOn="send"
+          max={MEDIA_FILES_AT_ONCE}
+          problem={(file) => validateMediaFile(file, format)}
+          upload={async (file, options) => {
+            const media = await uploadMediaFile(file, format, uploadFor, undefined, options);
+            uploaded.current += 1;
+            return media;
+          }}
+          sendLabel={(count) => (count > 1 ? `Upload ${count} files` : 'Upload')}
+          onSend={() => undefined}
+          onClose={() => {
+            setFiles(null);
+            // Also after giving up: some may be in the library already.
+            if (uploaded.current > 0) onUploaded(format);
+          }}
+        />
+      )}
+    </div>
   );
 }
