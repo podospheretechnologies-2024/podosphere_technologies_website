@@ -142,7 +142,6 @@ vi.mock('../../media/media.service', () => {
   return {
     mediaService: {
       upload: vi.fn(async () => ({ id: `m${(count += 1)}` })),
-      setAlt: vi.fn(),
       remove: vi.fn(async () => undefined),
     },
   };
@@ -313,11 +312,12 @@ describe('saveDrafts', () => {
         postGroups: drafts.map(({ group }) => group),
       }),
     ]);
-    expect(mediaService.upload).toHaveBeenCalledWith(expect.objectContaining({ describe: false }));
-    expect(mediaService.setAlt).toHaveBeenCalledWith(
-      gc.scope,
-      expect.any(String),
-      `“${fields.text}” Priya. Google review, 4 of 5.`
+    // With its text known, no AI looks at the picture.
+    expect(mediaService.upload).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: gc.scope,
+        alt: `“${fields.text}” Priya. Google review, 4 of 5.`,
+      })
     );
     // The log tells that it happened, not who said what.
     expect(JSON.stringify(vi.mocked(logAudit).mock.calls)).not.toMatch(/Priya|vase/);

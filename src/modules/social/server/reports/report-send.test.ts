@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
     socialIntegration: { findMany: vi.fn() },
     adAccount: { findMany: vi.fn() },
     adInsightDaily: { groupBy: vi.fn() },
+    socialSyncState: { findMany: vi.fn() },
     socialPost: { findMany: vi.fn() },
     socialLead: { count: vi.fn() },
     socialInboxThread: { count: vi.fn() },
@@ -145,9 +146,20 @@ describe('making a report', () => {
 
 describe('what a report tells about the ads', () => {
   async function make(portalTabs: unknown) {
-    db.socialCustomer.findFirst.mockResolvedValue({ id: 'client-a', name: 'Client A', portalTabs });
+    db.socialCustomer.findFirst.mockResolvedValue({
+      id: 'client-a',
+      name: 'Client A',
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      portalTabs,
+    });
     db.socialIntegration.findMany.mockResolvedValue([]);
-    db.adAccount.findMany.mockResolvedValue([{ id: 'ad-1', currency: 'INR' }]);
+    db.adAccount.findMany.mockResolvedValue([
+      { id: 'ad-1', currency: 'INR', status: 1, timezoneName: 'Asia/Kolkata' },
+    ]);
+    // Read in full up to now, so the month before is compared too.
+    db.socialSyncState.findMany.mockResolvedValue([
+      { adAccountId: 'ad-1', lastSuccessAt: new Date(), backfillDoneAt: new Date('2026-01-01') },
+    ]);
     db.adInsightDaily.groupBy.mockResolvedValue([
       { adAccountId: 'ad-1', _sum: { spend: 55740, clicks: 12, impressions: 340, leads: 9 } },
     ]);
@@ -166,7 +178,10 @@ describe('what a report tells about the ads', () => {
     return {
       metrics: vi.mocked(renderReportPdf).mock.calls[0][0].metrics,
       body: db.socialClientReport.create.mock.calls[0][0].data.body as string,
-      facts: vi.mocked(askClaude).mock.calls.map(([call]) => call.input).join(),
+      facts: vi
+        .mocked(askClaude)
+        .mock.calls.map(([call]) => call.input)
+        .join(),
     };
   }
 
@@ -177,7 +192,7 @@ describe('what a report tells about the ads', () => {
       adSpend: [{ currency: 'INR', amount: 55740 }],
     });
     expect(body).toContain('Ad spend: Rs 55,740');
-    expect(facts).toContain('55,740');
+    expect(facts).toMatch(/The month before .*ad spend Rs 55,740/);
   });
 
   it('says nothing about it when the agency hides ad spend from this client', async () => {
@@ -185,6 +200,7 @@ describe('what a report tells about the ads', () => {
     expect(metrics).toMatchObject({ adSpend: null, adClicks: 12, adLeads: 9 });
     expect(body + facts).not.toMatch(/spend|55,?740/i);
     expect(facts).toContain('Ad clicks: 12');
+    expect(facts).toMatch(/The month before .*ad clicks 12/);
   });
 });
 

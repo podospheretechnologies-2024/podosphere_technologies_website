@@ -29,6 +29,7 @@ import { mediaRepository } from '../media/media.repository';
 import { thumbnailProblem } from '../media/thumbnail';
 import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
+import { postLinks } from '../post-sales/post-links';
 import { recurrenceService } from '../posts/recurrence.service';
 import { readMedia } from '../posts/post.service';
 import { getStorage } from '../storage/storage.factory';
@@ -64,18 +65,20 @@ async function loadItem(provider: SocialProvider, post: PublishablePost): Promis
   const storage = getStorage();
   const appUrl = getServerEnv().APP_URL;
 
-  function toMedia({ id, type, alt, format }: Omit<PostMedia, 'url'>): PublishMedia {
+  function toMedia({ id, type, alt, ownAlt, format }: Omit<PostMedia, 'url'>): PublishMedia {
     const row = rowById.get(id);
     if (!row) {
       throw new BadBodyError(provider.identifier, 'An attached media file was deleted');
     }
     return {
+      id,
       type,
       // What was picked for this post, and what the client said yes to. Posts from before this was
       // kept go out in the format of the library.
       format: readMediaFormat(format) ?? (row.format.toLowerCase() as MediaFormat),
       mimeType: row.mimeType ?? 'application/octet-stream',
       alt,
+      ...(ownAlt ? { ownAlt } : {}),
       url: new URL(row.path, appUrl).toString(),
       read: () => storage.read(row.name),
       open: () => storage.open(row.name),
@@ -129,13 +132,14 @@ async function publishFirstComment(
   }
 
   try {
+    const content = await postLinks.rewriteComment(post, message, provider);
     await provider.comment(
       {
         internalId: post.integration.internalId,
         accessToken: await integrationService.getAccessToken(post.integration),
       },
       { rootReleaseId: releaseId, parentReleaseId: releaseId },
-      { content: message, media: [] }
+      { content, media: [] }
     );
   } catch (error) {
     console.error(
@@ -164,14 +168,16 @@ interface Published {
 
 async function publishToProvider(
   provider: SocialProvider,
-  post: PublishablePost
+  post: PublishablePost,
+  isLastAttempt: boolean
 ): Promise<Published> {
   const target = {
     internalId: post.integration.internalId,
     accessToken: await integrationService.getAccessToken(post.integration),
     settings: integrationSettings(post.integration.additionalSettings),
+    isLastAttempt,
   };
-  const item = await loadItem(provider, post);
+  const item = await postLinks.rewriteForPublish(post, await loadItem(provider, post), provider);
 
   if (!post.parentPostId) {
     return { target, item, result: await provider.post(target, item) };
@@ -332,7 +338,7 @@ export const publishService = {
 
     let published: Published;
     try {
-      published = await publishToProvider(provider, post);
+      published = await publishToProvider(provider, post, isLastAttempt);
     } catch (error) {
       if (error instanceof RefreshTokenError || error instanceof DisconnectError) {
         await integrationRepository.markRefreshNeeded(post.integration.id);

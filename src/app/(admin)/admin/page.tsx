@@ -23,11 +23,13 @@ export default async function SuperAdminPage() {
   let organizations;
   let syncFails;
   let aiUsage;
+  let filesBackup;
   try {
-    [organizations, syncFails, aiUsage] = await Promise.all([
+    [organizations, syncFails, aiUsage, filesBackup] = await Promise.all([
       adminService.listOrganizations(),
       adminService.getSyncHealth(),
       adminService.getAiUsage(),
+      adminService.getFilesBackup(),
     ]);
   } catch (error) {
     const status = httpStatus(error);
@@ -61,6 +63,20 @@ export default async function SuperAdminPage() {
           <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-2">AI Cost Monitored</h2>
           <div className="text-4xl font-bold text-blue-600">{aiUsage.length} orgs</div>
         </div>
+      </div>
+
+      <div className="mb-12 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-gray-500">
+          Nightly copy of uploaded files
+        </h2>
+        <p className="text-sm text-gray-900">
+          {filesBackup.lastCopy
+            ? `${filesBackup.lastCopy.at.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })}: ${filesBackup.lastCopy.text}`
+            : 'No copy yet.'}
+        </p>
+        {filesBackup.problem ? (
+          <p className="mt-1 text-sm text-red-600">The last run failed: {filesBackup.problem}</p>
+        ) : null}
       </div>
 
       <h2 className="text-xl font-bold text-gray-900 mb-4">Organizations (Agencies)</h2>

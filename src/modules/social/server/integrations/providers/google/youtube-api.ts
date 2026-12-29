@@ -57,13 +57,18 @@ export function youtubeCount(value: Count): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/** A channel's token, or the app's own key: that one reads public data only. */
+export type YouTubeLogin = string | { apiKey: string };
+
 async function list<T>(
   resource: string,
   params: Record<string, string>,
-  accessToken: string
+  login: YouTubeLogin
 ): Promise<T[]> {
-  const response = await fetch(`${API_URL}/${resource}?${new URLSearchParams(params)}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
+  const isChannel = typeof login === 'string';
+  const query = new URLSearchParams(isChannel ? params : { ...params, key: login.apiKey });
+  const response = await fetch(`${API_URL}/${resource}?${query}`, {
+    headers: isChannel ? { Authorization: `Bearer ${login}` } : {},
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!response.ok) {
@@ -100,4 +105,69 @@ export function fetchYouTubeVideos(
   accessToken: string
 ): Promise<YouTubeVideoStatistics[]> {
   return list('videos', { part: 'statistics', id: ids.join(',') }, accessToken);
+}
+
+/** A public video as `videos.list` gives it for the Trends page. */
+export interface YouTubePublicVideo extends YouTubeVideoStatistics {
+  snippet?: {
+    title?: string;
+    channelTitle?: string;
+    publishedAt?: string;
+    thumbnails?: { medium?: { url?: string }; default?: { url?: string } };
+  };
+  contentDetails?: { duration?: string };
+}
+
+const PUBLIC_PARTS = 'snippet,contentDetails,statistics';
+
+/** Since July 2025 this chart has only music, films and games. Costs one unit. */
+export function fetchPopularVideos(
+  regionCode: string,
+  maxResults: number,
+  login: YouTubeLogin
+): Promise<YouTubePublicVideo[]> {
+  return list(
+    'videos',
+    { part: PUBLIC_PARTS, chart: 'mostPopular', regionCode, maxResults: String(maxResults) },
+    login
+  );
+}
+
+/**
+ * Short videos about `query`, most watched first. YouTube does not say which ones are Shorts.
+ * Costs one of the app's 100 searches a day, and one unit for the numbers.
+ */
+export async function searchShortVideos(
+  { query, regionCode, publishedAfter, maxResults }: {
+    query: string;
+    regionCode: string;
+    publishedAfter: Date;
+    maxResults: number;
+  },
+  login: YouTubeLogin
+): Promise<YouTubePublicVideo[]> {
+  const found = await list<{ id?: { videoId?: string } }>(
+    'search',
+    {
+      part: 'snippet',
+      type: 'video',
+      q: query,
+      order: 'viewCount',
+      videoDuration: 'short',
+      safeSearch: 'strict',
+      regionCode,
+      publishedAfter: publishedAfter.toISOString().replace(/\.\d+Z$/, 'Z'),
+      maxResults: String(maxResults),
+    },
+    login
+  );
+  const ids = found.flatMap(({ id }) => (id?.videoId ? [id.videoId] : []));
+  if (ids.length === 0) return [];
+  const videos = await list<YouTubePublicVideo>(
+    'videos',
+    { part: PUBLIC_PARTS, id: ids.join(',') },
+    login
+  );
+  const byId = new Map(videos.map((video) => [video.id, video]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
 }

@@ -37,11 +37,17 @@ export function withPostFormat<T extends { type?: string; format?: MediaFormat }
   });
 }
 
-/** The files of one item as the API takes them: which ones, in what order, and shown how. */
-export function mediaInput(media: readonly { id: string; type?: string; format?: MediaFormat }[]) {
+/**
+ * The files of one item as the API takes them: which ones, in what order, shown how, and what the
+ * pictures are described as. A video has no such text, so nothing is said about it.
+ */
+export function mediaInput(media: readonly Pick<PostMedia, 'id' | 'type' | 'format' | 'alt'>[]) {
   return {
     mediaIds: media.map((item) => item.id),
     mediaFormats: Object.fromEntries(withPostFormat(media).map((item) => [item.id, item.format])),
+    mediaAlts: Object.fromEntries(
+      media.flatMap((item) => (item.type === 'image' ? [[item.id, item.alt?.trim() ?? '']] : []))
+    ),
   };
 }
 

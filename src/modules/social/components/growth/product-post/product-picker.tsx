@@ -117,6 +117,7 @@ export function ProductPicker({
   picked,
   onChange,
   max = PRODUCT_POST_LIMITS.products,
+  orderHint = 'The numbers are the order in the carousel.',
 }: {
   shop: ShopProducts;
   search: string;
@@ -124,6 +125,8 @@ export function ProductPicker({
   picked: readonly ShopProduct[];
   onChange: (picked: ShopProduct[]) => void;
   max?: number;
+  /** What the numbers on the picked products mean; empty when only one can be picked. */
+  orderHint?: string;
 }) {
   if (shop.state === 'no-store') {
     return (
@@ -208,7 +211,7 @@ export function ProductPicker({
       )}
       <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-xs">
         <span>
-          {picked.length} of {max} picked. The numbers are the order in the carousel.
+          {picked.length} of {max} picked. {orderHint}
         </span>
         <span className="flex gap-2">
           {picked.length > 0 && (

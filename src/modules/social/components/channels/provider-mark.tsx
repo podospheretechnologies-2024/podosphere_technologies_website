@@ -93,6 +93,18 @@ const brands: Record<
   pinterest: { className: 'bg-[#e60023]', Icon: PinterestIcon },
 };
 
+/** The sign of a platform in the colour of the text around it; null when there is none. */
+export function ProviderIcon({
+  identifier,
+  className,
+}: {
+  identifier: string;
+  className?: string;
+}) {
+  const Icon = brands[baseProvider(identifier)]?.Icon;
+  return Icon ? <Icon className={className} /> : null;
+}
+
 // Brand-coloured tile for a platform; unknown platforms fall back to their initial.
 export function ProviderMark({ identifier, name, size = 'md', className }: ProviderMarkProps) {
   const brand = brands[baseProvider(identifier)];

@@ -414,6 +414,7 @@ export default function ClientsPage() {
         `• Removes them from Client Management\n` +
         `• Unlinks channels & ads (they stay in the workspace, ready to reassign)\n` +
         `• Stops portal / magic-link logins\n` +
+        `• Deletes what is kept about creators for this client: agreements, deliverables, codes and links. A creator who works for no other client is deleted with contact and notes. Their files stay in the media library\n` +
         `• Does NOT disconnect Meta/Google or wipe old posts`
     );
     if (!ok) return;

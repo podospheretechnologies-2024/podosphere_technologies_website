@@ -80,6 +80,17 @@ describe('rights', () => {
     expect(productPostService.saveDrafts).not.toHaveBeenCalled();
   });
 
+  it('reads one product by its id, and no made-up id', async () => {
+    session.permissions = ['view'];
+    const one = (id: string) => new NextRequest(`${URL}/products?${new URLSearchParams({ id })}`);
+    expect((await products(one(productId))).status).toBe(200);
+    expect(productPostService.products).toHaveBeenCalledWith(
+      { organizationId: 'org-a', customerIds: ['client-a'] },
+      { id: productId }
+    );
+    expect((await products(one('1 OR 1=1'))).status).toBe(400);
+  });
+
   it('lets somebody with the draft right make drafts for the client on screen', async () => {
     session.permissions = ['view', 'draft'];
     expect((await save(post(drafts))).status).toBe(200);

@@ -23,7 +23,10 @@ vi.mock('@/shared/lib/prisma', () => {
         updateMany: vi.fn(),
       },
       socialIntegration: { findMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() },
-      socialPost: { groupBy: vi.fn(), deleteMany: vi.fn() },
+      socialPost: { groupBy: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
+      socialPostSale: { updateMany: vi.fn() },
+      socialSalesCode: { deleteMany: vi.fn() },
+      socialShortLink: { updateMany: vi.fn() },
       socialPostError: deletable(),
       socialTagsOnPosts: deletable(),
       socialExternalPost: deletable(),
@@ -65,6 +68,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   db.user.findMany.mockResolvedValue([{ email: 'owner@example.com' }]);
   db.socialIntegration.findMany.mockResolvedValue(channels);
+  db.socialPost.findMany.mockResolvedValue([]);
   db.socialPost.groupBy.mockResolvedValue([{ integrationId: 'fb-1', _count: { _all: 12 } }]);
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -113,9 +117,9 @@ describe('deciding a data deletion request', () => {
   it('does not queue a request that was closed in the meantime', async () => {
     db.dataDeletionRequest.findFirst.mockResolvedValue(request);
     db.dataDeletionRequest.updateMany.mockResolvedValue({ count: 0 });
-    await expect(
-      deletionRequestService.confirm(ORG, 'r1', ['ig-1', 'fb-1'])
-    ).rejects.toMatchObject({ status: 409 });
+    await expect(deletionRequestService.confirm(ORG, 'r1', ['ig-1', 'fb-1'])).rejects.toMatchObject(
+      { status: 409 }
+    );
     expect(queueAdd).not.toHaveBeenCalled();
   });
 
@@ -173,6 +177,28 @@ describe('the deletion job', () => {
     expect(db.dataDeletionRequest.updateMany.mock.calls[0]![0].data).toMatchObject({
       status: 'completed',
     });
+  });
+
+  it('takes the post out of the sales and links, and keeps codes of a post that is elsewhere too', async () => {
+    db.dataDeletionRequest.findUnique.mockResolvedValue({ ...request, status: 'confirmed' });
+    db.socialIntegration.findMany.mockResolvedValue([{ id: 'fb-1' }]);
+    db.socialPost.findMany
+      .mockResolvedValueOnce([{ group: 'only-here' }, { group: 'also-linkedin' }])
+      .mockResolvedValueOnce([{ group: 'also-linkedin' }]);
+    await processDeletionRequest({
+      confirmationCode: 'code-1',
+      organizationId: ORG,
+      integrationIds: ['fb-1'],
+    });
+    expect(db.socialSalesCode.deleteMany).toHaveBeenCalledWith({
+      where: { postGroup: { in: ['only-here'] } },
+    });
+    // People still click the link in the live post, so it stays, without the post.
+    expect(db.socialShortLink.updateMany).toHaveBeenCalledWith({
+      where: { integrationId: 'fb-1' },
+      data: { postGroup: null, integrationId: null, trackKey: null },
+    });
+    expect(db.socialPostSale.updateMany).toHaveBeenCalledTimes(3);
   });
 
   it('takes the webhook events of the channel along, and nobody else’s', async () => {

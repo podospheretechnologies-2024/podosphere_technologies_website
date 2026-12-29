@@ -50,6 +50,8 @@ const design = {
 export const productsQuerySchema = z.object({
   q: z.string().max(PRODUCT_POST_LIMITS.search).optional(),
   cursor: z.string().max(500).optional(),
+  /** Only this product, with all it says about its variants. */
+  id: productId.optional(),
 });
 
 export const productPreviewSchema = z.object({

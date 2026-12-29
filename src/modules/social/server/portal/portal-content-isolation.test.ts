@@ -242,6 +242,29 @@ describe('what a client sees in the calendar', () => {
     expect(JSON.stringify(needsYou)).not.toContain('SECRET');
   });
 
+  it('says who shares an Instagram post, who is on it and where it is', async () => {
+    const instagram = {
+      collaborators: ['asha.decor'],
+      userTags: [{ mediaId: 'media-SECRET', username: 'ravi', x: 0.5, y: 0.5 }],
+      locationId: 'page-SECRET',
+      locationName: 'Clay House',
+    };
+    store.socialPost = [
+      post('Photo', {
+        approvalStep: 'CLIENT',
+        integrationId: 'ig',
+        settings: { options: { instagram } },
+      }),
+    ];
+    const { needsYou } = await january();
+    expect(needsYou[0]!.channels[0]!.details).toEqual([
+      { label: 'Collaborators', value: '@asha.decor' },
+      { label: 'Tagged people', value: '@ravi' },
+      { label: 'Location', value: 'Clay House' },
+    ]);
+    expect(JSON.stringify(needsYou)).not.toContain('SECRET');
+  });
+
   it('says that the team works on a change, without the unfinished version', async () => {
     const asked = {
       clientNotes: [

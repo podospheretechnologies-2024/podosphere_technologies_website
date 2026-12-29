@@ -43,9 +43,10 @@ interface UploadMediaInput {
   format?: MediaFormat;
   /** Made with AI voice or video (see server/ai-media). */
   aiGenerated?: boolean;
-  /** Off for a picture whose text is known already: no AI looks at it for an alt text. */
-  describe?: boolean;
-  /** Only for videos; pictures get theirs from what is in them. */
+  /**
+   * Description that is known already. For a picture it saves the AI a look at it; without one the AI
+   * describes the picture, and a video has none.
+   */
   alt?: string | null;
 }
 
@@ -108,7 +109,7 @@ async function enrichImageUpload(
   media: SocialMedia,
   storedKey: string,
   format: MediaFormat,
-  describe: boolean
+  alt: string | null | undefined
 ): Promise<SocialMedia> {
   const storage = getStorage();
   let buffer: Buffer;
@@ -143,7 +144,8 @@ async function enrichImageUpload(
     );
   }
 
-  const vision = describe ? await analyzeUploadedImage(scope, buffer) : null;
+  const vision = !alt ? await analyzeUploadedImage(scope, buffer) : null;
+  if (alt) patch.alt = alt;
   if (vision) {
     patch.alt = vision.alt;
     patch.captionIdeas = vision.captionIdeas;
@@ -189,8 +191,7 @@ export const mediaService = {
     declaredSize,
     format = DEFAULT_MEDIA_FORMAT,
     aiGenerated = false,
-    describe = true,
-    alt = null,
+    alt,
   }: UploadMediaInput): Promise<MediaItem> {
     if (!body) {
       throw new HttpError(400, 'No file was uploaded');
@@ -245,7 +246,7 @@ export const mediaService = {
         status: 'READY',
       });
 
-      media = await enrichImageUpload(scope, media, stored.key, format, describe);
+      media = await enrichImageUpload(scope, media, stored.key, format, alt);
       return toMediaItem(media);
     }
 
@@ -293,7 +294,7 @@ export const mediaService = {
       mimeType: detected.mimeType,
       fileSize: size,
       aiGenerated,
-      alt,
+      alt: alt ?? null,
       status: 'READY',
     });
 

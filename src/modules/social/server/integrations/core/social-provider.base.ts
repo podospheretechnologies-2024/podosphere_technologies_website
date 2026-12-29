@@ -3,8 +3,10 @@ import { randomToken } from '@/shared/lib/crypto';
 import {
   BadBodyError,
   DisconnectError,
+  NoAnswerError,
   NotEnoughScopesError,
   ProviderError,
+  RateLimitError,
   RefreshTokenError,
   TransientProviderError,
   UnconfirmedPublishError,
@@ -155,11 +157,7 @@ export abstract class SocialProviderBase implements SocialProvider {
       if (commit && !wasNeverSent(error)) {
         throw new UnconfirmedPublishError(this.identifier, this.name, detail);
       }
-      throw new TransientProviderError(
-        this.identifier,
-        `${this.name} could not be reached`,
-        detail
-      );
+      throw new NoAnswerError(this.identifier, `${this.name} could not be reached`, detail);
     }
 
     const classified = this.classifyError?.(body, response.status);
@@ -173,6 +171,9 @@ export abstract class SocialProviderBase implements SocialProvider {
 
     const message = classified?.message ?? `${this.name} ${action} failed (${response.status})`;
 
+    if (kind === 'rate-limit') {
+      throw new RateLimitError(this.identifier, message, body);
+    }
     if (isTemporary) {
       throw new TransientProviderError(this.identifier, message, body);
     }

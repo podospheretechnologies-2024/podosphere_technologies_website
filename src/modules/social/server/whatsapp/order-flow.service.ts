@@ -140,6 +140,7 @@ function toDetail(row: {
   onlyIf: unknown;
   variableMap: unknown;
   stopIf: unknown;
+  cancelOnNo: boolean;
 }): OrderFlowDetail {
   const key = row.flowKey as OrderFlowKey;
   const def = ORDER_FLOW_BY_KEY[key];
@@ -157,6 +158,7 @@ function toDetail(row: {
     onlyIf: parseOnlyIf(row.onlyIf),
     variableMap: parseVariableMap(row.variableMap),
     stopIf: parseStopIf(row.stopIf),
+    cancelOnNo: row.cancelOnNo,
     marketingHours: def.marketingHours,
     defaultDelay: def.defaultDelay,
   };
@@ -307,7 +309,8 @@ export const orderFlowService = {
   async updateFlow(
     scope: ClientScope,
     flowKey: string,
-    input: PatchOrderFlowInput
+    input: PatchOrderFlowInput,
+    isAdmin: boolean
   ): Promise<OrderFlowDetail> {
     if (!ORDER_FLOW_KEYS.includes(flowKey as OrderFlowKey)) {
       throw new HttpError(404, 'Unknown flow');
@@ -324,6 +327,17 @@ export const orderFlowService = {
 
     if (nextEnabled && (!nextTemplate || !nextLanguage)) {
       throw new HttpError(400, 'Choose an approved template before enabling this flow.');
+    }
+
+    if (input.cancelOnNo && flowKey !== 'order_confirmed_cod') {
+      throw new HttpError(400, 'Only the COD confirmation can cancel an order.');
+    }
+    // A chat message then cancels orders in the client's store, so the question it answers counts too.
+    const changesCancel = input.cancelOnNo !== undefined && input.cancelOnNo !== row.cancelOnNo;
+    const changesQuestion =
+      row.cancelOnNo && (nextTemplate !== row.templateName || nextLanguage !== row.templateLanguage);
+    if (!isAdmin && (changesCancel || changesQuestion)) {
+      throw new HttpError(403, 'Only owners and admins can change how a NO cancels orders.');
     }
 
     const updated = await orderFlowRepository.updateFlow(row.id, {
@@ -345,6 +359,7 @@ export const orderFlowService = {
               )
             : undefined,
       stopIf: input.stopIf,
+      cancelOnNo: input.cancelOnNo,
     });
     return toDetail(updated);
   },

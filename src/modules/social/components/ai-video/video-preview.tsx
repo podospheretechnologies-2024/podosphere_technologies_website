@@ -14,10 +14,13 @@ export function VideoPreview({
   plan,
   picture,
   clipUrl,
+  photo,
 }: {
   plan: VideoPlan;
   picture: ImageBitmap | null;
   clipUrl: string | null;
+  /** The real-looking presenter, who stands still until the video is made. */
+  photo: ImageBitmap | null;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const clipRef = useRef<HTMLVideoElement>(null);
@@ -39,6 +42,7 @@ export function VideoPreview({
       drawVideoFrame(ctx, {
         look: plan.look,
         time,
+        seconds,
         mouth: mouthAt(mouth, time),
         captions: plan.captions,
         backdrop: clipReady
@@ -46,6 +50,7 @@ export function VideoPreview({
           : picture
             ? { image: picture, width: picture.width, height: picture.height }
             : null,
+        person: photo && { image: photo, width: photo.width, height: photo.height },
       });
     };
 
@@ -92,7 +97,7 @@ export function VideoPreview({
       clip?.pause();
       void audio.close();
     };
-  }, [plan, picture, clipUrl, playing, mouth]);
+  }, [plan, picture, clipUrl, photo, playing, mouth]);
 
   return (
     <div className="space-y-2">
