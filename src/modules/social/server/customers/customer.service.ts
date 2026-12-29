@@ -9,6 +9,7 @@ import { deleteClientVoices } from '../ai-media/delete-voice';
 import { planService } from '../billing/plan.service';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { logAudit } from '@/shared/server/audit.service';
+import { creatorRemovalService } from '../creators/creator-removal.service';
 import { advanceOnboardingStep } from './onboarding-progress';
 import {
   CHANNEL_MAPPING_SELECT,
@@ -406,6 +407,7 @@ export const customerService = {
    * Admin soft-delete: hide the client from the agency list, unlink channels/ads so they can be
    * reassigned, and kill portal/magic-link access. Does NOT disconnect Meta/Google tokens or
    * wipe posts/media — those stay on the org as unlinked history.
+   * What was agreed with creators is deleted: their contact details must not outlive the work.
    */
   async softDeleteClient(organizationId: string, customerId: string) {
     const customer = await prisma.socialCustomer.findFirst({
@@ -440,6 +442,8 @@ export const customerService = {
         where: { organizationId, customerId, disabledAt: null },
         data: { disabledAt: now, tokenVersion: { increment: 1 } },
       });
+      // Other people's contact details and terms: with the client gone, nobody can see or delete them.
+      await creatorRemovalService.forgetClient(tx, organizationId, customerId);
       await tx.socialCustomer.update({
         where: { id: customerId },
         // Free the portal id so the Operations portal can link another client to it.

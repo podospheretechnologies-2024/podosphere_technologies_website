@@ -7,13 +7,15 @@ import { Button } from './button';
 type ModalSize = 'md' | 'lg' | 'xl' | 'full';
 
 const BOX = 'm-auto max-h-[90vh] w-full rounded-xl border';
+const DRAWER = 'my-0 mr-0 ml-auto h-dvh max-h-dvh w-full border';
+// The whole screen of a phone. The content fills the height and scrolls by itself.
+const FULL =
+  'm-0 h-dvh max-h-none w-screen max-w-none sm:m-auto sm:h-[92vh] sm:w-[94vw] sm:max-w-5xl sm:rounded-xl sm:border';
 
-const sizeClasses: Record<ModalSize, string> = {
-  md: `${BOX} max-w-lg`,
-  lg: `${BOX} max-w-3xl`,
-  xl: `${BOX} max-w-7xl`,
-  // The whole screen of a phone. The content fills the height and scrolls by itself.
-  full: 'm-0 h-dvh max-h-none w-screen max-w-none sm:m-auto sm:h-[92vh] sm:w-[94vw] sm:max-w-5xl sm:rounded-xl sm:border',
+const maxWidth: Record<Exclude<ModalSize, 'full'>, string> = {
+  md: 'max-w-lg',
+  lg: 'max-w-3xl',
+  xl: 'max-w-7xl',
 };
 
 interface ModalProps {
@@ -21,6 +23,8 @@ interface ModalProps {
   title: string;
   description?: string;
   size?: ModalSize;
+  /** "right" is a drawer over the full height; on a phone it fills the screen. */
+  placement?: 'center' | 'right';
   onClose: () => void;
   /**
    * Asked before the dialog closes by itself: ✕, Escape or a click next to it. False keeps it
@@ -70,6 +74,7 @@ export function Modal({
   title,
   description,
   size = 'md',
+  placement = 'center',
   onClose,
   mayClose,
   children,
@@ -98,10 +103,14 @@ export function Modal({
       onKeyDown={handlers.onKeyDown}
       className={cn(
         'border-border bg-surface text-foreground p-0 backdrop:bg-black/50',
-        sizeClasses[size]
+        size === 'full' ? FULL : cn(placement === 'right' ? DRAWER : BOX, maxWidth[size])
       )}
     >
-      <div className={isFull ? 'flex h-full flex-col p-3 sm:p-5' : 'p-6'}>
+      <div
+        className={
+          isFull ? 'flex h-full flex-col p-3 sm:p-5' : placement === 'right' ? 'p-4 sm:p-6' : 'p-6'
+        }
+      >
         <div className={cn('flex items-start justify-between gap-4', isFull ? 'mb-3' : 'mb-5')}>
           <div className="min-w-0">
             <h2 className={cn('text-lg font-semibold', isFull && 'truncate')}>{title}</h2>

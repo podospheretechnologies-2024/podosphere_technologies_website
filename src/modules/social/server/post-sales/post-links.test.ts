@@ -153,6 +153,16 @@ describe('links to the store in a published post', () => {
     expect(new Set([first, ...others]).size).toBe(4);
   });
 
+  it('leaves the link of a creator in a post, so its orders still count for them', async () => {
+    saved().push({
+      ...{ id: 'c', organizationId: 'org-a', customerId: 'client-a', code: 'creator1' },
+      ...{ kind: 'creator', targetUrl: PAGE, deletedAt: null, postGroup: null },
+    });
+    const text = 'Go https://app.test/l/creator1';
+    expect(await publish(text)).toBe(text);
+    expect(saved()).toHaveLength(1);
+  });
+
   it('swaps a pasted short link of this client for the post’s own', async () => {
     const pasted = {
       ...{ id: 'old', organizationId: 'org-a', customerId: 'client-a', code: 'pasted12' },
