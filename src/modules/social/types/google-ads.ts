@@ -1,4 +1,11 @@
-import type { AdsAdItem, AdsAdSetItem, AdsCampaignItem, AdsDailyPoint, AdsTotals } from './ads';
+import type {
+  AdsAdItem,
+  AdsAdSetItem,
+  AdsCampaignItem,
+  AdsDailyPoint,
+  AdsTotals,
+  SavedInfo,
+} from './ads';
 
 export interface GoogleAdsAccountItem {
   /** Customer id, digits only (e.g. "1234567890"). */
@@ -37,10 +44,12 @@ export interface GoogleAdsCampaignItem extends AdsCampaignItem {
 }
 
 /** Same shape the Meta overview uses, so tables and totals can share formatting. */
-export interface GoogleAdsOverview {
+export interface GoogleAdsOverview extends SavedInfo {
   account: GoogleAdsAccountItem;
   since: string;
   until: string;
+  /** First saved day, when that is later than `since`: the days before it are missing. */
+  savedFrom: string | null;
   totals: AdsTotals;
   daily: AdsDailyPoint[];
   campaigns: GoogleAdsCampaignItem[];
@@ -148,7 +157,9 @@ export interface GoogleAdsReportRows {
 
 export type GoogleAdsReportView = keyof GoogleAdsReportRows;
 
-export interface GoogleAdsReport<V extends GoogleAdsReportView = GoogleAdsReportView> {
+export interface GoogleAdsReport<
+  V extends GoogleAdsReportView = GoogleAdsReportView,
+> extends SavedInfo {
   rows: GoogleAdsReportRows[V][];
   /** What the person has to know about these rows, e.g. that there are more. */
   note: string | null;
