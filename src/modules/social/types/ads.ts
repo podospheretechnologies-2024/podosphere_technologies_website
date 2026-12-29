@@ -335,9 +335,16 @@ export interface AdsOverview {
   liveAds: AdsLiveAd[];
 }
 
-export type AdsChangeAction = 'status' | 'budget' | 'rename' | 'duplicate' | 'create_lead_campaign';
-/** `campaign`, `adset` and `ad` can run; a creative and an image cost nothing. */
-export type AdsCreatedLevel = 'campaign' | 'adset' | 'ad' | 'creative' | 'image';
+export type AdsChangeAction =
+  | 'status'
+  | 'budget'
+  | 'rename'
+  | 'duplicate'
+  | 'create_lead_campaign'
+  /** Google: a search term as a negative keyword. */
+  | 'exclude_term';
+/** `campaign`, `adset` and `ad` can run; a creative, an image and a negative keyword cost nothing. */
+export type AdsCreatedLevel = 'campaign' | 'adset' | 'ad' | 'creative' | 'image' | 'negative';
 
 export interface AdsCreatedObject {
   level: AdsCreatedLevel;
@@ -355,7 +362,7 @@ export interface AdsChangeLogItem {
   before: Record<string, unknown>;
   after: Record<string, unknown>;
   created: AdsCreatedObject[];
-  /** `unsure`: no clear answer from Meta, or never finished. */
+  /** `unsure`: no clear answer from Meta or Google, or never finished. */
   result: 'ok' | 'failed' | 'partial' | 'unsure';
   error: string | null;
   createdAt: string;

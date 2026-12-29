@@ -61,7 +61,7 @@ export async function groupsApprovedByClient(
 }
 
 /** `portalDecide` stores this when a client rejects without a reason. */
-const REJECTED_WITHOUT_REASON = 'Changes requested by client';
+export const REJECTED_WITHOUT_REASON = 'Changes requested by client';
 
 export interface ClientViewRow {
   group: string;

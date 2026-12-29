@@ -12,6 +12,7 @@ import type {
 import { ProviderMark } from '../../channels/provider-mark';
 import {
   ChannelPostFrame,
+  mediaFormat,
   PlainPostFrame,
   type FrameChannel,
   type FrameContent,
@@ -45,7 +46,7 @@ export function PostPreviewTabs({ item }: { item: PortalPostItem }) {
   const Frame = item.group ? ChannelPostFrame : PlainPostFrame;
   const vertical =
     ['instagram', 'facebook', 'linkedin'].includes(baseProvider(channel.provider)) &&
-    ['reel', 'story'].includes(channel.media[0]?.format ?? 'post');
+    ['reel', 'story'].includes(mediaFormat(main.media));
   const files = item.group ? [channel, ...channel.comments].flatMap((part) => part.media) : [];
 
   return (

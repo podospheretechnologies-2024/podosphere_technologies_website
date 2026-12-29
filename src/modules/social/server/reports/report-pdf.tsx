@@ -32,8 +32,8 @@ export interface MonthlyReportPdfData {
     inboxThreads: number;
     socialReach: number;
     socialImpressions: number;
-    /** One amount per currency. */
-    adSpend: MoneyPart[];
+    /** One amount per currency; null when the client may not see what the ads cost. */
+    adSpend: MoneyPart[] | null;
     adImpressions: number;
     adClicks: number;
     adLeads: number;
@@ -173,13 +173,21 @@ function MonthlyClientReportDocument({
   const cards = [
     card('Published posts', 'publishedPosts'),
     card('Leads', 'leads'),
-    card('Inbox threads', 'inboxThreads'),
-    card('Social reach', 'socialReach'),
-    card('Social impressions', 'socialImpressions'),
-    ['Ad spend', formatMoney(metrics.adSpend), beforeMoneyText(metrics.adSpend, previous?.adSpend)],
-    card('Ad impressions', 'adImpressions'),
+    card('Chats and comments', 'inboxThreads'),
+    card('People reached', 'socialReach'),
+    card('Times shown', 'socialImpressions'),
+    ...(metrics.adSpend
+      ? [
+          [
+            'Ad spend',
+            formatMoney(metrics.adSpend),
+            beforeMoneyText(metrics.adSpend, previous?.adSpend),
+          ] as const,
+        ]
+      : []),
+    card('Ads: times shown', 'adImpressions'),
     [
-      'Ad clicks / leads',
+      'Ads: clicks / leads',
       `${formatNumber(metrics.adClicks)} / ${formatNumber(metrics.adLeads)}`,
       clicks === null
         ? null

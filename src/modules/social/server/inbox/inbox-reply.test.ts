@@ -182,6 +182,21 @@ describe('inboxService.reply', () => {
     expect(threadUpdate.mock.calls[1][0].data.autoPausedAt).toBeInstanceOf(Date);
   });
 
+  it.each([4, 613, 80002])(
+    'knows code %s as "too fast", so it can be tried later',
+    async (code) => {
+      threadFindFirst.mockResolvedValue(chat([inbound('comment', 'c-1', 1)]));
+      fetchMock.mockResolvedValue(
+        new Response(JSON.stringify({ error: { message: 'Limit exceeded', code } }), {
+          status: 400,
+        })
+      );
+      await expect(inboxService.reply(scope, 'thread-1', 'Hi')).rejects.toMatchObject({
+        status: 429,
+      });
+    }
+  );
+
   it('marks the channel for reconnect when Meta says its token is dead', async () => {
     threadFindFirst.mockResolvedValue(chat([inbound('dm', 'mid-1', 1)], { kind: 'dm' }));
     fetchMock.mockImplementation(async () =>

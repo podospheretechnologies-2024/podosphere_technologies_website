@@ -10,6 +10,7 @@ export function ChangePortalPasswordForm({ requireCurrent }: { requireCurrent: b
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [changed, setChanged] = useState(false);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -26,12 +27,25 @@ export function ChangePortalPasswordForm({ requireCurrent }: { requireCurrent: b
           passwordConfirmation: form.get('passwordConfirmation'),
         }),
       });
+      if (requireCurrent) {
+        setChanged(true);
+        return;
+      }
       router.replace(result.redirectTo);
       router.refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update password.');
       setPending(false);
     }
+  }
+
+  if (changed) {
+    return (
+      <p role="status" className="text-sm font-medium">
+        Your password is changed. You stay signed in here, and are signed out on every other phone or
+        computer.
+      </p>
+    );
   }
 
   return (

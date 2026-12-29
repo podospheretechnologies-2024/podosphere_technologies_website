@@ -17,6 +17,7 @@ import { resolveOrgBranding } from '@/shared/server/org-branding';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { legal } from '@/modules/marketing/config/legal';
 import { planOrDefault } from '../../config/plans';
+import { isPortalAdSpendVisible, parsePortalTabsConfig } from '../../config/portal-tabs';
 import { formatMoneyParts, moneyParts } from '../../lib/money-parts';
 import { aiSettingsService } from '../ai/ai-settings.service';
 import { brandKitService } from '../ai/brand-kit.service';
@@ -250,6 +251,11 @@ async function adTotals(
   };
 }
 
+/** A report is for the client, so it follows the client's own "ad spend" switch. */
+function showsAdSpend(customer: { portalTabs: unknown } | null): boolean {
+  return isPortalAdSpendVisible({ portalTabs: parsePortalTabsConfig(customer?.portalTabs) });
+}
+
 /**
  * The month before `period`. While `period` is still running only the same days are taken, so a
  * month of ten days is never held against a full one.
@@ -284,16 +290,20 @@ async function monthMetrics({
   adAccounts,
   period,
   timeZone,
+  showSpend,
 }: {
   where: ScopeWhere;
   integrationIds: string[];
   adAccounts: { id: string; currency: string }[];
   period: ReportPeriod;
   timeZone: string;
+  /** False: the client may not see what the ads cost, so it is not in the report at all. */
+  showSpend: boolean;
 }) {
   const instants = periodInstants(period, timeZone);
   const [publishedPosts, leads, inboxThreads, insightRows, ads] = await Promise.all([
-    prisma.socialPost.count({
+    // A post on two channels is two rows with the same group, and one post for the client.
+    prisma.socialPost.findMany({
       where: {
         ...where,
         state: 'PUBLISHED',
@@ -301,6 +311,8 @@ async function monthMetrics({
         deletedAt: null,
         publishDate: instants,
       },
+      distinct: ['group'],
+      select: { group: true },
     }),
     countLeads(where, period, timeZone),
     prisma.socialInboxThread.count({
@@ -328,12 +340,12 @@ async function monthMetrics({
   const valueOf = (name: string | undefined) => (name ? (insightMap.get(name) ?? 0) : 0);
   return {
     metrics: {
-      publishedPosts,
+      publishedPosts: publishedPosts.length,
       leads,
       inboxThreads,
       socialReach: valueOf(reachMetric),
       socialImpressions: valueOf(impressionsMetric),
-      adSpend: ads.spend,
+      adSpend: showSpend ? ads.spend : null,
       adImpressions: ads.impressions,
       adClicks: ads.clicks,
       adLeads: ads.leads,
@@ -506,7 +518,11 @@ async function whatsAppReport(
     if (!(await agencyWhatsAppService.monthlyReportTarget(organizationId, customerId))) return null;
 
     const where = scopeWhere({ organizationId, customerIds: [customerId] });
-    const [formLeads, adAccounts] = await Promise.all([
+    const [customer, formLeads, adAccounts] = await Promise.all([
+      prisma.socialCustomer.findFirst({
+        where: { id: customerId, organizationId },
+        select: { portalTabs: true },
+      }),
       countLeads(where, report, await orgTimeZone(organizationId)),
       prisma.adAccount.findMany({
         where: { ...where, isAgencyAccount: false },
@@ -514,6 +530,7 @@ async function whatsAppReport(
       }),
     ]);
     const ads = await adTotals(adAccounts, report);
+    const spend = showsAdSpend(customer) ? ads.spend : null;
     const leads = formLeads || ads.leads;
     return await agencyWhatsAppService.sendMonthlyReport({
       organizationId,
@@ -523,10 +540,10 @@ async function whatsAppReport(
       periodLabel: periodLabel(periodStart, periodEnd),
       pdfUrl: report.pdfUrl,
       leads,
-      spend: ads.spend,
+      spend,
       costPerLead:
-        leads > 0 && ads.spend.length === 1
-          ? [{ currency: ads.spend[0].currency, amount: ads.spend[0].amount / leads }]
+        leads > 0 && spend?.length === 1
+          ? [{ currency: spend[0].currency, amount: spend[0].amount / leads }]
           : [],
     });
   } catch (error) {
@@ -852,7 +869,7 @@ export const reportService = {
     const [customer, organization, integrations, adAccounts] = await Promise.all([
       prisma.socialCustomer.findFirst({
         where: { id: customerId, organizationId, deletedAt: null },
-        select: { id: true, name: true, createdAt: true },
+        select: { id: true, name: true, createdAt: true, portalTabs: true },
       }),
       prisma.organization.findUnique({
         where: { id: organizationId },
@@ -874,7 +891,14 @@ export const reportService = {
 
     const integrationIds = integrations.map((row) => row.id);
     const metricsOf = (month: ReportPeriod) =>
-      monthMetrics({ where, integrationIds, adAccounts, period: month, timeZone });
+      monthMetrics({
+        where,
+        integrationIds,
+        adAccounts,
+        period: month,
+        timeZone,
+        showSpend: showsAdSpend(customer),
+      });
     const before = monthBefore(period, todayIn(timeZone));
     const [{ metrics }, earlier, full] = await Promise.all([
       metricsOf(period),
@@ -884,7 +908,9 @@ export const reportService = {
     const previous = previousMetrics(earlier, daysLabel(before), full);
 
     // "Rs": this text goes into the PDF, whose font has no rupee sign.
-    const adSpendText = formatMoneyParts(metrics.adSpend).replaceAll('₹', 'Rs ') || 'no ad account';
+    const adSpendText =
+      metrics.adSpend &&
+      (formatMoneyParts(metrics.adSpend).replaceAll('₹', 'Rs ') || 'no ad account');
     const facts = [
       `Client: ${customer.name}`,
       `Period: ${periodStart.toISOString()} to ${periodEnd.toISOString()}`,
@@ -893,7 +919,7 @@ export const reportService = {
       `Inbox threads: ${metrics.inboxThreads}`,
       `Social reach: ${metrics.socialReach}`,
       `Social impressions: ${metrics.socialImpressions}`,
-      `Ad spend: ${adSpendText}`,
+      ...(adSpendText ? [`Ad spend: ${adSpendText}`] : []),
       `Ad impressions: ${metrics.adImpressions}`,
       `Ad clicks: ${metrics.adClicks}`,
       `Ad leads: ${metrics.adLeads}`,
@@ -901,7 +927,7 @@ export const reportService = {
     ].join('\n');
 
     let title = `Monthly report — ${customer.name}`;
-    let body = `Published posts: ${metrics.publishedPosts}. Leads: ${metrics.leads}. Inbox threads: ${metrics.inboxThreads}. Ad spend: ${adSpendText}.`;
+    let body = `Published posts: ${metrics.publishedPosts}. Leads: ${metrics.leads}. Inbox threads: ${metrics.inboxThreads}.${adSpendText ? ` Ad spend: ${adSpendText}.` : ''}`;
     if (await isAiReady(scope)) {
       try {
         const written = await askClaude({

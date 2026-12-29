@@ -20,6 +20,10 @@ export const GROWTH_JOB = {
   sheetDrafts: 'growth.contentSheet.drafts',
   /** Missing daily and weekly report drafts of every client that has them switched on (scheduler). */
   periodReports: 'growth.reports.period',
+  /** Orders of every connected store matched to posts (scheduler). */
+  syncAllPostSales: 'growth.postSales.syncAll',
+  /** The same for one store that was not finished. data: { storeId } */
+  syncPostSales: 'growth.postSales.syncStore',
 } as const;
 
 let queue: Queue | undefined;
@@ -45,6 +49,10 @@ export async function enqueueStoreSync(storeId: string) {
 
 export async function enqueueGa4Sync(propertyRowId: string) {
   await getGrowthQueue().add(GROWTH_JOB.syncGa4Property, { propertyRowId }, { jobId: `ga4-sync-${propertyRowId}-${Date.now()}` });
+}
+
+export async function enqueuePostSalesSync(storeId: string) {
+  await getGrowthQueue().add(GROWTH_JOB.syncPostSales, { storeId }, { jobId: `post-sales-${storeId}-${Date.now()}` });
 }
 
 export async function closeGrowthQueue() {

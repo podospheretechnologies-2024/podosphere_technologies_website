@@ -13,8 +13,8 @@ const client = (id: string) => ({
 const rights = { draft: true, publish: true, adsView: true };
 
 vi.mock('swr', () => ({
-  default: ([url]: [string]) => ({
-    data: url === '/api/social/clients' ? [client('a'), client('b')] : undefined,
+  default: (key: [string] | null) => ({
+    data: key?.[0] === '/api/social/clients' ? [client('a'), client('b')] : undefined,
     mutate: vi.fn(),
   }),
   useSWRConfig: () => ({ mutate: vi.fn() }),
@@ -33,6 +33,10 @@ vi.mock('@/modules/social/hooks/use-client-scope', () => ({
     ],
   }),
 }));
+const workspace = vi.hoisted(() => ({ role: 'ADMIN' }));
+vi.mock('@/modules/social/components/shell/workspace-role-context', () => ({
+  useWorkspaceRole: () => workspace,
+}));
 vi.mock('@/modules/social/components/clients/portal-access-modal', () => ({
   PortalAccessModal: () => null,
 }));
@@ -40,16 +44,37 @@ vi.mock('@/modules/social/components/clients/portal-access-modal', () => ({
 import ClientsPage from './page';
 
 describe('Clients page', () => {
-  const page = renderToStaticMarkup(createElement(ClientsPage));
-  const rows = page.split('<tr').slice(2);
+  const render = (role: string) => {
+    workspace.role = role;
+    return renderToStaticMarkup(createElement(ClientsPage));
+  };
+  const rowsOf = (html: string) => html.split('<tr').slice(2);
+  const page = render('ADMIN');
 
-  it('offers the client’s way in only for clients this person may approve for', () => {
-    const buttons = ['Copy Magic Link', 'Login as client', 'Revoke link'];
-    expect(rows.map((row) => buttons.filter((label) => row.includes(label)))).toEqual([
-      buttons,
-      [],
-    ]);
-    expect(rows.every((row) => row.includes('Edit links'))).toBe(true);
+  it.each(['ADMIN', 'MEMBER'])(
+    'offers the client’s way in only for clients this %s may approve for',
+    (role) => {
+      const buttons = [
+        'Portal access',
+        'Portal control',
+        'Copy Magic Link',
+        'Login as client',
+        'Revoke link',
+      ];
+      expect(
+        rowsOf(render(role)).map((row) => buttons.filter((label) => row.includes(label)))
+      ).toEqual([buttons, []]);
+    }
+  );
+
+  it('offers what only an admin can do to admins alone', () => {
+    const buttons = ['Edit links', 'Onboard', 'Save as template', 'Delete'];
+    const offered = (role: string) =>
+      rowsOf(render(role)).map((row) => buttons.filter((label) => row.includes(label)));
+    expect(offered('ADMIN')).toEqual([buttons, buttons]);
+    expect(offered('MEMBER')).toEqual([[], []]);
+    expect(page).toContain('Add Client');
+    expect(render('MEMBER')).not.toContain('Add Client');
   });
 
   it('lets a narrow screen scroll sideways to the buttons', () => {

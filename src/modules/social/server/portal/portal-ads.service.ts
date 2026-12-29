@@ -14,7 +14,10 @@ export type PortalAdsCampaign = {
   currency: string;
   impressions: number;
   clicks: number;
+  /** On Google every result the account counts, on Meta only leads. */
   leads: number;
+  /** Null on Google, which does not tell sales from other results. */
+  purchases: number | null;
 };
 
 export type PortalAdsSummary = {
@@ -36,9 +39,10 @@ export type PortalAdsSummary = {
   google: {
     accounts: { name: string; currency: string }[];
     spend: number | null;
-    impressions: number;
-    clicks: number;
-    conversions: number;
+    /** Null, like the rest, while Google did not answer: that is not zero. */
+    impressions: number | null;
+    clicks: number | null;
+    conversions: number | null;
     campaigns: PortalAdsCampaign[];
     error: string | null;
   };
@@ -84,14 +88,7 @@ export const portalAdsService = {
     const showSpend =
       opts?.showSpend !== undefined
         ? opts.showSpend
-        : isPortalAdSpendVisible({
-            hasChannels: true,
-            hasAds: metaAccounts.length > 0 || googleAccounts.length > 0,
-            hasShopify: false,
-            hasLeadSources: true,
-            hasWhatsApp: false,
-            portalTabs: parsePortalTabsConfig(customer?.portalTabs),
-          });
+        : isPortalAdSpendVisible({ portalTabs: parsePortalTabsConfig(customer?.portalTabs) });
 
     const accountIds = metaAccounts.map((row) => row.id);
     let spend: number | null = showSpend ? 0 : null;
@@ -131,6 +128,7 @@ export const portalAdsService = {
             impressions: true,
             clicks: true,
             leads: true,
+            purchases: true,
           },
           orderBy: { _sum: { spend: 'desc' } },
           take: 10,
@@ -175,6 +173,7 @@ export const portalAdsService = {
           impressions: Number(row._sum.impressions ?? 0),
           clicks: row._sum.clicks ?? 0,
           leads: row._sum.leads ?? 0,
+          purchases: row._sum.purchases ?? 0,
         });
       }
     }
@@ -183,9 +182,9 @@ export const portalAdsService = {
       showSpend && spend != null && leads > 0 ? Math.round((spend / leads) * 100) / 100 : null;
 
     let googleSpend: number | null = showSpend ? 0 : null;
-    let googleImpressions = 0;
-    let googleClicks = 0;
-    let googleConversions = 0;
+    let googleImpressions: number | null = 0;
+    let googleClicks: number | null = 0;
+    let googleConversions: number | null = 0;
     const googleCampaigns: PortalAdsCampaign[] = [];
     let googleError: string | null = null;
 
@@ -214,12 +213,13 @@ export const portalAdsService = {
             impressions: campaign.impressions,
             clicks: campaign.clicks,
             leads: campaign.leads,
+            purchases: null,
           });
         }
       } catch (error) {
         googleError =
           error instanceof Error ? error.message : 'Could not load Google Ads right now';
-        googleSpend = showSpend ? null : null;
+        googleSpend = googleImpressions = googleClicks = googleConversions = null;
       }
     }
 

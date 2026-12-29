@@ -238,7 +238,7 @@ function adsOfTheDay(input: ReportInput, mode: Mode, money: (value: number) => s
     mode === 'leads' ? campaign.leads : campaign.purchases;
   if (mode !== 'leads' && now.adPurchases && now.adRevenue !== null) {
     const spent = sum(campaigns, (campaign) => campaign.spend);
-    const each = divide(spent, now.adPurchases);
+    const each = now.spend === null ? null : divide(spent, now.adPurchases);
     lines.push(
       `Meta counts ${plural(now.adPurchases, 'purchase')} worth ${money(now.adRevenue)} from the ads${each === null ? '' : `, at ${money(each)} each`}.`
     );
@@ -419,9 +419,11 @@ function sourceLine(input: ReportInput, mode: Mode): string {
     ...(input.hasMetaAds ? ['Meta'] : []),
     ...(input.hasGoogleAds ? ['Google Ads'] : []),
   ].join(' and ');
-  if (ads && (now.spend !== null || now.leads !== null)) {
-    parts.push(`${mode === 'leads' ? 'Leads and ad spend' : 'Ad spend'}: ${ads}.`);
-  }
+  const shown = [
+    ...(mode === 'leads' && now.leads !== null ? ['leads'] : []),
+    ...(now.spend === null ? [] : ['ad spend']),
+  ].join(' and ');
+  if (ads && shown) parts.push(`${shown[0].toUpperCase()}${shown.slice(1)}: ${ads}.`);
   if (mode !== 'sales' && input.periods[0].sessions !== null) {
     parts.push(`Visits: Google Analytics${input.visitsStillCounting ? ', still counting' : ''}.`);
   }

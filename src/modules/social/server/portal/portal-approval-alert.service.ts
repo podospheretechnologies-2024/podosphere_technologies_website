@@ -2,6 +2,7 @@ import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
 import { sendNotificationEmail } from '@/shared/server/mailer';
+import { remindedWithinADay } from '../../lib/approval-reminder';
 import { approvalService } from '../approvals/approval.service';
 import { agencyWhatsAppService } from '../whatsapp/agency-whatsapp.service';
 import { toWaId } from '../whatsapp/wa-id';
@@ -13,9 +14,9 @@ function portalUrl(): string {
 type AlertApprover = { id: string; passwordHash: string | null };
 
 /** The portal needs a login, so an approver without a password gets their own one-time link. */
-function approverLink(approver: AlertApprover): Promise<string> {
+function approverLink(approver: AlertApprover, path = ''): Promise<string> {
   return approver.passwordHash
-    ? Promise.resolve(portalUrl())
+    ? Promise.resolve(`${portalUrl()}${path}`)
     : approvalService.generateMagicLink(approver.id);
 }
 
@@ -27,7 +28,11 @@ function enabledApprovers(organizationId: string, customerId: string) {
 }
 
 export const portalApprovalAlertService = {
-  /** Email every enabled approver what is waiting. True when at least one email went out. */
+  /**
+   * Email every enabled approver what is waiting. True when at least one email went out.
+   * `reminder` is the email of the WhatsApp reminder switch; clients with the reminder by email and
+   * chat get that from approval-reminder.service instead.
+   */
   async emailApprovers(
     organizationId: string,
     customerId: string,
@@ -37,7 +42,7 @@ export const portalApprovalAlertService = {
       enabledApprovers(organizationId, customerId),
       prisma.socialCustomer.findFirst({
         where: { id: customerId, organizationId, deletedAt: null },
-        select: { name: true },
+        select: { name: true, approvalReminderEnabled: true, approvalReminderLastAt: true },
       }),
       prisma.socialPost.count({
         where: {
@@ -52,6 +57,14 @@ export const portalApprovalAlertService = {
     ]);
 
     if (waiting === 0) return false;
+    // The client has the reminder by email and chat: the WhatsApp reminder must not email them too.
+    if (
+      reminder &&
+      (customer?.approvalReminderEnabled ||
+        remindedWithinADay(customer?.approvalReminderLastAt ?? null, new Date()))
+    ) {
+      return false;
+    }
 
     const brand = customer?.name ?? 'your brand';
     const countLabel = waiting === 1 ? '1 post is' : `${waiting} posts are`;
@@ -81,6 +94,49 @@ export const portalApprovalAlertService = {
       }
     }
     return sent;
+  },
+
+  /**
+   * One email per enabled portal login about a document that was just sent. No WhatsApp: its approval
+   * message counts posts. The words fit a client who approves it and one whose Calendar is View only.
+   */
+  async emailDocument(
+    organizationId: string,
+    customerId: string,
+    document: { id: string; title: string; newVersion: boolean }
+  ): Promise<void> {
+    const [approvers, customer] = await Promise.all([
+      enabledApprovers(organizationId, customerId),
+      prisma.socialCustomer.findFirst({
+        where: { id: customerId, organizationId, deletedAt: null },
+        select: { name: true },
+      }),
+    ]);
+    if (!customer) return;
+    const title = document.newVersion
+      ? 'New version of a document to check'
+      : 'A document is ready for you to check';
+    for (const approver of approvers) {
+      if (!approver.email) continue;
+      try {
+        await sendNotificationEmail({
+          to: approver.email,
+          subject: `[Client portal] ${title}`,
+          title,
+          body: [
+            'Hi,',
+            `"${document.title}" for ${customer.name} is ready for you to check. Open the portal to read it.`,
+            ...(approver.passwordHash
+              ? []
+              : ['The button signs you in. It works once and expires after 3 days.']),
+          ].join('\n\n'),
+          actionUrl: await approverLink(approver, `/documents/${document.id}`),
+          actionLabel: 'Open the document',
+        });
+      } catch (err) {
+        console.error('[portal-alert] email soft-fail', err);
+      }
+    }
   },
 
   /**

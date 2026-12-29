@@ -66,7 +66,7 @@ export const socialSections = {
   leads: {
     label: 'Leads',
     href: `${SOCIAL_BASE_PATH}/leads`,
-    description: 'Lead-form submissions from connected Pages.',
+    description: 'People who filled in a lead form or wrote from an ad.',
   },
   reports: {
     label: 'Client reports',

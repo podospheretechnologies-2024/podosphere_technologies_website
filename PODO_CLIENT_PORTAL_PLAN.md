@@ -112,6 +112,9 @@ Built:
 Leftover ideas progress (2026-11-10):
 - ✅ WhatsApp/email approval alerts — email all enabled portal logins when a post hits CLIENT;
   optional `ClientApprover.phone` for WhatsApp soft-send (`portal-approval-alert.service.ts`).
+- ✅ Approval reminders by email and Chat tab — own switch per client, off by default
+  (`approval-reminder.service.ts`, rules and texts in `lib/approval-reminder.ts`). The WhatsApp
+  reminder keeps its own switch and stops emailing while this one is on.
 - ✅ Brand kit upload — `/portal/brand` tab (edit kit + upload images into that client's media).
 - ✅ Monthly report autopilot — already cron'd (`REPORT_JOB.scheduleMonthly`) + portal Reports tab.
 - Still later: ad creative approval, deeper multi-login UX, deeper mobile polish.

@@ -2,6 +2,7 @@
 
 import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
+import { safePortalPath } from '@/modules/social/lib/portal-path';
 import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import { AuthForm } from './auth-form';
 import { ClientLoginForm } from './client-login-form';
@@ -9,9 +10,12 @@ import { ClientLoginForm } from './client-login-form';
 type LoginTab = 'workspace' | 'client';
 
 export function LoginTabs() {
-  const problem = useSearchParams().get('error');
+  const searchParams = useSearchParams();
+  const problem = searchParams.get('error');
   const portalOff = problem === 'portal-off';
-  const [tab, setTab] = useState<LoginTab>(portalOff ? 'client' : 'workspace');
+  const [tab, setTab] = useState<LoginTab>(
+    portalOff || safePortalPath(searchParams.get('next')) ? 'client' : 'workspace'
+  );
 
   return (
     <div className="space-y-6">

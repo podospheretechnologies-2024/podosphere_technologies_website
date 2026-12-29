@@ -11,14 +11,9 @@ import {
   AI_CONSENT_PURPOSE_MAX_LENGTH,
   consentSentence,
 } from '../../config/ai-media';
-import { addConsent, aiMediaUrl, changeConsent } from '../../lib/ai-media.client';
+import { addConsent, changeConsent } from '../../lib/ai-media.client';
 import type { AiConsentItem } from '../../types/ai-media';
-
-const STATUS_LABEL: Record<AiConsentItem['status'], string> = {
-  waiting: 'Waiting for an admin',
-  approved: 'Approved',
-  withdrawn: 'Withdrawn',
-};
+import { ConsentRow } from './consent-row';
 
 export function ConsentsCard({
   clientId,
@@ -77,10 +72,10 @@ export function ConsentsCard({
   return (
     <Card className="space-y-4">
       <div>
-        <h2 className="text-sm font-semibold">Real people: recorded consent</h2>
+        <h2 className="text-sm font-semibold">Photos of real people: recorded consent</h2>
         <p className="text-muted-foreground mt-1 text-sm">
-          The ready-made presenters are drawings, so they need no consent. A clip from a photo of a
-          real person, the founder too, needs that person’s own recording first.
+          The ready-made presenters are not real people, so they need no consent. A clip from a
+          photo of a real person, the founder too, needs that person’s own recording first.
         </p>
       </div>
       {error && (
@@ -89,47 +84,14 @@ export function ConsentsCard({
         </p>
       )}
       {consents.map((consent) => (
-        <div key={consent.id} className="border-border space-y-2 rounded-lg border p-3">
-          <p className="text-sm font-medium break-words">
-            {consent.personName}{' '}
-            <span className="text-muted-foreground font-normal">
-              {STATUS_LABEL[consent.status]}
-            </span>
-          </p>
-          <p className="text-muted-foreground text-xs break-words">{consent.purpose}</p>
-          <video
-            controls
-            preload="none"
-            src={aiMediaUrl(clientId, `/consents/${consent.id}/recording`)}
-            className="h-28 rounded-lg bg-black"
-          />
-          <div className="flex flex-wrap gap-2">
-            {canApprove && consent.status === 'waiting' && (
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={() => void run(() => changeConsent(clientId, consent.id, 'approve'))}
-              >
-                I listened, approve
-              </Button>
-            )}
-            {consent.status !== 'withdrawn' && (
-              <Button
-                size="sm"
-                variant="danger-ghost"
-                disabled={busy}
-                onClick={() => void run(() => changeConsent(clientId, consent.id, 'withdraw'))}
-              >
-                Withdraw
-              </Button>
-            )}
-          </div>
-          {consent.status === 'withdrawn' && (
-            <p className="text-warning text-xs">
-              No new video can use this person. Also take down posts that already show them.
-            </p>
-          )}
-        </div>
+        <ConsentRow
+          key={consent.id}
+          clientId={clientId}
+          consent={consent}
+          canApprove={canApprove}
+          busy={busy}
+          onChange={(action) => void run(() => changeConsent(clientId, consent.id, action))}
+        />
       ))}
 
       <details className="border-border rounded-lg border p-3">

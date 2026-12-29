@@ -236,7 +236,8 @@ export function ClipForm({
 
       <MediaPicker
         open={pickerOpen}
-        alreadySelected={0}
+        alreadySelected={[]}
+        onePictureFor="the clip"
         onClose={() => setPickerOpen(false)}
         onInsert={(media) => {
           const picture = media.find((entry) => entry.type === 'image');

@@ -97,6 +97,20 @@ describe('daily report', () => {
     expect(row(report, 'Sales')?.[0]).toBe(0);
   });
 
+  it('names no cost at all when the client may not see ad spend', () => {
+    const { facts, lines } = buildPeriodReport(
+      input({
+        periods: [
+          numbers({ sales: 9000, orders: 6, adPurchases: 4, adRevenue: 6000 }),
+          numbers({ sales: 4000, orders: 4 }),
+        ],
+      })
+    );
+    expect(facts.table.rows.map((r) => r.label)).toEqual(['Sales', 'Orders', 'Average order']);
+    expect(facts.source).toBe('Sales and orders: Shopify, without cancelled orders.');
+    expect(lines.ads).toEqual(['Meta counts 4 purchases worth ₹6,000 from the ads.']);
+  });
+
   it('never divides sales by spend in another currency', () => {
     const report = buildPeriodReport(input({ sameCurrency: false, adCurrency: 'USD' }));
     const labels = report.facts.table.rows.map((r) => r.label);

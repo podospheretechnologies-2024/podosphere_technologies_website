@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MediaFormat } from '../../config/media';
+import { PostChangesPanel } from './post-changes-panel';
 import { ChannelPostFrame } from './post-frames';
 
 const html = (provider: string, format: MediaFormat, plain: boolean) =>
@@ -44,5 +45,113 @@ describe('ChannelPostFrame for clients', () => {
     expect(html('linkedin', 'post', false)).toContain('2,871 followers');
     expect(html('linkedin-page', 'post', false)).toContain('2,871 followers');
     expect(html('instagram', 'post', false)).toContain('Be the first to like this');
+  });
+});
+
+describe('a carousel whose first file is a reel in the library', () => {
+  it.each([
+    ['instagram', /1\/3/],
+    ['facebook', /a\.mp4[^]*b\.jpg[^]*c\.jpg/],
+    ['linkedin', /a\.mp4[^]*b\.jpg[^]*c\.jpg/],
+  ])('shows all slides on %s', (provider, expected) => {
+    const out = renderToStaticMarkup(
+      createElement(ChannelPostFrame, {
+        channel: {
+          name: 'Aroma Shop',
+          username: null,
+          picture: null,
+          providerIdentifier: provider,
+          providerName: provider,
+        },
+        main: {
+          key: 'main',
+          content: 'Three looks',
+          media: [
+            { id: 'a', url: '/a.mp4', type: 'video', format: 'reel', alt: null },
+            { id: 'b', url: '/b.jpg', type: 'image', format: 'post', alt: null },
+            { id: 'c', url: '/c.jpg', type: 'image', format: 'post', alt: null },
+          ],
+        },
+        comments: [],
+        plain: true,
+      })
+    );
+    expect(out).toMatch(expected);
+  });
+});
+
+describe('Instagram carousel', () => {
+  const slide = (id: string, type: 'image' | 'video' = 'image') => ({
+    id,
+    url: `/${id}`,
+    type,
+    format: 'post' as const,
+    alt: null,
+  });
+  const frame = (media: ReturnType<typeof slide>[]) =>
+    renderToStaticMarkup(
+      createElement(ChannelPostFrame, {
+        channel: {
+          name: 'Aroma Shop',
+          username: null,
+          picture: null,
+          providerIdentifier: 'instagram',
+          providerName: 'Instagram',
+        },
+        main: { key: 'main', content: '', media },
+        comments: [],
+        plain: true,
+      })
+    );
+
+  it('puts every slide in a strip a finger can swipe, with arrows and dots', () => {
+    const out = frame([slide('a.jpg'), slide('b.mp4', 'video'), slide('c.jpg')]);
+    expect(out).toMatch(/snap-x[^"]*snap-mandatory/);
+    expect(out.match(/aria-roledescription="slide"/g)).toHaveLength(3);
+    for (const url of ['/a.jpg', '/b.mp4', '/c.jpg']) expect(out).toContain(`src="${url}"`);
+    expect(out).toContain('aria-label="Next slide"');
+    expect(out).toContain('aria-label="Go to slide 3"');
+  });
+
+  it('stays a plain picture with one file', () => {
+    expect(frame([slide('a.jpg')])).not.toMatch(/snap-x|Next slide/);
+  });
+});
+
+describe('what changed', () => {
+  it('marks the slide the client asked about in the version they had, not in the new one', () => {
+    const file = (url: string, mark?: 'moved') => ({
+      url,
+      type: 'image' as const,
+      format: 'post' as const,
+      alt: null,
+      ...(mark ? { mark } : {}),
+    });
+    const out = renderToStaticMarkup(
+      createElement(PostChangesPanel, {
+        viewer: 'client',
+        formatDate: String,
+        changes: {
+          asked: { text: 'Put it last', at: '2027-01-01T00:00:00Z', slide: 1 },
+          added: [],
+          removed: [],
+          channels: [
+            {
+              channels: 'YouTube',
+              media: {
+                before: [file('/a.jpg'), file('/b.jpg')],
+                now: [file('/b.jpg', 'moved'), file('/a.jpg', 'moved')],
+              },
+              details: { before: [], now: [{ label: 'Title', value: 'New title' }] },
+            },
+          ],
+        },
+      })
+    );
+    const [before, now] = out.split('>Now<');
+    expect(before).toContain('(asked)');
+    expect(now).not.toContain('(asked)');
+    expect(now).toContain('2 Moved');
+    expect(out).toContain('Title: New title');
   });
 });

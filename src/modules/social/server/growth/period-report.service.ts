@@ -7,6 +7,7 @@ import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { Prisma, type SocialPeriodReport } from '@/generated/prisma/client';
 import { PUBLISHED_POST_TYPE_VALUES } from '../../config/published-posts';
 import { hasHold, isOnHold } from '../../config/hold';
+import { isPortalAdSpendVisible, parsePortalTabsConfig } from '../../config/portal-tabs';
 import { dayIn } from '../../lib/portal-calendar';
 import type {
   PeriodReport,
@@ -60,7 +61,7 @@ const NO_NUMBERS: PeriodNumbers = {
 };
 
 /** One period of the desk's own overview, without the numbers of a source that is not complete. */
-export function numbersOf(data: Overview, sources: ReportSources): PeriodNumbers {
+export function numbersOf(data: Overview, sources: ReportSources, showSpend = true): PeriodNumbers {
   const t = data.totals;
   const covers = (name: SourceName) => sources.covers(name, data.range.from);
   const shop = covers('Shopify');
@@ -75,7 +76,7 @@ export function numbersOf(data: Overview, sources: ReportSources): PeriodNumbers
     sales: shop ? t.sales : null,
     orders: shop ? t.orders : null,
     sessions: visits ? t.sessions : null,
-    spend: allAds ? t.spend : null,
+    spend: allAds && showSpend ? t.spend : null,
     adPurchases: meta ? t.metaPurchases : null,
     adRevenue: meta ? t.metaRevenue : null,
     leads: allAds ? Math.round((t.metaLeads ?? 0) + (t.googleConversions ?? 0)) : null,
@@ -348,7 +349,11 @@ async function load(
     overview(gc, { preset: 'custom', from: start, to: end });
   const month = daily ? null : monthRanges(to);
 
-  const [now, before, other, monthNow, monthBefore, summary] = await Promise.all([
+  const [customer, now, before, other, monthNow, monthBefore, summary] = await Promise.all([
+    prisma.socialCustomer.findFirst({
+      where: { id: customerId, organizationId },
+      select: { portalTabs: true },
+    }),
     read(from, to),
     daily ? read(shiftDay(to, -1), shiftDay(to, -1)) : read(shiftDay(from, -7), shiftDay(to, -7)),
     daily ? read(shiftDay(to, -7), shiftDay(to, -7)) : null,
@@ -359,6 +364,10 @@ async function load(
   const insights = summary.clients[0];
   if (!insights) throw new HttpError(404, 'Client not found');
 
+  // The report is for the client, so it follows the client's own "ad spend" switch.
+  const showSpend = isPortalAdSpendVisible({
+    portalTabs: parsePortalTabsConfig(customer?.portalTabs),
+  });
   const sources = await readSources(gc, { from, to }, timeZone, insights);
   const { late, broken } = sources;
 
@@ -416,6 +425,11 @@ async function load(
   if (googleError) {
     teamNotes.push(
       `Google Ads could not be read for all dates, so ad spend is left out there: ${googleError}`
+    );
+  }
+  if (now.hasAds && !showSpend) {
+    teamNotes.push(
+      'This client does not see ad spend (switch in the client portal settings), so spend and campaigns are left out.'
     );
   }
   if (now.hasGoogleAds && !sources.allGoogleAds) {
@@ -495,13 +509,15 @@ async function load(
       hasMetaAds: now.hasMetaAds && sources.covers('Meta ads', from),
       hasGoogleAds: now.hasGoogleAds,
       visitsStillCounting: sources.visitsStillCounting,
-      periods: [now, before, ...(other ? [other] : [])].map((data) => numbersOf(data, sources)),
+      periods: [now, before, ...(other ? [other] : [])].map((data) =>
+        numbersOf(data, sources, showSpend)
+      ),
       month:
         month && monthNow && monthBefore
           ? {
               ...month,
-              now: numbersOf(monthNow, sources),
-              before: numbersOf(monthBefore, sources),
+              now: numbersOf(monthNow, sources, showSpend),
+              before: numbersOf(monthBefore, sources, showSpend),
             }
           : null,
       // Google's conversions have no day of their own here, so a chart of leads would be short.
@@ -510,8 +526,8 @@ async function load(
           ? null
           : { now: daysOf(now, sources), before: daysOf(before, sources) },
       campaigns: {
-        now: sources.covers('Meta ads', from) ? campaignsNow : [],
-        before: sources.covers('Meta ads', before.range.from) ? campaignsBefore : [],
+        now: showSpend && sources.covers('Meta ads', from) ? campaignsNow : [],
+        before: showSpend && sources.covers('Meta ads', before.range.from) ? campaignsBefore : [],
       },
       posts,
       planned: plan.planned,

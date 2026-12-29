@@ -9,7 +9,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   // Soft null check — avoid thrown HttpError 401 becoming a 500 HTML page.
   const user = await getCurrentUser();
   if (!user) {
-    redirect('/login');
+    redirect('/login?next=%2Fdashboard');
   }
 
   let impersonating: { name: string; org: string } | null = null;
@@ -21,10 +21,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   return (
     <>
       {impersonating ? (
-        <ImpersonationBanner
-          viewingAsName={impersonating.name}
-          viewingAsOrg={impersonating.org}
-        />
+        <ImpersonationBanner viewingAsName={impersonating.name} viewingAsOrg={impersonating.org} />
       ) : null}
       {children}
     </>

@@ -5,6 +5,7 @@ import { optionsForProvider, readChannelOptions } from '../../config/channel-opt
 import { supportsFirstComment } from '../../config/channel-traits';
 import { hasHold, HOLD_MESSAGE } from '../../config/hold';
 import type { MediaFormat } from '../../config/media';
+import { readMediaFormat, withPostFormat } from '../../lib/post-media';
 import type { PostMedia } from '../../types/post';
 import { waitsForClientApproval } from '../approvals/client-approval';
 import { integrationRegistry } from '../integrations/core/integration.registry';
@@ -28,6 +29,7 @@ import { mediaRepository } from '../media/media.repository';
 import { thumbnailProblem } from '../media/thumbnail';
 import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
+import { postLinks } from '../post-sales/post-links';
 import { recurrenceService } from '../posts/recurrence.service';
 import { readMedia } from '../posts/post.service';
 import { getStorage } from '../storage/storage.factory';
@@ -63,14 +65,16 @@ async function loadItem(provider: SocialProvider, post: PublishablePost): Promis
   const storage = getStorage();
   const appUrl = getServerEnv().APP_URL;
 
-  function toMedia({ id, type, alt }: Pick<PostMedia, 'id' | 'type' | 'alt'>): PublishMedia {
+  function toMedia({ id, type, alt, format }: Omit<PostMedia, 'url'>): PublishMedia {
     const row = rowById.get(id);
     if (!row) {
       throw new BadBodyError(provider.identifier, 'An attached media file was deleted');
     }
     return {
       type,
-      format: row.format.toLowerCase() as MediaFormat,
+      // What was picked for this post, and what the client said yes to. Posts from before this was
+      // kept go out in the format of the library.
+      format: readMediaFormat(format) ?? (row.format.toLowerCase() as MediaFormat),
       mimeType: row.mimeType ?? 'application/octet-stream',
       alt,
       url: new URL(row.path, appUrl).toString(),
@@ -79,7 +83,7 @@ async function loadItem(provider: SocialProvider, post: PublishablePost): Promis
     };
   }
 
-  const media = items.map(toMedia);
+  const media = withPostFormat(items.map(toMedia));
   if (thumbnailId) {
     // Checked when it was saved, but the post or the file may belong to someone else by now.
     const problem = thumbnailProblem(
@@ -126,13 +130,14 @@ async function publishFirstComment(
   }
 
   try {
+    const content = await postLinks.rewriteComment(post, message, provider);
     await provider.comment(
       {
         internalId: post.integration.internalId,
         accessToken: await integrationService.getAccessToken(post.integration),
       },
       { rootReleaseId: releaseId, parentReleaseId: releaseId },
-      { content: message, media: [] }
+      { content, media: [] }
     );
   } catch (error) {
     console.error(
@@ -168,7 +173,7 @@ async function publishToProvider(
     accessToken: await integrationService.getAccessToken(post.integration),
     settings: integrationSettings(post.integration.additionalSettings),
   };
-  const item = await loadItem(provider, post);
+  const item = await postLinks.rewriteForPublish(post, await loadItem(provider, post), provider);
 
   if (!post.parentPostId) {
     return { target, item, result: await provider.post(target, item) };

@@ -7,9 +7,9 @@ export const metadata = { title: 'Open your portal | Client Portal', robots: { i
 
 /** Confirm step of the magic link. Without a token the link was already used or has expired. */
 export default async function VerifyMagicLinkPage(props: {
-  searchParams: Promise<{ token?: string | string[] }>;
+  searchParams: Promise<{ token?: string | string[]; open?: string | string[] }>;
 }) {
-  const { token } = await props.searchParams;
+  const { token, open } = await props.searchParams;
   const headerStore = await headers();
   const branding =
     (await resolveOrgBranding({
@@ -28,6 +28,7 @@ export default async function VerifyMagicLinkPage(props: {
             </p>
             <form method="post" action="/api/approver/verify">
               <input type="hidden" name="token" value={token} />
+              {open === 'calendar' ? <input type="hidden" name="open" value="calendar" /> : null}
               <Button type="submit">Open portal</Button>
             </form>
           </>

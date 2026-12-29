@@ -2,8 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
-import { approvedText, approveMany, type ApproveResult } from '../../../lib/portal-content.client';
+import {
+  approvedText,
+  approveMany,
+  filesText,
+  type ApproveResult,
+} from '../../../lib/portal-content.client';
 import type { PortalPostItem } from '../../../types/portal-content';
+import { PostFiles } from './post-files';
 import { PostRow } from './post-row';
 
 interface ApproveAllProps {
@@ -15,9 +21,16 @@ interface ApproveAllProps {
   onClose: () => void;
 }
 
+function flip(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  const next = new Set(set);
+  if (!next.delete(id)) next.add(id);
+  return next;
+}
+
 /** The list to confirm, then what happened to each post. */
 export function ApproveAll({ items, now, timeZone, onChanged, onClose }: ApproveAllProps) {
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Map<string, ApproveResult> | null>(null);
   const summaryRef = useRef<HTMLParagraphElement>(null);
@@ -36,12 +49,6 @@ export function ApproveAll({ items, now, timeZone, onChanged, onClose }: Approve
     setResults(new Map(answers.map((result) => [result.group, result])));
     setBusy(false);
     onChanged();
-  }
-
-  function toggle(group: string) {
-    const next = new Set(skipped);
-    if (!next.delete(group)) next.add(group);
-    setSkipped(next);
   }
 
   function resultText(item: PortalPostItem): string {
@@ -90,11 +97,25 @@ export function ApproveAll({ items, now, timeZone, onChanged, onClose }: Approve
                     type="checkbox"
                     checked={!skipped.has(item.group)}
                     disabled={busy}
-                    onChange={() => toggle(item.group!)}
+                    onChange={() => setSkipped(flip(skipped, item.group!))}
                     className="accent-primary size-5 shrink-0"
                   />
                   <PostRow item={item} timeZone={timeZone} />
                 </label>
+                <div className="space-y-2 pb-3 pl-8 text-sm">
+                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>{filesText(item)}</span>
+                    <button
+                      type="button"
+                      aria-expanded={opened.has(item.id)}
+                      onClick={() => setOpened(flip(opened, item.id))}
+                      className="min-h-8 font-medium underline underline-offset-2"
+                    >
+                      {opened.has(item.id) ? 'Hide' : 'Look at all of it'}
+                    </button>
+                  </p>
+                  {opened.has(item.id) && <PostFiles item={item} timeZone={timeZone} />}
+                </div>
               </li>
             )
         )}

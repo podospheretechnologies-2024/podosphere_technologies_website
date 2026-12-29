@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PublishItem } from '../../core/social-provider.interface';
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/shared/lib/env', () => ({
@@ -42,8 +43,8 @@ function graph(answers: Record<string, [number, unknown][]>) {
   return used;
 }
 
-async function publish(): Promise<unknown> {
-  const result = new InstagramProvider().post(target, item).catch((error: unknown) => error);
+async function publish(post: PublishItem = item): Promise<unknown> {
+  const result = new InstagramProvider().post(target, post).catch((error: unknown) => error);
   let done = false;
   void result.then(() => {
     done = true;
@@ -107,6 +108,57 @@ describe('InstagramProvider.post', () => {
       'ig-1/media_publish': [metaDown, [400, { error: { code: 4, message: 'slow down' } }]],
     });
     expect(await publish()).toBeInstanceOf(UnconfirmedPublishError);
+  });
+});
+
+describe('a sound from Instagram', () => {
+  const video = { ...item.media[0], type: 'video' as const, mimeType: 'video/mp4' };
+  const sound = { instagram: { audioId: '77', audioTitle: 'Song', videoVolume: 20 } };
+
+  /** The parameters of every container that was made. */
+  async function containers(post: PublishItem) {
+    graph({
+      'ig-1/media': [created],
+      c1: [finished],
+      'ig-1/media_publish': [[200, { id: 'm1' }]],
+      m1: [[200, {}]],
+    });
+    const result = await publish(post);
+    const sent = fetchMock.mock.calls
+      .filter(([url]) => new URL(url).pathname.endsWith('/ig-1/media'))
+      .map(([, init]) => Object.fromEntries(init.body as URLSearchParams));
+    return { result, sent };
+  }
+
+  it('goes out with the reel', async () => {
+    const { sent } = await containers({ content: 'Hi', media: [video], options: sound });
+    expect(sent).toHaveLength(1);
+    const { audio_configuration: audio, ...rest } = sent[0];
+    expect(JSON.parse(audio)).toEqual({ audio_id: '77', audio_volume: 100, video_volume: 20 });
+    expect(rest).toEqual({
+      video_url: video.url,
+      media_type: 'REELS',
+      share_to_feed: 'true',
+      caption: 'Hi',
+    });
+  });
+
+  it('changes nothing for a post without one', async () => {
+    for (const media of [[video], item.media, [video, item.media[0]]]) {
+      const { sent } = await containers({ content: 'Hi', media });
+      expect(sent.length).toBeGreaterThan(0);
+      for (const params of sent) expect(params).not.toHaveProperty('audio_configuration');
+    }
+  });
+
+  it.each([
+    ['a picture', item.media],
+    ['a story', [{ ...video, format: 'story' as const }]],
+    ['a carousel', [video, video]],
+  ])('is refused for %s before anything is sent', async (_what, media) => {
+    const { result, sent } = await containers({ content: 'Hi', media, options: sound });
+    expect(String(result)).toMatch(/needs one video as a reel/);
+    expect(sent).toEqual([]);
   });
 });
 
