@@ -42,7 +42,10 @@ export async function startFilesBackupWorker(): Promise<{ close(): Promise<void>
   );
   // Until there is a first copy nothing is safe, so that one does not wait for the night.
   const before = await queue.getJobCounts('completed', 'failed', 'waiting', 'active');
-  if (Object.values(before).every((count) => count === 0)) await queue.add(FILES_BACKUP_JOB, {});
+  if (Object.values(before).every((count) => count === 0)) {
+    // The fixed id keeps a restart from adding a second one while this one waits for another try.
+    await queue.add(FILES_BACKUP_JOB, {}, { jobId: 'first-copy' });
+  }
 
   const worker = new Worker(FILES_BACKUP_QUEUE_NAME, () => copyUploads(), {
     connection: createQueueConnection(),

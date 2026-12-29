@@ -85,3 +85,27 @@ it('never touches the uploads', () => {
   backup();
   expect(readdirSync(at('app/uploads')).sort()).toEqual(['.private', 'reel.mp4']);
 });
+
+it('starts anew after a run that was cut off, and leaves a finished copy alone', () => {
+  mkdirSync(at('copies/.unfinished'), { recursive: true });
+  writeFileSync(at('copies/.unfinished/reel.mp4'), 're');
+  expect(backup().status).toBe(0);
+  const [day] = days();
+  expect(days()).toHaveLength(1);
+  expect(readFileSync(at('copies', day!, 'reel.mp4'), 'utf8')).toBe('reel');
+
+  rmSync(at('app/uploads/reel.mp4'));
+  expect(backup().stdout).toContain('was made before');
+  expect(existsSync(at('copies', day!, 'reel.mp4'))).toBe(true);
+});
+
+it('keeps the copies when the uploads folder is suddenly empty', () => {
+  mkdirSync(at('copies/2026-12-01'), { recursive: true });
+  writeFileSync(at('copies/2026-12-01/reel.mp4'), 'reel');
+  rmSync(at('app/uploads/reel.mp4'));
+  rmSync(at('app/uploads/.private'), { recursive: true });
+  const empty = backup();
+  expect(empty.status).toBe(1);
+  expect(empty.stderr).toContain('is empty');
+  expect(days()).toEqual(['2026-12-01']);
+});

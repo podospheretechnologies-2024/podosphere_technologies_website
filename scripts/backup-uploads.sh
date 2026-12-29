@@ -73,37 +73,52 @@ mkdir -p "$BACKUP_DIR"
 exec 9>"$BACKUP_DIR/.lock"
 flock -n 9 || fail "Another copy is running."
 
+TODAY="$BACKUP_DIR/$(date +%F)"
+# A finished copy is never opened again, so nothing can spoil it.
+if [[ -d "$TODAY" ]]; then
+  echo "OK: $TODAY was made before."
+  exit 0
+fi
+
+# Work in a folder that no one takes for a copy, and start it anew when a run was cut off.
+WORK="$BACKUP_DIR/.unfinished"
+rm -rf "${WORK:?}"
+
+count_files() {
+  find "$1" -type f -printf '.' | wc -c
+}
+# An empty uploads folder is a fault of the server, not a reason to let the good copies go.
+if [[ -n "$PREVIOUS" ]] && (($(count_files "$UPLOADS") == 0 && $(count_files "$PREVIOUS") > 0)); then
+  fail "The uploads folder $UPLOADS is empty. The copies are kept as they are."
+fi
+
 # The site needs the disk more than the backup does, and a deploy stops below 3000 MB free.
 FREE_MB="$(free_mb)"
 ((FREE_MB - NEW_MB >= MIN_FREE_MB)) ||
   fail "Not enough disk: $FREE_MB MB free, $NEW_MB MB needed, $MIN_FREE_MB MB must stay free."
 
-TODAY="$BACKUP_DIR/$(date +%F)"
-# A second run on one day adds what is new since the first.
-if [[ -d "$TODAY" ]]; then
-  WORK="$TODAY"
-else
-  WORK="$BACKUP_DIR/.unfinished"
-  rm -rf "${WORK:?}"
-  # Hard links to the last copy, so files that are still the same need no space.
-  if [[ -n "$PREVIOUS" ]]; then cp -al "$PREVIOUS" "$WORK"; else mkdir "$WORK"; fi
-fi
-
+# Hard links to the last copy, so files that are still the same need no space.
+if [[ -n "$PREVIOUS" ]]; then cp -al "$PREVIOUS" "$WORK"; else mkdir "$WORK"; fi
 # --remove-destination: a changed file gets its own place, the older copies keep the old one.
 # --update skips files that are already there. Uploads never change under the same name.
 cp -a --update --remove-destination "$UPLOADS/." "$WORK/"
-[[ "$WORK" = "$TODAY" ]] || mv "$WORK" "$TODAY"
 
 # A file deleted in the app leaves the copies after KEEP_DAYS, not at once. Clients can ask us to
 # delete their files, so they must not stay here for ever.
-(cd "$TODAY" && find . -type f -printf '%P\0') | while IFS= read -r -d '' name; do
-  [[ -e "$UPLOADS/$name" ]] || rm -f -- "$TODAY/$name"
+(cd "$WORK" && find . -type f -printf '%P\0') | while IFS= read -r -d '' name; do
+  [[ -e "$UPLOADS/$name" ]] || rm -f -- "$WORK/$name"
 done
+
+# A file deleted while this runs is not missing, a file of another size was cut off.
+MISSING="$( (cd "$UPLOADS" && find . -type f -mmin +5 -printf '%P\0') |
+  while IFS= read -r -d '' name; do
+    [[ ! -e "$UPLOADS/$name" ]] ||
+      [[ "$(stat -c %s -- "$UPLOADS/$name")" = "$(stat -c %s -- "$WORK/$name" 2>/dev/null)" ]] || printf .
+  done | wc -c)"
+((MISSING == 0)) || fail "$MISSING files are missing in the new copy. It is not kept."
+
+mv -T "$WORK" "$TODAY"
 find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20??-??-??' | sort |
   head -n "-$KEEP_DAYS" | while read -r old; do rm -rf "${old:?}"; done
 
-MISSING="$( (cd "$UPLOADS" && find . -type f -mmin +5 -printf '%P\0') |
-  while IFS= read -r -d '' name; do [[ -f "$TODAY/$name" ]] || echo "$name"; done | wc -l)"
-((MISSING == 0)) || fail "$MISSING files are missing in $TODAY."
-
-echo "OK: $TODAY, $(find "$TODAY" -type f | wc -l) files. All copies together $(mb_of "$BACKUP_DIR") MB, $(free_mb) MB free on the disk."
+echo "OK: $TODAY, $(count_files "$TODAY") files. All copies together $(mb_of "$BACKUP_DIR") MB, $(free_mb) MB free on the disk."
