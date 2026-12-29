@@ -3,7 +3,7 @@ import type { MediaMimeType } from './media';
 /** Messages per page, in the portal and in the agency app. */
 export const CHAT_PAGE_SIZE = 50;
 export const CHAT_TEXT_MAX_LENGTH = 4000;
-export const CHAT_MAX_FILES = 5;
+export const CHAT_MAX_FILES = 10;
 export const CHAT_FILE_MAX_SIZE = 10 * 1024 * 1024;
 
 /** How often an open chat looks for new messages. SWR skips this while the page is hidden. */

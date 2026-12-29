@@ -76,8 +76,12 @@ const serverEnvSchema = z.object({
   // Access level is granted per Google Cloud project; developer tokens were sunset 9 Sep 2026.
   // Keep this set only if a legacy token is still in use; it is sent as developer-token when present.
   GOOGLE_ADS_DEVELOPER_TOKEN: z.string().optional(),
-  // Manager (MCC) customer id, digits only; sent as login-customer-id when accounts are reached through it.
-  GOOGLE_ADS_LOGIN_CUSTOMER_ID: z.string().optional(),
+  // Manager (MCC) customer id; sent as login-customer-id when accounts are reached through it. Google
+  // shows it with dashes and wants digits only.
+  GOOGLE_ADS_LOGIN_CUSTOMER_ID: z
+    .string()
+    .transform((id) => id.replace(/\D/g, ''))
+    .optional(),
   GOOGLE_ADS_API_VERSION: z.string().optional(),
   // Shopify Admin GraphQL API version for the Growth Desk store connection (custom-app tokens per client).
   SHOPIFY_API_VERSION: z.string().regex(/^\d{4}-\d{2}$/).default('2026-07'),

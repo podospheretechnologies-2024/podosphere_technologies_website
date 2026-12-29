@@ -1,7 +1,13 @@
 import 'server-only';
 import type { Prisma, SocialMedia, SocialMediaFormat } from '@/generated/prisma/client';
-import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
+import { instantDayLabel } from '@/shared/lib/day-label';
+import {
+  customerIdAllowed,
+  singleAssignedCustomerId,
+  type ClientScope,
+} from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import {
   DEFAULT_MEDIA_FORMAT,
   getMediaMaxSize,
@@ -37,6 +43,11 @@ interface UploadMediaInput {
   format?: MediaFormat;
   /** Made with AI voice or video (see server/ai-media). */
   aiGenerated?: boolean;
+  /**
+   * Description that is known already. For a picture it saves the AI a look at it; without one the AI
+   * describes the picture, and a video has none.
+   */
+  alt?: string | null;
 }
 
 const formatToDb: Record<MediaFormat, SocialMediaFormat> = {
@@ -97,7 +108,8 @@ async function enrichImageUpload(
   scope: ClientScope,
   media: SocialMedia,
   storedKey: string,
-  format: MediaFormat
+  format: MediaFormat,
+  alt: string | null | undefined
 ): Promise<SocialMedia> {
   const storage = getStorage();
   let buffer: Buffer;
@@ -126,10 +138,14 @@ async function enrichImageUpload(
     patch.variantPath = storedVariant.url;
     patch.variantKey = resized.key;
   } catch (error) {
-    console.warn('[media] variant resize soft-fail', error instanceof Error ? error.message : error);
+    console.warn(
+      '[media] variant resize soft-fail',
+      error instanceof Error ? error.message : error
+    );
   }
 
-  const vision = await analyzeUploadedImage(scope, buffer);
+  const vision = !alt ? await analyzeUploadedImage(scope, buffer) : null;
+  if (alt) patch.alt = alt;
   if (vision) {
     patch.alt = vision.alt;
     patch.captionIdeas = vision.captionIdeas;
@@ -158,6 +174,16 @@ export const mediaService = {
     };
   },
 
+  /** What a file that is made from this one takes over: "AI-made" stays true after an edit. */
+  async source(scope: ClientScope, id: string) {
+    const media = await mediaRepository.findEvenDeleted(scope.organizationId, id);
+    // A file without a client is shared by the whole agency.
+    if (!media || (media.customerId && !customerIdAllowed(scope, media.customerId))) {
+      throw new HttpError(404, 'The video this was made from was not found');
+    }
+    return { customerId: media.customerId, aiGenerated: media.aiGenerated, alt: media.alt };
+  },
+
   async upload({
     scope,
     fileName,
@@ -165,6 +191,7 @@ export const mediaService = {
     declaredSize,
     format = DEFAULT_MEDIA_FORMAT,
     aiGenerated = false,
+    alt,
   }: UploadMediaInput): Promise<MediaItem> {
     if (!body) {
       throw new HttpError(400, 'No file was uploaded');
@@ -219,7 +246,7 @@ export const mediaService = {
         status: 'READY',
       });
 
-      media = await enrichImageUpload(scope, media, stored.key, format);
+      media = await enrichImageUpload(scope, media, stored.key, format, alt);
       return toMediaItem(media);
     }
 
@@ -267,6 +294,7 @@ export const mediaService = {
       mimeType: detected.mimeType,
       fileSize: size,
       aiGenerated,
+      alt: alt ?? null,
       status: 'READY',
     });
 
@@ -386,19 +414,30 @@ export const mediaService = {
     });
   },
 
-  // Soft delete only: scheduled posts may still reference the file.
   async setAlt(scope: ClientScope, id: string, alt: string): Promise<MediaItem> {
-    const media = await mediaRepository.findById(scope, id);
+    const media = await mediaRepository.findUsable(scope, id);
     if (!media) {
       throw new HttpError(404, 'This picture is not in the media library of this client');
     }
     return toMediaItem(await mediaRepository.update(media.id, { alt: alt || null }));
   },
 
+  // Soft delete only: published posts still show the file. A post that has to go out needs it, so
+  // that one keeps it.
   async remove(scope: ClientScope, id: string): Promise<void> {
     const media = await mediaRepository.findById(scope, id);
     if (!media) {
       throw new HttpError(404, 'Media not found');
+    }
+    const waiting = await mediaRepository.listWaitingPosts(scope.organizationId, media.id);
+    if (waiting[0]) {
+      const day = instantDayLabel(waiting[0].publishDate, await orgTimeZone(scope.organizationId));
+      throw new HttpError(
+        409,
+        waiting.length === 1
+          ? `A post still needs this file: the one of ${day}. Take the file out of that post or delete the post first.`
+          : `${waiting.length} posts still need this file, the first one is of ${day}. Take the file out of those posts or delete them first.`
+      );
     }
     await mediaRepository.softDelete(media.id);
   },

@@ -1,6 +1,7 @@
 import 'server-only';
 import type { SocialShortLink } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
+import type { PostLinkKind } from '../../types/post-sales';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 
 export interface ShortLinkCreateData {
@@ -11,12 +12,18 @@ export interface ShortLinkCreateData {
   utmCampaign: string | null;
   utmTerm: string | null;
   utmContent: string | null;
+  /** Only on a link that belongs to one post. */
+  postGroup?: string;
+  integrationId?: string;
+  kind?: PostLinkKind;
+  trackKey?: string;
 }
 
 export const shortLinkRepository = {
+  /** The links made by hand; those of a post are on the Growth desk. */
   list(scope: ClientScope): Promise<SocialShortLink[]> {
     return prisma.socialShortLink.findMany({
-      where: { ...scopeWhere(scope), deletedAt: null },
+      where: { ...scopeWhere(scope), deletedAt: null, kind: null },
       orderBy: { createdAt: 'desc' },
     });
   },

@@ -16,7 +16,7 @@ export function UserMenu({ name, organizationName }: UserMenuProps) {
     setPending(true);
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
     // A full page load: the next person in this tab must not find these chats in memory.
-    window.location.replace('/login');
+    window.location.replace('/login?next=%2Fdashboard');
   }
 
   return (

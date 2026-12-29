@@ -5,6 +5,7 @@ import { isPdf, type ChatUpload } from '../client-chat/chat-file.service';
 import { FILE_SIGNATURE_LENGTH } from '../media/detect-file-type';
 import { bufferToReadableStream } from '../media/platform-resize';
 import { formatMegabytes, readHead, readStreamToBuffer } from '../media/read-upload';
+import { privateFileResponse } from '../storage/private-file-response';
 import { getStorage } from '../storage/storage.factory';
 
 export interface StoredDocumentFile {
@@ -37,36 +38,15 @@ export async function storeDocumentFile(input: ChatUpload): Promise<StoredDocume
   return { fileKey: key, fileName: input.fileName, size: buffer.byteLength };
 }
 
-/**
- * The PDF for someone whose rights were checked. Shown in the browser, never kept by a proxy or by
- * the browser: the next person at this computer has to sign in as well.
- */
-export async function documentFileResponse(file: {
+/** The PDF for someone whose rights were checked. */
+export function documentFileResponse(file: {
   fileKey: string;
   fileName: string;
 }): Promise<Response> {
-  const content = await getStorage()
-    .readPrivate(file.fileKey)
-    .catch((error) => {
-      console.error('[documents] stored file could not be read', error);
-      throw new HttpError(404, 'This file could not be found. Ask for it to be uploaded again.');
-    });
-  // toWellFormed: half an emoji in a file name would make encodeURIComponent throw.
-  const name = encodeURIComponent(file.fileName.toWellFormed()).replace(
-    /['()*]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
-  );
-  return new Response(new Uint8Array(content), {
-    headers: {
-      'Content-Type': 'application/pdf',
-      'Content-Length': String(content.byteLength),
-      'Content-Disposition': `inline; filename="document.pdf"; filename*=UTF-8''${name}`,
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'X-Robots-Tag': 'noindex',
-      'Content-Security-Policy': "frame-ancestors 'self'",
-      'Cross-Origin-Resource-Policy': 'same-origin',
-      'Referrer-Policy': 'no-referrer',
-    },
+  return privateFileResponse({
+    key: file.fileKey,
+    name: file.fileName,
+    mimeType: 'application/pdf',
+    plainName: 'document.pdf',
   });
 }

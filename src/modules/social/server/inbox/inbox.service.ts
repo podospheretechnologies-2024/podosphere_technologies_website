@@ -8,41 +8,56 @@ import { askClaude, isClaudeConfigured } from '../ai/claude.client';
 import { integrationService } from '../integrations/integration.service';
 import { graphDelete, graphGet, graphPost } from '../integrations/providers/meta/graph-client';
 import { leadFormService } from '../leads/lead-form.service';
+import { leadWhere, type LeadFilter } from '../leads/lead-filter';
 import { ingestLead } from '../leads/lead-ingest';
 import { podoCrmLeadSyncService } from '../podocrm/podocrm-lead-sync.service';
 import {
   META_DM_WINDOW_MS,
   META_PRIVATE_REPLY_WINDOW_MS,
   type InboxKind,
+  INSTAGRAM_DM_MAX_BYTES,
+  MESSENGER_DM_MAX,
   type InboxStatus,
   type InboxView,
 } from '../../config/inbox';
+import { LEADS_PAGE_SIZE } from '../../config/leads';
 import { WEBSITE_PLATFORM } from '../../config/website-chat';
+import { mediaLine, readInboxMessage } from '../../lib/inbox-media';
 import type {
+  InboxMediaItem,
+  InboxMessageItem,
   InboxNoteItem,
+  InboxReplyResult,
   InboxSummary,
   InboxThreadDetail,
   InboxThreadItem,
+  InboxUploadedFile,
 } from '../../types/inbox';
-import { isAutoReplyOn, mayAnswerComment, queueAutoReply, queueEcho } from './inbox-auto.trigger';
+import type { ChatUpload } from '../client-chat/chat-file.service';
+import {
+  commentPostId,
+  isAutoReplyOn,
+  mayAnswerComment,
+  queueAutoReply,
+  queueEcho,
+} from './inbox-auto.trigger';
 import { foundTextIn, showsSearch } from './found-text';
-import { channelFor } from './inbox-channels';
+import { channelFor, type SentMessage } from './inbox-channels';
+import { inboxFileService } from './inbox-files.service';
 import { callGraph, graphConfig, resolveChannel } from './meta-channel';
 import { assertInboxAssignee, listInboxMembers } from './inbox-members';
 import { commentNeedsReply } from './inbox-sla';
 import { leadAnswers, leadConsents, leadFormName, leadOrigin } from './lead-answers';
-import { forgetUnsent, metaTime, storeInbound } from './store-inbound';
+import {
+  forgetUnsent,
+  markCommentHidden,
+  mediaColumn,
+  metaTime,
+  storeInbound,
+} from './store-inbound';
 import { toVisitorInfo, VISITOR_CHANNEL, websiteReplyOptions } from './website-channel';
-import {
-  LEAD_STAGES,
-  triageResultSchema,
-  type LeadStage,
-} from './inbox.schema';
-import {
-  computeLeadScore,
-  parseScoreReasons,
-  scoreReasonsToJson,
-} from './lead-score';
+import { LEAD_STAGES, triageResultSchema, type LeadStage } from './inbox.schema';
+import { computeLeadScore, parseScoreReasons, scoreReasonsToJson } from './lead-score';
 
 type ThreadKind = InboxKind;
 
@@ -112,7 +127,9 @@ function mapThread(row: {
   const slaDueAt = row.slaDueAt?.toISOString() ?? null;
   const firstResponseAt = row.firstResponseAt?.toISOString() ?? null;
   // Same criteria as alerts.slaSweep (minus one-shot slaBreachedAt stamp).
-  const overdue = Boolean(row.slaDueAt && !row.firstResponseAt && row.slaDueAt.getTime() < Date.now());
+  const overdue = Boolean(
+    row.slaDueAt && !row.firstResponseAt && row.slaDueAt.getTime() < Date.now()
+  );
   return {
     id: row.id,
     platform: row.platform,
@@ -268,10 +285,97 @@ function commentForPrivateReply(thread: StoredThread, now = Date.now()): string 
   return used ? null : comment.externalId;
 }
 
+/** Why no file can go with a direct message now, or null. Sources: docs/INBOX_FILES.md. */
+function filesBlockedReason(thread: StoredThread, now = Date.now()): string | null {
+  if (commentForPrivateReply(thread, now)) {
+    return 'The first private message after a comment can only be text. Photos and files can follow once the person has answered.';
+  }
+  return lastInboundOf(thread, 'dm')
+    ? null
+    : 'Photos and files can go out once the person has written to you directly.';
+}
+
+/**
+ * Meta fetches every file before it answers. A web server in between gives up on a request after
+ * about a minute, and then nobody would know what went out, so no new part starts after this.
+ */
+const SEND_BUDGET_MS = 30_000;
+
+/** Why a later part of a reply did not go out, for the person who sends it. */
+function partProblem(error: unknown): string {
+  if (error instanceof HttpError) return error.message;
+  console.error('[inbox] a part of a reply failed', error);
+  return 'Meta did not answer, so look in the app whether the next one arrived.';
+}
+
+/**
+ * Every upload has its own address, so the same one again is a second try after a lost answer: a web
+ * server in between gave up, but the files still went out. The person must not get them twice.
+ */
+function assertNotSentYet(
+  messages: { direction: string; body: string; media?: unknown }[],
+  files: InboxMediaItem[]
+): void {
+  if (files.length === 0) return;
+  const sent = new Set(
+    messages
+      .filter(({ direction }) => direction === 'outbound')
+      .flatMap(({ body, media }) => readInboxMessage(body, media).media.map(({ url }) => url))
+  );
+  const again = files.filter(({ url }) => sent.has(url)).map(({ name }) => name ?? 'A file');
+  if (again.length === 0) return;
+  throw new HttpError(
+    409,
+    `Already sent in this chat: ${again.join(', ')}. Nothing went out now. Remove what was sent, then send the rest.`
+  );
+}
+
+/** Checked before a file goes out, so its text is not refused after it. */
+function assertTextFits(platform: string, text: string): void {
+  const long =
+    platform === 'instagram'
+      ? Buffer.byteLength(text) > INSTAGRAM_DM_MAX_BYTES
+      : text.length >= MESSENGER_DM_MAX;
+  if (long) throw new HttpError(400, 'The text is longer than Meta allows. Make it shorter.');
+}
+
+function mapMessage(row: {
+  id: string;
+  direction: string;
+  body: string;
+  media?: unknown;
+  kind: string | null;
+  sentBy: string | null;
+  senderName: string | null;
+  hiddenAt?: Date | null;
+  createdAt: Date;
+}): InboxMessageItem {
+  return {
+    id: row.id,
+    direction: row.direction,
+    ...readInboxMessage(row.body, row.media),
+    kind: row.kind === 'comment' || row.kind === 'dm' ? row.kind : null,
+    sentBy: row.sentBy,
+    senderName: row.senderName,
+    hiddenAt: row.hiddenAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 /** How the team can answer now, and what stands in the way of a direct message. */
 function replyOptions(
   thread: StoredThread,
   now = Date.now()
+): Pick<
+  InboxThreadDetail,
+  'canReplyAs' | 'dmBlockedReason' | 'filesBlockedReason' | 'dmWindowEndsAt'
+> {
+  return { ...directOptions(thread, now), filesBlockedReason: filesBlockedReason(thread, now) };
+}
+
+function directOptions(
+  thread: StoredThread,
+  now: number
 ): Pick<InboxThreadDetail, 'canReplyAs' | 'dmBlockedReason' | 'dmWindowEndsAt'> {
   const canReplyAs: ThreadKind[] = [];
   if (lastInboundOf(thread, 'comment')?.externalId && !thread.closedAt) canReplyAs.push('comment');
@@ -384,10 +488,15 @@ export async function resolveContactName(
     if (!integration) return null;
     const token = await integrationService.getAccessToken(integration).catch(() => '');
     if (!token) return null;
-    const profile = await graphGet<{ name?: string; username?: string }>(graphConfig(), senderId, token, {
-      fields: platform === 'instagram' ? 'name,username' : 'name',
-    });
-    const name = platform === 'instagram' ? profile.username ?? profile.name : profile.name;
+    const profile = await graphGet<{ name?: string; username?: string }>(
+      graphConfig(),
+      senderId,
+      token,
+      {
+        fields: platform === 'instagram' ? 'name,username' : 'name',
+      }
+    );
+    const name = platform === 'instagram' ? (profile.username ?? profile.name) : profile.name;
     return name?.trim() || null;
   } catch (error) {
     console.warn(
@@ -401,14 +510,22 @@ export async function resolveContactName(
  * One-off job: resolve names for existing DM threads whose contactName is still the raw sender id.
  * Enqueued manually via the analytics queue job `inbox.names.backfill`; not scheduled.
  */
-export async function backfillInboxContactNames(limit = 500): Promise<{ checked: number; updated: number }> {
+export async function backfillInboxContactNames(
+  limit = 500
+): Promise<{ checked: number; updated: number }> {
   const threads = await prisma.socialInboxThread.findMany({
     where: {
       kind: 'dm',
       platform: { in: ['facebook', 'instagram'] },
       channelInternalId: { not: null },
     },
-    select: { id: true, platform: true, externalId: true, contactName: true, channelInternalId: true },
+    select: {
+      id: true,
+      platform: true,
+      externalId: true,
+      contactName: true,
+      channelInternalId: true,
+    },
     orderBy: { lastMessageAt: 'desc' },
     take: limit,
   });
@@ -424,7 +541,10 @@ export async function backfillInboxContactNames(limit = 500): Promise<{ checked:
       thread.externalId
     );
     if (!name) continue;
-    await prisma.socialInboxThread.update({ where: { id: thread.id }, data: { contactName: name } });
+    await prisma.socialInboxThread.update({
+      where: { id: thread.id },
+      data: { contactName: name },
+    });
     updated += 1;
   }
   return { checked, updated };
@@ -501,16 +621,7 @@ export const inboxService = {
     const visitor = thread.websiteVisitor;
     return {
       ...mapThread(thread),
-      messages: thread.messages.map((message) => ({
-        id: message.id,
-        direction: message.direction,
-        body: message.body,
-        kind: message.kind === 'comment' || message.kind === 'dm' ? message.kind : null,
-        sentBy: message.sentBy,
-        senderName: message.senderName,
-        hiddenAt: message.hiddenAt?.toISOString() ?? null,
-        createdAt: message.createdAt.toISOString(),
-      })),
+      messages: thread.messages.map(mapMessage),
       notes: thread.notes.map(mapNote),
       ...(thread.platform === WEBSITE_PLATFORM
         ? websiteReplyOptions(visitor)
@@ -604,42 +715,113 @@ export const inboxService = {
     return { open, unread, waiting, mine, labels: labels.map(({ label }) => label) };
   },
 
+  /** Stores a file for the next reply in this chat. Needs the same chat as the reply itself. */
+  async uploadFile(
+    scope: ClientScope,
+    threadId: string,
+    upload: ChatUpload
+  ): Promise<InboxUploadedFile> {
+    const thread = await prisma.socialInboxThread.findFirst({
+      where: { id: threadId, ...scopeWhere(scope) },
+      select: { id: true, organizationId: true, platform: true },
+    });
+    if (!thread) throw new HttpError(404, 'Thread not found');
+    if (!channelFor(thread.platform).sendFile) {
+      throw new HttpError(400, 'Files cannot be sent in this chat.');
+    }
+    return inboxFileService.upload(thread, upload);
+  },
+
   /**
    * A person's reply. `as` chooses between the public answer under the comment and a direct
-   * message; by default it goes the way the person wrote last.
+   * message; by default it goes the way the person wrote last. `files` are upload tokens: every
+   * file is a message of its own, in order, and the text comes last. When Meta refuses one, the
+   * rest stays unsent and `unsent` says what and why.
    */
   async reply(
     scope: ClientScope,
     threadId: string,
     text: string,
-    options?: { as?: InboxKind; sentBy?: 'team' | 'client'; senderName?: string | null }
-  ) {
+    options?: {
+      as?: InboxKind;
+      sentBy?: 'team' | 'client';
+      senderName?: string | null;
+      files?: string[];
+    }
+  ): Promise<InboxReplyResult> {
     const body = text.trim();
-    if (!body) throw new HttpError(400, 'Reply text is required');
+    const tokens = [...new Set(options?.files)];
+    if (!body && tokens.length === 0) throw new HttpError(400, 'Reply text is required');
 
     const thread = await loadThreadInScope(scope, threadId);
     const kind = options?.as ?? resolveKind(thread, thread.messages);
     const channel = channelFor(thread.platform);
     // A direct message goes to the person; after a comment only, it hangs on that comment.
     const privateReplyTo = kind === 'dm' ? commentForPrivateReply(thread) : null;
-    const sent =
-      kind === 'comment'
-        ? await channel.replyToComment(scope, thread, lastInboundCommentId(thread), body)
-        : privateReplyTo
-          ? await channel.sendPrivateReply(scope, thread, privateReplyTo, body)
-          : await channel.sendDirect(scope, thread, body);
 
-    const message = await prisma.socialInboxMessage.create({
-      data: {
-        threadId: thread.id,
-        direction: 'outbound',
-        kind,
-        sentBy: options?.sentBy ?? 'team',
-        senderName: options?.senderName?.slice(0, 120) ?? null,
-        body,
-        externalId: sent.externalId,
-      },
-    });
+    // Everything that can be refused is refused before the first part goes out.
+    if (tokens.length > 0) {
+      if (kind === 'comment') {
+        throw new HttpError(400, 'Photos and files can only go in a private message.');
+      }
+      const reason = channel.sendFile
+        ? filesBlockedReason(thread)
+        : 'Files cannot be sent in this chat.';
+      if (reason) throw new HttpError(400, reason);
+      assertTextFits(thread.platform, body);
+    }
+    const files = await inboxFileService.resolve(thread, tokens);
+    assertNotSentYet(thread.messages, files);
+
+    const sendText = () =>
+      kind === 'comment'
+        ? channel.replyToComment(scope, thread, lastInboundCommentId(thread), body)
+        : privateReplyTo
+          ? channel.sendPrivateReply(scope, thread, privateReplyTo, body)
+          : channel.sendDirect(scope, thread, body);
+    const parts: { body: string; media: InboxMediaItem[]; send: () => Promise<SentMessage> }[] = [
+      ...files.map((file) => ({
+        body: mediaLine(file),
+        media: [file],
+        send: () => channel.sendFile!(scope, thread, file),
+      })),
+      ...(body ? [{ body, media: [], send: sendText }] : []),
+    ];
+
+    const messages: InboxMessageItem[] = [];
+    let channelInternalId = thread.channelInternalId;
+    let reason: string | null = null;
+    const startedAt = Date.now();
+    for (const part of parts) {
+      if (messages.length > 0 && Date.now() - startedAt > SEND_BUDGET_MS) {
+        reason = 'Meta is slow right now.';
+        break;
+      }
+      let sent: SentMessage;
+      try {
+        sent = await part.send();
+      } catch (error) {
+        // Nothing went out: an ordinary error, and the composer keeps everything.
+        if (messages.length === 0) throw error;
+        reason = partProblem(error);
+        break;
+      }
+      channelInternalId ??= sent.integration?.internalId ?? null;
+      // Saved one by one: Meta's echo of the first can come while the next still goes out.
+      const row = await prisma.socialInboxMessage.create({
+        data: {
+          threadId: thread.id,
+          direction: 'outbound',
+          kind,
+          sentBy: options?.sentBy ?? 'team',
+          senderName: options?.senderName?.slice(0, 120) ?? null,
+          body: part.body,
+          ...mediaColumn(part.media),
+          externalId: sent.externalId,
+        },
+      });
+      messages.push(mapMessage(row));
+    }
 
     // A person answered, so auto replies stay out of this chat until it is closed or resumed.
     // A website chat never gets any, so there is nothing to pause.
@@ -649,30 +831,24 @@ export const inboxService = {
     const updated = await prisma.socialInboxThread.update({
       where: { id: thread.id },
       data: {
-        lastPreview: body.slice(0, 500),
+        lastPreview: parts[messages.length - 1].body.slice(0, 500),
         lastMessageAt: new Date(),
         lastDirection: 'outbound',
         unread: false,
         firstResponseAt: thread.firstResponseAt ?? new Date(),
         ...(autoReplyOn ? { autoPausedAt: new Date() } : {}),
         ...(thread.kind ? {} : { kind }),
-        ...(thread.channelInternalId ? {} : { channelInternalId: sent.integration?.internalId }),
+        ...(thread.channelInternalId ? {} : { channelInternalId }),
       },
       include: THREAD_INCLUDE,
     });
 
     return {
       ...mapThread(updated),
-      message: {
-        id: message.id,
-        direction: message.direction,
-        body: message.body,
-        kind,
-        sentBy: message.sentBy,
-        senderName: message.senderName,
-        hiddenAt: null,
-        createdAt: message.createdAt.toISOString(),
-      },
+      message: messages[messages.length - 1],
+      messages,
+      // The text goes last, so whenever something stopped, it is among what is left.
+      unsent: reason ? { files: tokens.slice(messages.length), text: body, reason } : null,
     };
   },
 
@@ -748,6 +924,11 @@ export const inboxService = {
     await callGraph(() => graphDelete<{ success?: boolean }>(graph, commentId, token));
 
     const now = new Date();
+    // An automatic answer to it may still be waiting for its turn.
+    await prisma.socialInboxMessage.updateMany({
+      where: { threadId: thread.id, externalId: commentId, hiddenAt: null },
+      data: { hiddenAt: now },
+    });
     const updated = await prisma.socialInboxThread.update({
       where: { id: thread.id },
       data: {
@@ -830,37 +1011,36 @@ export const inboxService = {
 
   async listLeads(
     scope: ClientScope,
-    options?: {
-      stage?: string;
-      assigneeId?: string | null;
-      /** Meta's id of a lead form. */
-      formId?: string;
+    options: LeadFilter & {
+      /** Only leads that come after this one in the list. */
+      before?: { createdAt: Date; id: string };
       withAnswers?: boolean;
-    }
+    } = {}
   ) {
+    const { before, withAnswers, ...filter } = options;
+    const where = leadWhere(scope, filter);
     const rows = await prisma.socialLead.findMany({
-      where: {
-        ...scopeWhere(scope),
-        ...(options?.stage ? { stage: options.stage } : {}),
-        ...(options?.assigneeId !== undefined ? { assigneeId: options.assigneeId } : {}),
-        // Leads from before we kept the form id in its own column have it in the payload.
-        ...(options?.formId
-          ? {
-              OR: [
-                { formId: options.formId },
-                { formId: null, payload: { path: '$.form_id', equals: options.formId } },
-              ],
-            }
-          : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
+      where: before
+        ? {
+            AND: [
+              where,
+              {
+                OR: [
+                  { createdAt: { lt: before.createdAt } },
+                  { createdAt: before.createdAt, id: { lt: before.id } },
+                ],
+              },
+            ],
+          }
+        : where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: LEADS_PAGE_SIZE,
       include: { assignee: { select: { id: true, name: true } } },
     });
     const leads = rows.map((row) => ({
       ...mapLead(row),
       formName: leadFormName(row.payload),
-      ...(options?.withAnswers
+      ...(withAnswers
         ? { answers: [...leadAnswers(row.payload), ...leadConsents(row.payload)] }
         : {}),
     }));
@@ -872,11 +1052,7 @@ export const inboxService = {
     }));
   },
 
-  async assignLeads(
-    scope: ClientScope,
-    leadIds: string[],
-    assigneeId: string | null
-  ) {
+  async assignLeads(scope: ClientScope, leadIds: string[], assigneeId: string | null) {
     if (assigneeId) {
       const member = await prisma.user.findFirst({
         where: { id: assigneeId, organizationId: scope.organizationId, deletedAt: null },
@@ -1102,7 +1278,7 @@ export const inboxService = {
               platform,
               contactExternalId,
               messageExternalId,
-              body: content.body,
+              ...content,
               sentAt: event.timestamp ?? Date.now(),
             });
           }
@@ -1116,9 +1292,8 @@ export const inboxService = {
           channelInternalId: entry.id,
           contactExternalId: sender,
           messageExternalId: event.message?.mid ?? null,
-          body: content.body,
+          ...content,
           sentAt: metaTime(event.timestamp),
-          preview: content.preview,
           lookUpName: () => resolveContactName(entry.id, platform, sender),
           needsReply: true,
         });
@@ -1145,9 +1320,19 @@ export const inboxService = {
         if (change.field === 'feed' || change.field === 'comments') {
           const value = change.value;
           const message = String(value.message ?? value.text ?? '').trim();
-          const from = (value.from as { id?: string; name?: string; username?: string } | undefined) ?? {};
+          const from =
+            (value.from as { id?: string; name?: string; username?: string } | undefined) ?? {};
           const fromName = from.name ?? from.username;
           const commentId = String(value.comment_id ?? value.id ?? '');
+          const verb = String(value.verb ?? '');
+          if (
+            value.item === 'comment' &&
+            commentId &&
+            ['remove', 'hide', 'unhide'].includes(verb)
+          ) {
+            await markCommentHidden(organizationId, platform, commentId, verb !== 'unhide');
+            continue;
+          }
           if (!message || !commentId) continue;
           // The Page's own comments/replies are not customer messages; counting them made "waiting" wrong.
           if (from.id && from.id === entry.id) continue;
@@ -1159,13 +1344,17 @@ export const inboxService = {
             channelInternalId: entry.id,
             contactExternalId: from.id || commentId,
             messageExternalId: commentId,
+            postExternalId: commentPostId(value),
             body: message,
             sentAt: metaTime(value.created_time ?? entry.time),
             contactName: fromName,
             needsReply: commentNeedsReply(message),
           });
           if (!saved) continue;
-          if (!saved.edited && mayAnswerComment(value, { id: entry.id, username: owner.username })) {
+          if (
+            !saved.edited &&
+            mayAnswerComment(value, { id: entry.id, username: owner.username })
+          ) {
             void queueAutoReply(owner, saved);
           }
           stored += 1;

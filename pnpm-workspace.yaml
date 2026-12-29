@@ -7,3 +7,7 @@ onlyBuiltDependencies:
   - '@prisma/engines'
   - esbuild
   - prisma
+
+overrides:
+  # 550 MB for running models on a server. We only run them in the browser (speech to text).
+  onnxruntime-node: '-'

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   INBOX_FILTER_PLATFORMS,
+  INBOX_FILES_MAX,
   INBOX_KINDS,
   INBOX_LABEL_MAX,
   INBOX_LABELS_PER_THREAD,
@@ -62,6 +63,18 @@ export const replyThreadSchema = z.object({
   as: z.enum(INBOX_KINDS).optional(),
 });
 
+/** The team's reply: text, files, or both. The client portal keeps the text-only one above. */
+export const teamReplySchema = replyThreadSchema
+  .extend({
+    text: z.string().trim().max(8000).default(''),
+    /** Tokens from POST /api/social/inbox/{id}/files. */
+    files: z
+      .array(z.string().min(1).max(4000))
+      .max(INBOX_FILES_MAX, `Up to ${INBOX_FILES_MAX} files in one reply`)
+      .default([]),
+  })
+  .refine(({ text, files }) => text || files.length > 0, 'Reply text is required');
+
 export const triageThreadSchema = z.object({
   /** When false, classify only (no draftReply). Default true. */
   includeDraft: z.boolean().optional().default(true),
@@ -73,6 +86,23 @@ export const triageResultSchema = z.object({
   sentiment: z.enum(INBOX_TRIAGE_SENTIMENTS),
   draftReply: z.string(),
 });
+
+/** Query of the leads board. `before` and `beforeId` name the last lead that is already shown. */
+export const leadBoardQuerySchema = z.object({
+  stage: z.enum(LEAD_STAGES).optional(),
+  source: z.string().trim().max(64).optional(),
+  search: z.string().trim().max(120).optional(),
+  formId: z.string().trim().max(64).optional(),
+  /** Empty or "unassigned": leads of nobody. */
+  assigneeId: z
+    .string()
+    .trim()
+    .transform((id) => (id === '' || id === 'unassigned' ? null : id))
+    .optional(),
+  before: z.iso.datetime().optional(),
+  beforeId: z.string().max(64).optional(),
+});
+export type LeadBoardQuery = z.infer<typeof leadBoardQuerySchema>;
 
 export const updateLeadStageSchema = z.object({
   stage: z.enum(LEAD_STAGES),

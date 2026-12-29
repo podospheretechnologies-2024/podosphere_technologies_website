@@ -9,8 +9,10 @@ import { cn } from '@/shared/lib/cn';
 import { AI_PROMPT_MAX_LENGTH } from '../../../config/ai';
 import { optionsForProvider, type ChannelOptions } from '../../../config/channel-options';
 import { isOtherKind, preferPages, supportsFirstComment } from '../../../config/channel-traits';
+import { DEFAULT_MEDIA_FORMAT } from '../../../config/media';
 import {
   POST_CONTENT_MAX_LENGTH,
+  POST_MAX_MEDIA,
   POST_MAX_THREAD_ITEMS,
   RECURRENCE_RULE_LABELS,
   type PostSaveType,
@@ -19,9 +21,12 @@ import { useAiStatus } from '../../../hooks/use-ai-status';
 import { useBestTimes } from '../../../hooks/use-best-times';
 import { useChannels } from '../../../hooks/use-channels';
 import { usePostRights } from '../../../hooks/use-client-rights';
+import { useClientScope } from '../../../hooks/use-client-scope';
+import { useFileDrop } from '../../../hooks/use-file-drop';
 import { usePostGroup } from '../../../hooks/use-posts';
 import { useHashtagGroups, useSignatures } from '../../../hooks/use-settings';
 import { generatePosts, splitIntoThread } from '../../../lib/ai.client';
+import { documentsAddedText } from '../../../lib/client-documents.client';
 import { fetchGoogleSheetsContent } from '../../../lib/google-sheets.client';
 import { copyOfPost } from '../../../lib/post-copy';
 import {
@@ -30,14 +35,17 @@ import {
   savePost,
   toDateTimeLocal,
 } from '../../../lib/posts.client';
-import { mediaInput, withPostFormat } from '../../../lib/post-media';
+import { mediaInput, toPostMedia, withPostFormat } from '../../../lib/post-media';
 import type { CaptionTonePresetId } from '../../../server/ai/presets';
 import { contentKey } from '../../../server/posts/draft-approval';
 import type { AvailableProvider, ChannelItem } from '../../../types/integration';
+import type { MediaItem } from '../../../types/media';
 import type { PostGroup, PostMedia } from '../../../types/post';
 import type { SignatureItem, TemplateItem } from '../../../types/settings';
 import { CaptionTonePicker } from '../../ai/caption-tone-picker';
 import { ProviderMark } from '../../channels/provider-mark';
+import { DocumentsTray } from '../../documents/documents-tray';
+import { DropOverlay } from '../../upload/drop-overlay';
 import { ClientNotesList } from '../client-notes-list';
 import { PostChanges } from '../post-changes';
 import { ChannelOptionsArea, type OptionsByChannel } from './channel-options';
@@ -49,6 +57,7 @@ import {
   type ComposerContent,
 } from './composer-changes';
 import { HashtagSelect } from './hashtag-select';
+import { MediaTray } from './media-tray';
 import { PostHelper } from './post-helper';
 import { PostPreview } from './post-preview';
 import { firstProblem, PublishChecks } from './publish-checks';
@@ -86,6 +95,8 @@ interface PostComposerProps {
   defaultDate?: string;
   /** Pre-filled thread for new posts, e.g. a variation from the AI Studio. */
   initialItems?: ComposerInitialItem[];
+  /** Files for a new post, e.g. dropped on a day of the calendar. They open in the tray. */
+  initialFiles?: File[];
   onClose: () => void;
   onSaved: () => void;
 }
@@ -112,6 +123,7 @@ export function PostComposer({
   copyFrom,
   defaultDate,
   initialItems,
+  initialFiles,
   onClose,
   onSaved,
 }: PostComposerProps) {
@@ -143,6 +155,7 @@ export function PostComposer({
           initial={groupData && !group ? copyOfPost(groupData) : groupData}
           defaultDate={defaultDate}
           initialItems={initialItems}
+          initialFiles={initialFiles}
           channels={channelsData.channels}
           providers={channelsData.providers}
           signatures={signatures ?? []}
@@ -167,6 +180,7 @@ interface ComposerFormProps {
   initial?: PostGroup;
   defaultDate?: string;
   initialItems?: ComposerInitialItem[];
+  initialFiles?: File[];
   channels: ChannelItem[];
   providers: AvailableProvider[];
   signatures: SignatureItem[];
@@ -180,6 +194,7 @@ function ComposerForm({
   initial,
   defaultDate,
   initialItems,
+  initialFiles,
   channels,
   providers,
   signatures,
@@ -236,6 +251,25 @@ function ComposerForm({
     date,
   };
   const [opened] = useState(content);
+  const area = useRef<HTMLDivElement>(null);
+  /** Files for one item of the thread, in the upload tray on top of the composer. */
+  const [tray, setTray] = useState<{ key: string; files: File[] } | null>(null);
+  const [trayCaption, setTrayCaption] = useState('');
+  /**
+   * PDFs cannot be a post, but the client can approve them as documents. They wait here until it is
+   * known which client that is.
+   */
+  const [pdfs, setPdfs] = useState<File[] | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const { clients, scopeKey } = useClientScope();
+  // Not in the first render: of two dialogs that come together the inner one would open first, and
+  // then lie under the composer.
+  useEffect(() => {
+    if (!initialFiles?.length) return;
+    const timer = setTimeout(() => setTray({ key: opened.items[0].key, files: initialFiles }));
+    return () => clearTimeout(timer);
+  }, [initialFiles, opened]);
+
   const { data: aiStatus } = useAiStatus();
   const busy = saving !== null || splitting || generatingAi;
   const lastSheetAutoContentRef = useRef<string | null>(null);
@@ -312,6 +346,47 @@ function ComposerForm({
   const problem = firstProblem(checkedChannels, checkedItems);
   const clientIds = new Set(selectedChannels.map((channel) => channel.customer?.id ?? null));
   const postClientId = clientIds.size === 1 ? [...clientIds][0] : null;
+
+  const documentsClient = clients.find((client) => client.id === (postClientId ?? scopeKey));
+
+  const trayItem = items.find((item) => item.key === tray?.key);
+  const dropping = useFileDrop({
+    area,
+    enabled: !busy && !tray && !(pdfs && documentsClient),
+    onFiles: (files, target) =>
+      openTray(
+        target?.closest<HTMLElement>('[data-post-item]')?.dataset.postItem ?? items[0].key,
+        files
+      ),
+  });
+
+  function openTray(key: string, files: File[]) {
+    setNotice(null);
+    setTrayCaption('');
+    setTray({ key, files });
+  }
+
+  function addToItem(key: string, media: MediaItem[]) {
+    const caption = trayCaption.trim();
+    setItems((current) =>
+      current.map((item) => {
+        if (item.key !== key) return item;
+        const added = media
+          .filter((entry) => !item.media.some((existing) => existing.id === entry.id))
+          .map((entry) => toPostMedia(entry, DEFAULT_MEDIA_FORMAT));
+        return {
+          ...item,
+          content: item.content.trim() ? item.content : caption,
+          media: withPostFormat([...item.media, ...added]),
+        };
+      })
+    );
+  }
+
+  function openDocuments(files: File[]) {
+    setNotice(null);
+    setPdfs(files);
+  }
 
   // The server decides the same way: what is agreed stays agreed until the client would see
   // something else, so not when only the date changes.
@@ -549,7 +624,7 @@ function ComposerForm({
   }
 
   return (
-    <div className="flex min-h-0 flex-col gap-4">
+    <div ref={area} className="flex min-h-0 flex-col gap-4">
       <TemplateBar
         canApply={!group}
         current={{
@@ -597,6 +672,8 @@ function ComposerForm({
                       canMoveUp={index > 0}
                       canMoveDown={index < items.length - 1}
                       onChange={updateItem}
+                      onFiles={(files) => openTray(item.key, files)}
+                      onPdfs={openDocuments}
                       onVideoLength={(mediaId, seconds) =>
                         setVideoLengths((current) => ({ ...current, [mediaId]: seconds }))
                       }
@@ -807,6 +884,29 @@ function ComposerForm({
         />
       </div>
 
+      {pdfs && !documentsClient && (
+        <div
+          role="status"
+          className="border-warning/50 bg-warning/5 flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
+        >
+          <p className="min-w-0 flex-1 basis-60">
+            Pick a channel of one client. Then{' '}
+            {pdfs.length === 1 ? 'the PDF' : `the ${pdfs.length} PDFs`} can go to their documents.
+          </p>
+          <Button size="sm" variant="ghost" onClick={() => setPdfs(null)}>
+            Leave out
+          </Button>
+        </div>
+      )}
+      {notice && (
+        <p
+          role="status"
+          className="border-border bg-surface-muted/40 rounded-lg border p-3 text-sm"
+        >
+          {notice}
+        </p>
+      )}
+
       <PublishChecks channels={checkedChannels} items={checkedItems} />
 
       {error && (
@@ -930,6 +1030,38 @@ function ComposerForm({
           )}
         </div>
       </div>
+
+      <DropOverlay shown={dropping} />
+      {tray && trayItem && (
+        <MediaTray
+          files={tray.files}
+          max={POST_MAX_MEDIA - trayItem.media.length}
+          clientId={postClientId}
+          caption={
+            trayItem.content.trim()
+              ? undefined
+              : {
+                  value: trayCaption,
+                  onChange: setTrayCaption,
+                  maxLength: POST_CONTENT_MAX_LENGTH,
+                  placeholder: 'Write the text of the post',
+                }
+          }
+          sendLabel={(count) => (count > 1 ? `Add ${count} files to the post` : 'Add to post')}
+          onPdfs={openDocuments}
+          onSend={(media) => addToItem(tray.key, media)}
+          onClose={() => setTray(null)}
+        />
+      )}
+      {pdfs && documentsClient && (
+        <DocumentsTray
+          clientId={documentsClient.id}
+          clientName={documentsClient.name}
+          files={pdfs}
+          onAdded={(count) => setNotice(documentsAddedText(count))}
+          onClose={() => setPdfs(null)}
+        />
+      )}
     </div>
   );
 }
