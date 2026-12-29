@@ -9,6 +9,7 @@ import { autoReplyService } from './auto-reply.service';
 import { leadWhatsAppService } from './lead-whatsapp.service';
 import { orderFlowRepository } from './order-flow.repository';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
+import { markWhatsAppOld, type WhatsAppSavedKind } from './whatsapp-saved';
 import { verifyMetaHubSignature } from './meta-webhook-signature';
 
 /**
@@ -36,6 +37,14 @@ function isBroadcastOptOut(body: string): boolean {
   const token = body.trim().toUpperCase().replace(/[.!]+$/, '');
   return OPT_OUT_KEYWORDS.has(token);
 }
+
+/** Changes of the account, which come without a phone number id: what of our saved answers they end. */
+const SAVED_ENDED_BY: Record<string, WhatsAppSavedKind[]> = {
+  message_template_status_update: ['templates'],
+  phone_number_quality_update: ['number'],
+  phone_number_name_update: ['number'],
+  account_update: ['number', 'health'],
+};
 
 interface WebhookContact {
   profile?: { name?: string; username?: string };
@@ -303,6 +312,11 @@ export const whatsappWebhookService = {
 
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
+        const ended = SAVED_ENDED_BY[change.field];
+        if (ended) {
+          if (entry.id) await markWhatsAppOld(entry.id, ended);
+          continue;
+        }
         // With several apps on the WABA, apps that don't own the thread get inbound copies as 'standby'.
         // message_echoes = outbound copies when another app (e.g. PodoCRM) sent on the same number.
         if (

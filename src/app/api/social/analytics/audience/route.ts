@@ -17,6 +17,7 @@ export async function GET() {
       where: { ...scopeWhere(scope), deletedAt: null, disabled: false },
       select: {
         id: true,
+        organizationId: true,
         name: true,
         providerIdentifier: true,
         internalId: true,

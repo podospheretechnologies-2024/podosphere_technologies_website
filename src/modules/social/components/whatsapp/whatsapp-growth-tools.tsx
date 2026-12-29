@@ -3,6 +3,9 @@
 import { MessageCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { useWhatsApp } from '../../hooks/use-whatsapp';
+import type { SavedInfo } from '../../types/ads';
+import { SavedLine } from './saved-line';
 
 interface WaConnection {
   id: string;
@@ -41,7 +44,8 @@ type AccountHealth =
   | {
       status: 'CONFIGURED';
       verificationStatus?: string;
-      namespace?: string;
+      namespace?: string | null;
+      saved: SavedInfo;
     };
 
 type MessageStats =
@@ -52,9 +56,19 @@ type MessageStats =
       days: number;
       sent: number;
       delivered: number;
+      saved: SavedInfo;
     };
 
+/** Saved numbers of Meta; `fresh` has them read again. */
+async function readSavedNumbers<T>(path: 'settings' | 'stats', fresh = false): Promise<T> {
+  const response = await fetch(`/api/social/whatsapp/${path}${fresh ? '?fresh=1' : ''}`);
+  const data = (await response.json()) as T & { error?: string };
+  if (!response.ok) throw new Error(data.error ?? 'Could not load these numbers');
+  return data;
+}
+
 export function WhatsAppGrowthTools() {
+  const { mutate: reloadTemplates } = useWhatsApp();
   const [stats, setStats] = useState<MessageStats | null>(null);
   const [config, setConfig] = useState<SignupConfig | null>(null);
   const [broadcasts, setBroadcasts] = useState<BroadcastRow[]>([]);
@@ -108,14 +122,13 @@ export function WhatsAppGrowthTools() {
           setPendingBroadcasts(Array.isArray(data) ? data : [])
         )
         .catch(() => setPendingBroadcasts([])),
-      fetch('/api/social/whatsapp/settings')
-        .then((response) => response.json())
-        .then((data: AccountHealth) => setHealth(data)),
+      readSavedNumbers<AccountHealth>('settings')
+        .then(setHealth)
+        .catch(() => setHealth(null)),
     ]).finally(() => setLoading(false));
     // Not part of the gate above: a slow or failed stats call must not hold up the page.
-    void fetch('/api/social/whatsapp/stats')
-      .then((response) => response.json())
-      .then((data: MessageStats) => setStats(data))
+    void readSavedNumbers<MessageStats>('stats')
+      .then(setStats)
       .catch(() => setStats(null));
   }
 
@@ -309,6 +322,7 @@ export function WhatsAppGrowthTools() {
       body: JSON.stringify(template),
     });
     const payload = (await response.json()) as { error?: string; status?: string };
+    if (response.ok) void reloadTemplates();
     setMessage(
       response.ok
         ? `Template submitted (${payload.status ?? 'PENDING'}). Meta must approve it.`
@@ -569,6 +583,14 @@ export function WhatsAppGrowthTools() {
               <span className="mb-1 block font-semibold">Template Namespace:</span>
               <span className="text-muted-foreground">{health.namespace || 'N/A'}</span>
             </div>
+            <div className="basis-full">
+              <SavedLine
+                saved={health.saved}
+                onRefresh={async () =>
+                  setHealth(await readSavedNumbers<AccountHealth>('settings', true))
+                }
+              />
+            </div>
           </div>
         )}
 
@@ -594,6 +616,10 @@ export function WhatsAppGrowthTools() {
             <p className="text-muted-foreground mt-2">
               Counted by Meta for this number, including messages sent from other tools.
             </p>
+            <SavedLine
+              saved={stats.saved}
+              onRefresh={async () => setStats(await readSavedNumbers<MessageStats>('stats', true))}
+            />
           </div>
         )}
         {stats?.status === 'ERROR' && (

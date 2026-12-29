@@ -7,9 +7,11 @@ import { Card } from '@/shared/components/ui/card';
 import { apiFetch, fetcher } from '@/shared/lib/fetcher';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
+import type { SavedInfo } from '../../types/ads';
 import type { WhatsAppTemplate } from '../../types/whatsapp';
 import type { WhatsAppAgencyNotify, WhatsAppClientNotify } from '../../types/whatsapp-agency';
 import { sendableTemplates, templateKey } from './lead-flow-card';
+import { SavedLine } from './saved-line';
 
 const ROUTE = '/api/social/whatsapp/agency-notify';
 const fieldClass = 'border-border bg-background h-10 w-full rounded-lg border px-3 text-sm';
@@ -19,6 +21,7 @@ type Payload = {
   clients: WhatsAppClientNotify[];
   /** Templates of the agency's own number, which sends these messages. */
   templates: WhatsAppTemplate[];
+  saved: SavedInfo | null;
 };
 
 function TemplateSelect({
@@ -74,11 +77,19 @@ export function AgencyNotifyCard() {
   const [message, setMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  // Not on `data` itself: new templates alone must not undo what is being typed.
+  const savedAgency = data?.agency;
+  const savedClients = data?.clients;
   useEffect(() => {
-    if (!data) return;
-    setAgency(data.agency);
-    setClients(data.clients);
-  }, [data]);
+    if (!savedAgency || !savedClients) return;
+    setAgency(savedAgency);
+    setClients(savedClients);
+  }, [savedAgency, savedClients]);
+
+  async function refreshTemplates() {
+    const { templates, saved } = await apiFetch<Payload>(`${ROUTE}?fresh=1`);
+    await mutate((current) => current && { ...current, templates, saved }, { revalidate: false });
+  }
 
   // Document-header templates are allowed here (monthly report PDF).
   const agencyTemplates = data?.templates ?? [];
@@ -178,9 +189,12 @@ export function AgencyNotifyCard() {
           }
         />
       </div>
-      <Button type="button" onClick={() => void saveAgency()} disabled={saving}>
-        Save templates
-      </Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" onClick={() => void saveAgency()} disabled={saving}>
+          Save templates
+        </Button>
+        <SavedLine saved={data?.saved} onRefresh={refreshTemplates} />
+      </div>
 
       <div className="border-border space-y-3 border-t pt-4">
         <h3 className="text-sm font-medium">Per client</h3>

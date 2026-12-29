@@ -123,7 +123,7 @@ async function sendToLead(lead: SocialLead, waId: string, name: string, language
     throw new HttpError(422, 'This person asked to stop receiving messages');
   }
   const scope = senderScope(lead);
-  const template = (await whatsappService.templates(scope)).find(
+  const template = (await whatsappService.templates(scope, { sending: { name, language } })).find(
     (item) => item.name === name && item.language === language
   );
   if (!template) throw new HttpError(404, `Template "${name}" was not found for this number`);
@@ -185,7 +185,8 @@ async function alertTeam(lead: SocialLead, flow: SocialWhatsAppLeadFlow | null) 
   if (!flow || !to || !flow.alertTemplate || !flow.alertLanguage) return;
   try {
     const scope = senderScope(lead);
-    const template = (await whatsappService.templates(scope)).find(
+    const sending = { name: flow.alertTemplate, language: flow.alertLanguage };
+    const template = (await whatsappService.templates(scope, { sending })).find(
       (item) => item.name === flow.alertTemplate && item.language === flow.alertLanguage
     );
     if (!template) throw new Error(`Template "${flow.alertTemplate}" was not found`);

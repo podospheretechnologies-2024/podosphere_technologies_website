@@ -472,6 +472,11 @@ export function filterSheetRows(
 }
 
 const SYNC_GAP_MS = 2200;
+/**
+ * So often the sync reads every file again. A sheet that takes its rows from another one (IMPORTRANGE)
+ * or from a formula gets new values without a new modifiedTime.
+ */
+const FULL_READ_MS = 6 * 60 * 60 * 1000;
 
 /** One retry after a 429 (per-minute quota): wait for the window to reset. */
 async function fetchSpreadsheetRowsRetry(accessToken: string, spreadsheetId: string) {
@@ -486,7 +491,17 @@ async function fetchSpreadsheetRowsRetry(accessToken: string, spreadsheetId: str
   }
 }
 
-async function syncSpreadsheets(organizationId: string, accessToken: string) {
+function fullReadDue(lastSyncedAt: Date | null): boolean {
+  const slot = (time: number) => Math.floor(time / FULL_READ_MS);
+  return !lastSyncedAt || slot(lastSyncedAt.getTime()) !== slot(Date.now());
+}
+
+/** `onlyChanged`: files with the same modifiedTime as the saved copy are not read again. */
+async function syncSpreadsheets(
+  organizationId: string,
+  accessToken: string,
+  { onlyChanged = false }: { onlyChanged?: boolean } = {}
+) {
   const files = await listAllSpreadsheets(accessToken);
   const connection = await googleSheetsRepository.findConnectionOnly(organizationId);
   if (!connection) {
@@ -495,9 +510,29 @@ async function syncSpreadsheets(organizationId: string, accessToken: string) {
 
   const syncedAt = new Date();
   const items = [];
+  const saved = new Map(
+    (await googleSheetsRepository.listForSync(connection.id))
+      // Without tabs it is a failed pull, not a copy.
+      .filter((row) => parseStringArray(row.sheetNames).length > 0)
+      .map((row) => [row.spreadsheetId, row])
+  );
+  const skipUnchanged = onlyChanged && !fullReadDue(connection.lastSyncedAt);
+  const unchanged: string[] = [];
+  const failed: string[] = [];
 
   // Sequential to avoid Google rate limits; each file is full historical pull.
   for (const file of files) {
+    const copy = saved.get(file.id);
+    if (
+      skipUnchanged &&
+      copy?.modifiedTime &&
+      file.modifiedTime &&
+      copy.name === file.name &&
+      copy.modifiedTime.getTime() === new Date(file.modifiedTime).getTime()
+    ) {
+      unchanged.push(file.id);
+      continue;
+    }
     // Google allows ~60 read requests/min/user and each sheet takes 2: pause between files.
     await new Promise((resolve) => setTimeout(resolve, SYNC_GAP_MS));
     try {
@@ -515,20 +550,9 @@ async function syncSpreadsheets(organizationId: string, accessToken: string) {
       });
     } catch (error) {
       console.error(`Google Sheets sync failed for ${file.id}`, error);
-      const previous = await googleSheetsRepository.findBySpreadsheetId(connection.id, file.id);
-      if (previous && parseStringArray(previous.sheetNames).length > 0) {
+      if (copy) {
         // Keep the last good copy (and its old syncedAt) rather than blanking it.
-        items.push({
-          spreadsheetId: file.id,
-          name: file.name,
-          url: previous.url,
-          modifiedTime: previous.modifiedTime,
-          sheetNames: parseStringArray(previous.sheetNames),
-          headers: parseStringArray(previous.headers),
-          rows: previous.rows as unknown as Prisma.InputJsonValue,
-          rowCount: previous.rowCount,
-          syncedAt: previous.syncedAt,
-        });
+        failed.push(file.id);
         continue;
       }
       items.push({
@@ -546,7 +570,11 @@ async function syncSpreadsheets(organizationId: string, accessToken: string) {
     }
   }
 
-  await googleSheetsRepository.replaceSpreadsheets(connection.id, items);
+  await googleSheetsRepository.replaceSpreadsheets(connection.id, items, {
+    unchanged,
+    failed,
+    syncedAt,
+  });
   await googleSheetsRepository.setLastSyncedAt(organizationId, syncedAt);
 }
 
@@ -616,6 +644,17 @@ function findContentForDate(
     return { date, row: null, spreadsheet: null, alternatives: [] };
   }
   return { ...primary, alternatives };
+}
+
+/** Queues the sync that exists, at most once in five minutes. Never throws. */
+async function queueSync(organizationId: string): Promise<void> {
+  try {
+    const key = `google-sheets:enqueue:${organizationId}`;
+    const acquired = await redis.set(key, '1', 'EX', 300, 'NX');
+    if (acquired) await enqueueGoogleSheetsSync(organizationId);
+  } catch (error) {
+    console.error('Google Sheets auto-sync enqueue failed', error);
+  }
 }
 
 export const googleSheetsService = {
@@ -691,17 +730,12 @@ export const googleSheetsService = {
       connection?.lastSyncedAt &&
       Date.now() - connection.lastSyncedAt.getTime() > AUTO_SYNC_MS
     ) {
-      try {
-        const acquired = await redis.set(`google-sheets:enqueue:${organizationId}`, '1', 'EX', 300, 'NX');
-        if (acquired) await enqueueGoogleSheetsSync(organizationId);
-      } catch (error) {
-        console.error('Google Sheets auto-sync enqueue failed', error);
-      }
+      await queueSync(organizationId);
     }
     return buildStatus(connection);
   },
 
-  /** Full sync guarded by a Redis lock so two syncs never run at once. Used by the worker. */
+  /** Reads the changed files. A Redis lock keeps two syncs from running at once. For the worker. */
   async syncWithLock(organizationId: string) {
     if (!organizationId) return;
     const key = `google-sheets:sync-lock:${organizationId}`;
@@ -709,7 +743,7 @@ export const googleSheetsService = {
     if (!acquired) return;
     try {
       const accessToken = await getValidAccessToken(organizationId);
-      await syncSpreadsheets(organizationId, accessToken);
+      await syncSpreadsheets(organizationId, accessToken, { onlyChanged: true });
     } finally {
       await redis.del(key);
     }
@@ -727,7 +761,7 @@ export const googleSheetsService = {
 
   /**
    * Sheet content for a post date.
-   * `only`: the picked client's own calendar sheet(s), read fresh; nothing else is searched.
+   * `only`: the picked client's own calendar sheet(s); nothing else is searched.
    * `exclude`: calendar sheets of other clients, never offered for this post.
    */
   async contentForDate(
@@ -746,7 +780,7 @@ export const googleSheetsService = {
     if (!status.connection.connected) {
       throw new HttpError(404, 'Google Sheets is not connected');
     }
-    // Status omits row bodies; load each sheet (cache / live) before matching the date.
+    // Status omits row bodies; load each saved sheet before matching the date.
     const withRows: GoogleSpreadsheetItem[] = [];
     for (const sheet of filterSheetRows(status.spreadsheets, { exclude: options.exclude })) {
       withRows.push(await this.clientSpreadsheet(organizationId, sheet.spreadsheetId));
@@ -767,22 +801,26 @@ export const googleSheetsService = {
   },
 
   /**
-   * One spreadsheet by its Google id, from the cache when fresh, else read live from Google and cached.
-   * Works for a pasted link even when the full Drive sync has not picked the file up yet.
+   * One spreadsheet by its Google id, from our database; an old copy also queues the sync. Google is
+   * read live only when there is no copy, with `force` (the Refresh button) and, for a job that makes
+   * posts, with `liveWhenOld`. Works for a pasted link even when the full Drive sync has not picked
+   * the file up yet.
    */
   async clientSpreadsheet(
     organizationId: string,
     spreadsheetId: string,
-    options: { force?: boolean } = {}
+    options: { force?: boolean; liveWhenOld?: boolean } = {}
   ): Promise<GoogleSpreadsheetItem> {
     const connection = await googleSheetsRepository.findConnectionOnly(organizationId);
     if (!connection) {
       throw new HttpError(404, 'Google Sheets is not connected');
     }
     const cached = await googleSheetsRepository.findBySpreadsheetId(connection.id, spreadsheetId);
-    // A copy with no tabs is a failed bulk sync, not real data: never serve it as fresh.
+    // A copy with no tabs is a failed bulk sync, not real data: never serve it.
     const cachedUsable = cached ? parseStringArray(cached.sheetNames).length > 0 : false;
-    if (cached && cachedUsable && !options.force && Date.now() - cached.syncedAt.getTime() < AUTO_SYNC_MS) {
+    const old = cached ? Date.now() - cached.syncedAt.getTime() > AUTO_SYNC_MS : true;
+    if (cached && cachedUsable && !options.force && !(old && options.liveWhenOld)) {
+      if (old) await queueSync(organizationId);
       return toSpreadsheetItem(cached);
     }
     const accessToken = await getValidAccessToken(organizationId);

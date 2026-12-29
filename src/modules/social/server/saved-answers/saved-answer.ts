@@ -11,7 +11,7 @@ import type { SavedInfo } from '../../types/ads';
  * locking is one update on the row, so it also holds between two servers and without Redis.
  */
 
-export type SavedProvider = 'meta_ads' | 'google_ads';
+export type SavedProvider = 'meta_ads' | 'google_ads' | 'whatsapp' | 'meta_pages';
 
 export interface SavedRef {
   organizationId: string;

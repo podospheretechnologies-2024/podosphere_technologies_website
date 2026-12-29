@@ -40,6 +40,7 @@ import { INSIGHTS_KIND } from '../../config/daily-metrics';
 import { fetchAccountInsightsDetailed, fetchAudienceDemographics } from './account-insights';
 import { mergedExtra } from './extra-metrics';
 import { graphErrorText, stopsSync } from './insight-rows';
+import { saveMetaAccess } from './meta-access';
 import { fetchPostMetrics } from './post-metrics';
 import { syncLinkedIn } from './linkedin-sync';
 import type { ProviderSync, ProviderSyncKind } from './provider-sync';
@@ -895,6 +896,23 @@ async function syncMoreInsights(
   }
 }
 
+/** Which Meta permissions are missing, for the Audience page. A problem here never repeats the job. */
+async function checkPermissions({ organizationId }: AnalyticsSyncJobData) {
+  try {
+    await saveMetaAccess(
+      await prisma.socialIntegration.findMany({
+        where: {
+          organizationId,
+          providerIdentifier: { in: [...META_PROVIDERS] },
+          ...SYNCABLE_INTEGRATION,
+        },
+      })
+    );
+  } catch (error) {
+    console.warn(`[analytics-worker] Permissions not checked: ${graphErrorText(error)}`);
+  }
+}
+
 /**
  * Who follows each Instagram account, one row per month and breakdown. Runs after the daily numbers;
  * a problem here never repeats or stops the rest of the job, tomorrow's run writes the same rows.
@@ -1085,6 +1103,7 @@ function processMetaJob(job: Pick<Job, 'name' | 'data'>): Promise<unknown> {
     case ANALYTICS_JOB.syncDailyInsights:
       return syncDailyInsights(data)
         .then(() => syncAudience(data))
+        .then(() => checkPermissions(data))
         .then(() => syncCompetitors(data));
     case ANALYTICS_JOB.backfill:
       return runBackfill((job.data ?? {}) as BackfillJobData);

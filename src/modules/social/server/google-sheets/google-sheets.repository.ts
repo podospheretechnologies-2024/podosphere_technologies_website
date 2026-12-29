@@ -94,9 +94,34 @@ export const googleSheetsRepository = {
     });
   },
 
-  async replaceSpreadsheets(connectionId: string, items: GoogleSpreadsheetData[]) {
+  /** What the sync needs to see which files changed, without their rows. */
+  listForSync(connectionId: string) {
+    return prisma.socialGoogleSpreadsheet.findMany({
+      where: { connectionId },
+      select: { spreadsheetId: true, name: true, modifiedTime: true, sheetNames: true },
+    });
+  },
+
+  /** `unchanged` and `failed` (spreadsheet ids) keep their saved rows; every other old copy goes. */
+  async replaceSpreadsheets(
+    connectionId: string,
+    items: GoogleSpreadsheetData[],
+    kept: { unchanged: string[]; failed: string[]; syncedAt: Date }
+  ) {
     await prisma.$transaction(async (tx) => {
-      await tx.socialGoogleSpreadsheet.deleteMany({ where: { connectionId } });
+      await tx.socialGoogleSpreadsheet.deleteMany({
+        where: { connectionId, spreadsheetId: { notIn: [...kept.unchanged, ...kept.failed] } },
+      });
+      if (kept.unchanged.length > 0) {
+        await tx.socialGoogleSpreadsheet.updateMany({
+          where: {
+            connectionId,
+            spreadsheetId: { in: kept.unchanged },
+            syncedAt: { lt: kept.syncedAt },
+          },
+          data: { syncedAt: kept.syncedAt },
+        });
+      }
       if (items.length === 0) return;
       await tx.socialGoogleSpreadsheet.createMany({
         data: items.map((item) => ({

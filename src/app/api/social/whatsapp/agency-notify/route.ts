@@ -9,18 +9,21 @@ import { getAccess, requireClient, requireRole } from '@/shared/server/access';
 import { getClientScope, listableClientIds } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const scope = await getClientScope('inbox');
+    const fresh = request.nextUrl.searchParams.get('fresh') === '1';
     // Not the picked client: Portal control opens any client the user may handle.
     const clientIds = listableClientIds(await getAccess(), 'inbox');
-    const [agency, clients, templates] = await Promise.all([
+    const [agency, clients, { templates, saved }] = await Promise.all([
       agencyWhatsAppService.getAgencyNotify(scope.organizationId),
       agencyWhatsAppService.listClientNotify(scope.organizationId, clientIds),
       // Without an agency number the picker falls back to the selected client's templates.
-      whatsappService.agencyTemplates(scope.organizationId).catch(() => []),
+      whatsappService
+        .agencyTemplateList(scope.organizationId, { fresh })
+        .catch(() => ({ templates: [], saved: null })),
     ]);
-    return Response.json({ agency, clients, templates });
+    return Response.json({ agency, clients, templates, saved });
   } catch (error) {
     return errorResponse(error);
   }

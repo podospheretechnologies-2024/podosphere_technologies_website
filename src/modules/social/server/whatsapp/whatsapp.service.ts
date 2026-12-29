@@ -1,4 +1,5 @@
 import 'server-only';
+import type { SocialWhatsAppConnection } from '@/generated/prisma/client';
 import { decrypt } from '@/shared/lib/crypto';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
@@ -20,10 +21,22 @@ import type {
   WhatsAppOverview,
   WhatsAppTemplate,
 } from '../../types/whatsapp';
+import type { SavedInfo } from '../../types/ads';
+import { graphErrorText } from '../analytics/insight-rows';
+import { readSaved, refreshSaved } from '../saved-answers/saved-answer';
 import { resolveAgencyNumber } from './agency-number';
 import { outboundPreview, outboundSenderLabel } from './outbound-message';
 import { isTemporaryGraphFailure } from './send-retry';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
+import {
+  bothSaved,
+  markWhatsAppOld,
+  savedForPage,
+  TEMPLATES_FRESH_MS,
+  TEMPLATES_JUST_READ_MS,
+  whatsAppRef,
+  type WhatsAppSavedAccount,
+} from './whatsapp-saved';
 import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
 import {
   GraphApiError,
@@ -69,20 +82,29 @@ interface GraphSendResponse {
   messages: { id: string }[];
 }
 
-interface Credentials {
+interface TemplateCredentials extends WhatsAppSavedAccount {
   graph: GraphConfig;
   token: string;
-  phoneNumberId: string;
-  wabaId: string | undefined;
 }
 
-function envCredentials(): Credentials | null {
+interface Credentials extends TemplateCredentials {
+  phoneNumberId: string;
+}
+
+function graphConfig(): GraphConfig {
+  const env = getServerEnv();
+  return { version: env.META_GRAPH_VERSION, appSecret: env.META_APP_SECRET || undefined };
+}
+
+function envCredentials(organizationId: string): Credentials | null {
   const env = getServerEnv();
   if (!env.WHATSAPP_ACCESS_TOKEN || !env.WHATSAPP_PHONE_NUMBER_ID) {
     return null;
   }
   return {
-    graph: { version: env.META_GRAPH_VERSION, appSecret: env.META_APP_SECRET || undefined },
+    organizationId,
+    savedId: env.WHATSAPP_PHONE_NUMBER_ID,
+    graph: graphConfig(),
     token: env.WHATSAPP_ACCESS_TOKEN,
     phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID,
     wabaId: env.WHATSAPP_WABA_ID || undefined,
@@ -94,27 +116,26 @@ function connectionWhere(scope: ClientScope, phoneNumberId?: string | null) {
   return { ...scopeWhere(scope), ...(phoneNumberId ? { phoneNumberId } : {}) };
 }
 
+function connectionCredentials(connection: SocialWhatsAppConnection): Credentials {
+  return {
+    organizationId: connection.organizationId,
+    savedId: connection.id,
+    graph: graphConfig(),
+    token: decrypt(connection.accessToken),
+    phoneNumberId: connection.phoneNumberId,
+    wabaId: connection.wabaId,
+  };
+}
+
 async function resolveCredentials(
-  scope?: ClientScope,
+  scope: ClientScope,
   phoneNumberId?: string | null
 ): Promise<Credentials | null> {
-  if (scope) {
-    const connection = await prisma.socialWhatsAppConnection.findFirst({
-      where: connectionWhere(scope, phoneNumberId),
-    });
-    if (connection) {
-      const env = getServerEnv();
-      return {
-        graph: { version: env.META_GRAPH_VERSION, appSecret: env.META_APP_SECRET || undefined },
-        token: decrypt(connection.accessToken),
-        phoneNumberId: connection.phoneNumberId,
-        wabaId: connection.wabaId,
-      };
-    }
-    // Inbox / send stay locked until Embedded Signup — do not leak the agency env number.
-    return null;
-  }
-  return envCredentials();
+  const connection = await prisma.socialWhatsAppConnection.findFirst({
+    where: connectionWhere(scope, phoneNumberId),
+  });
+  // Inbox / send stay locked until Embedded Signup — do not leak the agency env number.
+  return connection && connectionCredentials(connection);
 }
 
 /**
@@ -124,14 +145,7 @@ async function agencyCredentials(organizationId: string): Promise<Credentials | 
   const agency = await resolveAgencyNumber(organizationId);
   if (!agency) return null;
   const { connection } = agency;
-  if (!connection) return envCredentials();
-  const env = getServerEnv();
-  return {
-    graph: { version: env.META_GRAPH_VERSION, appSecret: env.META_APP_SECRET || undefined },
-    token: decrypt(connection.accessToken),
-    phoneNumberId: connection.phoneNumberId,
-    wabaId: connection.wabaId,
-  };
+  return connection ? connectionCredentials(connection) : envCredentials(organizationId);
 }
 
 /** Meta refused free text because the 24-hour customer-care window is closed. */
@@ -189,9 +203,18 @@ function toHttpError(error: unknown): unknown {
       );
   }
   if (isTemporaryGraphFailure(error.status, error.code)) {
-    return new WhatsAppTemporaryError(502, `Meta: ${error.message}`);
+    return new WhatsAppTemporaryError(502, `Meta: ${graphErrorText(error)}`);
   }
-  return new HttpError(502, `Meta: ${error.message}`);
+  return new HttpError(502, `Meta: ${graphErrorText(error)}`);
+}
+
+/** 132000 to 132999: not found, paused, switched off, or its values do not fit. */
+function isTemplateRefusal(error: unknown): boolean {
+  return (
+    error instanceof GraphApiError &&
+    error.code !== undefined &&
+    Math.floor(error.code / 1000) === 132
+  );
 }
 
 async function call<T>(request: () => Promise<T>): Promise<T> {
@@ -267,7 +290,11 @@ function toNumber(number: GraphPhoneNumber): WhatsAppNumber {
   };
 }
 
-async function listTemplates({ graph, token, wabaId }: Credentials): Promise<WhatsAppTemplate[]> {
+async function listTemplates({
+  graph,
+  token,
+  wabaId,
+}: TemplateCredentials): Promise<WhatsAppTemplate[]> {
   if (!wabaId) {
     return [];
   }
@@ -284,6 +311,68 @@ async function listTemplates({ graph, token, wabaId }: Credentials): Promise<Wha
         Number(b.status === 'APPROVED') - Number(a.status === 'APPROVED') ||
         a.name.localeCompare(b.name)
     );
+}
+
+async function readNumber(creds: Credentials): Promise<WhatsAppNumber> {
+  return toNumber(
+    await call(() =>
+      graphGet<GraphPhoneNumber>(creds.graph, creds.phoneNumberId, creds.token, {
+        fields: 'display_phone_number,verified_name,status,quality_rating,messaging_limit_tier',
+      })
+    )
+  );
+}
+
+export interface TemplateOptions {
+  /** The Refresh button. */
+  fresh?: boolean;
+  /** For a send of this template, see `templatesForSend`. */
+  sending?: { name: string; language: string };
+}
+
+async function templatesFor(
+  creds: TemplateCredentials,
+  { fresh, sending }: TemplateOptions = {}
+): Promise<{ templates: WhatsAppTemplate[]; saved: SavedInfo | null }> {
+  if (!creds.wabaId) return { templates: [], saved: null };
+  if (sending) return { templates: await templatesForSend(creds, sending), saved: null };
+  const { payload, saved } = await savedForPage(creds, 'templates', () => listTemplates(creds), {
+    fresh,
+  });
+  return { templates: payload, saved };
+}
+
+/** Asks Meta and saves the list. When it cannot be saved, the caller still gets what Meta said. */
+async function readTemplates(creds: TemplateCredentials): Promise<WhatsAppTemplate[]> {
+  let live: WhatsAppTemplate[] | undefined;
+  const { ran, error } = await refreshSaved(
+    whatsAppRef(creds, 'templates'),
+    async () => (live = await listTemplates(creds)),
+    { lockMs: 60_000 }
+  );
+  if (live) return live;
+  if (ran && error) throw error;
+  // Somebody else is reading it now.
+  return listTemplates(creds);
+}
+
+/**
+ * The saved list while it is at most an hour old and has the template as approved; else Meta is asked
+ * once. When Meta cannot be asked then, nothing is sent.
+ */
+async function templatesForSend(
+  creds: TemplateCredentials,
+  { name, language }: { name: string; language: string }
+): Promise<WhatsAppTemplate[]> {
+  const { payload, readAt } = await readSaved<WhatsAppTemplate[]>(whatsAppRef(creds, 'templates'));
+  const age = readAt ? Date.now() - readAt.getTime() : Infinity;
+  if (payload && age <= TEMPLATES_FRESH_MS) {
+    const approved = payload.some(
+      (item) => item.name === name && item.language === language && item.status === 'APPROVED'
+    );
+    if (approved || age < TEMPLATES_JUST_READ_MS) return payload;
+  }
+  return readTemplates(creds);
 }
 
 function withinWindow(lastInboundAt: Date | null): boolean {
@@ -374,7 +463,8 @@ async function recordOutbound(
 
 export const whatsappService = {
   isConfigured(): boolean {
-    return Boolean(envCredentials());
+    const env = getServerEnv();
+    return Boolean(env.WHATSAPP_ACCESS_TOKEN && env.WHATSAPP_PHONE_NUMBER_ID);
   },
 
   /** True when this scope can send, optionally from one given number. */
@@ -386,7 +476,10 @@ export const whatsappService = {
     return Boolean(connection);
   },
 
-  async overview(scope: ClientScope): Promise<WhatsAppOverview> {
+  async overview(
+    scope: ClientScope,
+    { fresh }: { fresh?: boolean } = {}
+  ): Promise<WhatsAppOverview> {
     const creds = await resolveCredentials(scope);
     if (!creds) {
       return {
@@ -394,21 +487,19 @@ export const whatsappService = {
         number: null,
         templates: [],
         templatesAvailable: false,
+        saved: null,
       };
     }
-    const [number, templates] = await Promise.all([
-      call(() =>
-        graphGet<GraphPhoneNumber>(creds.graph, creds.phoneNumberId, creds.token, {
-          fields: 'display_phone_number,verified_name,status,quality_rating,messaging_limit_tier',
-        })
-      ),
-      listTemplates(creds),
+    const [number, list] = await Promise.all([
+      savedForPage(creds, 'number', () => readNumber(creds), { fresh }),
+      templatesFor(creds, { fresh }),
     ]);
     return {
       configured: true,
-      number: toNumber(number),
-      templates,
+      number: number.payload,
+      templates: list.templates,
       templatesAvailable: Boolean(creds.wabaId),
+      saved: list.saved ? bothSaved(number.saved, list.saved) : number.saved,
     };
   },
 
@@ -437,9 +528,27 @@ export const whatsappService = {
   },
 
   /** Templates of the number connected for this scope; empty when nothing is connected. */
-  async templates(scope: ClientScope): Promise<WhatsAppTemplate[]> {
+  async templates(scope: ClientScope, options?: TemplateOptions): Promise<WhatsAppTemplate[]> {
     const creds = await resolveCredentials(scope);
-    return creds ? listTemplates(creds) : [];
+    return creds ? (await templatesFor(creds, options)).templates : [];
+  },
+
+  /** The saved templates of an account that was found through the client scope. */
+  accountTemplates(
+    account: WhatsAppSavedAccount & { token: string },
+    options: { fresh?: boolean } = {}
+  ) {
+    return templatesFor({ ...account, graph: graphConfig() }, options);
+  },
+
+  /** After a template was created or deleted: Meta's new list is saved at once. Never throws. */
+  async refreshTemplates(account: WhatsAppSavedAccount & { token: string }): Promise<void> {
+    if (!account.wabaId) return;
+    // Also for the other numbers of this WhatsApp Business account, which have their own copy.
+    await markWhatsAppOld(account.wabaId, ['templates']);
+    await readTemplates({ ...account, graph: graphConfig() }).catch((error) =>
+      console.warn(`[whatsapp] templates not read again: ${graphErrorText(error)}`)
+    );
   },
 
   /** Chat with one contact, without marking it read. Null when there is no chat yet. */
@@ -478,9 +587,20 @@ export const whatsappService = {
     return Boolean(await agencyCredentials(organizationId));
   },
 
-  async agencyTemplates(organizationId: string): Promise<WhatsAppTemplate[]> {
+  async agencyTemplates(
+    organizationId: string,
+    options?: TemplateOptions
+  ): Promise<WhatsAppTemplate[]> {
+    return (await this.agencyTemplateList(organizationId, options)).templates;
+  },
+
+  /** The same, with the age of the list for the page. */
+  async agencyTemplateList(
+    organizationId: string,
+    options?: TemplateOptions
+  ): Promise<{ templates: WhatsAppTemplate[]; saved: SavedInfo | null }> {
     const creds = await agencyCredentials(organizationId);
-    return creds ? listTemplates(creds) : [];
+    return creds ? templatesFor(creds, options) : { templates: [], saved: null };
   },
 
   /** Send from the agency number; the chat is not attached to any client's inbox. */
@@ -521,6 +641,12 @@ async function dispatch(
       recipient_type: 'individual',
       to: input.to,
       ...message,
+    }).catch(async (error) => {
+      if (creds.wabaId && isTemplateRefusal(error)) {
+        const readBefore = new Date(Date.now() - TEMPLATES_JUST_READ_MS);
+        await markWhatsAppOld(creds.wabaId, ['templates'], readBefore);
+      }
+      throw error;
     })
   );
   const result = {
@@ -559,7 +685,9 @@ async function templatePayload(
   input: Extract<SendWhatsAppInput, { type: 'template' }>
 ) {
   // With the WABA id we can check the template up front and get named parameters right.
-  const template = (await listTemplates(creds)).find(
+  const wanted = { name: input.templateName, language: input.language };
+  const { templates } = await templatesFor(creds, { sending: wanted });
+  const template = templates.find(
     (item) => item.name === input.templateName && item.language === input.language
   );
   if (creds.wabaId && !template) {

@@ -13,6 +13,7 @@ vi.mock('./account-insights', () => ({
   fetchAudienceDemographics: vi.fn(),
 }));
 vi.mock('./post-metrics', () => ({ fetchPostMetrics: vi.fn() }));
+vi.mock('./meta-access', () => ({ saveMetaAccess: vi.fn() }));
 vi.mock('@/shared/lib/prisma', () => {
   const model = () => ({
     findMany: vi.fn().mockResolvedValue([]),
@@ -39,6 +40,7 @@ import { integrationRepository } from '../integrations/integration.repository';
 import { fetchAccountInsightsDetailed, fetchAudienceDemographics } from './account-insights';
 import { ANALYTICS_JOB } from './analytics.queue';
 import { processJob } from './analytics.worker';
+import { saveMetaAccess } from './meta-access';
 import { fetchPostMetrics } from './post-metrics';
 
 const db = prisma as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>>;
@@ -84,6 +86,15 @@ describe('daily insights', () => {
     expect(state().where.integrationId_kind).toEqual({ integrationId: 'ig', kind: 'insights' });
     expect(state().update).toMatchObject({ lastError: null, failures: 0 });
     expect(state().update.lastSuccessAt).toBeInstanceOf(Date);
+  });
+
+  it('checks the permissions once the numbers are noted, and a failure there ends nothing', async () => {
+    vi.mocked(saveMetaAccess).mockImplementationOnce(async () => {
+      expect(db.socialSyncState.upsert).toHaveBeenCalled();
+      throw new Error('database away');
+    });
+    await expect(daily()).resolves.toBeUndefined();
+    expect(saveMetaAccess).toHaveBeenCalledExactlyOnceWith([account]);
   });
 
   it("keeps the followers and notes Meta's reason when a permission is missing", async () => {

@@ -87,18 +87,23 @@ async function templateSender(
   language: string
 ) {
   const scope = organizationScope(organizationId, customerId);
+  const options = { sending: { name: templateName, language } };
   // A pending or paused copy on one number must not hide the approved one on the other.
   const matches = (item: { name: string; language: string; status: string }) =>
     item.name === templateName && item.language === language && item.status === 'APPROVED';
   const onAgency = (
-    await whatsappService.agencyTemplates(organizationId).catch((error): WhatsAppTemplate[] => {
-      console.error(`[agency-wa] agency templates failed: ${errorText(error)}`);
-      return [];
-    })
+    await whatsappService
+      .agencyTemplates(organizationId, options)
+      .catch((error): WhatsAppTemplate[] => {
+        console.error(`[agency-wa] agency templates failed: ${errorText(error)}`);
+        return [];
+      })
   ).find(matches);
   const onClient = onAgency
     ? undefined
-    : (await whatsappService.templates(scope).catch((): WhatsAppTemplate[] => [])).find(matches);
+    : (await whatsappService.templates(scope, options).catch((): WhatsAppTemplate[] => [])).find(
+        matches
+      );
 
   return {
     template: onAgency ?? onClient,

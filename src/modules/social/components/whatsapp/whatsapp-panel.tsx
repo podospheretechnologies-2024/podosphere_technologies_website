@@ -1,14 +1,6 @@
 'use client';
 
-import {
-  BadgeCheck,
-  CheckCheck,
-  MessageCircle,
-  Phone,
-  RefreshCw,
-  Send,
-  Trash2,
-} from 'lucide-react';
+import { BadgeCheck, CheckCheck, MessageCircle, Phone, Send, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
@@ -20,8 +12,9 @@ import {
   type WhatsAppMessageType,
 } from '../../config/whatsapp';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
-import { sendWhatsAppMessage } from '../../lib/whatsapp.client';
+import { readWhatsAppAgain, sendWhatsAppMessage } from '../../lib/whatsapp.client';
 import type { WhatsAppNumber, WhatsAppOverview, WhatsAppTemplate } from '../../types/whatsapp';
+import { SavedLine } from './saved-line';
 import { WhatsAppInbox } from './whatsapp-inbox';
 
 const templateKey = (template: WhatsAppTemplate) => `${template.name}:${template.language}`;
@@ -70,11 +63,17 @@ export function WhatsAppPanel() {
 
   return (
     <div className="space-y-5">
-      <NumberStrip number={data.number} />
+      <div className="space-y-2">
+        <NumberStrip number={data.number} />
+        <SavedLine
+          saved={data.saved}
+          onRefresh={() => mutate(readWhatsAppAgain(), { revalidate: false })}
+        />
+      </div>
       <WhatsAppInbox number={data.number} />
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
         <SendCard data={data} />
-        <TemplatesCard data={data} onRefresh={() => void mutate()} />
+        <TemplatesCard data={data} onDeleted={() => void mutate()} />
       </div>
     </div>
   );
@@ -392,7 +391,7 @@ function SendCard({ data }: { data: WhatsAppOverview }) {
   );
 }
 
-function TemplatesCard({ data, onRefresh }: { data: WhatsAppOverview; onRefresh: () => void }) {
+function TemplatesCard({ data, onDeleted }: { data: WhatsAppOverview; onDeleted: () => void }) {
   if (!data.templatesAvailable) {
     return null;
   }
@@ -411,10 +410,6 @@ function TemplatesCard({ data, onRefresh }: { data: WhatsAppOverview; onRefresh:
             </p>
           </div>
         </div>
-        <Button variant="ghost" size="sm" onClick={onRefresh}>
-          <RefreshCw className="size-3.5" />
-          Refresh
-        </Button>
       </div>
 
       <div className="max-h-[420px] space-y-2 overflow-y-auto p-3">
@@ -462,7 +457,7 @@ function TemplatesCard({ data, onRefresh }: { data: WhatsAppOverview; onRefresh:
                     await fetch(`/api/social/whatsapp/templates?name=${template.name}`, {
                       method: 'DELETE',
                     });
-                    onRefresh();
+                    onDeleted();
                   }}
                 >
                   <Trash2 className="size-3.5" /> Delete
