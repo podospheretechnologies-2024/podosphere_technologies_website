@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { startFilesBackupWorker } from '@/modules/admin/server/files-backup.worker';
 import { startAutomationWorker } from '@/modules/social/server/automation/automation.worker';
 import { startInboxWorker } from '@/modules/social/server/inbox/inbox-auto.worker';
 import { startMetaEventWorker } from '@/modules/social/server/meta-events/meta-event.worker';
@@ -40,6 +41,7 @@ async function main() {
     await startMetaEventWorker(), // Meta webhook events every 5 min, missed leads every 6 h
     await startTrendWorker(), // Trends page: feeds, Google searches, posts above usual, daily
     await startOpsPortalWorker(), // signed webhooks to the Operations portal
+    await startFilesBackupWorker(), // copy of the uploaded files, every night
   ];
   console.log('[worker] started');
 
