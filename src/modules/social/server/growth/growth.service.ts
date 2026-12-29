@@ -150,6 +150,8 @@ function missingGoogleDays(
 ): string | null {
   if (savedFrom) return savedOnlyFrom(savedFrom);
   if (!readAt) return null;
+  // Google refuses an account that is closed or on hold, so its numbers never get newer.
+  if (to >= todayIn(account.timeZone) && account.status !== 'ENABLED') return null;
   // A period that still runs is never complete, but the last days of it must not be missing.
   const enough =
     to >= todayIn(account.timeZone)

@@ -49,6 +49,7 @@ function table(defaults: Row, unique: string[], touched?: string) {
   };
   const add = (data: Row) => {
     const row = write({ id: `row-${(ids += 1)}`, ...defaults }, data);
+    if ('createdAt' in defaults && !row.createdAt) row.createdAt = new Date();
     rows.push(row);
     return row;
   };
@@ -192,7 +193,7 @@ export function fakeAdsDb() {
       {
         ...nothing('payload', 'readAt', 'attemptAt', 'lockedUntil', 'blockedUntil', 'lastError'),
         ...nothing('openedAt'),
-        createdAt: new Date(0),
+        createdAt: null,
         organizationId: '',
         provider: '',
         accountId: '',

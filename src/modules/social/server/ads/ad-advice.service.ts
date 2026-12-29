@@ -62,7 +62,7 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
   if (!accounts.length) return { ...OFF, enabled: true };
   const accountIds = accounts.map((a) => a.id);
 
-  const [entities, coverage] = await Promise.all([
+  const [entities, coverage, newestReads] = await Promise.all([
     prisma.adEntity.findMany({
       where: { adAccountId: { in: accountIds }, level: { in: ['campaign', 'adset', 'ad'] } },
       select: {
@@ -80,6 +80,10 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
       },
     }),
     adsCoverage(accounts),
+    prisma.socialSavedAnswer.findMany({
+      where: { provider: 'meta_ads', accountId: { in: accountIds }, kind: 'sync', key: 'numbers' },
+      select: { accountId: true, payload: true },
+    }),
   ]);
 
   const newest = new Map<string, number>();
@@ -128,8 +132,10 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
           // 14 days, plus up to 2 days of data age and a day for account time zones.
           where: { ...ofCampaigns, date: { gte: dayToDate(shiftDay(localDay(now, 'UTC'), -17)) } },
           select: {
+            adAccountId: true,
             entityId: true,
             date: true,
+            fetchedAt: true,
             spend: true,
             leads: true,
             purchases: true,
@@ -166,12 +172,28 @@ export async function getAdAdvice(gc: GrowthClient, now = new Date()): Promise<A
     return out;
   };
 
+  /**
+   * When the numbers of the last days were read. `coverage` waits for all 90 days, which Meta refuses
+   * to some accounts, and these need only 14. The rows alone do not say it: a campaign that showed
+   * nothing has no row of its last days.
+   */
+  const lastRead = (accountId: string): Date | null => {
+    const saved = newestReads.find((row) => row.accountId === accountId)?.payload as {
+      newestAt?: string | null;
+    } | null | undefined;
+    const times = [
+      coverage.get(accountId)?.readAt,
+      saved?.newestAt && new Date(saved.newestAt),
+      ...daily.filter((row) => row.adAccountId === accountId).map((row) => row.fetchedAt),
+    ].flatMap((at) => (at ? [+at] : []));
+    return times.length ? new Date(Math.max(...times)) : null;
+  };
+
   const result: AdAdviceAccount[] = [];
   for (const account of accounts) {
     const own = campaigns.filter((c) => c.adAccountId === account.id);
     if (!own.length) continue;
-    // Of the account, not of the rows: a campaign that showed nothing has no row of its last days.
-    const fetchedAt = coverage.get(account.id)?.readAt ?? null;
+    const fetchedAt = lastRead(account.id);
     const base = { id: account.id, name: account.name, currency: account.currency, fetchedAt: fetchedAt?.toISOString() ?? null };
     // Numbers and campaign states come from two syncs; either one being old makes the advice old.
     const asOf = fetchedAt && new Date(Math.min(fetchedAt.getTime(), newest.get(levelKey(account.id, 'campaign'))!));

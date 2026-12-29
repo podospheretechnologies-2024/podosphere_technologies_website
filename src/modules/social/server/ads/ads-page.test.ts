@@ -13,6 +13,7 @@ vi.mock('@/shared/lib/crypto', () => ({
   decrypt: (value: string) => value,
   encrypt: (value: string) => value,
 }));
+vi.mock('./meta-ads-oauth-state', () => ({}));
 vi.mock('./ads.queue', () => ({ queueRangeRead: vi.fn(async () => undefined) }));
 vi.mock('../notifications/notification.service', () => ({
   notificationService: { tokenExpired: vi.fn(async () => undefined) },
@@ -29,6 +30,7 @@ import { fakeMeta, metaError } from './ads-meta.fixture';
 import { queueRangeRead } from './ads.queue';
 import { adsReads } from './ads-read';
 import { entityChanged } from './ads-saved';
+import { adsService } from './ads.service';
 import { syncAccountNumbers, syncAccountStructure, type SyncAccount } from './ads-sync';
 import type { AdsOverviewDateQuery } from './ads.schema';
 
@@ -215,6 +217,17 @@ describe('the numbers of the page', () => {
     expect(page.notice).toContain('show a dash');
     // Only the period, which can't be added up.
     expect(meta.take()).toBe(4);
+
+    // Read again since, but for an ad that Meta does not list any more.
+    for (const row of db.adInsightDaily.rows) {
+      if (row.entityId !== '32') Object.assign(row, { linkClicks: 1, landingPageViews: 1 });
+    }
+    expect((await open()).notice).toContain('show a dash');
+    db.adEntity.rows.find((row) => row.externalId === '32')!.updatedAt = new Date(0);
+    expect((await open()).notice).not.toContain('show a dash');
+    const report = await adsReads.report(SCOPE, 'act_1', DATES, 'ad', 'none', false, { later });
+    expect(report.rows).toHaveLength(2);
+    expect(report.notice ?? '').not.toContain('show a dash');
   });
 
   it('shows the leads that the webhook saved, of these ads and this client only', async () => {
@@ -462,6 +475,98 @@ describe('an account that was never read', () => {
     expect(meta.take()).toBe(0);
   });
 
+  it('never shows the half of a first read as the numbers of the account', async () => {
+    for (const refused of ['campaign', 'ad']) {
+      clearDb(db);
+      await db.adAccount.create({
+        data: {
+          id: 'acc',
+          externalId: 'act_1',
+          customerId: 'client-a',
+          accessTokenEncrypted: TOKEN,
+        },
+      });
+      meta.instead = ({ params }) =>
+        params.level === refused && params.time_increment ? metaError(2, 'Not now') : undefined;
+      await expect(open()).rejects.toMatchObject({ message: 'Meta: Not now' });
+      // The other levels were saved.
+      expect(db.adInsightDaily.rows.length).toBeGreaterThan(0);
+      pass(MINUTE);
+      await expect(open()).rejects.toMatchObject({ status: 502, message: 'Meta: Not now' });
+      // The same after a failed try of the worker.
+      await syncAccountNumbers(account(), TOKEN);
+      await expect(open()).rejects.toMatchObject({ message: 'Meta: Not now' });
+      meta.instead = null;
+      pass(6 * MINUTE);
+      expect(await open()).toMatchObject({ totals: { spend: 500 }, notice: expect.anything() });
+    }
+  });
+
+  it('asks a second person to look again while the first read runs, or its worker was killed', async () => {
+    // The other levels are there; the answer for the ads never comes.
+    meta.instead = ({ params }) =>
+      params.level === 'ad' && params.time_increment
+        ? new Promise<never>(() => undefined)
+        : undefined;
+    void syncAccountNumbers(account(), TOKEN);
+    await vi.waitFor(() =>
+      expect(db.adInsightDaily.rows.some((row) => row.level === 'campaign')).toBe(true)
+    );
+    meta.instead = null;
+    meta.take();
+    for (const minutes of [0, 14]) {
+      pass(minutes * MINUTE);
+      await expect(open()).rejects.toMatchObject({
+        status: 429,
+        message: expect.stringContaining('right now'),
+      });
+    }
+    expect(meta.take()).toBe(0);
+    pass(2 * MINUTE);
+    expect((await open()).totals.spend).toBe(500);
+  });
+
+  it('shows the rows of an older version when the first read fails, and says so', async () => {
+    await synced(DATES);
+    db.socialSavedAnswer.rows.length = 0;
+    db.socialSyncState.rows.length = 0;
+    pass(60 * MINUTE);
+    meta.instead = ({ params }) => (params.time_increment ? metaError(2, 'Not now') : undefined);
+    await syncAccountNumbers(account(), TOKEN);
+    const page = await open();
+    expect(page.totals.spend).toBe(500);
+    expect(page.notice).toContain('The last read from Meta failed.');
+    expect(page.notice).toContain('Not now');
+  });
+
+  it('asks Meta once in 5 minutes while it is down, also for a report nobody opened', async () => {
+    meta.instead = () => metaError(2, 'Down');
+    await expect(open()).rejects.toMatchObject({ status: 502 });
+    expect(meta.take()).toBeGreaterThan(0);
+    pass(4 * MINUTE);
+    await expect(open()).rejects.toMatchObject({ status: 502, message: 'Meta: Down' });
+    await expect(open(WEEK, { fresh: true })).rejects.toMatchObject({ status: 502 });
+    expect(meta.take()).toBe(0);
+    pass(2 * MINUTE);
+    await expect(open()).rejects.toMatchObject({ status: 502 });
+    expect(meta.take()).toBeGreaterThan(0);
+
+    meta.instead = null;
+    pass(6 * MINUTE);
+    await open();
+    meta.instead = () => metaError(2, 'Down');
+    meta.take();
+    const report = () => adsReads.report(SCOPE, 'act_1', DATES, 'ad', 'age', false, { later });
+    await expect(report()).rejects.toMatchObject({ status: 502 });
+    const calls = meta.take();
+    await expect(report()).rejects.toMatchObject({ status: 502, message: 'Meta: Down' });
+    expect([calls > 0, meta.take()]).toEqual([true, 0]);
+    // Connected again: at once.
+    await adsService.setAccountToken('org', 'act_1', TOKEN);
+    meta.instead = null;
+    expect((await report()).rows).toHaveLength(4);
+  });
+
   it('reads the campaigns when the worker had only its numbers', async () => {
     await syncAccountNumbers(account(), TOKEN);
     meta.take();
@@ -512,6 +617,52 @@ describe('days before the saved ones', () => {
     const table = await adsReads.report(SCOPE, 'act_1', old, 'ad', 'none', false, { later });
     expect(table).toMatchObject({ notSaved: true, rows: [] });
     expect((await open()).notSaved).toBe(false);
+  });
+
+  it('asks nothing for days that are too old for Meta, and says so', async () => {
+    await synced(DATES);
+    const january = { mode: 'range', since: '2023-01-01', until: '2023-01-31' } as const;
+    const tooOld = 'Meta gives numbers for 37 months only: there are none before 4 Nov 2023.';
+    const page = await open(january);
+    expect(page).toMatchObject({ notSaved: true, refreshing: false, notice: tooOld });
+    const report = (breakdown: 'none' | 'age') =>
+      adsReads.report(SCOPE, 'act_1', january, 'ad', breakdown, false, { later });
+    for (const table of [await report('none'), await report('age')]) {
+      expect(table).toMatchObject({ rows: [], notSaved: true, notice: tooOld });
+    }
+    await runQueued();
+    expect(meta.take()).toBe(0);
+    expect(queueRangeRead).not.toHaveBeenCalled();
+
+    // Some of the days are not too old: these are read.
+    const long = await open({ mode: 'range', since: '2023-01-01', until: '2026-12-03' });
+    expect(long.notice).toContain(tooOld);
+    expect(long.notice).toContain('before 5 Sept 2026 are not read from Meta yet');
+    expect(long.refreshing).toBe(true);
+    await runQueued();
+    expect(queueRangeRead).toHaveBeenCalledWith('acc', '2023-11-04');
+    const asked = meta.calls.map(({ params }) => params.time_range).filter(Boolean);
+    expect(new Set(asked)).toEqual(new Set(['{"since":"2023-11-04","until":"2026-12-03"}']));
+  });
+
+  it('does not count days before a hole that the last version left', async () => {
+    await synced();
+    // Its last read was 45 days ago, and Meta refuses what is older than 30.
+    db.socialSavedAnswer.rows.length = 0;
+    const lastRead = new Date(Date.now() - 45 * 24 * 60 * MINUTE);
+    Object.assign(
+      db.socialSyncState.rows.find((row) => row.kind === 'ads.insights')!,
+      {
+        lastSuccessAt: lastRead,
+        backfillDoneAt: lastRead,
+      }
+    );
+    meta.instead = ({ params }) =>
+      params.time_range?.includes('2026-11-03') ? metaError(2, 'later') : undefined;
+    await syncAccountNumbers(account(), TOKEN);
+    const page = await open({ mode: 'range', since: '2026-10-01', until: '2026-12-03' });
+    expect(page.savedFrom).toBe('2026-11-04');
+    expect(page.notice).toContain('before 4 Nov 2026 are not read from Meta yet');
   });
 
   it('stops looking again when the worker or its queue does not come', async () => {
@@ -629,6 +780,7 @@ describe('audiences and catalogs', () => {
       status: 502,
     });
     meta.instead = null;
+    pass(6 * MINUTE);
     meta.take();
     const first = await adsReads.audiences(SCOPE, 'act_1', { later });
     expect(first.audiences).toMatchObject([{ id: '900', name: 'Buyers' }]);

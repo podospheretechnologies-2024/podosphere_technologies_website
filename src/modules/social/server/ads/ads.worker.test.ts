@@ -35,7 +35,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { notificationService } from '../notifications/notification.service';
 import { clearDb, type FakeAdsDb } from './ads-db.fixture';
 import { fakeMeta, metaError } from './ads-meta.fixture';
-import { daysToRead, oldestDay, toDailyRow } from './ads-sync';
+import { daysToRead, forgetRefusals, oldestDay, toDailyRow } from './ads-sync';
 import { queueRangeRead } from './ads.queue';
 import { readOlderDays, startAdsWorker, syncInsights, syncStructure } from './ads.worker';
 
@@ -421,14 +421,56 @@ describe('the numbers per day', () => {
     expect(state('ads.insights')).toMatchObject({ lastSuccessAt: NOW });
   });
 
-  it('does not halve for a limit or a broken login', async () => {
-    for (const code of [17, 190]) {
+  it('asks once or twice when Meta shuts the account, and notes that where it is the login', async () => {
+    await syncInsights();
+    const account = db.adAccount.rows[0];
+    for (const [code, subcode, calls, noted] of [
+      [17, undefined, 1, false],
+      [190, undefined, 1, true],
+      // Not one of the kinds that a dead token has.
+      [190, 459, 1, true],
+      // "Unsupported get request. Object does not exist, or no permission".
+      [100, 33, 1, true],
+      // With the newer fields, then without them.
+      [100, undefined, 2, false],
+      [10, undefined, 2, false],
+    ] as const) {
+      pass(25 * HOUR);
       meta.calls.length = 0;
-      meta.instead = () => metaError(code, 'no');
+      meta.instead = () => metaError(code, 'no', undefined, subcode);
       await syncInsights();
-      expect(meta.calls).toHaveLength(4);
-      pass(HOUR);
+      expect([code, subcode, meta.calls.length]).toEqual([code, subcode, calls]);
+      expect(account.refreshNeeded).toBe(noted);
+      account.refreshNeeded = false;
     }
+  });
+
+  it('asks for old days again in an hour after a broken connection, and at once after a reconnect', async () => {
+    const old = (answer: () => Response) => {
+      meta.instead = ({ params }) =>
+        params.time_range?.includes('2026-10-04') ? answer() : undefined;
+    };
+    old(() => {
+      throw new TypeError('fetch failed');
+    });
+    await syncInsights();
+    expect(numbers()).toMatchObject({ from: '2026-10-05' });
+    expect(numbers()).not.toHaveProperty('backFailedAt');
+    pass(HOUR);
+    old(() => metaError(100, 'No data for these days'));
+    reads();
+    await syncInsights();
+    expect(reads()).toEqual(['2 to 2026-12-03', '30 to 2026-10-04']);
+    expect(numbers()).toHaveProperty('backFailedAt');
+    pass(HOUR);
+    meta.instead = null;
+    await syncInsights();
+    expect(reads()).toEqual(['2 to 2026-12-03']);
+    await forgetRefusals(['1']);
+    pass(HOUR);
+    await syncInsights();
+    expect(reads()).toEqual(['2 to 2026-12-03', '30 to 2026-10-04']);
+    expect(numbers().from).toBe('2026-09-05');
   });
 
   it('counts the newest days when an old one is refused, today and after a new version', async () => {
@@ -436,7 +478,7 @@ describe('the numbers per day', () => {
       meta.instead = ({ params }) => {
         if (!params.time_range) return undefined;
         const { since, until } = JSON.parse(params.time_range);
-        return since <= from && until >= from ? metaError(100, 'No data for this day') : undefined;
+        return since <= from && until >= from ? metaError(2, 'No data for this day') : undefined;
       };
     };
     // As the last version left it: read an hour ago, complete for 90 days, no "sync/numbers".
@@ -611,6 +653,32 @@ describe('older days', () => {
     expect(reads()).toEqual([]);
     await readOlderDays({ adAccountId: '1', since: '2001-01-01' });
     expect(numbers().from).toBe('2023-11-04');
+  });
+
+  it('stops before the next call when the worker is stopped, and is given to the next one', async () => {
+    await syncInsights();
+    await addAccount('2');
+    const worker = await startAdsWorker();
+    reads();
+    meta.instead = () => {
+      void worker.close();
+      return undefined;
+    };
+    await expect(readOlderDays({ adAccountId: '1', since: '2026-01-01' })).rejects.toThrow(
+      'The worker is being stopped.'
+    );
+    // The account of the first 30 days was on its way.
+    expect(meta.calls).toHaveLength(1);
+    expect(saved('numbers')).toMatchObject({ lockedUntil: null, lastError: null });
+    expect(numbers().from).toBe('2026-09-05');
+    await syncInsights();
+    await syncStructure();
+    expect(meta.calls).toHaveLength(1);
+
+    meta.instead = null;
+    await startAdsWorker();
+    await readOlderDays({ adAccountId: '1', since: '2026-08-10' });
+    expect(numbers().from).toBe('2026-08-10');
   });
 
   it('knows the first day of 37 months also in a short month', () => {

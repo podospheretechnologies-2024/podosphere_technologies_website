@@ -9,6 +9,7 @@ import {
   type GraphConfig,
   type GraphList,
 } from '../integrations/providers/meta/graph-client';
+import { goOnOrStop } from '../saved-answers/stop';
 import type { GraphInsight } from './ads-graph-map';
 
 /* Every call to Meta for the Ads pages: errors never hold the token. */
@@ -43,11 +44,10 @@ export class AdsGraphError extends HttpError {
 
 /** Meta does not take the login any more. */
 export class AdsAuthError extends HttpError {
-  constructor() {
-    super(
-      503,
-      'The Meta ad account token is expired or revoked. Reconnect the ad account from the Ads page.'
-    );
+  constructor(
+    message = 'The Meta ad account token is expired or revoked. Reconnect the ad account from the Ads page.'
+  ) {
+    super(503, message);
   }
 }
 
@@ -68,6 +68,28 @@ export const isTooMuchError = (error: unknown) =>
   error instanceof AdsGraphError &&
   (error.graphCode === 1 ||
     (error.graphCode === INVALID_PARAMETER_CODE && error.graphSubcode === TOO_MUCH_SUBCODE));
+
+/** With this subcode it means "no such object, or this login may not see it". */
+const NO_OBJECT_SUBCODE = 33;
+const LOGIN_CODE = 190;
+
+/**
+ * For a call about the ad account itself: the login has no way in any more. All kinds of code 190
+ * count here, also the ones that are no dead token for a Page.
+ */
+export const isAccessLost = (error: unknown) =>
+  error instanceof AdsGraphError &&
+  (error.graphCode === LOGIN_CODE ||
+    (error.graphCode === INVALID_PARAMETER_CODE && error.graphSubcode === NO_OBJECT_SUBCODE));
+
+/**
+ * Fewer days can help. "Too much data" and timeouts of Meta have many codes, so it is every refusal
+ * but the ones about the login or about the question itself.
+ */
+export const isMaybeTooMuch = (error: unknown) =>
+  error instanceof AdsGraphError &&
+  !isAccessLost(error) &&
+  (isTooMuchError(error) || error.graphCode !== INVALID_PARAMETER_CODE);
 
 /** Meta will never answer this field, or not to this login. */
 const isRefusedField = (error: HttpError) =>
@@ -186,6 +208,7 @@ export async function getList<T>(
   let after: string | undefined;
   try {
     for (let page = 0; page < maxPages; page += 1) {
+      goOnOrStop();
       const result = await adsGraphGet<GraphPagedList<T>>(
         token,
         path,

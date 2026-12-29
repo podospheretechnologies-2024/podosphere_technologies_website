@@ -51,3 +51,25 @@ it('says from when the Google numbers are, once they are older than 24 hours', a
   const failed = await page(25 * hour, 'RESOURCE_EXHAUSTED: developer token 123');
   expect(failed).not.toContain('RESOURCE_EXHAUSTED');
 });
+
+it('shows dashes, not zeros, while the Meta numbers are not here', async () => {
+  const unknown = { spend: null, impressions: null, clicks: null, leads: null, purchases: null };
+  summary.mockResolvedValue({
+    since: '2026-11-29',
+    until: '2026-12-28',
+    showSpend: true,
+    meta: {
+      ...unknown,
+      accounts: [{ name: 'Shop', currency: 'INR' }],
+      spendParts: [],
+      costPerLead: null,
+      campaigns: [],
+      incomplete: true,
+    },
+    google: { accounts: [], campaigns: [], readAt: null },
+  });
+  const page = renderToStaticMarkup(await PortalAdsPanel({ organizationId: 'o', customerId: 'c' }));
+  expect(page.match(/>—</g)).toHaveLength(4);
+  expect(page).toContain('Not all Meta numbers');
+  expect(page).not.toMatch(/>0<|Top Meta campaigns/);
+});

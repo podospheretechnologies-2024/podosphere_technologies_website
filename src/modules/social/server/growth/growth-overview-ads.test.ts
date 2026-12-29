@@ -126,7 +126,7 @@ describe('Google Ads on the Growth desk', () => {
   const google = vi.mocked(googleAdsService.overview);
   const saved = (more: object = {}) =>
     google.mockResolvedValue({
-      account: { timeZone: 'Asia/Kolkata' },
+      account: { timeZone: 'Asia/Kolkata', status: 'ENABLED' },
       readAt: '2026-12-02T01:00:00.000Z',
       savedFrom: null,
       totals: { spend: 250.5, leads: 3.75 },
@@ -201,6 +201,11 @@ describe('Google Ads on the Growth desk', () => {
     const desk = await overview(GC, week);
     expect(desk.googleError).toMatch(/^Google Ads was last read on .* before these dates ended\.$/);
     expect(desk.totals.googleSpend).toBeNull();
+    // Google does not answer for a closed account: it has no newer numbers.
+    google.mockClear();
+    saved({ readAt: hoursAgo(900), account: { timeZone: 'Asia/Kolkata', status: 'SUSPENDED' } });
+    expect((await overview(GC, week)).totals.googleSpend).toBe(250.5);
+    expect(google).toHaveBeenCalledTimes(1);
   });
 });
 

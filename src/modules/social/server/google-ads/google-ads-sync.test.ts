@@ -73,6 +73,7 @@ vi.mock('@/shared/lib/prisma', () => {
 import { after } from 'next/server';
 import type { FakeDay } from './google-ads.fake';
 import { googleAdsReport } from './google-ads-report.service';
+import { setStopping } from '../saved-answers/stop';
 import { quotaWait } from './google-ads-limits';
 import { googleEntityChanged, type GoogleNumbers } from './google-ads-sync';
 import { googleAdsService } from './google-ads.service';
@@ -401,7 +402,12 @@ describe('what it costs', () => {
     expect(await cost(() => open(range('2026-04-01', '2026-04-30')))).toBe(0);
 
     wait(HOUR);
-    page = await open(range('2020-01-01', '2020-01-31'));
+    // Too old for Google: nothing is asked, and that is said.
+    expect(await cost(async () => (page = await open(range('2023-01-01', '2023-01-31'))))).toBe(0);
+    expect(page.savedFrom).toBe('2026-03-08');
+    expect(page.notice).toContain('37 months');
+
+    page = await open(range('2020-01-01', '2023-12-31'));
     // 37 months: five pieces of three operations.
     expect(numbers().from).toBe('2023-11-04');
     expect(google.queries).toHaveLength(9 + 5 * 3);
@@ -409,7 +415,7 @@ describe('what it costs', () => {
     expect(page.notice).toContain('37 months');
     // Reading old days does not make the newest ones look newer.
     expect(page.readAt).toBe(NOW.toISOString());
-    expect(await cost(() => open(range('2020-01-01', '2020-01-31')))).toBe(0);
+    expect(await cost(() => open(range('2020-01-01', '2023-12-31')))).toBe(0);
   });
 
   it('says which days are missing when they could not be read', async () => {
@@ -641,6 +647,55 @@ describe('an open account that Google refuses', () => {
     // Until the day has ended it can still be something short.
     await oneDay();
     expect(await oneDay()).toBe(6);
+  });
+
+  it('is read by the next job after something short, for a day and a half', async () => {
+    await syncGoogleAds();
+    // Until the day has ended in India and Google.
+    wait(15 * HOUR);
+    for (const fail of [
+      () => new Response('{}', { status: 503 }),
+      () => Promise.reject(new TypeError('fetch failed')),
+    ]) {
+      google.before = fail;
+      await syncGoogleAds();
+      google.before = () => null;
+      wait(3 * HOUR);
+      expect(await cost(syncGoogleAds)).toBeGreaterThan(0);
+      expect(saved.rows[0]).toMatchObject({ readAt: new Date(), lastError: null });
+      wait(24 * HOUR);
+    }
+    // A clear no counts for the whole day.
+    refuse();
+    await syncGoogleAds();
+    expect(saved.rows[0].lastError).toMatch(/^Refused by Google Ads:/);
+    google.before = () => null;
+    wait(3 * HOUR);
+    expect(await cost(syncGoogleAds)).toBe(0);
+    wait(24 * HOUR);
+    await syncGoogleAds();
+    // Down for days: from then on once a day.
+    google.before = () => new Response('{}', { status: 503 });
+    await oneDay();
+    await oneDay();
+    expect(await oneDay()).toBe(6);
+  });
+
+  it('stops before the next call when the worker stops, and goes on in the next one', async () => {
+    accounts.rows.push(account('second', { googleCustomerId: '2' }));
+    google.before = () => {
+      setStopping(true);
+      return null;
+    };
+    const spent = await cost(syncGoogleAds);
+    setStopping(false);
+    // The calls that were on their way together.
+    expect(spent).toBeLessThanOrEqual(6);
+    expect(saved.rows.every((row) => row.lockedUntil === null)).toBe(true);
+    google.before = () => null;
+    expect(await cost(syncGoogleAds)).toBeGreaterThanOrEqual(6);
+    expect(saved.rows).toHaveLength(2);
+    expect(saved.rows.every((row) => row.readAt !== null)).toBe(true);
   });
 
   it('is tried by the next job after a new sign-in', async () => {

@@ -11,6 +11,7 @@ import { graphGet, graphGetAll } from '../integrations/providers/meta/graph-clie
 import { mayUseServerCredentials } from '../operator-credentials';
 import { adsGraphConfig, getPaged } from './ads-graph';
 import { adsReads, requireToken, scopedAccount, toAccountItem } from './ads-read';
+import { forgetRefusals } from './ads-sync';
 import {
   metaAdsOAuthState,
   metaAdsPendingStore,
@@ -142,6 +143,7 @@ export const adsService = {
         tokenSource: 'per_account',
       },
     });
+    await forgetRefusals([row.id]);
   },
 
   /** Clears the stored Meta token for one scoped ad account (Disconnect). */
@@ -347,6 +349,7 @@ export const adsService = {
             tokenSource: 'user_oauth',
           },
         });
+        await forgetRefusals([existing.id]);
       } else {
         await prisma.adAccount.create({
           data: {
@@ -412,17 +415,20 @@ export const adsService = {
 
     // Stamp bootstrap token onto new/empty rows and any still on system_user source.
     // Never overwrite tokenSource=per_account or user_oauth (Facebook Login / admin paste).
+    const stamped = {
+      organizationId,
+      OR: [{ accessTokenEncrypted: null }, { tokenSource: 'system_user' }],
+    };
+    const again = await prisma.adAccount.findMany({ where: stamped, select: { id: true } });
     await prisma.adAccount.updateMany({
-      where: {
-        organizationId,
-        OR: [{ accessTokenEncrypted: null }, { tokenSource: 'system_user' }],
-      },
+      where: stamped,
       data: {
         accessTokenEncrypted: encrypted,
         refreshNeeded: false,
         tokenSource: 'system_user',
       },
     });
+    await forgetRefusals(again.map(({ id }) => id));
   },
 
   /** The Ads page, from our database. */

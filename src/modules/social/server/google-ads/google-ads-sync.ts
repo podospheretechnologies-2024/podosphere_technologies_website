@@ -3,7 +3,6 @@ import { after } from 'next/server';
 import { dayLabel } from '@/shared/lib/day-label';
 import { todayIn } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
-import { HttpError } from '@/shared/server/http-error';
 import type { GoogleAdsWriteKind } from '../../types/google-ads';
 import {
   forgetSaved,
@@ -386,38 +385,29 @@ function inBackground(run: () => Promise<void>): void {
  * True when the last try failed for another reason than a limit, for example because Google refused,
  * and nobody signed in or synced the accounts after it.
  */
-export async function wasRefused(
-  { provider, accountId, kind, key = '' }: SavedRef,
+export function wasRefused(
+  { error, attemptAt, limited }: SavedAnswer<unknown>,
   { lastSyncedAt }: { lastSyncedAt: Date | null }
-): Promise<boolean> {
-  const row = await prisma.socialSavedAnswer.findUnique({
-    where: { provider_accountId_kind_key: { provider, accountId, kind, key } },
-    select: { lastError: true, attemptAt: true, blockedUntil: true },
-  });
-  if (!row?.lastError || !row.attemptAt) return false;
-  // A limit always ends after the try that ran into it.
-  return ![row.blockedUntil, lastSyncedAt].some((at) => at && at > row.attemptAt!);
+): boolean {
+  if (!error || !attemptAt || limited) return false;
+  return !(lastSyncedAt && lastSyncedAt > attemptAt);
 }
 
 /**
- * `savedOrLoad` for Google, where a refused call counts as well: what was never read is not asked
- * again within 5 minutes of a refusal. A background read takes its turn, so that somebody who waits
- * for new numbers gets the ones of that read.
+ * `savedOrLoad` for Google. A background read takes its turn, so that somebody who waits for new
+ * numbers gets the ones of that read.
  */
-export async function savedOrAsk<T>(
+export function savedOrAsk<T>(
   row: GoogleAdsAccountRow,
   ref: SavedRef,
   load: () => Promise<T>,
   { fresh, later = inBackground }: GoogleReadOptions
 ) {
-  const { payload, error, attemptAt, busy } = await readSaved<T>(ref);
-  if (payload === null && error && !busy && +attemptAt! > Date.now() - RETRY_AFTER_MS) {
-    if (await wasRefused(ref, row.connection)) throw new HttpError(502, error);
-  }
   return savedOrLoad<T>(ref, load, {
     source: 'Google',
     fresh,
     later: (run) => later(() => inTurn(row.id, run)),
+    signedInAt: row.connection.lastSyncedAt,
   });
 }
 
@@ -427,18 +417,19 @@ export const syncGoogleAccount = (row: GoogleAdsAccountRow) =>
 
 /**
  * Reads the days between `since` and the saved ones, newest first, and gives the first day that is
- * saved after that, with the reason when it is still later than `since`.
+ * saved after that, with the reason when it is still later than `since`. Nothing is asked when all
+ * of the days until `until` are too old for Google.
  */
 export async function readOlderDays(
   row: GoogleAdsAccountRow,
-  since: string,
+  { since, until }: { since: string; until: string },
   savedFrom: string
 ): Promise<{ from: string; problem: string | null }> {
   const first = firstKeptDay(todayIn(row.timeZone));
   const wanted = latest(since, first);
   if (since >= savedFrom) return { from: savedFrom, problem: null };
   const keptOnly = since < first ? 'Google keeps numbers per day for 37 months.' : null;
-  if (wanted >= savedFrom) return { from: savedFrom, problem: keptOnly };
+  if (wanted >= savedFrom || until < first) return { from: savedFrom, problem: keptOnly };
 
   return inTurn(row.id, async () => {
     let from = (await readSaved<GoogleNumbers>(numbersRef(row))).payload?.from ?? savedFrom;
@@ -449,10 +440,10 @@ export async function readOlderDays(
       () =>
         readForSaving(row, async (run) => {
           while (wanted < from) {
-            const until = shiftDay(from, -1);
+            const last = shiftDay(from, -1);
             // A longer piece costs the same three calls.
-            const start = latest(first, shiftDay(until, 1 - PIECE_DAYS));
-            await readDays(run, row.id, start, until);
+            const start = latest(first, shiftDay(last, 1 - PIECE_DAYS));
+            await readDays(run, row.id, start, last);
             await moveFrom(row, start);
             from = start;
           }

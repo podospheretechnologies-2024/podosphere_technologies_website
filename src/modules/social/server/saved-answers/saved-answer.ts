@@ -4,6 +4,7 @@ import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 import type { SavedInfo } from '../../types/ads';
+import { StoppedError } from './stop';
 
 /*
  * Answers of outside APIs, kept in our database. A page reads the saved answer; the API is asked when
@@ -29,8 +30,12 @@ export interface SavedAnswer<T> {
   error: string | null;
   attemptAt: Date | null;
   blockedUntil: Date | null;
+  /** The last try ended in a limit of the API, also when that is over by now. */
+  limited: boolean;
   /** Somebody is asking the API for it right now. */
   busy: boolean;
+  /** When it was asked for the first time; null = never. */
+  firstTryAt: Date | null;
 }
 
 export type SkipReason = 'busy' | 'cooldown' | 'blocked';
@@ -72,8 +77,25 @@ function toAnswer<T>(row: Row | null, now = new Date()): SavedAnswer<T> {
     error: row?.lastError ?? null,
     attemptAt: row?.attemptAt ?? null,
     blockedUntil: row?.blockedUntil && row.blockedUntil > now ? row.blockedUntil : null,
+    // A limit always ends after the try that ran into it.
+    limited: Boolean(row?.blockedUntil && row.attemptAt && row.blockedUntil > row.attemptAt),
     busy: Boolean(row?.lockedUntil && row.lockedUntil > now),
+    firstTryAt: row?.createdAt ?? null,
   };
+}
+
+/**
+ * The last try failed a moment ago. What was never read is not asked again on every open then: that
+ * would only cost calls. Not after a limit, which has a time of its own, nor after a new sign-in.
+ */
+export function failedLately(
+  answer: SavedAnswer<unknown>,
+  signedInAt: Date | null = null
+): answer is SavedAnswer<unknown> & { error: string } {
+  const { error, attemptAt, limited, busy } = answer;
+  // An answer that is only too large to save can be shown, so that is asked for.
+  if (!error || error === TOO_LARGE || !attemptAt || limited || busy) return false;
+  return Date.now() - +attemptAt < RETRY_AFTER_MS && !(signedInAt && signedInAt > attemptAt);
 }
 
 /** What a person may read of a failure: no code or database text, and never a token. */
@@ -169,6 +191,11 @@ export async function refreshSaved<T>(
     });
   } catch (error) {
     failure = error;
+    if (error instanceof StoppedError) {
+      // As if it had not begun: the next worker reads it at once.
+      await finish({ attemptAt: null });
+      return { answer: toAnswer<T>(await findRow(ref)), ran: true, skipped: null, error };
+    }
     if (reasonOf(error) === READ_FAILED) console.error(`[saved-answer] ${provider} ${kind}`, error);
     await finish({
       lastError: reasonOf(error),
@@ -191,7 +218,7 @@ export async function refreshSaved<T>(
 /**
  * For a page. Never read: waits for the API. Older than `maxAgeMs`: gives the saved answer and reads
  * after the response. `fresh`: reads now, unless that was done in the last 5 minutes. Throws the
- * API's own error only when there is nothing saved to show.
+ * API's own error only when there is nothing saved to show, for 5 minutes without asking again.
  */
 export async function savedOrLoad<T>(
   ref: SavedRef,
@@ -201,6 +228,8 @@ export async function savedOrLoad<T>(
     maxAgeMs?: number | null;
     fresh?: boolean;
     later?: (run: () => Promise<void>) => void;
+    /** The last sign-in, where that is known: what failed before it is asked again. */
+    signedInAt?: Date | null;
   }
 ): Promise<{ answer: SavedAnswer<T> & { payload: T }; info: SavedInfo }> {
   const { source, maxAgeMs = STALE_AFTER_MS, fresh = false, later = afterResponse } = options;
@@ -208,6 +237,9 @@ export async function savedOrLoad<T>(
   let skipped: SkipReason | null = null;
   let refreshing = answer.busy;
 
+  if (answer.payload === null && failedLately(answer, options.signedInAt)) {
+    throw new HttpError(502, answer.error);
+  }
   if (answer.payload === null || fresh) {
     const first = answer.payload === null;
     const result = await refreshSaved<T>(ref, load, {
@@ -289,7 +321,7 @@ export function savedInfo(
       skipped === 'cooldown' ? `${source} can be asked again in ${waitTime(left)}.` : null;
     if (answer.error === TOO_LARGE && answer.payload !== null) {
       line = `The new answer of ${source} is too large to save. These are older numbers.`;
-    } else if (answer.error && answer.payload !== null) {
+    } else if (answer.error) {
       line = `The last read from ${source} failed. These are the saved numbers. ${answer.error}`;
     } else if (again) {
       line = 'These are the newest numbers.';

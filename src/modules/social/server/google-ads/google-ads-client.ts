@@ -5,6 +5,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { WaitUntilError } from '../saved-answers/saved-answer';
+import { goOnOrStop, StoppedError } from '../saved-answers/stop';
 import {
   countOperation,
   googleAdsStop,
@@ -363,19 +364,33 @@ export async function readForSaving<T>(
   if (stop) throw new WaitUntilError('The limit of Google Ads is reached.', stop);
   const google = await openRow(row).catch(forPeople);
   try {
-    return await work((query) =>
-      google.run(query, AbortSignal.timeout(READ_TIMEOUT_MS)).catch(forPeople)
-    );
+    return await work(async (query) => {
+      goOnOrStop();
+      return google.run(query, AbortSignal.timeout(READ_TIMEOUT_MS)).catch(forPeople);
+    });
   } catch (error) {
-    if (error instanceof HttpError || error instanceof WaitUntilError) throw error;
+    if (
+      error instanceof HttpError ||
+      error instanceof WaitUntilError ||
+      error instanceof StoppedError
+    ) {
+      throw error;
+    }
     console.error('[google-ads] the numbers could not be saved', error);
     throw new HttpError(500, 'The numbers could not be saved.');
   }
 }
 
+/** Google said no, to this login or for this account. Kept in the saved reason, for the job. */
+const REFUSED = 'Refused by ';
+export const isClearRefusal = (reason: string | null) => Boolean(reason?.startsWith(REFUSED));
+
 function forPeople(error: unknown): never {
   if (error instanceof GoogleAdsError && error.waitUntil) {
     throw new WaitUntilError(error.message, error.waitUntil);
+  }
+  if (error instanceof GoogleAdsError && error.googleStatus === 403) {
+    throw new HttpError(403, `${REFUSED}${error.message}`);
   }
   if (error instanceof HttpError) throw error;
   throw new HttpError(502, 'The connection to Google failed.');
