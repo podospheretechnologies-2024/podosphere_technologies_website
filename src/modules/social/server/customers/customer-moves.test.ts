@@ -8,6 +8,9 @@ vi.mock('./channel-mapping', () => ({
   countChannelRows: vi.fn(),
   moveChannelRows: vi.fn(),
 }));
+vi.mock('../creators/creator-removal.service', () => ({
+  creatorRemovalService: { forgetClient: vi.fn() },
+}));
 vi.mock('../billing/plan.service', () => ({
   planService: {
     assertClientCapacity: vi.fn(),
