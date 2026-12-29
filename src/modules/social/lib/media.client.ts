@@ -43,7 +43,9 @@ export function validateMediaFile(
 export function uploadMediaFile(
   file: File,
   format: MediaFormat = DEFAULT_MEDIA_FORMAT,
-  clientId?: string | null
+  clientId?: string | null,
+  /** The library file that this one was made from. */
+  sourceId?: string
 ): Promise<MediaItem> {
   return apiFetch<MediaItem>(MEDIA_API_ROUTE, {
     method: 'POST',
@@ -52,6 +54,7 @@ export function uploadMediaFile(
       'X-File-Name': encodeURIComponent(file.name),
       'X-Media-Format': format,
       ...(clientId ? { 'X-Client-Id': clientId } : {}),
+      ...(sourceId ? { 'X-Source-Media-Id': sourceId } : {}),
     },
     body: file,
   });

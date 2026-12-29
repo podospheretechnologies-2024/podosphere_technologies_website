@@ -1,7 +1,11 @@
 import 'server-only';
 import type { Prisma, SocialMedia, SocialMediaFormat } from '@/generated/prisma/client';
 import { instantDayLabel } from '@/shared/lib/day-label';
-import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
+import {
+  customerIdAllowed,
+  singleAssignedCustomerId,
+  type ClientScope,
+} from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
 import {
@@ -39,6 +43,8 @@ interface UploadMediaInput {
   format?: MediaFormat;
   /** Made with AI voice or video (see server/ai-media). */
   aiGenerated?: boolean;
+  /** Only for videos; pictures get theirs from what is in them. */
+  alt?: string | null;
 }
 
 const formatToDb: Record<MediaFormat, SocialMediaFormat> = {
@@ -163,6 +169,16 @@ export const mediaService = {
     };
   },
 
+  /** What a file that is made from this one takes over: "AI-made" stays true after an edit. */
+  async source(scope: ClientScope, id: string) {
+    const media = await mediaRepository.findEvenDeleted(scope.organizationId, id);
+    // A file without a client is shared by the whole agency.
+    if (!media || (media.customerId && !customerIdAllowed(scope, media.customerId))) {
+      throw new HttpError(404, 'The video this was made from was not found');
+    }
+    return { customerId: media.customerId, aiGenerated: media.aiGenerated, alt: media.alt };
+  },
+
   async upload({
     scope,
     fileName,
@@ -170,6 +186,7 @@ export const mediaService = {
     declaredSize,
     format = DEFAULT_MEDIA_FORMAT,
     aiGenerated = false,
+    alt = null,
   }: UploadMediaInput): Promise<MediaItem> {
     if (!body) {
       throw new HttpError(400, 'No file was uploaded');
@@ -272,6 +289,7 @@ export const mediaService = {
       mimeType: detected.mimeType,
       fileSize: size,
       aiGenerated,
+      alt,
       status: 'READY',
     });
 
