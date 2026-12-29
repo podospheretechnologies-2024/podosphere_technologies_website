@@ -8,15 +8,21 @@ import { portalContentService } from '@/modules/social/server/portal/portal-cont
 export async function PortalContentPanel({
   session,
   month,
+  showWaiting = false,
   canAct = true,
+  requestsHref,
 }: {
   session: PortalSession;
   month?: string;
+  /** From a reminder: open on the posts that wait for the client. */
+  showWaiting?: boolean;
   /** False when the agency set this tab to "View only": no approve / note buttons. */
   canAct?: boolean;
+  /** The Requests tab, when the agency has opened it for this client. */
+  requestsHref?: string;
 }) {
   const [initial, documents] = await Promise.all([
-    portalContentService.get(session, month),
+    portalContentService.get(session, month, showWaiting),
     portalDocumentService.list(session),
   ]);
 
@@ -33,9 +39,14 @@ export async function PortalContentPanel({
 
       <PortalDocuments documents={documents} timeZone={initial.timeZone} />
 
-      <PortalCalendar initial={initial} canAct={canAct} />
+      <PortalCalendar
+        initial={initial}
+        waitingDocuments={documents.filter(({ state }) => state === 'needs_you').length}
+        canAct={canAct}
+        showWaiting={showWaiting}
+      />
 
-      {canAct ? <PortalRequestPostForm /> : null}
+      {canAct ? <PortalRequestPostForm today={initial.today} requestsHref={requestsHref} /> : null}
     </div>
   );
 }

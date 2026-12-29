@@ -15,7 +15,7 @@ import {
 export default async function SocialLayout({ children }: { children: ReactNode }) {
   const user = await getCurrentUser();
   if (!user) {
-    redirect('/login');
+    redirect('/login?next=%2Fdashboard');
   }
 
   const ctx = await getAccess();

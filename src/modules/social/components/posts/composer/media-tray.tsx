@@ -59,7 +59,7 @@ export function MediaTray({
           ? 'Only a picture can be used here.'
           : null)
       }
-      upload={(file, options) => uploadMediaFile(file, DEFAULT_MEDIA_FORMAT, uploadFor, options)}
+      upload={(file, options) => uploadMediaFile(file, DEFAULT_MEDIA_FORMAT, uploadFor, undefined, options)}
       sendLabel={sendLabel}
       caption={caption}
       elsewhere={

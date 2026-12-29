@@ -7,19 +7,24 @@ import { uploadFile } from '@/shared/lib/upload';
 import { MEDIA_ALLOWED_MIME_TYPES, MEDIA_FILES_AT_ONCE } from '../../config/media';
 import { useFileDrop } from '../../hooks/use-file-drop';
 import { validateMediaFile } from '../../lib/media.client';
-import { unsupportedByName } from '../../lib/unsupported-file';
+import { portalPdfHelp } from '../../lib/unsupported-file';
 import { DropOverlay } from '../upload/drop-overlay';
 import { UploadTray } from '../upload/upload-tray';
 
 /** The usual help tells the agency where a PDF goes. A client has no such place. */
-export function portalMediaProblem(file: File): string | null {
-  return unsupportedByName(file) === 'pdf'
-    ? 'A PDF cannot be added here. Save its pages as JPG pictures, or send it to your agency in the chat.'
-    : validateMediaFile(file);
+export function portalMediaProblem(file: File, chatOpen: boolean): string | null {
+  return portalPdfHelp(file, chatOpen) ?? validateMediaFile(file);
 }
 
 /** Pictures and videos from the client, many at once. */
-export function PortalMediaUpload({ onUploaded }: { onUploaded: () => Promise<void> }) {
+export function PortalMediaUpload({
+  chatOpen,
+  onUploaded,
+}: {
+  /** The client can write in the Chat tab. */
+  chatOpen: boolean;
+  onUploaded: () => Promise<void>;
+}) {
   const area = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[] | null>(null);
@@ -58,7 +63,7 @@ export function PortalMediaUpload({ onUploaded }: { onUploaded: () => Promise<vo
           accept={accept}
           startOn="send"
           max={MEDIA_FILES_AT_ONCE}
-          problem={portalMediaProblem}
+          problem={(file) => portalMediaProblem(file, chatOpen)}
           upload={(file, options) =>
             uploadFile(
               '/api/portal/brand/media',

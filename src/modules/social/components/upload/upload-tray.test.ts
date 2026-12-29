@@ -67,9 +67,10 @@ describe('what each place takes', () => {
   });
 
   it('portal: does not send a client to a place only the agency has', () => {
-    const problem = portalMediaProblem(file('a.pdf', 'application/pdf'));
-    expect(problem).toContain('in the chat');
-    expect(problem).not.toContain('calendar');
-    expect(portalMediaProblem(file('a.jpg'))).toBeNull();
+    const pdf = file('a.pdf', 'application/pdf');
+    expect(portalMediaProblem(pdf, true)).toContain('in Chat');
+    expect(portalMediaProblem(pdf, false)).toContain('by email');
+    expect(portalMediaProblem(pdf, false)).not.toContain('calendar');
+    expect(portalMediaProblem(file('a.jpg'), true)).toBeNull();
   });
 });

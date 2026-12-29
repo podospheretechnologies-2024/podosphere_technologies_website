@@ -1,8 +1,10 @@
 import 'server-only';
+import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { readInboxMessage } from '../../lib/inbox-media';
 import type { InboxMediaItem } from '../../types/inbox';
 import type { PortalSession } from '../approvals/approval.service';
@@ -17,7 +19,22 @@ export type PortalInboxThreadRow = {
   unreadCount: number;
   lastMessageAt: string;
   awaitingReply: boolean;
+  /** Settled by the team, or the comment was deleted. A closed chat waits for nobody. */
+  closed: boolean;
 };
+
+export const PORTAL_INBOX_VIEWS = ['all', 'waiting', 'closed'] as const;
+export type PortalInboxView = (typeof PORTAL_INBOX_VIEWS)[number];
+
+/** The same "waiting" as the tile on the Overview. */
+const VIEW_WHERE: Record<PortalInboxView, Prisma.SocialInboxThreadWhereInput> = {
+  all: {},
+  waiting: { status: 'open', closedAt: null, lastDirection: 'inbound' },
+  closed: { NOT: { status: 'open', closedAt: null } },
+};
+
+/** The newest ones only; each view brings its own. */
+export const PORTAL_INBOX_MAX = 100;
 
 export type PortalInboxMessageRow = {
   id: string;
@@ -34,6 +51,9 @@ export type PortalInboxThreadDetail = PortalInboxThreadRow & {
 
 export type PortalInboxSummary = {
   threads: PortalInboxThreadRow[];
+  counts: Record<PortalInboxView, number>;
+  /** The workspace's time zone: every time a client reads is in it. */
+  timeZone: string;
 };
 
 export type PortalInboxReplyResult = {
@@ -53,16 +73,16 @@ function mapKind(kind: string | null | undefined): 'comment' | 'dm' | null {
  * Inbound messages since the last answer. An automatic greeting or "we are closed" is not one:
  * `lastDirection` stays 'inbound' after it.
  */
-function unreadFromMessages(
+function unansweredMessages(
   messages: { direction: string; sentBy: string | null }[],
   lastDirection: string | null
-): { unreadCount: number; awaitingReply: boolean } {
+): number {
   let unreadCount = 0;
   for (const { direction, sentBy } of [...messages].reverse()) {
     if (direction === 'inbound') unreadCount += 1;
     else if (sentBy !== 'auto' || lastDirection !== 'inbound') break;
   }
-  return { unreadCount, awaitingReply: unreadCount > 0 };
+  return unreadCount;
 }
 
 /**
@@ -73,6 +93,7 @@ async function portalThreadWhere(
   session: Pick<PortalSession, 'organizationId' | 'customerId'>
 ): Promise<{
   organizationId: string;
+  hiddenAt: null;
   OR: Array<Record<string, unknown>>;
 }> {
   const integrations = await prisma.socialIntegration.findMany({
@@ -87,6 +108,8 @@ async function portalThreadWhere(
 
   return {
     organizationId: session.organizationId,
+    // A comment the team hid (spam, abuse) is not shown here either.
+    hiddenAt: null,
     OR: [
       { customerId: session.customerId },
       ...(channelIds.length > 0
@@ -104,18 +127,22 @@ function mapPortalThread(row: {
   lastPreview: string | null;
   lastMessageAt: Date;
   lastDirection: string | null;
+  status: string;
+  closedAt: Date | null;
   messages?: { direction: string; sentBy: string | null }[];
 }): PortalInboxThreadRow {
-  const { unreadCount, awaitingReply } = unreadFromMessages(row.messages ?? [], row.lastDirection);
+  const closed = row.status !== 'open' || row.closedAt !== null;
+  const awaitingReply = !closed && row.lastDirection === 'inbound';
   return {
     id: row.id,
     platform: row.platform,
     kind: mapKind(row.kind),
     contactName: row.contactName,
     preview: row.lastPreview,
-    unreadCount,
+    unreadCount: awaitingReply ? unansweredMessages(row.messages ?? [], row.lastDirection) : 0,
     lastMessageAt: row.lastMessageAt.toISOString(),
     awaitingReply,
+    closed,
   };
 }
 
@@ -139,13 +166,16 @@ async function senderNameOf(session: PortalSession): Promise<string | null> {
  */
 export const portalInboxService = {
   async listThreads(
-    session: Pick<PortalSession, 'organizationId' | 'customerId'>
+    session: Pick<PortalSession, 'organizationId' | 'customerId'>,
+    view: PortalInboxView = 'all'
   ): Promise<PortalInboxSummary> {
-    const where = await portalThreadWhere(session);
-    const rows = await prisma.socialInboxThread.findMany({
-      where,
+    const mine = await portalThreadWhere(session);
+    const count = (name: PortalInboxView) =>
+      prisma.socialInboxThread.count({ where: { ...mine, ...VIEW_WHERE[name] } });
+    const threads = prisma.socialInboxThread.findMany({
+      where: { ...mine, ...VIEW_WHERE[view] },
       orderBy: { lastMessageAt: 'desc' },
-      take: 100,
+      take: PORTAL_INBOX_MAX,
       select: {
         id: true,
         platform: true,
@@ -154,21 +184,27 @@ export const portalInboxService = {
         lastPreview: true,
         lastMessageAt: true,
         lastDirection: true,
+        status: true,
+        closedAt: true,
         messages: {
           orderBy: { createdAt: 'asc' },
           select: { direction: true, sentBy: true },
         },
       },
     });
+    const [rows, all, waiting, closed, timeZone] = await Promise.all([
+      threads,
+      count('all'),
+      count('waiting'),
+      count('closed'),
+      orgTimeZone(session.organizationId),
+    ]);
 
-    return { threads: rows.map(mapPortalThread) };
-  },
-
-  /** Alias used by existing portal page / API routes. */
-  async list(
-    session: Pick<PortalSession, 'organizationId' | 'customerId'>
-  ): Promise<PortalInboxSummary> {
-    return this.listThreads(session);
+    return {
+      threads: rows.map(mapPortalThread),
+      counts: { all, waiting, closed },
+      timeZone,
+    };
   },
 
   async getThread(
@@ -186,6 +222,8 @@ export const portalInboxService = {
         lastPreview: true,
         lastMessageAt: true,
         lastDirection: true,
+        status: true,
+        closedAt: true,
         messages: {
           orderBy: { createdAt: 'asc' },
           select: {
@@ -250,6 +288,7 @@ export const portalInboxService = {
         unreadCount: 0,
         lastMessageAt: result.lastMessageAt,
         awaitingReply: false,
+        closed: result.status === 'closed' || Boolean(result.closedAt),
       },
       message: {
         id: result.message.id,

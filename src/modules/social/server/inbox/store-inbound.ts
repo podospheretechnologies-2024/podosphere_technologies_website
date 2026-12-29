@@ -22,6 +22,8 @@ export interface InboundMessage {
   contactExternalId: string;
   /** The message or comment id, used to skip a repeated delivery. */
   messageExternalId: string | null;
+  /** Comments: the post it was written under. */
+  postExternalId?: string | null;
   body: string;
   /** Pictures, videos and files that came with it. */
   media?: InboxMediaItem[];
@@ -119,10 +121,28 @@ export async function storeInbound(input: InboundMessage): Promise<StoredInbound
       body: input.body,
       externalId: input.messageExternalId,
       ...mediaColumn(input.media),
+      postExternalId: input.postExternalId ?? null,
       ...(input.sentAt && input.sentAt < now ? { createdAt: input.sentAt } : {}),
     },
   });
   return { threadId: thread.id, messageId: message.id, edited };
+}
+
+/** A Facebook comment was hidden or deleted, by the person or by the Page: no answer goes out. */
+export async function markCommentHidden(
+  organizationId: string,
+  platform: string,
+  commentExternalId: string,
+  hidden: boolean
+): Promise<void> {
+  await prisma.socialInboxMessage.updateMany({
+    where: {
+      externalId: commentExternalId,
+      direction: 'inbound',
+      thread: { organizationId, platform },
+    },
+    data: { hiddenAt: hidden ? new Date() : null },
+  });
 }
 
 export const UNSENT_TEXT = '[Message unsent by the person]';

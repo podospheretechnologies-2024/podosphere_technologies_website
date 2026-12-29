@@ -45,6 +45,8 @@ export function uploadMediaFile(
   file: File,
   format: MediaFormat = DEFAULT_MEDIA_FORMAT,
   clientId?: string | null,
+  /** The library file that this one was made from. */
+  sourceId?: string,
   options?: UploadOptions
 ): Promise<MediaItem> {
   return uploadFile<MediaItem>(
@@ -54,6 +56,7 @@ export function uploadMediaFile(
       'X-File-Name': encodeURIComponent(file.name.toWellFormed()),
       'X-Media-Format': format,
       ...(clientId ? { 'X-Client-Id': clientId } : {}),
+      ...(sourceId ? { 'X-Source-Media-Id': sourceId } : {}),
     },
     options
   );

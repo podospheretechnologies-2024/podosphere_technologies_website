@@ -8,6 +8,7 @@ import { askClaude, isClaudeConfigured } from '../ai/claude.client';
 import { integrationService } from '../integrations/integration.service';
 import { graphDelete, graphGet, graphPost } from '../integrations/providers/meta/graph-client';
 import { leadFormService } from '../leads/lead-form.service';
+import { leadWhere, type LeadFilter } from '../leads/lead-filter';
 import { ingestLead } from '../leads/lead-ingest';
 import { podoCrmLeadSyncService } from '../podocrm/podocrm-lead-sync.service';
 import {
@@ -19,6 +20,7 @@ import {
   type InboxStatus,
   type InboxView,
 } from '../../config/inbox';
+import { LEADS_PAGE_SIZE } from '../../config/leads';
 import { WEBSITE_PLATFORM } from '../../config/website-chat';
 import { mediaLine, readInboxMessage } from '../../lib/inbox-media';
 import type {
@@ -32,7 +34,13 @@ import type {
   InboxUploadedFile,
 } from '../../types/inbox';
 import type { ChatUpload } from '../client-chat/chat-file.service';
-import { isAutoReplyOn, mayAnswerComment, queueAutoReply, queueEcho } from './inbox-auto.trigger';
+import {
+  commentPostId,
+  isAutoReplyOn,
+  mayAnswerComment,
+  queueAutoReply,
+  queueEcho,
+} from './inbox-auto.trigger';
 import { foundTextIn, showsSearch } from './found-text';
 import { channelFor, type SentMessage } from './inbox-channels';
 import { inboxFileService } from './inbox-files.service';
@@ -40,18 +48,16 @@ import { callGraph, graphConfig, resolveChannel } from './meta-channel';
 import { assertInboxAssignee, listInboxMembers } from './inbox-members';
 import { commentNeedsReply } from './inbox-sla';
 import { leadAnswers, leadConsents, leadFormName, leadOrigin } from './lead-answers';
-import { forgetUnsent, mediaColumn, metaTime, storeInbound } from './store-inbound';
+import {
+  forgetUnsent,
+  markCommentHidden,
+  mediaColumn,
+  metaTime,
+  storeInbound,
+} from './store-inbound';
 import { toVisitorInfo, VISITOR_CHANNEL, websiteReplyOptions } from './website-channel';
-import {
-  LEAD_STAGES,
-  triageResultSchema,
-  type LeadStage,
-} from './inbox.schema';
-import {
-  computeLeadScore,
-  parseScoreReasons,
-  scoreReasonsToJson,
-} from './lead-score';
+import { LEAD_STAGES, triageResultSchema, type LeadStage } from './inbox.schema';
+import { computeLeadScore, parseScoreReasons, scoreReasonsToJson } from './lead-score';
 
 type ThreadKind = InboxKind;
 
@@ -121,7 +127,9 @@ function mapThread(row: {
   const slaDueAt = row.slaDueAt?.toISOString() ?? null;
   const firstResponseAt = row.firstResponseAt?.toISOString() ?? null;
   // Same criteria as alerts.slaSweep (minus one-shot slaBreachedAt stamp).
-  const overdue = Boolean(row.slaDueAt && !row.firstResponseAt && row.slaDueAt.getTime() < Date.now());
+  const overdue = Boolean(
+    row.slaDueAt && !row.firstResponseAt && row.slaDueAt.getTime() < Date.now()
+  );
   return {
     id: row.id,
     platform: row.platform,
@@ -480,10 +488,15 @@ export async function resolveContactName(
     if (!integration) return null;
     const token = await integrationService.getAccessToken(integration).catch(() => '');
     if (!token) return null;
-    const profile = await graphGet<{ name?: string; username?: string }>(graphConfig(), senderId, token, {
-      fields: platform === 'instagram' ? 'name,username' : 'name',
-    });
-    const name = platform === 'instagram' ? profile.username ?? profile.name : profile.name;
+    const profile = await graphGet<{ name?: string; username?: string }>(
+      graphConfig(),
+      senderId,
+      token,
+      {
+        fields: platform === 'instagram' ? 'name,username' : 'name',
+      }
+    );
+    const name = platform === 'instagram' ? (profile.username ?? profile.name) : profile.name;
     return name?.trim() || null;
   } catch (error) {
     console.warn(
@@ -497,14 +510,22 @@ export async function resolveContactName(
  * One-off job: resolve names for existing DM threads whose contactName is still the raw sender id.
  * Enqueued manually via the analytics queue job `inbox.names.backfill`; not scheduled.
  */
-export async function backfillInboxContactNames(limit = 500): Promise<{ checked: number; updated: number }> {
+export async function backfillInboxContactNames(
+  limit = 500
+): Promise<{ checked: number; updated: number }> {
   const threads = await prisma.socialInboxThread.findMany({
     where: {
       kind: 'dm',
       platform: { in: ['facebook', 'instagram'] },
       channelInternalId: { not: null },
     },
-    select: { id: true, platform: true, externalId: true, contactName: true, channelInternalId: true },
+    select: {
+      id: true,
+      platform: true,
+      externalId: true,
+      contactName: true,
+      channelInternalId: true,
+    },
     orderBy: { lastMessageAt: 'desc' },
     take: limit,
   });
@@ -520,7 +541,10 @@ export async function backfillInboxContactNames(limit = 500): Promise<{ checked:
       thread.externalId
     );
     if (!name) continue;
-    await prisma.socialInboxThread.update({ where: { id: thread.id }, data: { contactName: name } });
+    await prisma.socialInboxThread.update({
+      where: { id: thread.id },
+      data: { contactName: name },
+    });
     updated += 1;
   }
   return { checked, updated };
@@ -900,6 +924,11 @@ export const inboxService = {
     await callGraph(() => graphDelete<{ success?: boolean }>(graph, commentId, token));
 
     const now = new Date();
+    // An automatic answer to it may still be waiting for its turn.
+    await prisma.socialInboxMessage.updateMany({
+      where: { threadId: thread.id, externalId: commentId, hiddenAt: null },
+      data: { hiddenAt: now },
+    });
     const updated = await prisma.socialInboxThread.update({
       where: { id: thread.id },
       data: {
@@ -982,37 +1011,36 @@ export const inboxService = {
 
   async listLeads(
     scope: ClientScope,
-    options?: {
-      stage?: string;
-      assigneeId?: string | null;
-      /** Meta's id of a lead form. */
-      formId?: string;
+    options: LeadFilter & {
+      /** Only leads that come after this one in the list. */
+      before?: { createdAt: Date; id: string };
       withAnswers?: boolean;
-    }
+    } = {}
   ) {
+    const { before, withAnswers, ...filter } = options;
+    const where = leadWhere(scope, filter);
     const rows = await prisma.socialLead.findMany({
-      where: {
-        ...scopeWhere(scope),
-        ...(options?.stage ? { stage: options.stage } : {}),
-        ...(options?.assigneeId !== undefined ? { assigneeId: options.assigneeId } : {}),
-        // Leads from before we kept the form id in its own column have it in the payload.
-        ...(options?.formId
-          ? {
-              OR: [
-                { formId: options.formId },
-                { formId: null, payload: { path: '$.form_id', equals: options.formId } },
-              ],
-            }
-          : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
+      where: before
+        ? {
+            AND: [
+              where,
+              {
+                OR: [
+                  { createdAt: { lt: before.createdAt } },
+                  { createdAt: before.createdAt, id: { lt: before.id } },
+                ],
+              },
+            ],
+          }
+        : where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: LEADS_PAGE_SIZE,
       include: { assignee: { select: { id: true, name: true } } },
     });
     const leads = rows.map((row) => ({
       ...mapLead(row),
       formName: leadFormName(row.payload),
-      ...(options?.withAnswers
+      ...(withAnswers
         ? { answers: [...leadAnswers(row.payload), ...leadConsents(row.payload)] }
         : {}),
     }));
@@ -1024,11 +1052,7 @@ export const inboxService = {
     }));
   },
 
-  async assignLeads(
-    scope: ClientScope,
-    leadIds: string[],
-    assigneeId: string | null
-  ) {
+  async assignLeads(scope: ClientScope, leadIds: string[], assigneeId: string | null) {
     if (assigneeId) {
       const member = await prisma.user.findFirst({
         where: { id: assigneeId, organizationId: scope.organizationId, deletedAt: null },
@@ -1296,9 +1320,19 @@ export const inboxService = {
         if (change.field === 'feed' || change.field === 'comments') {
           const value = change.value;
           const message = String(value.message ?? value.text ?? '').trim();
-          const from = (value.from as { id?: string; name?: string; username?: string } | undefined) ?? {};
+          const from =
+            (value.from as { id?: string; name?: string; username?: string } | undefined) ?? {};
           const fromName = from.name ?? from.username;
           const commentId = String(value.comment_id ?? value.id ?? '');
+          const verb = String(value.verb ?? '');
+          if (
+            value.item === 'comment' &&
+            commentId &&
+            ['remove', 'hide', 'unhide'].includes(verb)
+          ) {
+            await markCommentHidden(organizationId, platform, commentId, verb !== 'unhide');
+            continue;
+          }
           if (!message || !commentId) continue;
           // The Page's own comments/replies are not customer messages; counting them made "waiting" wrong.
           if (from.id && from.id === entry.id) continue;
@@ -1310,13 +1344,17 @@ export const inboxService = {
             channelInternalId: entry.id,
             contactExternalId: from.id || commentId,
             messageExternalId: commentId,
+            postExternalId: commentPostId(value),
             body: message,
             sentAt: metaTime(value.created_time ?? entry.time),
             contactName: fromName,
             needsReply: commentNeedsReply(message),
           });
           if (!saved) continue;
-          if (!saved.edited && mayAnswerComment(value, { id: entry.id, username: owner.username })) {
+          if (
+            !saved.edited &&
+            mayAnswerComment(value, { id: entry.id, username: owner.username })
+          ) {
             void queueAutoReply(owner, saved);
           }
           stored += 1;

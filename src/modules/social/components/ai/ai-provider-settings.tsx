@@ -45,7 +45,7 @@ export function AiProviderSettings() {
     setDisplay(data);
     setProvider(nextProvider);
     setModel(nextModel);
-    setApiKey(data.apiKey ?? '');
+    setApiKey('');
     const keys = data.configuredKeys ?? [];
     setListCustomerId((current) => {
       if (current && keys.some((item) => item.customerId === current)) return current;
@@ -86,7 +86,7 @@ export function AiProviderSettings() {
   }
 
   async function test() {
-    if (!apiKey.trim()) {
+    if (!apiKey.trim() && !display?.keyLast4) {
       setStatus('Enter the API key you want to test first.');
       setTestReply(null);
       return;
@@ -98,7 +98,7 @@ export function AiProviderSettings() {
       const response = await fetch(`${PROVIDER_ROUTE}/test`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider, model: model.trim() || undefined, apiKey: apiKey.trim() }),
+        body: JSON.stringify({ provider, model: model.trim() || undefined, apiKey: apiKey.trim() || undefined }),
       });
       const payload = await readJson(response);
       if (!response.ok) {

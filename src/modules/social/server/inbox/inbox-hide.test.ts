@@ -82,3 +82,16 @@ describe('inboxService.hide', () => {
     expect(result.hiddenAt).not.toBeNull();
   });
 });
+
+describe('inboxService.remove', () => {
+  it('marks the comment, so an automatic answer that still waits is not sent', async () => {
+    const thread = commentThread('facebook');
+    threadFindFirst.mockResolvedValue(thread);
+    threadUpdate.mockImplementation(async ({ data }) => ({ ...thread, ...data }));
+    await inboxService.remove(scope, 'thread-1');
+    expect(messageUpdateMany).toHaveBeenCalledWith({
+      where: { threadId: 'thread-1', externalId: COMMENT_ID, hiddenAt: null },
+      data: { hiddenAt: expect.any(Date) },
+    });
+  });
+});

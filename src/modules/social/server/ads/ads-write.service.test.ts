@@ -46,7 +46,7 @@ vi.mock('../integrations/providers/meta/graph-client', async (original) => ({
   graphPost: vi.fn(),
   graphDelete: vi.fn(),
 }));
-vi.mock('../media/media.repository', () => ({ mediaRepository: { findById: vi.fn() } }));
+vi.mock('../media/media.repository', () => ({ mediaRepository: { findUsable: vi.fn() } }));
 vi.mock('../storage/storage.factory', () => ({
   getStorage: () => ({ read: async () => Buffer.from('picture') }),
 }));
@@ -531,7 +531,7 @@ describe('new lead campaign', () => {
       accessToken: 'x',
     });
     mock(graphGetAll).mockResolvedValue([{ id: '600', name: 'Form', status: 'ACTIVE' }]);
-    mock(mediaRepository.findById).mockResolvedValue({
+    mock(mediaRepository.findUsable).mockResolvedValue({
       type: 'IMAGE',
       name: 'a.jpg',
       mimeType: 'image/jpeg',
@@ -627,7 +627,7 @@ describe('new lead campaign', () => {
 
   it('checks Page, form, picture and budget before anything exists in Meta', async () => {
     expect((await fail(create({ dailyBudget: 300.001 }))).status).toBe(422);
-    mock(mediaRepository.findById).mockResolvedValue({
+    mock(mediaRepository.findUsable).mockResolvedValue({
       type: 'IMAGE',
       name: 'b',
       customerId: 'client-b',

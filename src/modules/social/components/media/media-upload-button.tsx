@@ -66,7 +66,7 @@ export function MediaUploadButton({ format, clientId, onUploaded }: MediaUploadB
           max={MEDIA_FILES_AT_ONCE}
           problem={(file) => validateMediaFile(file, format)}
           upload={async (file, options) => {
-            const media = await uploadMediaFile(file, format, uploadFor, options);
+            const media = await uploadMediaFile(file, format, uploadFor, undefined, options);
             uploaded.current += 1;
             return media;
           }}

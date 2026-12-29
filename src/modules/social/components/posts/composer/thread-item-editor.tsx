@@ -2,6 +2,7 @@
 
 import {
   Bold,
+  Captions,
   Check,
   ChevronDown,
   ChevronUp,
@@ -16,7 +17,9 @@ import {
   Video,
   Wand2,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { AI_MEDIA_PAGE } from '../../../config/ai-media';
 import {
@@ -32,6 +35,12 @@ import { AttachMenu } from '../../upload/attach-menu';
 import { GeneratePostFromSheetsDialog } from './generate-post-from-sheets-dialog';
 import { MediaPicker } from './media-picker';
 import { MediaStrip } from './media-strip';
+
+/** Heavy (video, fonts), so it is loaded when it is opened. */
+const VideoEditorDialog = dynamic(
+  () => import('../../video-editor/video-editor-dialog').then((module) => module.VideoEditorDialog),
+  { ssr: false }
+);
 
 export interface ThreadItemDraft {
   key: string;
@@ -297,6 +306,8 @@ export function ThreadItemEditor({
   onMoveDown,
 }: ThreadItemEditorProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  /** The video that gets music or subtitles. */
+  const [editing, setEditing] = useState<PostMedia | null>(null);
   const [delayOpen, setDelayOpen] = useState(false);
   const [limitsOpen, setLimitsOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -314,7 +325,8 @@ export function ThreadItemEditor({
   const withinLimit = maxLength === null || length <= maxLength;
   const isCarousel = item.media.length > 1;
   const mediaFormat: MediaFormat = withPostFormat(item.media)[0]?.format ?? 'post';
-  const hasVideo = item.media.some((entry) => entry.type === 'video');
+  const videos = item.media.filter((entry) => entry.type === 'video');
+  const hasVideo = videos.length > 0;
 
   function setMediaFormat(format: MediaFormat) {
     onChange({
@@ -459,6 +471,23 @@ export function ThreadItemEditor({
               onChange={(media) => onChange({ ...item, media: withPostFormat(media) })}
               onVideoLength={onVideoLength}
             />
+            {videos.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {videos.map((video) => (
+                  <Button
+                    key={video.id}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setEditing(video)}
+                  >
+                    <Captions className="size-3.5" />
+                    {isCarousel
+                      ? `Music & subtitles on slide ${item.media.indexOf(video) + 1}`
+                      : 'Music & subtitles'}
+                  </Button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -735,6 +764,21 @@ export function ThreadItemEditor({
           onChange({ ...item, media: withPostFormat([...item.media, ...additions]) });
         }}
       />
+
+      {editing && (
+        <VideoEditorDialog
+          open
+          media={editing}
+          caption={item.content}
+          onClose={() => setEditing(null)}
+          onSaved={(saved) =>
+            onChange({
+              ...item,
+              media: item.media.map((entry) => (entry.id === editing.id ? saved : entry)),
+            })
+          }
+        />
+      )}
 
       <GeneratePostFromSheetsDialog
         open={generateOpen}

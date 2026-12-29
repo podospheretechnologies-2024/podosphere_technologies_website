@@ -4,7 +4,12 @@ import type { PortalPostMedia } from '../types/portal-content';
 import type { PostMedia } from '../types/post';
 import { isSafeFileUrl } from './safe-url';
 
-/** A file of the media library as a file of a post. */
+/** A format as stored or sent, or undefined when there is none. */
+export function readMediaFormat(value: unknown): MediaFormat | undefined {
+  return MEDIA_FORMATS.find((format) => format === value);
+}
+
+/** A library file as a post holds it, with what the checks before scheduling need. */
 export function toPostMedia(media: MediaItem, format: MediaFormat): PostMedia {
   return {
     id: media.id,
@@ -17,11 +22,6 @@ export function toPostMedia(media: MediaItem, format: MediaFormat): PostMedia {
     height: media.height,
     fileSize: media.fileSize,
   };
-}
-
-/** A format as stored or sent, or undefined when there is none. */
-export function readMediaFormat(value: unknown): MediaFormat | undefined {
-  return MEDIA_FORMATS.find((format) => format === value);
 }
 
 /**

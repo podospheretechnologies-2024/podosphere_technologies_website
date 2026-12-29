@@ -10,7 +10,7 @@ export type PortalGrowthDeskReport = {
   title: string;
   periodStart: string;
   periodEnd: string;
-  /** Short client-visible summary; never includes tokens or staff notes. */
+  /** The client-visible summary; never includes tokens or staff notes. */
   summary: string | null;
   pdfUrl: string | null;
   createdAt: string;
@@ -62,7 +62,7 @@ export const portalGrowthReportsService = {
       title: row.title,
       periodStart: row.periodStart.toISOString().slice(0, 10),
       periodEnd: row.periodEnd.toISOString().slice(0, 10),
-      summary: row.summary.slice(0, 600),
+      summary: row.summary.slice(0, 2000),
       pdfUrl: null,
       createdAt: row.createdAt.toISOString(),
     }));

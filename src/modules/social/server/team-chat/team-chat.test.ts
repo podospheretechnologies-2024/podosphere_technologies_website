@@ -19,7 +19,11 @@ vi.mock('../client-chat/client-chat-alert.service', () => ({
   clientChatAlertService: { alertAgency: vi.fn(), emailClient: vi.fn() },
 }));
 vi.mock('../storage/storage.factory', () => ({
-  getStorage: () => ({ save: async () => ({ key: 'k', url: '/api/social/media/files/k.pdf' }) }),
+  // No `save`: a chat file must never go to the public folder.
+  getStorage: () => ({
+    savePrivate: async () => ({ key: 'k.pdf' }),
+    readPrivate: async () => Buffer.from('file content'),
+  }),
 }));
 vi.mock('@/shared/lib/prisma', async () => ({
   prisma: (await import('./team-chat.fake-db')).prisma,
@@ -27,6 +31,7 @@ vi.mock('@/shared/lib/prisma', async () => ({
 
 import { getCurrentUser } from '@/modules/auth/server/session';
 import * as CHAT from '@/app/api/social/team-chat/[chatId]/route';
+import { GET as FILE } from '@/app/api/social/team-chat/[chatId]/files/[messageId]/[index]/route';
 import { POST as UPLOAD } from '@/app/api/social/team-chat/[chatId]/files/route';
 import { DELETE as REMOVE } from '@/app/api/social/team-chat/[chatId]/messages/[messageId]/route';
 import { POST as READ } from '@/app/api/social/team-chat/[chatId]/read/route';
@@ -421,6 +426,21 @@ describe('messages', () => {
     const many = (count: number) => json({ files: Array<string>(count).fill(token) });
     expect((await CHAT.POST(many(10), at(group))).status).toBe(201);
     expect((await CHAT.POST(many(11), at(group))).status).toBe(400);
+  });
+
+  it('opens a file only for members, and only from its own chat', async () => {
+    const other = await open({ kind: 'DIRECT', userId: 'divya' });
+    const { token } = (await (await UPLOAD(pdf(), at(group))).json()) as { token: string };
+    await CHAT.POST(json({ files: [token] }), at(group));
+    const { id, files } = (await read(group)).messages.at(-1)!;
+    expect(files[0]!.url).toBe(`/api/social/team-chat/${group}/files/${id}/0`);
+
+    const get = (chatId: string) =>
+      FILE({} as never, { params: Promise.resolve({ chatId, messageId: id, index: '0' }) });
+    expect(await (await get(group)).text()).toBe('file content');
+    expect((await get(other)).status).toBe(404);
+    signIn('asha');
+    expect((await get(group)).status).toBe(404);
   });
 
   it('keeps the text out of the audit log', async () => {
