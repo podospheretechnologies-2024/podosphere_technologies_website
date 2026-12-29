@@ -15,6 +15,8 @@ export function metaAccessText(provider: string, access: MetaAccess): string | n
   switch (access.reason) {
     case 'permission':
       return `${PROVIDER_NAMES[provider] ?? 'Meta'} insights permission is missing. Reconnect this account and approve every permission.`;
+    case 'checking':
+      return 'Meta is being asked which permissions this account has. This takes a few seconds.';
     case 'token':
       return 'This connection has expired. Reconnect it.';
     case 'small_account':
@@ -24,6 +26,11 @@ export function metaAccessText(provider: string, access: MetaAccess): string | n
     default:
       return null;
   }
+}
+
+/** The page looks again by itself while a channel is being checked. */
+export function isBeingChecked(channel: { access?: MetaAccess | null }): boolean {
+  return channel.access?.reason === 'checking';
 }
 
 /** A channel that has to be reconnected, with what Meta said and a way to check again. */
@@ -40,6 +47,7 @@ export function MetaAccessNote({
   const { access } = channel;
   const text = access ? metaAccessText(channel.providerIdentifier, access) : null;
   if (!access || !text) return null;
+  const isChecking = access.reason === 'checking';
 
   async function checkAgain() {
     setChecking(true);
@@ -72,14 +80,14 @@ export function MetaAccessNote({
             Not approved: {access.missing.join(', ')}
           </p>
         )}
-        {access.lastInsightError && (
+        {!isChecking && access.lastInsightError && (
           <p className="text-muted-foreground text-xs break-words">
             Meta said: {access.lastInsightError}
           </p>
         )}
         {checkError && <p className="text-danger text-xs">{checkError}</p>}
       </div>
-      {isAdmin && (
+      {isAdmin && !isChecking && (
         <div className="flex shrink-0 items-center gap-3">
           <Link href={`${SOCIAL_BASE_PATH}/channels`} className="text-sm font-medium underline">
             Open channels

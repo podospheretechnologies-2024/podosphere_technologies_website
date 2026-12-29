@@ -13,11 +13,14 @@ import { planService } from '../billing/plan.service';
 import { forgetSaved } from '../saved-answers/saved-answer';
 import { graphErrorText } from '../analytics/insight-rows';
 import { whatsappService } from '../whatsapp/whatsapp.service';
-import { isPlatformOperatorOrg } from './agency-number';
+import { GraphApiError } from '../integrations/providers/meta/graph-client';
+import { resolveAgencyNumber } from './agency-number';
 import { toWaId } from './wa-id';
-import { savedForPage, type WhatsAppSavedAccount } from './whatsapp-saved';
+import { savedForPage, TOKEN_DEAD, type WhatsAppSavedAccount } from './whatsapp-saved';
 
 const STATS_DAYS = 30;
+
+type GraphErrorBody = { message?: string; code?: number; error_subcode?: number };
 
 /** Single selected client → that id; 'all' → null (agency-shared connection). */
 function customerIdForWrite(scope: ClientScope): string | null {
@@ -74,9 +77,16 @@ async function unsubscribeWabaApps(wabaId: string, accessToken: string): Promise
   }
 }
 
+/** The text of a failed read; a dead token always has the same one, see `savedForPage`. */
+function readError(status: number, error: GraphErrorBody | undefined, text: string): HttpError {
+  const { message = '', code, error_subcode: subcode } = error ?? {};
+  const dead = new GraphApiError(message, status, code, subcode).isAuthError;
+  return dead ? new HttpError(503, TOKEN_DEAD) : new HttpError(502, text);
+}
+
 /**
- * The WhatsApp Business account of this scope. Without a connection the one of .env, which belongs to
- * whoever runs this server, so only the operator's workspace may read or change it.
+ * The WhatsApp Business account of this scope. Without a connection the one of .env, but only where
+ * this workspace also sends from it (`resolveAgencyNumber`): it belongs to whoever runs this server.
  */
 async function accountOf(
   scope: ClientScope
@@ -89,8 +99,10 @@ async function accountOf(
   }
   const env = getServerEnv();
   const { WHATSAPP_WABA_ID: wabaId, WHATSAPP_ACCESS_TOKEN: token } = env;
-  if (!wabaId || !token || !(await isPlatformOperatorOrg(organizationId))) return null;
-  return { organizationId, savedId: env.WHATSAPP_PHONE_NUMBER_ID || wabaId, wabaId, token };
+  if (!wabaId || !token) return null;
+  const agency = await resolveAgencyNumber(organizationId);
+  if (!agency || agency.connection) return null;
+  return { organizationId, savedId: agency.phoneNumberId, wabaId, token };
 }
 
 export const whatsappOnboardingService = {
@@ -299,13 +311,25 @@ export const whatsappOnboardingService = {
     const payload = (await response.json().catch(() => ({}))) as {
       id?: string;
       status?: string;
+      category?: string;
       error?: { message?: string };
     };
     if (!response.ok) {
       throw new HttpError(502, payload.error?.message || 'Meta rejected the template');
     }
-    await whatsappService.refreshTemplates(account);
-    return { id: payload.id ?? null, status: payload.status ?? 'PENDING' };
+    const { name, language, category, body } = input;
+    const status = payload.status ?? 'PENDING';
+    await whatsappService.refreshTemplates(account, {
+      created: {
+        id: payload.id ?? `${name}:${language}`,
+        name,
+        language,
+        status,
+        category: payload.category ?? category,
+        components: [{ type: 'BODY', text: body }],
+      },
+    });
+    return { id: payload.id ?? null, status };
   },
 
   /** The saved templates. `data` as in Meta's own answer, without its links, which hold the token. */
@@ -327,7 +351,7 @@ export const whatsappOnboardingService = {
     );
     if (!response.ok) throw new HttpError(502, 'Could not delete template from Meta');
     const result = await response.json();
-    await whatsappService.refreshTemplates(account);
+    await whatsappService.refreshTemplates(account, { deleted: name });
     return result;
   },
 
@@ -426,11 +450,12 @@ export const whatsappOnboardingService = {
         `https://graph.facebook.com/${env.META_GRAPH_VERSION}/${account.wabaId}?fields=business_verification_status,message_template_namespace`,
         { headers: { Authorization: `Bearer ${account.token}` } }
       );
-      if (!response.ok) throw new HttpError(502, 'Could not fetch health data');
-      const data = (await response.json()) as {
+      const data = (await response.json().catch(() => ({}))) as {
         business_verification_status?: string;
         message_template_namespace?: string;
+        error?: GraphErrorBody;
       };
+      if (!response.ok) throw readError(response.status, data.error, 'Could not fetch health data');
       return {
         verificationStatus: data.business_verification_status || 'UNKNOWN',
         namespace: data.message_template_namespace ?? null,
@@ -468,13 +493,11 @@ export const whatsappOnboardingService = {
       );
       const payload = (await response.json().catch(() => ({}))) as {
         analytics?: { data_points?: { start: number; sent?: number; delivered?: number }[] };
-        error?: { message?: string };
+        error?: GraphErrorBody;
       };
       if (!response.ok) {
-        throw new HttpError(
-          502,
-          graphErrorText(payload.error?.message ?? 'Could not fetch message stats')
-        );
+        const text = graphErrorText(payload.error?.message ?? 'Could not fetch message stats');
+        throw readError(response.status, payload.error, text);
       }
       const points = payload.analytics?.data_points ?? [];
       return {

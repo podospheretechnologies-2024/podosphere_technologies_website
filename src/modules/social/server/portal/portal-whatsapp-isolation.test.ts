@@ -762,6 +762,16 @@ describe('portal WhatsApp tenant isolation', () => {
     await expect(portalWhatsAppService.sendTemplate(sessionA, input)).rejects.toThrow(
       'WhatsApp did not take this message. Tell your agency.'
     );
+    // Without a clear answer the client looks first, or the person gets it twice.
+    const unclear = 'We could not confirm that this message was sent. Look at the chat before you';
+    const marked = Object.assign(new HttpError(502, 'Meta: (#131000)'), { unconfirmed: true });
+    for (const error of [marked, new TypeError('fetch failed')]) {
+      vi.mocked(whatsappService.send).mockRejectedValueOnce(error);
+      await expect(portalWhatsAppService.sendTemplate(sessionA, input)).rejects.toThrow(unclear);
+    }
+    const offline = new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+    vi.mocked(whatsappService.send).mockRejectedValueOnce(offline);
+    await expect(portalWhatsAppService.sendTemplate(sessionA, input)).rejects.toThrow('did not');
 
     // Saved numbers after a failed read: their age is shown, the reason is not.
     const saved = { readAt: '2026-12-29T05:00:00.000Z', refreshing: false, notice: 'Meta: no' };

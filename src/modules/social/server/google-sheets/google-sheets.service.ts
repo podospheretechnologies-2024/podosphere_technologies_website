@@ -474,7 +474,8 @@ export function filterSheetRows(
 const SYNC_GAP_MS = 2200;
 /**
  * So often the sync reads every file again. A sheet that takes its rows from another one (IMPORTRANGE)
- * or from a formula gets new values without a new modifiedTime.
+ * or from a formula gets new values without a new modifiedTime. A client's calendar is read by every
+ * sync for that reason.
  */
 const FULL_READ_MS = 6 * 60 * 60 * 1000;
 
@@ -496,7 +497,10 @@ function fullReadDue(lastSyncedAt: Date | null): boolean {
   return !lastSyncedAt || slot(lastSyncedAt.getTime()) !== slot(Date.now());
 }
 
-/** `onlyChanged`: files with the same modifiedTime as the saved copy are not read again. */
+/**
+ * `onlyChanged`: files with the same modifiedTime as the saved copy are not read again, except the
+ * calendar of a client and a file whose last read failed.
+ */
 async function syncSpreadsheets(
   organizationId: string,
   accessToken: string,
@@ -516,7 +520,11 @@ async function syncSpreadsheets(
       .filter((row) => parseStringArray(row.sheetNames).length > 0)
       .map((row) => [row.spreadsheetId, row])
   );
-  const skipUnchanged = onlyChanged && !fullReadDue(connection.lastSyncedAt);
+  const { lastSyncedAt } = connection;
+  const skipUnchanged = onlyChanged && !fullReadDue(lastSyncedAt);
+  const calendars = new Set(
+    (await googleSheetsRepository.calendarSheetUrls(organizationId)).map(spreadsheetIdFromLink)
+  );
   const unchanged: string[] = [];
   const failed: string[] = [];
 
@@ -528,6 +536,10 @@ async function syncSpreadsheets(
       copy?.modifiedTime &&
       file.modifiedTime &&
       copy.name === file.name &&
+      !calendars.has(file.id) &&
+      // The last sync gave its own time to every copy but those it could not read.
+      lastSyncedAt &&
+      copy.syncedAt >= lastSyncedAt &&
       copy.modifiedTime.getTime() === new Date(file.modifiedTime).getTime()
     ) {
       unchanged.push(file.id);

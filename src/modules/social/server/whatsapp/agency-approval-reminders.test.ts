@@ -97,7 +97,7 @@ describe('approval reminders', () => {
         variables: ['Client A', '1'],
         buttonUrlParams: ['portal/content'],
       }),
-      { senderName: 'Agency notify' }
+      { senderName: 'Agency notify', valuesFor: expect.any(Function) }
     );
     // The first email went out an hour ago, when the post was sent to the client.
     expect(portalApprovalAlertService.emailApprovers).not.toHaveBeenCalled();

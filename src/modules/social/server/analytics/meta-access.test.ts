@@ -192,16 +192,30 @@ describe('checkMetaAccess', () => {
   it('never waits for Meta on the page; what was never read is asked for after it', async () => {
     saved(failing);
     fetchMock.mockReturnValue(new Promise(() => {}));
-    expect((await checkMetaAccess(channel)).reason).toBe('permission');
+    // Nothing says yet that a permission is missing.
+    expect(await checkMetaAccess(channel)).toMatchObject({ reason: 'checking', missing: [] });
     expect(fetchMock).not.toHaveBeenCalled();
 
     fetchMock.mockRejectedValue(new Error('offline'));
     await jobs.shift()!();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    // Opened again within five minutes: not asked again.
-    await checkMetaAccess(channel);
+    // Opened again within five minutes: not asked again, and what Meta refused counts again.
+    expect((await checkMetaAccess(channel)).reason).toBe('permission');
     await jobs.shift()!();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('has the answer when the page looks again, and the button never says "checking"', async () => {
+    saved(failing);
+    expect((await checkMetaAccess(channel)).reason).toBe('checking');
+    await jobs.shift()!();
+    expect(await checkMetaAccess(channel)).toMatchObject({
+      reason: 'permission',
+      missing: ['ads_read'],
+    });
+    rows.length = 0;
+    fetchMock.mockRejectedValue(new Error('offline'));
+    expect((await checkMetaAccess(channel, { force: true })).reason).toBe('permission');
   });
 
   it('shows no answer about the old connection after a reconnect', async () => {

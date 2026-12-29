@@ -20,6 +20,27 @@ const NOT_CONNECTED_CODES = new Set([
   'UND_ERR_CONNECT_TIMEOUT',
 ]);
 
+/** Meta's own failures, where the message may have gone out anyway. */
+const UNKNOWN_GRAPH_CODES = new Set([1, 2, 131000, 131016]);
+
+export const UNCONFIRMED_SEND =
+  'We could not confirm that this message was sent. Look at the chat before you send it again.';
+
+/** Meta did not say yes or no. Without a code only a 4xx is a clear no. */
+export function isUnknownGraphAnswer(status: number, code: number | undefined): boolean {
+  return code === undefined ? status < 400 || status >= 500 : UNKNOWN_GRAPH_CODES.has(code);
+}
+
+/** True for errors marked `unconfirmed` (WhatsAppUnconfirmedError): never send again by itself. */
+export function isUnconfirmedSend(error: unknown): boolean {
+  return (error as { unconfirmed?: unknown } | null)?.unconfirmed === true;
+}
+
+/** True for errors marked `templateRefused` (WhatsAppTemplateError): certainly nothing was sent. */
+export function isTemplateRefused(error: unknown): boolean {
+  return (error as { templateRefused?: unknown } | null)?.templateRefused === true;
+}
+
 export function isTemporaryGraphFailure(status: number, code: number | undefined): boolean {
   return code === undefined ? status === 429 : TEMPORARY_GRAPH_CODES.has(code);
 }

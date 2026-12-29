@@ -98,8 +98,23 @@ export const googleSheetsRepository = {
   listForSync(connectionId: string) {
     return prisma.socialGoogleSpreadsheet.findMany({
       where: { connectionId },
-      select: { spreadsheetId: true, name: true, modifiedTime: true, sheetNames: true },
+      select: {
+        spreadsheetId: true,
+        name: true,
+        modifiedTime: true,
+        sheetNames: true,
+        syncedAt: true,
+      },
     });
+  },
+
+  /** The links of the sheets that are the calendar of a client. */
+  async calendarSheetUrls(organizationId: string) {
+    const rows = await prisma.socialGrowthSettings.findMany({
+      where: { organizationId, contentSheetUrl: { not: null } },
+      select: { contentSheetUrl: true },
+    });
+    return rows.map((row) => row.contentSheetUrl);
   },
 
   /** `unchanged` and `failed` (spreadsheet ids) keep their saved rows; every other old copy goes. */

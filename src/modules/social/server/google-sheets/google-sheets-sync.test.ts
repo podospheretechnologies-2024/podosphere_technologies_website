@@ -12,6 +12,8 @@ interface Sheet {
 const db = vi.hoisted(() => ({
   connection: null as Record<string, unknown> | null,
   sheets: [] as unknown[],
+  /** Links of the sheets that are a client's calendar. */
+  calendars: [] as string[],
   locks: new Set<string>(),
   enqueue: vi.fn(),
 }));
@@ -67,6 +69,9 @@ vi.mock('@/shared/lib/prisma', () => {
       update: async ({ data }: { data: object }) => Object.assign(db.connection!, data),
     },
     socialGoogleSpreadsheet: spreadsheets,
+    socialGrowthSettings: {
+      findMany: async () => db.calendars.map((contentSheetUrl) => ({ contentSheetUrl })),
+    },
     $transaction: async (run: (tx: unknown) => Promise<void>) => run(prisma),
   };
   return { prisma };
@@ -125,6 +130,7 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', vi.fn(google));
   db.connection = { id: 'conn', email: 'a@b.c', accessToken: 'token', lastSyncedAt: null };
   db.sheets = [];
+  db.calendars = [];
   db.locks.clear();
   db.enqueue.mockReset();
   broken = new Set();
@@ -172,6 +178,39 @@ describe('the sync every 15 minutes', () => {
     await sync();
     expect(read).toEqual(['calendar', 'prices']);
     expect(captionOf('prices')).toBe('from another sheet');
+  });
+
+  it("reads a client's calendar every time: IMPORTRANGE changes no modifiedTime", async () => {
+    const id = 'calendar-of-a-client-1234';
+    files[id] = files.calendar;
+    db.calendars = [`https://docs.google.com/spreadsheets/d/${id}/edit#gid=0`];
+    wait(15);
+    await sync();
+    files[id] = { ...files[id], caption: 'from another sheet' };
+    read = [];
+    wait(15);
+    await sync();
+    expect(read).toEqual([id]);
+    expect(captionOf(id)).toBe('from another sheet');
+  });
+
+  it('never calls a copy new whose last full read failed, and reads it again', async () => {
+    const syncedAt = () => sheets().find((one) => one.spreadsheetId === 'prices')!.syncedAt;
+    const before = syncedAt();
+    files.prices.caption = 'from another sheet';
+    broken.add('prices');
+    wait(6 * 60);
+    await sync();
+    wait(15);
+    await sync();
+    expect(syncedAt()).toEqual(before);
+    broken.clear();
+    read = [];
+    wait(15);
+    await sync();
+    expect(read).toEqual(['prices']);
+    expect(captionOf('prices')).toBe('from another sheet');
+    expect(syncedAt().getTime()).toBeGreaterThan(before.getTime());
   });
 
   it('keeps the last good copy of a file that fails, and reads it the next time', async () => {

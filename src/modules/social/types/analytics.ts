@@ -130,7 +130,9 @@ export interface BestTimesResult {
   suggested: BestTimesSuggestion[];
 }
 
-export type MetaAccessReason = 'ok' | 'permission' | 'token' | 'small_account' | 'waiting';
+/** `checking`: Meta is being asked for the first time which permissions the channel has. */
+export type MetaAccessReason =
+  'ok' | 'permission' | 'checking' | 'token' | 'small_account' | 'waiting';
 
 /** Why a Facebook or Instagram channel has, or misses, its numbers. Never holds a token. */
 export interface MetaAccess {

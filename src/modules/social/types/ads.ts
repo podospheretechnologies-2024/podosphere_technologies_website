@@ -8,6 +8,8 @@ export interface SavedInfo {
   refreshing: boolean;
   /** One plain line for the person, e.g. why a refresh did not happen. */
   notice: string | null;
+  /** The last read failed because the token is dead: somebody has to act, so the line is red. */
+  tokenDead?: boolean;
 }
 
 export interface AdAccountItem {

@@ -136,7 +136,7 @@ async function sendToLead(lead: SocialLead, waId: string, name: string, language
       language,
       variables: variablesFor(template, lead),
     },
-    { senderName: SENDER_LABEL }
+    { senderName: SENDER_LABEL, valuesFor: (now) => ({ variables: variablesFor(now, lead) }) }
   );
 }
 
@@ -199,7 +199,7 @@ async function alertTeam(lead: SocialLead, flow: SocialWhatsAppLeadFlow | null) 
         language: template.language,
         variables: variablesFor(template, lead),
       },
-      { senderName: SENDER_LABEL }
+      { senderName: SENDER_LABEL, valuesFor: (now) => ({ variables: variablesFor(now, lead) }) }
     );
   } catch (error) {
     console.error(`[lead-flow] team alert failed lead=${lead.id}: ${errorText(error)}`);

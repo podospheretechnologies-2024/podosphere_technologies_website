@@ -22,7 +22,10 @@ const { env, table, rows, later, db } = await vi.hoisted(async () => {
   type Where = { organizationId?: string; customerId?: null | { in: string[] } };
   const db = {
     connections: all(),
-    reset: () => void (db.connections = all()),
+    reset: () => {
+      db.connections = all();
+      db.taken = null;
+    },
     find: async ({ where }: { where: Where }) =>
       db.connections.find(
         (one) =>
@@ -35,6 +38,8 @@ const { env, table, rows, later, db } = await vi.hoisted(async () => {
     remove: async ({ where }: { where: { id: string } }) => {
       db.connections = db.connections.filter((one) => one.id !== where.id);
     },
+    /** The connection of the .env number, when it is somebody's line. */
+    taken: null as { organizationId: string; customerId: string } | null,
     operator: vi.fn(),
     recipient: vi.fn(),
   };
@@ -49,6 +54,7 @@ vi.mock('../billing/plan.service', () => ({ planService: { assertFeature: vi.fn(
 vi.mock('../podocrm/podocrm-whatsapp-sync.service', () => ({
   podoCrmWhatsAppSyncService: { echoOutbound: vi.fn() },
 }));
+vi.mock('@/shared/server/mailer', () => ({ mailer: {} }));
 vi.mock('./auto-reply.service', () => ({ autoReplyService: {} }));
 vi.mock('./lead-whatsapp.service', () => ({ leadWhatsAppService: {} }));
 vi.mock('./order-flow.repository', () => ({ orderFlowRepository: {} }));
@@ -69,9 +75,15 @@ vi.mock('@/shared/lib/prisma', () => ({
     socialWhatsAppConnection: {
       findFirst: db.find,
       delete: db.remove,
-      findUnique: async () => null,
+      findUnique: async () => db.taken,
     },
     user: { findFirst: db.operator },
+    socialCustomer: {
+      findFirst: async () => ({ whatsappPhone: '+91 98888 88888', whatsappReportEnabled: true }),
+    },
+    socialWhatsAppAgencyNotify: {
+      findUnique: async () => ({ reportTemplate: 'offer', reportLanguage: 'en' }),
+    },
     whatsAppConversation: { findMany: async () => [] },
     whatsAppBroadcast: {
       create: async ({ data }: { data: { recipients: { create: { phone: string }[] } } }) => ({
@@ -90,6 +102,8 @@ vi.mock('@/shared/lib/prisma', () => ({
 }));
 
 import { organizationScope } from '@/shared/server/client-scope';
+import { agencyWhatsAppService } from './agency-whatsapp.service';
+import { isTemplateRefused, isUnconfirmedSend } from './send-retry';
 import { broadcastService, whatsappOnboardingService } from './whatsapp-growth.service';
 import { whatsappWebhookService } from './whatsapp-webhook.service';
 import { whatsappService } from './whatsapp.service';
@@ -99,13 +113,23 @@ const A = organizationScope('org-1', 'client-a');
 const B = organizationScope('org-1', 'client-b');
 
 /** Meta, as far as these calls need it. `reads` and `sends` are what the tests count. */
-let templates: { name: string; status: string }[] = [];
+type Template = { name: string; status: string; body?: string; parameter_format?: string };
+let templates: Template[] = [];
+/** The same per WhatsApp Business account, where they differ. */
+let templatesOf: Record<string, Template[]> = {};
+/** Meta checks each template message against its own list. */
+let strict = false;
+/** What happens to the next sends instead of an answer. */
+let noAnswer: (() => Response)[] = [];
+/** Meta's list misses the newest change. */
+let lagging: Template[] | null = null;
 let quality = 'GREEN';
 let down = false;
 let refuse: number | null = null;
 let deadToken: string | null = null;
 let reads: string[] = [];
 let sends: string[] = [];
+let posts: { from: string; to: string; names: string[]; texts: string[] }[] = [];
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 async function meta(input: URL | string, init: RequestInit = {}) {
@@ -114,8 +138,38 @@ async function meta(input: URL | string, init: RequestInit = {}) {
   const auth = new Headers(init.headers).get('Authorization') ?? '';
   const token = url.searchParams.get('access_token') ?? auth.replace('Bearer ', '');
   if (init.method === 'POST' && path.endsWith('/messages')) {
-    const { to } = JSON.parse(String(init.body));
+    const { to, template } = JSON.parse(String(init.body));
     sends.push(to);
+    const from = path.replace('/messages', '');
+    const values = (template?.components ?? []).flatMap((part: { type: string }) =>
+      part.type === 'body' ? (part as unknown as { parameters: object[] }).parameters : []
+    ) as { text: string; parameter_name?: string }[];
+    posts.push({
+      from,
+      to,
+      names: values.map((value) => value.parameter_name ?? ''),
+      texts: values.map((value) => value.text),
+    });
+    const unclear = noAnswer.shift();
+    if (unclear) return unclear();
+    if (strict) {
+      const waba = db.connections.find((one) => one.phoneNumberId === from)!.wabaId;
+      const real = (templatesOf[waba] ?? templates).find(({ name }) => name === template.name);
+      const wanted = [...(real?.body ?? '').matchAll(/\{\{(\w+)\}\}/g)].map(([, name]) => name);
+      const named = real?.parameter_format === 'NAMED';
+      const fits = values.every(
+        (value, i) => value.parameter_name === (named ? wanted[i] : undefined)
+      );
+      const code =
+        real?.status !== 'APPROVED'
+          ? 132015
+          : wanted.length !== values.length
+            ? 132000
+            : fits
+              ? null
+              : 132012;
+      if (code) return json({ error: { message: 'Refused', code } }, 400);
+    }
     if (refuse) return json({ error: { message: 'No such template', code: refuse } }, 404);
     return json({ messages: [{ id: `wamid-${to}` }] });
   }
@@ -133,12 +187,13 @@ async function meta(input: URL | string, init: RequestInit = {}) {
     return json({ error: { message: `Expired access_token=${token}`, code: 190 } }, 401);
   }
   if (path.endsWith('/message_templates')) {
+    const list = lagging ?? templatesOf[path.split('/')[0]] ?? templates;
     return json({
-      data: templates.map((one) => ({
+      data: list.map(({ body, ...one }) => ({
         id: one.name,
         language: 'en',
         category: 'MARKETING',
-        components: [{ type: 'BODY', text: `Hello from ${path}` }],
+        components: [{ type: 'BODY', text: body ?? `Hello from ${path}` }],
         ...one,
       })),
       paging: { next: `https://graph.facebook.com/x?access_token=${token}` },
@@ -198,6 +253,7 @@ beforeEach(() => {
   ];
   [quality, down, refuse, deadToken] = ['GREEN', false, null, null];
   [reads, sends] = [[], []];
+  [posts, templatesOf, strict, noAnswer, lagging] = [[], {}, false, [], null];
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -311,6 +367,22 @@ describe('who gets a saved answer', () => {
     expect(rows[0]).toMatchObject({ accountId: 'env-phone', key: 'env-waba' });
   });
 
+  it('gives nobody the number of .env while it is the line of a client', async () => {
+    Object.assign(env, {
+      WHATSAPP_ACCESS_TOKEN: 'env-token',
+      WHATSAPP_PHONE_NUMBER_ID: 'env-phone',
+      WHATSAPP_WABA_ID: 'env-waba',
+    });
+    db.operator.mockResolvedValue({ id: 'admin' });
+    const operator = organizationScope('org-2', null);
+    const status = async () => (await whatsappOnboardingService.getAccountHealth(operator)).status;
+    expect(await status()).toBe('CONFIGURED');
+    db.taken = { organizationId: 'org-2', customerId: 'client-x' };
+    // As with sending: `agencyTemplates` uses the credentials of a send.
+    expect(await whatsappService.agencyTemplates('org-2')).toEqual([]);
+    expect(await status()).toBe('NOT_CONFIGURED');
+  });
+
   it('forgets a number that is disconnected', async () => {
     await whatsappService.overview(A);
     await whatsappOnboardingService.disconnect(A);
@@ -386,7 +458,243 @@ describe('sending a template', () => {
   });
 });
 
+describe('a template that changed at Meta after its list was saved', () => {
+  const person = ['Asha', '+9198', 'a@b.c'];
+  /** As the lead flow does it: the values depend on the template. */
+  const send = (options = {}) =>
+    whatsappService.send(
+      A,
+      { type: 'template', to: '9198', templateName: 'offer', language: 'en', variables: ['Asha'] },
+      {
+        valuesFor: ({ variables }) => ({ variables: person.slice(0, variables.length) }),
+        ...options,
+      }
+    );
+  const savedFor = async (minutes: number) => {
+    templates[0].body = 'Hi {{1}}';
+    await whatsappService.overview(A);
+    await wait(minutes * MINUTE);
+    [reads, strict] = [[], true];
+  };
+
+  it('is read once, and the person gets the message with the new values', async () => {
+    await savedFor(40);
+    templates[0].body = 'Hi {{1}}, is {{2}} your number?';
+    expect(await send()).toMatchObject({ messageId: 'wamid-9198' });
+    expect(count()).toEqual([1, 2]);
+    expect(posts[1].texts).toEqual(['Asha', '+9198']);
+
+    await wait(MINUTE);
+    templates[0] = { ...templates[0], body: 'Hi {{first_name}}', parameter_format: 'NAMED' };
+    expect(await send({ valuesFor: () => ({ variables: ['Asha'] }) })).toBeTruthy();
+    expect(posts.at(-1)).toMatchObject({ names: ['first_name'], texts: ['Asha'] });
+    // Our own check saw this one, so Meta was not asked in vain.
+    expect(count()).toEqual([2, 3]);
+  });
+
+  it('is read once too when our own check refuses it on the old list', async () => {
+    await savedFor(40);
+    templates[0].body = 'Hi there';
+    const input = { type: 'template' as const, to: '9198', templateName: 'offer', language: 'en' };
+    expect(await whatsappService.send(A, { ...input, variables: [] })).toBeTruthy();
+    expect(count()).toEqual([1, 1]);
+    // A list this new is right.
+    await expect(whatsappService.send(A, { ...input, variables: ['x'] })).rejects.toThrow(
+      'needs 0'
+    );
+    expect(count()).toEqual([1, 1]);
+  });
+
+  it('is sent at most twice, and an old list is read once', async () => {
+    await savedFor(40);
+    [strict, refuse] = [false, 132007];
+    const error = await send().catch((failure: unknown) => failure);
+    expect(isTemplateRefused(error)).toBe(true);
+    expect(count()).toEqual([1, 2]);
+    await expect(send()).rejects.toThrow();
+    expect(count()).toEqual([1, 3]);
+  });
+
+  it('is never sent again without a clear refusal', async () => {
+    await savedFor(40);
+    const unclear: (() => Response)[] = [
+      () => {
+        throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_HEADERS_TIMEOUT' } });
+      },
+      () => new Response('Bad gateway', { status: 502 }),
+      () => json({ error: { message: 'Something went wrong', code: 131000 } }, 500),
+      () => new Response('', { status: 200 }),
+    ];
+    for (const [i, answer] of unclear.entries()) {
+      noAnswer = [answer];
+      const error = await send().catch((failure: unknown) => failure);
+      expect(isUnconfirmedSend(error)).toBe(true);
+      expect(count()).toEqual([0, i + 1]);
+    }
+    // Also not when the second try has no clear answer.
+    templates[0].body = 'Hi {{1}} {{2}}';
+    noAnswer = [() => json({ error: { message: 'Refused', code: 132000 } }, 400), unclear[1]];
+    await expect(send()).rejects.toThrow();
+    expect(count()).toEqual([1, unclear.length + 2]);
+  });
+
+  it('costs a broadcast to 200 people one read, and everybody gets it once', async () => {
+    templates[0] = { ...templates[0], body: 'Hi {{name}}', parameter_format: 'NAMED' };
+    await whatsappService.overview(A);
+    await wait(40 * MINUTE);
+    [reads, strict] = [[], true];
+    templates[0].body = 'Hi {{first_name}}';
+    const result = await broadcastService.send(A, {
+      name: 'Sale',
+      templateName: 'offer',
+      language: 'en',
+      phones: phones(200),
+      variables: ['friend'],
+      consentAcknowledged: true,
+    });
+    expect(result).toMatchObject({ sent: 200, total: 200 });
+    // The first person was refused once; Meta took one message for each.
+    expect(count()).toEqual([1, 201]);
+    expect(posts.filter(({ names }) => names[0] === 'first_name')).toHaveLength(200);
+  });
+
+  it("goes from the client's number when the agency's copy was paused meanwhile", async () => {
+    env.APP_URL = 'https://app.test';
+    templates[0].body = 'Report for {{1}}';
+    await whatsappService.agencyTemplates('org-1');
+    await wait(40 * MINUTE);
+    [reads, strict] = [[], true];
+    templatesOf['waba-agency'] = [{ ...templates[0], status: 'PAUSED' }];
+    templates[0].body = 'Report for {{1}}: {{2}} leads';
+    const report = () =>
+      agencyWhatsAppService.sendMonthlyReport({
+        organizationId: 'org-1',
+        customerId: 'client-a',
+        clientName: 'Asha Stores',
+        title: 'December',
+        periodLabel: 'December',
+        pdfUrl: '/r.pdf',
+        leads: 7,
+        spend: null,
+        costPerLead: [],
+      });
+    expect(await report()).toBe('919888888888');
+    expect(posts.map(({ from }) => from)).toEqual(['phone-agency', 'phone-a']);
+    expect(posts[1].texts).toEqual(['Asha Stores', '7']);
+
+    // Without a clear answer of the agency's number the other one stays quiet.
+    templatesOf = {};
+    await wait(61 * MINUTE);
+    posts = [];
+    noAnswer = [() => new Response('', { status: 502 })];
+    expect(await report()).toBeNull();
+    expect(posts).toHaveLength(1);
+  });
+});
+
+describe('the first open, with nothing saved', () => {
+  const list = () => rows.find((row) => row.kind === 'templates')!;
+
+  it('gives two readers at once the same answer for one call', async () => {
+    const both = Promise.all([whatsappService.overview(A), whatsappService.overview(A)]);
+    await wait(500);
+    const [one, two] = await both;
+    expect(two).toMatchObject({ configured: true, number: one.number, templates: one.templates });
+    expect(reads).toHaveLength(2);
+  });
+
+  it('asks Meta itself after 8 seconds, and the lock of a restart ends after one minute', async () => {
+    const stuck = (ms: number) =>
+      Object.assign(list(), {
+        payload: null,
+        readAt: null,
+        lockedUntil: new Date(Date.now() + ms),
+      });
+    await whatsappService.agencyTemplates('org-1');
+    stuck(MINUTE);
+    reads = [];
+    const open = whatsappService.agencyTemplates('org-1');
+    await wait(7_500);
+    expect(reads).toHaveLength(0);
+    await wait(1_000);
+    expect(await open).toHaveLength(2);
+    expect(reads).toHaveLength(1);
+
+    // The other reader failed: this one asks at once.
+    stuck(2_000);
+    const next = whatsappService.agencyTemplates('org-1');
+    await wait(2_500);
+    expect(await next).toHaveLength(2);
+    expect(reads).toHaveLength(2);
+    expect(list().payload).not.toBeNull();
+  });
+
+  it('locks a page read for one minute only', async () => {
+    let lock = 0;
+    const plain = globalThis.fetch;
+    vi.stubGlobal('fetch', (...args: Parameters<typeof fetch>) => {
+      lock = +list().lockedUntil! - Date.now();
+      return plain(...args);
+    });
+    await whatsappService.agencyTemplates('org-1');
+    expect(lock).toBe(MINUTE);
+  });
+});
+
+describe('a dead token', () => {
+  it('is marked on the saved numbers of the page, until a read works again', async () => {
+    await whatsappService.overview(A);
+    await whatsappOnboardingService.messageStats(A);
+    await whatsappOnboardingService.getAccountHealth(A);
+    await wait(6 * MINUTE);
+    deadToken = 'secret-a';
+    const all = async (fresh: boolean) => [
+      (await whatsappService.overview(A, { fresh })).saved,
+      ...(
+        await Promise.all([
+          whatsappOnboardingService.messageStats(A, { fresh }),
+          whatsappOnboardingService.getAccountHealth(A, { fresh }),
+        ])
+      ).map((answer) => ('saved' in answer ? answer.saved : null)),
+    ];
+    for (const saved of [...(await all(true)), ...(await all(false))]) {
+      expect(saved).toMatchObject({ tokenDead: true });
+      expect(saved?.notice).toContain('The WhatsApp token is expired or revoked');
+    }
+    deadToken = null;
+    await wait(6 * MINUTE);
+    for (const saved of await all(true)) expect(saved?.tokenDead).toBeUndefined();
+  });
+});
+
 describe('what ends a saved answer', () => {
+  it("shows our own change although Meta's list lags, and Refresh works at once", async () => {
+    await whatsappService.overview(A);
+    await whatsappService.overview(B);
+    lagging = [...templates];
+    const names = async (scope = A, fresh = false) =>
+      (await whatsappService.overview(scope, { fresh })).templates.map(({ name }) => name);
+    const input = { name: 'new', language: 'en', category: 'UTILITY', body: 'Hi {{1}}' };
+    await whatsappOnboardingService.createTemplate(A, input);
+    expect(await names()).toEqual(['offer', 'draft', 'new']);
+    // Client B's number is on the same WhatsApp Business account.
+    expect(await names(B)).toContain('new');
+    await whatsappOnboardingService.deleteTemplate(A, 'offer');
+    expect(await names()).toEqual(['draft', 'new']);
+
+    // Also when Meta cannot be asked right after the change.
+    down = true;
+    await whatsappOnboardingService.deleteTemplate(A, 'draft');
+    expect(await names()).not.toContain('draft');
+    down = false;
+    lagging = null;
+    await wait(6 * MINUTE);
+    await whatsappOnboardingService.createTemplate(A, { ...input, name: 'newer' });
+    reads = [];
+    expect(await names(A, true)).toContain('newer');
+    expect(reads).toContain('waba-shared/message_templates');
+  });
+
   it('a new or deleted template: the new list is there at once', async () => {
     await whatsappService.overview(A);
     await whatsappOnboardingService.createTemplate(A, {

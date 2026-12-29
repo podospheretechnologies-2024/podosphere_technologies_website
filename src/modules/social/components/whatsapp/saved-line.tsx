@@ -3,6 +3,7 @@
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
+import { cn } from '@/shared/lib/cn';
 import { ago } from '../../lib/ago';
 import type { SavedInfo } from '../../types/ads';
 
@@ -47,7 +48,14 @@ export function SavedLine({
         <RefreshCw className="size-3.5" />
         Refresh
       </Button>
-      {(error ?? saved.notice) && <span className="basis-full">{error ?? saved.notice}</span>}
+      {(error ?? saved.notice) && (
+        <span
+          role={saved.tokenDead ? 'alert' : undefined}
+          className={cn('basis-full', saved.tokenDead && 'text-danger text-sm')}
+        >
+          {error ?? saved.notice}
+        </span>
+      )}
     </div>
   );
 }

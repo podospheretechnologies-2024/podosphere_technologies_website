@@ -1,6 +1,8 @@
 import 'server-only';
+import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import type { SavedInfo } from '../../types/ads';
+import type { WhatsAppTemplate } from '../../types/whatsapp';
 import { savedOrLoad, type SavedRef } from '../saved-answers/saved-answer';
 
 /*
@@ -23,6 +25,13 @@ export type WhatsAppSavedKind = keyof typeof MAX_AGE_MS;
 export const TEMPLATES_FRESH_MS = MAX_AGE_MS.templates;
 /** A list as new as this is not read again when a template is not in it or was refused. */
 export const TEMPLATES_JUST_READ_MS = 30_000;
+/** One short read of Meta: after a restart in the middle of it, others wait only this long. */
+export const READ_LOCK_MS = 60_000;
+/** With nothing saved yet a page waits this long for the read of somebody else. */
+const WAIT_FOR_OTHER_MS = 8_000;
+
+export const TOKEN_DEAD =
+  'The WhatsApp token is expired or revoked. Generate a new one for the system user.';
 
 export interface WhatsAppSavedAccount {
   organizationId: string;
@@ -53,8 +62,13 @@ export async function savedForPage<T>(
     source: 'Meta',
     maxAgeMs: MAX_AGE_MS[kind],
     fresh,
+    lockMs: READ_LOCK_MS,
+    waitMs: WAIT_FOR_OTHER_MS,
   });
-  return { payload: answer.payload, saved: info };
+  return {
+    payload: answer.payload,
+    saved: answer.error === TOKEN_DEAD ? { ...info, tokenDead: true } : info,
+  };
 }
 
 /**
@@ -82,11 +96,48 @@ export async function markWhatsAppOld(
   }
 }
 
+/**
+ * We changed a template at Meta ourselves: every saved list of this WhatsApp Business account shows
+ * it, because Meta's own list can lag behind. The lists count as old. Never throws.
+ */
+export async function changeSavedTemplates(
+  wabaId: string,
+  change: (templates: WhatsAppTemplate[]) => WhatsAppTemplate[]
+): Promise<void> {
+  await markWhatsAppOld(wabaId, ['templates']);
+  try {
+    const rows = await prisma.socialSavedAnswer.findMany({
+      where: { provider: 'whatsapp', kind: 'templates', key: wabaId },
+      select: { id: true, payload: true },
+    });
+    for (const { id, payload } of rows) {
+      if (!Array.isArray(payload)) continue;
+      const changed = change(payload as unknown as WhatsAppTemplate[]);
+      await prisma.socialSavedAnswer.updateMany({
+        where: { id, readAt: null },
+        data: { payload: changed as unknown as Prisma.InputJsonValue },
+      });
+    }
+  } catch (error) {
+    console.error('[whatsapp] could not put the change into the saved templates', error);
+  }
+}
+
+/** After a read that nobody asked for with Refresh: the button does not have to wait for it. */
+export async function allowRefresh(account: WhatsAppSavedAccount, kind: WhatsAppSavedKind) {
+  const { provider, accountId, key } = whatsAppRef(account, kind);
+  await prisma.socialSavedAnswer.updateMany({
+    where: { provider, accountId, kind, key },
+    data: { attemptAt: null },
+  });
+}
+
 /** One line for two answers on one page: the older time counts. */
 export function bothSaved(a: SavedInfo, b: SavedInfo): SavedInfo {
   return {
     readAt: a.readAt && b.readAt ? (a.readAt < b.readAt ? a.readAt : b.readAt) : null,
     refreshing: a.refreshing || b.refreshing,
     notice: a.notice ?? b.notice,
+    ...(a.tokenDead || b.tokenDead ? { tokenDead: true } : {}),
   };
 }

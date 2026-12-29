@@ -145,18 +145,23 @@ async function askAll(
   return checks;
 }
 
-/** The saved answers. What was never read, or not for two days, is asked for after the response. */
+/**
+ * The saved answers. What was never read, or not for two days, is asked for after the response.
+ * `asking`: channels whose first answer is not there yet; a try that failed ends that.
+ */
 async function savedChecks(
   integrations: MetaAccessIntegration[],
   later: (run: () => Promise<void>) => void
-): Promise<Map<string, TokenCheck | null>> {
+): Promise<{ checks: Map<string, TokenCheck | null>; asking: Set<string> }> {
   const checks = new Map<string, TokenCheck | null>();
+  const asking = new Set<string>();
   const old: MetaAccessIntegration[] = [];
   await Promise.all(
     integrations.map(async (integration) => {
       try {
         const saved = await readSaved<TokenCheck>(checkRef(integration).ref, { opened: true });
         checks.set(integration.id, saved.payload);
+        if (saved.payload === null && saved.error === null) asking.add(integration.id);
         if (!saved.readAt || Date.now() - saved.readAt.getTime() > ASK_AGAIN_AFTER_MS) {
           old.push(integration);
         }
@@ -170,7 +175,7 @@ async function savedChecks(
       await askAll(old, { totalMs: JOB_TIMEOUT_MS, minGapMs: RETRY_AFTER_MS });
     });
   }
-  return checks;
+  return { checks, asking };
 }
 
 function saysNoPermission(error: string | null): boolean {
@@ -226,7 +231,8 @@ async function loadStates(ids: string[]): Promise<Map<string, SavedState>> {
 function describeAccess(
   integration: MetaAccessIntegration,
   state: SavedState | undefined,
-  token: TokenCheck | null
+  token: TokenCheck | null,
+  asking: boolean
 ): MetaAccess {
   const lastError = state?.lastError ?? null;
   const hasNumbers = state?.hasNumbers ?? false;
@@ -258,7 +264,7 @@ function describeAccess(
   const permissionMissing = missing.length > 0 || (refusedForLong && !token);
   let reason: MetaAccessReason = 'ok';
   if (!tokenValid) reason = 'token';
-  else if (!numbersArrive(state) && permissionMissing) reason = 'permission';
+  else if (!numbersArrive(state) && permissionMissing) reason = asking ? 'checking' : 'permission';
   else if (small) reason = 'small_account';
   else if (!hasNumbers) reason = 'waiting';
 
@@ -299,11 +305,14 @@ export async function checkMetaAccessOf(
     console.warn(`[meta-access] ${graphErrorText(error)}`);
     return new Map<string, SavedState>();
   });
-  const tokens = force
-    ? await askAll(
-        integrations.filter(({ refreshNeeded }) => !refreshNeeded),
-        { totalMs: CHECK_TIMEOUT_MS }
-      )
+  const { checks, asking } = force
+    ? {
+        checks: await askAll(
+          integrations.filter(({ refreshNeeded }) => !refreshNeeded),
+          { totalMs: CHECK_TIMEOUT_MS }
+        ),
+        asking: new Set<string>(),
+      }
     : await savedChecks(
         integrations.filter((integration) => needsCheck(integration, states)),
         later
@@ -311,7 +320,12 @@ export async function checkMetaAccessOf(
   return new Map(
     integrations.map((integration) => [
       integration.id,
-      describeAccess(integration, states.get(integration.id), tokens.get(integration.id) ?? null),
+      describeAccess(
+        integration,
+        states.get(integration.id),
+        checks.get(integration.id) ?? null,
+        asking.has(integration.id)
+      ),
     ])
   );
 }

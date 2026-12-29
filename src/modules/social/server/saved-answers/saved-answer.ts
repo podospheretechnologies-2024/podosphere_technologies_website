@@ -44,6 +44,8 @@ export const FORGET_AFTER_DAYS = 30;
 export const MAX_PAYLOAD_BYTES = 1_000_000;
 /** A failed background read is not tried again on every open. */
 const RETRY_AFTER_MS = 5 * 60_000;
+/** How often a page looks whether the other reader is done, see `waitMs`. */
+const WAIT_STEP_MS = 500;
 const TOO_LARGE = 'The answer is too large to save.';
 const READ_FAILED = 'The read failed.';
 
@@ -191,7 +193,8 @@ export async function refreshSaved<T>(
 /**
  * For a page. Never read: waits for the API. Older than `maxAgeMs`: gives the saved answer and reads
  * after the response. `fresh`: reads now, unless that was done in the last 5 minutes. Throws the
- * API's own error only when there is nothing saved to show.
+ * API's own error only when there is nothing saved to show. `waitMs`: with nothing saved while
+ * somebody else is asking, it waits this long for that answer and then asks the API itself.
  */
 export async function savedOrLoad<T>(
   ref: SavedRef,
@@ -200,21 +203,39 @@ export async function savedOrLoad<T>(
     source: 'Meta' | 'Google';
     maxAgeMs?: number | null;
     fresh?: boolean;
+    lockMs?: number;
+    waitMs?: number;
     later?: (run: () => Promise<void>) => void;
   }
 ): Promise<{ answer: SavedAnswer<T> & { payload: T }; info: SavedInfo }> {
   const { source, maxAgeMs = STALE_AFTER_MS, fresh = false, later = afterResponse } = options;
+  const { lockMs, waitMs = 0 } = options;
   let answer = await readSaved<T>(ref, { opened: true });
   let skipped: SkipReason | null = null;
   let refreshing = answer.busy;
 
   if (answer.payload === null || fresh) {
     const first = answer.payload === null;
-    const result = await refreshSaved<T>(ref, load, {
-      minGapMs: first ? 0 : REFRESH_COOLDOWN_MS,
-      opened: true,
-      firstOnly: first,
-    });
+    const read = () =>
+      refreshSaved<T>(ref, load, {
+        minGapMs: first ? 0 : REFRESH_COOLDOWN_MS,
+        lockMs,
+        opened: true,
+        firstOnly: first,
+      });
+    let result = await read();
+    if (first && waitMs > 0) {
+      const until = Date.now() + waitMs;
+      while (result.skipped === 'busy' && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, WAIT_STEP_MS));
+        // Gives the answer of the other one, or asks when that read failed.
+        result = await read();
+      }
+      if (result.skipped === 'busy') {
+        const live = { payload: await load(), readAt: new Date(), error: null, busy: false };
+        result = { ...result, answer: { ...result.answer, ...live }, skipped: null };
+      }
+    }
     if (result.answer.payload === null) {
       if (result.error && !(result.error instanceof WaitUntilError)) throw result.error;
       const { busy, blockedUntil, error } = result.answer;
@@ -229,7 +250,7 @@ export async function savedOrLoad<T>(
   } else if (maxAgeMs !== null && isOld(answer, maxAgeMs) && !answer.busy && !answer.blockedUntil) {
     refreshing = true;
     later(async () => {
-      await refreshSaved<T>(ref, load, { minGapMs: RETRY_AFTER_MS });
+      await refreshSaved<T>(ref, load, { minGapMs: RETRY_AFTER_MS, lockMs });
     });
   }
   return {

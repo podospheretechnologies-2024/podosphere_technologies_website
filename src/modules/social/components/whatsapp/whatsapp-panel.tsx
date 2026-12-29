@@ -50,19 +50,20 @@ export function WhatsAppPanel() {
       </div>
     );
   }
-  if (error) {
-    return (
-      <div className="border-danger/40 bg-danger/10 text-danger rounded-2xl border p-6 text-sm">
-        {error.message}
-      </div>
-    );
-  }
+  // With numbers on the page a failed look stays above them, so a typed message is not lost.
+  const problem = error && (
+    <div className="border-danger/40 bg-danger/10 text-danger rounded-2xl border p-6 text-sm">
+      {error.message}
+    </div>
+  );
+  if (problem && !data) return problem;
   if (!data?.configured || !data.number) {
     return null;
   }
 
   return (
     <div className="space-y-5">
+      {problem}
       <div className="space-y-2">
         <NumberStrip number={data.number} />
         <SavedLine

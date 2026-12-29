@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { Button } from '@/shared/components/ui/button';
 import { Card } from '@/shared/components/ui/card';
 import { apiFetch, fetcher } from '@/shared/lib/fetcher';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
+import { keepTyped, keepTypedRows } from '../../lib/keep-typed';
+import { refreshInterval } from '../../lib/saved-info';
 import type { SavedInfo } from '../../types/ads';
 import type { WhatsAppTemplate } from '../../types/whatsapp';
 import type { WhatsAppAgencyNotify, WhatsAppClientNotify } from '../../types/whatsapp-agency';
@@ -70,21 +72,27 @@ export function AgencyNotifyCard() {
   const { data: wa } = useWhatsApp();
   const { data, mutate, isLoading } = useSWR<Payload>(
     scopeKey ? `${ROUTE}?${scopeKey}` : null,
-    fetcher
+    fetcher,
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      refreshInterval: (latest) => refreshInterval(latest?.saved ?? undefined),
+    }
   );
   const [agency, setAgency] = useState<WhatsAppAgencyNotify | null>(null);
   const [clients, setClients] = useState<WhatsAppClientNotify[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Not on `data` itself: new templates alone must not undo what is being typed.
-  const savedAgency = data?.agency;
-  const savedClients = data?.clients;
+  // The data is read again by itself, so what is being typed always stays.
+  const filledWith = useRef<Pick<Payload, 'agency' | 'clients'> | null>(null);
   useEffect(() => {
-    if (!savedAgency || !savedClients) return;
-    setAgency(savedAgency);
-    setClients(savedClients);
-  }, [savedAgency, savedClients]);
+    if (!data) return;
+    const before = filledWith.current;
+    filledWith.current = data;
+    setAgency((form) => keepTyped(form, before?.agency ?? null, data.agency));
+    setClients((rows) => keepTypedRows(rows, before?.clients ?? [], data.clients));
+  }, [data]);
 
   async function refreshTemplates() {
     const { templates, saved } = await apiFetch<Payload>(`${ROUTE}?fresh=1`);

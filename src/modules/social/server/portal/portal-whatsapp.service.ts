@@ -17,6 +17,7 @@ import {
   broadcastService,
   whatsappOnboardingService,
 } from '../whatsapp/whatsapp-growth.service';
+import { isTemporarySendError, isUnconfirmedSend, UNCONFIRMED_SEND } from '../whatsapp/send-retry';
 import { whatsappService } from '../whatsapp/whatsapp.service';
 import { portalPlugsService } from './portal-plugs.service';
 
@@ -255,9 +256,18 @@ function updatedAt(...answers: (SavedInfo | null | undefined)[]): string | null 
   return times.sort()[0] ?? null;
 }
 
-/** A client does not read what Meta said, or that a token expired: that is for the agency. */
+/**
+ * A client does not read what Meta said, or that a token expired: that is for the agency. "Did not
+ * take" only when that is certain, or the client sends the message twice.
+ */
 function plainSendError(error: unknown): never {
-  if (error instanceof HttpError && (error.status >= 500 || error.status === 403)) {
+  const refused =
+    error instanceof HttpError ? !isUnconfirmedSend(error) : isTemporarySendError(error);
+  if (!refused) {
+    console.error('[portal] WhatsApp send without a clear answer', error);
+    throw new HttpError(502, UNCONFIRMED_SEND);
+  }
+  if (!(error instanceof HttpError) || error.status >= 500 || error.status === 403) {
     console.error('[portal] WhatsApp send failed', error);
     throw new HttpError(503, 'WhatsApp did not take this message. Tell your agency.');
   }
