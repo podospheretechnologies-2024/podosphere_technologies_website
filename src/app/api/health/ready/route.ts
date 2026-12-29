@@ -12,6 +12,7 @@ import {
   AI_MEDIA_QUEUE_NAME,
   getAiMediaQueue,
 } from '@/modules/social/server/ai-media/ai-media.queue';
+import { AI_TEAM_QUEUE_NAME, getAiTeamQueue } from '@/modules/social/server/ai-team/team.queue';
 import {
   getWeeklyPlanQueue,
   AI_WEEKLY_PLAN_QUEUE_NAME,
@@ -126,6 +127,7 @@ async function getQueueDepths(): Promise<Record<string, JobCounts>> {
     [REPORT_QUEUE_NAME, getReportQueue()],
     [AI_WEEKLY_PLAN_QUEUE_NAME, getWeeklyPlanQueue()],
     [AI_MEDIA_QUEUE_NAME, getAiMediaQueue()],
+    [AI_TEAM_QUEUE_NAME, getAiTeamQueue()],
     [GROWTH_QUEUE_NAME, getGrowthQueue()],
     [ORDER_FLOW_QUEUE_NAME, getOrderFlowQueue()],
     [GOOGLE_SHEETS_QUEUE_NAME, getGoogleSheetsQueue()],

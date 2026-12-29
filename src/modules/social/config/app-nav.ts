@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  Bot,
   Briefcase,
   CalendarDays,
   ChartColumn,
@@ -138,6 +139,7 @@ export const socialNavGroups: SocialNavGroup[] = [
         icon: CalendarDays,
         showChannelsPanel: true,
       }),
+      navItem('ai-team', { key: 'ai-team', label: 'AI team', icon: Bot }),
       navItem('trends', { key: 'trends', label: 'Trends', icon: Radar }),
       navItem('inbox', { key: 'inbox', label: 'Inbox', icon: Inbox }),
       navItem('client-chat', { key: 'client-chat', label: 'Chat', icon: MessagesSquare }),
