@@ -64,6 +64,13 @@ export const mediaRepository = {
     return prisma.socialMedia.findFirst({ where: { id, ...usableWhere(scope), deletedAt: null } });
   },
 
+  /** The file behind an address like `/api/social/media/files/…`, when the client may use it. */
+  findUsableByPath(scope: ClientScope, path: string): Promise<SocialMedia | null> {
+    return prisma.socialMedia.findFirst({
+      where: { path, type: 'IMAGE', deletedAt: null, ...usableWhere(scope) },
+    });
+  },
+
   /** Posts that still have to go out with this file, the earliest first. One entry per post. */
   listWaitingPosts(organizationId: string, id: string): Promise<{ publishDate: Date }[]> {
     return prisma.socialPost.findMany({
