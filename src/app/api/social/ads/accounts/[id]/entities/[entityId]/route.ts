@@ -21,7 +21,10 @@ export async function GET(
     const entityId = adsEntityIdSchema.parse(params.entityId);
     const kind = adsEntityKindSchema.parse(request.nextUrl.searchParams.get('kind') ?? 'ad');
     const date = adsOverviewQuerySchema.parse(Object.fromEntries(request.nextUrl.searchParams));
-    return Response.json(await adsService.entityHistory(scope, accountId, kind, entityId, date));
+    const fresh = request.nextUrl.searchParams.get('fresh') === '1';
+    return Response.json(
+      await adsService.entityHistory(scope, accountId, kind, entityId, date, { fresh })
+    );
   } catch (error) {
     return errorResponse(error);
   }

@@ -1,8 +1,10 @@
 'use client';
 
 import { useAdsLeadForms } from '../../hooks/use-ads';
+import { savedNoteProps } from '../../hooks/use-saved';
 import type { AdsLeadFormPage } from '../../types/ads';
 import { Pill } from '../growth/growth-ui';
+import { SavedNote } from './saved-note';
 
 const count = new Intl.NumberFormat('en-IN');
 
@@ -15,7 +17,8 @@ const STATUS: Record<string, string> = {
 
 /** The lead forms on the connected Facebook Pages of this client. Read only. */
 export function AdsLeadForms({ accountId, onBack }: { accountId: string; onBack: () => void }) {
-  const { data, error } = useAdsLeadForms(accountId);
+  const saved = useAdsLeadForms(accountId);
+  const { data, error } = saved;
   return (
     <div className="flex-1 overflow-auto bg-[#F0F2F5] p-4">
       <button type="button" onClick={onBack} className="text-[13px] font-semibold text-[#1877F2]">
@@ -25,12 +28,13 @@ export function AdsLeadForms({ accountId, onBack }: { accountId: string; onBack:
       <p className="mb-4 text-[13px] text-[#65676B]">
         Forms on the connected Facebook Pages of this client. Make or change a form in Meta.
       </p>
-      {error && (
+      {data && <SavedNote {...savedNoteProps(saved)} className="mb-3" />}
+      {error && !data && (
         <p className="mb-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-sm text-[#DC2626]">
           {error.message}
         </p>
       )}
-      {!data && !error && <p className="text-sm text-[#65676B]">Loading lead forms from Meta…</p>}
+      {!data && !error && <p className="text-sm text-[#65676B]">Loading lead forms…</p>}
       {data && <AdsLeadFormPages pages={data.pages} />}
     </div>
   );

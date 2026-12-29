@@ -27,6 +27,8 @@ import {
   type ChangeRun,
 } from './ads-change';
 import { requireActiveLeadForm } from './ads-lead-forms.service';
+import { entityChanged } from './ads-saved';
+import { accountToken, afterResponse, syncAccountStructure, type SyncAccount } from './ads-sync';
 import {
   AdsGraphError,
   adsGraphConfig,
@@ -50,6 +52,7 @@ const ONCE_SECONDS = 24 * 60 * 60;
 /** Meta copies at most this many ad sets and ads along with one object in a direct call. */
 const MAX_COPY_CHILDREN = 3;
 const STATUS_AT_ONCE = 5;
+const BUSY_WAIT_MS = 20_000;
 const LOOK_FIRST = 'The change may be in place. Look in Meta Ads Manager before you try again.';
 const NOT_FOUND = 'Not found in this ad account';
 const LABELS: Record<AdsCreatedObject['level'], string> = {
@@ -64,12 +67,10 @@ const LABELS: Record<AdsCreatedObject['level'], string> = {
 /** A create that failed and could not be cleaned up. */
 class LeftoverError extends HttpError {}
 
-interface WriteAccount {
-  id: string;
-  organizationId: string;
+interface WriteAccount extends SyncAccount {
   customerId: string | null;
-  externalId: string;
   currency: string;
+  accessTokenEncrypted: string | null;
 }
 
 interface LiveEntity {
@@ -84,29 +85,54 @@ interface LiveEntity {
 async function writeAccount(scope: ClientScope, accountId: string): Promise<WriteAccount> {
   const account = await prisma.adAccount.findFirst({
     where: { externalId: accountId, ...scopeWhere(scope) },
-    select: { id: true, organizationId: true, customerId: true, externalId: true, currency: true },
+    select: {
+      id: true,
+      organizationId: true,
+      customerId: true,
+      externalId: true,
+      currency: true,
+      timezoneName: true,
+      refreshNeeded: true,
+      accessTokenEncrypted: true,
+    },
   });
   if (!account) throw new HttpError(404, 'Ad account not found in this workspace');
   return account;
 }
 
-/** Numbers and pictures of the Ads page are kept for 15 minutes; after a change they are old. */
-async function dropOverviewCache(accountId: string): Promise<void> {
-  await redis.incr(`ads:overview:ver:${accountId}`).catch(() => undefined);
+/** After the response: reads the lists of this account again, for what else changed with it. */
+function readListsLater(account: WriteAccount): void {
+  const token = accountToken(account);
+  if (!token) return;
+  afterResponse(async () => {
+    const { skipped } = await syncAccountStructure(account, token);
+    if (skipped !== 'busy') return;
+    // A read that began before this change does not have it.
+    await new Promise((resolve) => setTimeout(resolve, BUSY_WAIT_MS));
+    await syncAccountStructure(account, token);
+  });
 }
 
-/** One change with its log row; the kept numbers are old afterwards. */
+/** Changes that bring new objects. A changed status does it once, after the last one. */
+const BRINGS_NEW = new Set<ChangeEntry['action']>(['duplicate', 'create_lead_campaign']);
+
+/** One change with its log row; afterwards our lists follow, also when the outcome is not clear. */
 async function logged<T>(
   account: WriteAccount,
   userId: string,
   entry: ChangeEntry & { level: AdsWriteKind },
   run: ChangeRun<T>
 ): Promise<T> {
+  let mayBeThere = false;
   try {
-    return await loggedChange(account, userId, entry, run);
+    const value = await loggedChange(account, userId, entry, run);
+    mayBeThere = BRINGS_NEW.has(entry.action);
+    return value;
+  } catch (error) {
+    mayBeThere = error instanceof UnsureError || error instanceof LeftoverError;
+    throw error;
   } finally {
-    // Also after a failure: part of it may be in place.
-    await dropOverviewCache(account.externalId);
+    if (mayBeThere && entry.action !== 'status') readListsLater(account);
   }
 }
 
@@ -363,20 +389,26 @@ export const adsWriteService = {
           const live = await assertEntityInAccount(token, accountId, kind, id);
           note({ entityName: live.name, before: { status: live.status } });
           await change(account, token, id, { status });
+          await entityChanged(account.id, id, { status });
         }
       );
 
     const unique = [...new Set(ids)];
     const updated: string[] = [];
     const failed: { id: string; error: string }[] = [];
+    let unsure = false;
     for (let start = 0; start < unique.length; start += STATUS_AT_ONCE) {
       const batch = unique.slice(start, start + STATUS_AT_ONCE);
       const results = await Promise.allSettled(batch.map(setOne));
       results.forEach((result, index) => {
         if (result.status === 'fulfilled') updated.push(batch[index]);
-        else failed.push({ id: batch[index], error: errorText(result.reason) });
+        else {
+          failed.push({ id: batch[index], error: errorText(result.reason) });
+          unsure ||= result.reason instanceof UnsureError;
+        }
       });
     }
+    if (updated.length > 0 || unsure) readListsLater(account);
     return { updated, failed };
   },
 
@@ -421,6 +453,8 @@ export const adsWriteService = {
           const now = fromMetaMinorUnits(live.dailyBudget, account.currency);
           note({ before: { dailyBudget: now } });
           if (toMetaMinorUnits(expectedCurrent, account.currency) !== live.dailyBudget) {
+            // So the page has the real one when it is loaded again.
+            await entityChanged(account.id, id, { dailyBudget: live.dailyBudget });
             throw new HttpError(
               409,
               `The daily budget in Meta is ${now} ${account.currency} now. Refresh the page and try again.`,
@@ -441,6 +475,7 @@ export const adsWriteService = {
           // Before the lock goes: the next change reads the old budget from this row.
           await keep();
           await change(account, token, id, { daily_budget: next });
+          await entityChanged(account.id, id, { dailyBudget: next });
         });
         return { id, dailyBudget: amount };
       }
@@ -464,6 +499,7 @@ export const adsWriteService = {
         const live = await assertEntityInAccount(token, accountId, kind, id);
         note({ entityName: live.name, before: { name: live.name } });
         await change(account, token, id, { name });
+        await entityChanged(account.id, id, { name });
         return { id, name };
       }
     );

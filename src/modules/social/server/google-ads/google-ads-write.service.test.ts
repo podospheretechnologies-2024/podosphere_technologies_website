@@ -30,6 +30,8 @@ vi.mock('@/shared/lib/prisma', () => ({
     socialGoogleAdsAccount: { findFirst: vi.fn() },
     adChangeLog: { create: vi.fn(), update: vi.fn(), findMany: vi.fn() },
     user: { findMany: vi.fn(async () => []) },
+    socialGoogleAdsEntity: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    socialSavedAnswer: { findMany: vi.fn(async () => []), updateMany: vi.fn() },
   },
 }));
 
@@ -437,5 +439,137 @@ describe('exclude a search term', () => {
     campaign = null;
     expect((await fail(exclude('campaign', '10'))).status).toBe(404);
     expect(mutates).toEqual([]);
+  });
+});
+
+describe('the saved numbers after a change', () => {
+  const entity = mock(prisma.socialGoogleAdsEntity.updateMany);
+  const rows = mock(prisma.socialSavedAnswer.findMany);
+  const updated = mock(prisma.socialSavedAnswer.updateMany);
+  const pause = (kind: 'campaign' | 'ad', id: string) =>
+    googleAdsWriteService.setStatus(scope, ID, 'u', { kind, id, status: 'PAUSED' });
+
+  it('has the new status and budget at once, under the id of our own account', async () => {
+    rows.mockResolvedValueOnce([
+      {
+        id: 's1',
+        payload: {
+          rows: [
+            { id: '10', status: 'ACTIVE' },
+            { id: '9', status: 'ACTIVE' },
+          ],
+        },
+      },
+    ]);
+    await pause('campaign', '10');
+    await pause('ad', '30');
+    await googleAdsWriteService.changeDailyBudget(scope, ID, 'u', {
+      id: '10',
+      amount: 360.35,
+      expectedCurrent: 300,
+    });
+    expect(entity.mock.calls.map(([call]) => [call.where, call.data])).toEqual([
+      [
+        { accountId: 'row-1', level: 'campaign', externalId: '10' },
+        { status: 'PAUSED', readAt: expect.any(Date) },
+      ],
+      [
+        { accountId: 'row-1', level: 'ad', externalId: '20~30' },
+        { status: 'PAUSED', readAt: expect.any(Date) },
+      ],
+      [
+        { accountId: 'row-1', level: 'campaign', externalId: '10' },
+        { budgetMicros: BigInt(360_350_000), readAt: expect.any(Date) },
+      ],
+    ]);
+    expect(updated.mock.calls[0][0].data.payload.rows).toEqual([
+      { id: '10', status: 'PAUSED' },
+      { id: '9', status: 'ACTIVE' },
+    ]);
+  });
+
+  it('has the budget of Google after a "refresh the page and try again"', async () => {
+    await fail(
+      googleAdsWriteService.changeDailyBudget(scope, ID, 'u', {
+        id: '10',
+        amount: 310,
+        expectedCurrent: 250,
+      })
+    );
+    expect(entity.mock.calls[0][0].data).toMatchObject({ budgetMicros: BigInt(300_000_000) });
+  });
+
+  it('has what Google says after a change without a clear answer, and sends nothing again', async () => {
+    const budgetTo = (amount: number) =>
+      googleAdsWriteService.changeDailyBudget(scope, ID, 'u', {
+        id: '10',
+        amount,
+        expectedCurrent: 300,
+      });
+    onMutate = (validateOnly) => {
+      if (validateOnly) return json({});
+      campaign!.status = 'ENABLED';
+      budget.amountMicros = '310000000';
+      throw new Error('socket hang up');
+    };
+    const turnOn = { kind: 'campaign', id: '10', status: 'ACTIVE' } as const;
+    rows.mockResolvedValueOnce([{ id: 's1', payload: { rows: [{ id: '10', status: 'PAUSED' }] } }]);
+    await fail(googleAdsWriteService.setStatus(scope, ID, 'u', turnOn));
+    expect(entity.mock.calls[0][0].data).toMatchObject({ status: 'ENABLED' });
+    expect(updated.mock.calls[0][0].data.payload.rows).toEqual([{ id: '10', status: 'ACTIVE' }]);
+    budget.amountMicros = '300000000';
+    await fail(budgetTo(310));
+    expect(entity.mock.calls[1][0].data).toMatchObject({ budgetMicros: BigInt(310_000_000) });
+    expect(real()).toHaveLength(2);
+    expect(db.log.map((row) => row.result)).toEqual(['unsure', 'unsure']);
+
+    // The change did not go in: the old value, not the wanted one.
+    entity.mockClear();
+    budget.amountMicros = '300000000';
+    onMutate = (validateOnly) => (validateOnly ? json({}) : refusal('Internal error', 500));
+    await fail(budgetTo(320));
+    expect(entity.mock.calls[0][0].data).toMatchObject({ budgetMicros: BigInt(300_000_000) });
+  });
+
+  it('keeps the same error when Google cannot be read back either', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    onMutate = (validateOnly) => {
+      if (validateOnly) return json({});
+      vi.mocked(fetch).mockRejectedValue(new Error('socket hang up'));
+      throw new Error('socket hang up');
+    };
+    expect((await fail(pause('campaign', '10'))).message).toContain('may be in place');
+    expect(entity).not.toHaveBeenCalled();
+    expect(real()).toHaveLength(1);
+    expect(lastLog()).toMatchObject({ result: 'unsure' });
+  });
+
+  it('marks the excluded term in the saved tables', async () => {
+    const row = { term: 'free sweets', campaignId: '10', adGroupId: '20', status: 'NONE' };
+    const other = { ...row, campaignId: '11' };
+    rows.mockResolvedValueOnce([{ id: 's1', payload: { rows: [row, other] } }]);
+    await googleAdsWriteService.excludeTerm(scope, ID, 'u', {
+      level: 'campaign',
+      id: '10',
+      term: 'free sweets',
+      matchType: 'EXACT',
+    });
+    expect(updated.mock.calls[0][0].data.payload.rows).toEqual([
+      { ...row, status: 'EXCLUDED' },
+      other,
+    ]);
+  });
+
+  it('stays as it was when Google refused, and never turns a done change into an error', async () => {
+    onMutate = () => refusal('Not allowed');
+    await fail(pause('campaign', '10'));
+    expect(entity).not.toHaveBeenCalled();
+
+    onMutate = (validateOnly) =>
+      json(validateOnly ? {} : { mutateOperationResponses: [{ r: { resourceName: 'x/1' } }] });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    entity.mockRejectedValueOnce(new Error('db down'));
+    expect(await pause('campaign', '10')).toEqual({ id: '10', status: 'PAUSED' });
+    expect(lastLog()).toMatchObject({ result: 'ok' });
   });
 });

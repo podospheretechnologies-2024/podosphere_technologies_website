@@ -239,6 +239,8 @@ export interface AdsReportResult extends SavedInfo {
   compareSince: string | null;
   compareUntil: string | null;
   rows: AdsReportRow[];
+  /** None of these days is saved yet, so there are no numbers to show, also not 0. */
+  notSaved?: boolean;
 }
 
 export type AdsEntityKind = 'ad' | 'campaign' | 'adset' | 'lead';
@@ -256,8 +258,11 @@ export interface AdsHistoryPoint {
 export interface AdsEntityHistory extends SavedInfo {
   kind: Exclude<AdsEntityKind, 'lead'>;
   id: string;
+  /** Not real when `notSaved`. */
   totals: AdsTotals;
   history: AdsHistoryPoint[];
+  /** None of these days is saved yet. */
+  notSaved?: boolean;
 }
 
 /** A currently serving ad (effective_status ACTIVE). */
@@ -340,6 +345,8 @@ export interface AdsOverview extends SavedInfo {
   until: string;
   /** First saved day, when that is later than `since`: the days before it are missing. */
   savedFrom: string | null;
+  /** None of these days is saved yet: the page shows dashes for the zeros. */
+  notSaved?: boolean;
   totals: AdsTotals;
   daily: AdsDailyPoint[];
   campaigns: AdsCampaignItem[];

@@ -10,7 +10,9 @@ import {
 import { downloadAdsCsv } from '../../lib/ads-csv';
 import { useAdsReport } from '../../hooks/use-ads';
 import type { AdsOverviewDateInput } from '../../hooks/use-ads';
+import { savedNoteProps } from '../../hooks/use-saved';
 import { ADS_EXTRA_COLUMNS, extraColumnText, type AdsExtraColumnId } from './ads-extra-columns';
+import { SavedNote } from './saved-note';
 
 const money = (value: number, currency: string) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(
@@ -106,6 +108,7 @@ export function AdsReportingPanel({
           <p className="text-[13px] text-[#65676B]">
             In-app breakdowns from Meta insights. Export the grid as CSV.
           </p>
+          {report.data && <SavedNote {...savedNoteProps(report)} className="mt-1" />}
         </div>
         <button
           type="button"
@@ -196,22 +199,26 @@ export function AdsReportingPanel({
             <p className="text-[11px] font-semibold tracking-wide text-[#65676B] uppercase">
               {label}
             </p>
-            <p className="mt-1 text-lg font-semibold tabular-nums">{report.data ? value : '—'}</p>
+            <p className="mt-1 text-lg font-semibold tabular-nums">
+              {report.data && !report.data.notSaved ? value : '—'}
+            </p>
           </div>
         ))}
       </div>
 
-      {report.error && (
+      {report.error && !report.data && (
         <p className="mb-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-sm text-[#DC2626]">
           {report.error.message}
         </p>
       )}
       {!report.data && !report.error && (
-        <p className="text-sm text-[#65676B]">Loading report from Meta…</p>
+        <p className="text-sm text-[#65676B]">Loading the report…</p>
       )}
       {report.data && rows.length === 0 && (
         <p className="rounded-lg border border-[#DADDE1] bg-white p-6 text-sm text-[#65676B]">
-          No insight rows for this range.
+          {report.data.notSaved
+            ? 'The numbers of these dates are not saved yet.'
+            : 'No insight rows for this range.'}
         </p>
       )}
       {rows.length > 0 && (

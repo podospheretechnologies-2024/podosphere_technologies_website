@@ -39,11 +39,14 @@ export type PortalAdsSummary = {
   google: {
     accounts: { name: string; currency: string }[];
     spend: number | null;
-    /** Null, like the rest, while Google did not answer: that is not zero. */
+    /** Null, like the rest, while there are no numbers for these dates: that is not zero. */
     impressions: number | null;
     clicks: number | null;
     conversions: number | null;
     campaigns: PortalAdsCampaign[];
+    /** When Google was last read for these numbers. */
+    readAt: string | null;
+    /** For the client to read: never what Google's API said. */
     error: string | null;
   };
 };
@@ -186,12 +189,13 @@ export const portalAdsService = {
     let googleClicks: number | null = 0;
     let googleConversions: number | null = 0;
     const googleCampaigns: PortalAdsCampaign[] = [];
+    let googleReadAt: string | null = null;
     let googleError: string | null = null;
 
     if (googleAccounts.length > 0) {
       const scope = organizationScope(session.organizationId, session.customerId);
       try {
-        // Soft-live pull for the first linked account; never expose googleCustomerId.
+        // The saved numbers of the first linked account; never expose googleCustomerId.
         const overview = await googleAdsService.overview(
           scope,
           googleAccounts[0]!.googleCustomerId,
@@ -201,6 +205,9 @@ export const portalAdsService = {
             until: window.toDay,
           }
         );
+        if (overview.savedFrom)
+          throw new Error(`the days before ${overview.savedFrom} are missing`);
+        googleReadAt = overview.readAt;
         if (showSpend) googleSpend = overview.totals.spend;
         googleImpressions = overview.totals.impressions;
         googleClicks = overview.totals.clicks;
@@ -217,8 +224,10 @@ export const portalAdsService = {
           });
         }
       } catch (error) {
-        googleError =
-          error instanceof Error ? error.message : 'Could not load Google Ads right now';
+        console.warn(
+          `[portal-ads] no Google numbers for ${session.customerId}: ${error instanceof Error ? error.message : 'unknown'}`
+        );
+        googleError = 'The Google Ads numbers are not here right now.';
         googleSpend = googleImpressions = googleClicks = googleConversions = null;
       }
     }
@@ -245,6 +254,7 @@ export const portalAdsService = {
         clicks: googleClicks,
         conversions: googleConversions,
         campaigns: googleCampaigns,
+        readAt: googleReadAt,
         error: googleError,
       },
     };

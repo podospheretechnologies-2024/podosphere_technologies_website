@@ -1,4 +1,4 @@
-import useSWR from 'swr';
+import useSWR, { type SWRConfiguration } from 'swr';
 import { apiFetch, fetcher } from '@/shared/lib/fetcher';
 import type {
   GoogleAdsExcludeMatch,
@@ -9,6 +9,7 @@ import type {
 } from '../types/google-ads';
 import type { AdsOverviewDateInput, AdsWriteKind, Confirmed } from './use-ads';
 import { useClientScopeKey } from './use-client-scope';
+import { useSaved } from './use-saved';
 
 export const GOOGLE_ADS_API_ROUTE = '/api/social/ads/google';
 export const GOOGLE_ADS_ACCOUNTS_API_ROUTE = `${GOOGLE_ADS_API_ROUTE}/accounts`;
@@ -31,13 +32,9 @@ function dateQuery(date: AdsOverviewDateInput) {
 }
 
 export function useGoogleAdsOverview(accountId: string | null, date: AdsOverviewDateInput) {
-  const scopeKey = useClientScopeKey();
-  const url = accountId ? `${GOOGLE_ADS_API_ROUTE}/accounts/${accountId}?${dateQuery(date)}` : null;
-  return useSWR<GoogleAdsOverview>(url ? [url, scopeKey] : null, ([path]) => fetcher(path), {
-    revalidateOnFocus: false,
-    // One read is five Google calls, and Google counts the failed ones as well.
-    shouldRetryOnError: false,
-  });
+  return useSaved<GoogleAdsOverview>(
+    accountId ? `${GOOGLE_ADS_API_ROUTE}/accounts/${accountId}?${dateQuery(date)}` : null
+  );
 }
 
 /** Google gives these as they are now, so other dates are not another read. */
@@ -56,22 +53,22 @@ export const googleAdsReportUrl = (
 export const isGoogleAdsReportOf = (accountId: string) => (key: unknown) =>
   Array.isArray(key) && String(key[0]).startsWith(reportsRoute(accountId));
 
-/** One extra table. Not read again on focus or on a second look: Google counts every call. */
+/** Form answers are personal data: they are never saved, so each look asks Google. */
+const ASK_ONCE: SWRConfiguration = {
+  revalidateOnReconnect: false,
+  revalidateIfStale: false,
+  shouldRetryOnError: false,
+};
+
+/** One extra table. */
 export function useGoogleAdsReport<V extends GoogleAdsReportView>(
   accountId: string,
   view: V,
   date: AdsOverviewDateInput
 ) {
-  const scopeKey = useClientScopeKey();
-  return useSWR<GoogleAdsReport<V>>(
-    [googleAdsReportUrl(accountId, view, date), scopeKey],
-    ([path]) => fetcher(path),
-    {
-      revalidateOnFocus: false,
-      revalidateOnReconnect: false,
-      revalidateIfStale: false,
-      shouldRetryOnError: false,
-    }
+  return useSaved<GoogleAdsReport<V>>(
+    googleAdsReportUrl(accountId, view, date),
+    view === 'leads' ? ASK_ONCE : {}
   );
 }
 

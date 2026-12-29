@@ -44,6 +44,8 @@ export const FORGET_AFTER_DAYS = 30;
 export const MAX_PAYLOAD_BYTES = 1_000_000;
 /** A failed background read is not tried again on every open. */
 const RETRY_AFTER_MS = 5 * 60_000;
+const TOO_LARGE = 'The answer is too large to save.';
+const READ_FAILED = 'The read failed.';
 
 /** For a loader that hit a limit of the API: nothing is asked again before `until`. */
 export class WaitUntilError extends Error {
@@ -74,6 +76,19 @@ function toAnswer<T>(row: Row | null, now = new Date()): SavedAnswer<T> {
   };
 }
 
+/** What a person may read of a failure: no code or database text, and never a token. */
+function reasonOf(error: unknown): string {
+  const ours =
+    !(error instanceof Error) ||
+    /^(Type|Range|Syntax|Reference)Error$/.test(error.name) ||
+    error.name.startsWith('PrismaClient');
+  const text = ours ? '' : error.message.trim();
+  return (text || READ_FAILED)
+    .replace(/((?:access|refresh|developer|auth)[_-]?token["']?\s*[=:]\s*["']?)[^\s&"',]+/gi, '$1…')
+    .replace(/\b(?:EAA[A-Za-z0-9]{16,}|ya29\.[\w-]+)|(Bearer\s+)\S+/g, '$1…')
+    .slice(0, 500);
+}
+
 /** `opened`: a person looks at it, so it stays saved and the daily read keeps it fresh. */
 export async function readSaved<T>(
   ref: SavedRef,
@@ -93,36 +108,36 @@ export async function readSaved<T>(
 /**
  * Asks the API and saves the answer, one read at a time per row. A failed read never throws and never
  * touches the saved answer: it only leaves its reason. `minGapMs`: skip when the last try is newer.
+ * `firstOnly`: skip when somebody saved an answer in the meantime.
  */
 export async function refreshSaved<T>(
   ref: SavedRef,
   load: (saved: T | null) => Promise<T>,
-  options: { minGapMs?: number; lockMs?: number; opened?: boolean } = {}
+  options: { minGapMs?: number; lockMs?: number; opened?: boolean; firstOnly?: boolean } = {}
 ): Promise<{ answer: SavedAnswer<T>; ran: boolean; skipped: SkipReason | null; error: unknown }> {
-  const { minGapMs = 0, lockMs = LOCK_MS } = options;
-  const now = new Date();
+  const { minGapMs = 0, lockMs = LOCK_MS, opened = false, firstOnly = false } = options;
   const { organizationId, provider, accountId, kind, key = '' } = ref;
+  const row = { provider, accountId, kind, key };
   await prisma.socialSavedAnswer.createMany({
-    data: [
-      { organizationId, provider, accountId, kind, key, openedAt: options.opened ? now : null },
-    ],
+    data: [{ organizationId, ...row, openedAt: opened ? new Date() : null }],
     skipDuplicates: true,
   });
+  const now = new Date();
+  // Also the name of this claim: no two claims of a row end at the same moment.
+  const lockedUntil = new Date(+now + lockMs);
   const claimed = await prisma.socialSavedAnswer.updateMany({
     where: {
-      provider,
-      accountId,
-      kind,
-      key,
+      ...row,
       AND: [
         { OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
         { OR: [{ blockedUntil: null }, { blockedUntil: { lte: now } }] },
         ...(minGapMs > 0
           ? [{ OR: [{ attemptAt: null }, { attemptAt: { lte: new Date(+now - minGapMs) } }] }]
           : []),
+        ...(firstOnly ? [{ readAt: null }] : []),
       ],
     },
-    data: { lockedUntil: new Date(+now + lockMs), attemptAt: now },
+    data: { lockedUntil, attemptAt: now, ...(opened ? { openedAt: now } : {}) },
   });
   if (claimed.count === 0) {
     const answer = toAnswer<T>(await findRow(ref));
@@ -130,35 +145,47 @@ export async function refreshSaved<T>(
     return { answer, ran: false, skipped, error: null };
   }
 
+  /** Writes only while the claim is ours: after a lost lock the newer read has the word. */
+  const finish = (data: Prisma.SocialSavedAnswerUpdateManyMutationInput) =>
+    prisma.socialSavedAnswer.updateMany({
+      where: { ...row, lockedUntil },
+      data: { ...data, lockedUntil: null },
+    });
+
   let failure: unknown = null;
+  let loaded: T | null = null;
   try {
     const before = await findRow(ref);
-    const payload = await load((before?.payload ?? null) as T | null);
-    const size = Buffer.byteLength(JSON.stringify(payload ?? null));
-    if (size > MAX_PAYLOAD_BYTES) throw new Error('The answer is too large to save.');
-    await prisma.socialSavedAnswer.update({
-      where: whereOf(ref),
-      data: {
-        payload: payload as Prisma.InputJsonValue,
-        readAt: now,
-        lockedUntil: null,
-        blockedUntil: null,
-        lastError: null,
-      },
+    const text = JSON.stringify((await load((before?.payload ?? null) as T | null)) ?? null);
+    // Null is how "never read" is saved.
+    if (text === 'null') throw new Error('The answer was empty.');
+    loaded = JSON.parse(text) as T;
+    if (Buffer.byteLength(text) > MAX_PAYLOAD_BYTES) throw new Error(TOO_LARGE);
+    await finish({
+      payload: loaded as Prisma.InputJsonValue,
+      readAt: now,
+      blockedUntil: null,
+      lastError: null,
     });
   } catch (error) {
     failure = error;
-    const message = error instanceof Error ? error.message : 'The read failed.';
-    await prisma.socialSavedAnswer.updateMany({
-      where: { provider, accountId, kind, key },
-      data: {
-        lockedUntil: null,
-        lastError: message.slice(0, 500),
-        ...(error instanceof WaitUntilError ? { blockedUntil: error.until } : {}),
-      },
+    if (reasonOf(error) === READ_FAILED) console.error(`[saved-answer] ${provider} ${kind}`, error);
+    await finish({
+      lastError: reasonOf(error),
+      ...(error instanceof WaitUntilError ? { blockedUntil: error.until } : {}),
     });
   }
-  return { answer: toAnswer<T>(await findRow(ref)), ran: true, skipped: null, error: failure };
+  const answer = toAnswer<T>(await findRow(ref));
+  // Read but not saved (too large, account disconnected meanwhile): whoever waits still gets it.
+  if (loaded !== null && (!answer.readAt || answer.readAt < now)) {
+    return {
+      answer: { ...answer, payload: loaded, readAt: now, error: null },
+      ran: true,
+      skipped: null,
+      error: failure,
+    };
+  }
+  return { answer, ran: true, skipped: null, error: failure };
 }
 
 /**
@@ -176,22 +203,28 @@ export async function savedOrLoad<T>(
     later?: (run: () => Promise<void>) => void;
   }
 ): Promise<{ answer: SavedAnswer<T> & { payload: T }; info: SavedInfo }> {
-  const { source, maxAgeMs = STALE_AFTER_MS, fresh = false, later = after } = options;
+  const { source, maxAgeMs = STALE_AFTER_MS, fresh = false, later = afterResponse } = options;
   let answer = await readSaved<T>(ref, { opened: true });
   let skipped: SkipReason | null = null;
   let refreshing = answer.busy;
 
   if (answer.payload === null || fresh) {
+    const first = answer.payload === null;
     const result = await refreshSaved<T>(ref, load, {
-      minGapMs: fresh ? REFRESH_COOLDOWN_MS : 0,
+      minGapMs: first ? 0 : REFRESH_COOLDOWN_MS,
       opened: true,
+      firstOnly: first,
     });
     if (result.answer.payload === null) {
       if (result.error && !(result.error instanceof WaitUntilError)) throw result.error;
-      throw new HttpError(429, waitText(source, result.answer));
+      const { busy, blockedUntil, error } = result.answer;
+      throw new HttpError(
+        429,
+        busy || blockedUntil || !error ? waitText(source, result.answer) : error
+      );
     }
     answer = result.answer;
-    skipped = result.skipped;
+    skipped = fresh ? result.skipped : null;
     refreshing = answer.busy;
   } else if (maxAgeMs !== null && isOld(answer, maxAgeMs) && !answer.busy && !answer.blockedUntil) {
     refreshing = true;
@@ -205,6 +238,15 @@ export async function savedOrLoad<T>(
   };
 }
 
+/** After the response of a page; a worker or a script has none, so there it starts right away. */
+function afterResponse(run: () => Promise<void>): void {
+  try {
+    after(run);
+  } catch {
+    run().catch((error) => console.error('[saved-answer] background read', error));
+  }
+}
+
 function isOld(answer: SavedAnswer<unknown>, maxAgeMs: number): boolean {
   const now = Date.now();
   return (
@@ -213,12 +255,16 @@ function isOld(answer: SavedAnswer<unknown>, maxAgeMs: number): boolean {
   );
 }
 
-const minutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
-const inMinutes = (ms: number) => `${minutes(ms)} minute${minutes(ms) === 1 ? '' : 's'}`;
+/** "3 minutes", or "5 hours" from two hours on. */
+function waitTime(ms: number): string {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  const [count, unit] = minutes < 120 ? [minutes, 'minute'] : [Math.ceil(minutes / 60), 'hour'];
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
 
 function waitText(source: string, answer: SavedAnswer<unknown>): string {
   if (answer.blockedUntil) {
-    return `The limit of ${source} is reached. It can be asked again in ${inMinutes(+answer.blockedUntil - Date.now())}.`;
+    return `The limit of ${source} is reached. It can be asked again in ${waitTime(+answer.blockedUntil - Date.now())}.`;
   }
   return `${source} is being asked right now. Look again in a minute.`;
 }
@@ -237,11 +283,18 @@ export function savedInfo(
   let line: string | null = null;
   if (answer.blockedUntil) {
     line = `${waitText(source, answer)} These are the saved numbers.`;
-  } else if (answer.error && answer.payload !== null) {
-    line = `${source} did not answer just now. These are the saved numbers. ${answer.error}`;
-  } else if (skipped === 'cooldown' && answer.attemptAt) {
-    const left = +answer.attemptAt + REFRESH_COOLDOWN_MS - Date.now();
-    line = `These are the newest numbers. ${source} can be asked again in ${inMinutes(left)}.`;
+  } else {
+    const left = answer.attemptAt ? +answer.attemptAt + REFRESH_COOLDOWN_MS - Date.now() : 0;
+    const again =
+      skipped === 'cooldown' ? `${source} can be asked again in ${waitTime(left)}.` : null;
+    if (answer.error === TOO_LARGE && answer.payload !== null) {
+      line = `The new answer of ${source} is too large to save. These are older numbers.`;
+    } else if (answer.error && answer.payload !== null) {
+      line = `The last read from ${source} failed. These are the saved numbers. ${answer.error}`;
+    } else if (again) {
+      line = 'These are the newest numbers.';
+    }
+    if (line && again) line = `${line} ${again}`;
   }
   return {
     readAt: answer.readAt?.toISOString() ?? null,
