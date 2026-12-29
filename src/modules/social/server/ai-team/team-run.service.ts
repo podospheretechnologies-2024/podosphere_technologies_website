@@ -461,6 +461,7 @@ export async function startReview(tenant: TeamTenant, group: string, userId: str
 
 async function reviewAfterMake(job: SocialAiTeamJob): Promise<void> {
   if (job.kind !== 'MAKE') return;
+  if (!(await teamSwitchService.get(scopeOf(job)).catch(() => null))?.enabled) return;
   await startReview(job, job.subject, null).catch((error) =>
     console.error('[ai-team] the review could not start', error)
   );

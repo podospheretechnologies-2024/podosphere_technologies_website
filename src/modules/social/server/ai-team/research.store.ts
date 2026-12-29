@@ -28,6 +28,11 @@ export function loadLastResearch({ organizationId, customerId }: TeamTenant) {
 /** The ideas for posts that a person picked from the newest research. */
 export async function loadIdeaLines(tenant: TeamTenant): Promise<string[]> {
   try {
+    const client = await prisma.socialCustomer.findFirst({
+      where: { id: tenant.customerId, organizationId: tenant.organizationId },
+      select: { aiTeamEnabled: true },
+    });
+    if (!client?.aiTeamEnabled) return [];
     const job = await loadLastResearch(tenant);
     return ideaLines((job?.output as unknown as TeamResearch | null)?.ideas ?? []);
   } catch (error) {

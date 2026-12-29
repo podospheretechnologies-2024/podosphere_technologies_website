@@ -294,7 +294,7 @@ export const mediaService = {
       mimeType: detected.mimeType,
       fileSize: size,
       aiGenerated,
-      alt,
+      alt: alt ?? null,
       status: 'READY',
     });
 
