@@ -42,6 +42,7 @@ import {
   type TrafficDay,
 } from './growth-metrics';
 import { fetchStoreInsights, insightsDue, type StoreInsights } from './shopify-insights';
+import { postSalesRepository } from '../post-sales/post-sales.repository';
 import { fetchStoreCustomers } from './shopify-customers';
 import { resolveStoreToken, withTokenLock } from './shopify-token';
 
@@ -207,7 +208,7 @@ export const shopifyService = {
       }
       const shop = await fetchShopInfo(shopDomain, accessToken);
       const scopes = grantedScope ? grantedScope.split(',') : await fetchGrantedScopes(shopDomain, accessToken);
-      if (scopes.length && !scopes.includes('read_orders')) {
+      if (scopes.length && !hasShopifyScope(scopes, 'read_orders')) {
         throw new HttpError(400, 'The app needs the read_orders permission. Add it in the app settings, reinstall, then connect again.');
       }
 
@@ -234,9 +235,14 @@ export const shopifyService = {
         // Read again on the first sync: the numbers may belong to another store.
         insights: Prisma.DbNull,
         insightsAt: null,
+        postSalesSyncedAt: null,
+        postSalesBackfillFrom: null,
+        postSalesState: null,
+        postSalesError: null,
         // Token-only stores cannot verify webhook HMAC — keep live events off.
         ...(usingToken ? { webhooksEnabled: false as const } : {}),
       };
+      await postSalesRepository.dropOtherShops(customerId, shopDomain);
       const store = await prisma.socialShopifyStore.upsert({
         where: { customerId },
         update: data,
@@ -278,6 +284,13 @@ export const shopifyService = {
       throw new HttpError(400, 'APP_URL must be HTTPS in production for the Shopify login.');
     }
 
+    // Asked for only when this client's COD question may cancel orders.
+    const cancels = await prisma.socialWhatsAppOrderFlow.findFirst({
+      where: { organizationId, customerId, cancelOnNo: true },
+      select: { id: true },
+    });
+    const scopes = cancels ? [...SHOPIFY_PASTE_SCOPES, 'write_orders'] : SHOPIFY_PASTE_SCOPES;
+
     const state = randomToken(24);
     const pending: PendingOAuth = {
       organizationId,
@@ -290,7 +303,7 @@ export const shopifyService = {
     await redis.set(`${OAUTH_STATE_PREFIX}${state}`, JSON.stringify(pending), 'EX', OAUTH_STATE_TTL_SECONDS);
 
     return {
-      url: buildShopifyAuthorizeUrl({ shopDomain, clientId, scopes: SHOPIFY_PASTE_SCOPES, redirectUri, state }),
+      url: buildShopifyAuthorizeUrl({ shopDomain, clientId, scopes, redirectUri, state }),
       redirectUri,
     };
   },
@@ -350,7 +363,12 @@ export const shopifyService = {
           // Read again on the first sync: the numbers may belong to another store.
           insights: Prisma.DbNull,
           insightsAt: null,
+          postSalesSyncedAt: null,
+          postSalesBackfillFrom: null,
+          postSalesState: null,
+          postSalesError: null,
         };
+        await postSalesRepository.dropOtherShops(pending.customerId, pending.shopDomain);
         const store = await prisma.socialShopifyStore.upsert({
           where: { customerId: pending.customerId },
           update: data,
@@ -565,7 +583,12 @@ export const shopifyService = {
       const token = await resolveStoreToken(store);
       const today = localDay(new Date(), store.timeZone);
       const since = shiftDay(today, -(ORDER_LOOKBACK_DAYS - 1));
-      const orders = await fetchOrdersSince(store.shopDomain, token, `${since}T00:00:00Z`);
+      const orders = await fetchOrdersSince(
+        store.shopDomain,
+        token,
+        // East of London the store's day starts before midnight UTC.
+        `${shiftDay(since, -1)}T00:00:00Z`
+      );
       const buckets = bucketOrders(orders, store.timeZone);
 
       const { traffic, trafficError } = await fetchDailyTraffic(store.shopDomain, token);

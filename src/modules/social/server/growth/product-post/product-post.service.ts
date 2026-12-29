@@ -229,21 +229,15 @@ async function makePicture(
   brand: BrandVisuals
 ): Promise<{ mediaId: string; alt: string; warnings: string[] }> {
   const { data, warnings } = await draw(item, format, design, brand);
+  const alt = productAlt(item.card);
   const media = await mediaService.upload({
     scope,
     fileName: `${filePrefix(item.product.id)}${design.layout}-${format}.jpg`,
     body: new Blob([new Uint8Array(data)]).stream(),
     declaredSize: data.byteLength,
     format: format === 'story' ? 'story' : 'post',
-    describe: false,
+    alt,
   });
-  const alt = productAlt(item.card);
-  try {
-    await mediaService.setAlt(scope, media.id, alt);
-  } catch (error) {
-    await mediaService.remove(scope, media.id).catch(undoFailed);
-    throw error;
-  }
   return { mediaId: media.id, alt, warnings };
 }
 

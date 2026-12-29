@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { formatDayTime } from '@/modules/social/lib/portal-calendar';
 import { cn } from '@/shared/lib/cn';
 import { apiFetch, ApiError } from '@/shared/lib/fetcher';
+import { MessageMedia } from '../inbox/message-media';
 import type {
   PortalInboxMessageRow,
   PortalInboxSummary,
@@ -217,7 +218,7 @@ export function PortalInboxPanel({
                         {kindLabel(thread.kind)}
                       </span>
                       {thread.awaitingReply ? (
-                        <span className="rounded-full bg-warning/10 px-2 py-0.5 font-medium text-warning">
+                        <span className="bg-warning/10 text-warning rounded-full px-2 py-0.5 font-medium">
                           Waiting for a reply
                           {thread.unreadCount > 1 ? ` · ${thread.unreadCount}` : ''}
                         </span>
@@ -251,7 +252,7 @@ export function PortalInboxPanel({
             ) : loading ? (
               <div className="text-muted-foreground p-8 text-center text-sm">Loading…</div>
             ) : error && !detail ? (
-              <div className="p-8 text-center text-sm text-danger">{error}</div>
+              <div className="text-danger p-8 text-center text-sm">{error}</div>
             ) : detail ? (
               <div className="flex h-full min-h-[280px] flex-col">
                 <div className="border-border flex items-start justify-between gap-3 border-b px-4 py-3">
@@ -291,7 +292,10 @@ export function PortalInboxPanel({
                                 : 'bg-surface-muted text-foreground'
                             }`}
                           >
-                            <p className="break-words whitespace-pre-wrap">{message.body}</p>
+                            <MessageMedia media={message.media} />
+                            {message.body ? (
+                              <p className="break-words whitespace-pre-wrap">{message.body}</p>
+                            ) : null}
                             <p
                               className={`mt-1 text-[10px] ${
                                 outbound ? 'text-background/70' : 'text-muted-foreground'
@@ -308,7 +312,7 @@ export function PortalInboxPanel({
 
                 {canAct ? (
                   <div className="border-border border-t px-4 py-3">
-                    {error ? <p className="mb-2 text-sm text-danger">{error}</p> : null}
+                    {error ? <p className="text-danger mb-2 text-sm">{error}</p> : null}
                     <label className="text-muted-foreground block text-xs font-medium">
                       Reply
                       <textarea

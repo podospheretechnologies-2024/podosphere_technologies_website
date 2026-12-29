@@ -4,7 +4,10 @@ import type { MediaFormat } from '../media';
 export interface PublishRuleMedia {
   type: 'image' | 'video';
   format?: MediaFormat;
+  /** To find the file that a tagged person is on. */
+  id?: string;
   /** Everything below is left out when unknown; it is then not checked. */
+  alt?: string | null;
   mimeType?: string | null;
   /** Pixels. */
   width?: number | null;

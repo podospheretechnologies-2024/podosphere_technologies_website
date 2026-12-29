@@ -6,6 +6,7 @@ import {
 import { isWithinMarketingHoursIst, istHour } from './order-flow.worker';
 
 vi.mock('server-only', () => ({}));
+vi.mock('./cod-reply.service', () => ({ codReplyService: {} }));
 vi.mock('@/shared/lib/queue', () => ({ createQueueConnection: () => ({}) }));
 vi.mock('../shopify/shopify-webhook.service', () => ({ sendDueOrderFlowMessage: vi.fn() }));
 vi.mock('./order-flow.queue', () => ({

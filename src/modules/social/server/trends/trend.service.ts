@@ -2,11 +2,10 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Prisma, SocialTrendItem } from '@/generated/prisma/client';
-import { resolveTimeZone } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { localDayKey, toLocal } from '@/shared/lib/zoned-time';
 import { logAudit } from '@/shared/server/audit.service';
-import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
+import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import { getUpcomingOccasions } from '../../config/festival-calendar';
 import { POST_CONTENT_MAX_LENGTH } from '../../config/posts';
@@ -43,6 +42,7 @@ import {
   type IdeaSourceItem,
   type StoredIdea,
 } from './trend-ideas';
+import { loadClient, type TrendClient } from './trend-client';
 import { cleanLink, dedupeKey, saveTrends } from './trend.store';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -58,6 +58,8 @@ const GOOGLE_STALE_MS = 36 * 60 * 60 * 1000;
 /** What the AI gets, per source, so that one busy source does not crowd out the others. */
 const AI_ITEMS_PER_ORIGIN = 20;
 const SAVE_ATTEMPTS = 3;
+/** Own versions of a reel are added to the set of ten. */
+const MAX_STORED_IDEAS = 20;
 
 // ----------------------------------------------------------------------------- what is sent in
 
@@ -94,36 +96,6 @@ export const trendDraftSchema = z.object({
   date: z.iso.datetime({ offset: true }),
 });
 export type TrendDraftBody = z.infer<typeof trendDraftSchema>;
-
-// --------------------------------------------------------------------------------- the client
-
-interface TrendClient {
-  organizationId: string;
-  customerId: string;
-  name: string;
-  timeZone: string;
-}
-
-/** The page is always that of one client, whoever asks. */
-async function loadClient(scope: ClientScope): Promise<TrendClient> {
-  const { organizationId } = scope;
-  const customerId = singleAssignedCustomerId(scope);
-  if (!customerId) throw new HttpError(400, 'Select one client first');
-  const [customer, organization] = await Promise.all([
-    prisma.socialCustomer.findFirst({
-      where: { id: customerId, organizationId, deletedAt: null },
-      select: { name: true },
-    }),
-    prisma.organization.findUnique({ where: { id: organizationId }, select: { timeZone: true } }),
-  ]);
-  if (!customer) throw new HttpError(404, 'Client not found');
-  return {
-    organizationId,
-    customerId,
-    name: customer.name,
-    timeZone: resolveTimeZone(organization?.timeZone),
-  };
-}
 
 /** Items of this client, and those for the whole workspace. Never those of another client. */
 function visibleWhere({
@@ -287,7 +259,7 @@ async function loadOwnItem(client: TrendClient, id: string): Promise<SocialTrend
 // -------------------------------------------------------------------------------------- ideas
 
 /** What the client's posts of the last 30 days are about, and everything planned from now on. */
-async function loadPlannedTopics(
+export async function loadPlannedTopics(
   { organizationId, customerId }: TrendClient,
   now: Date
 ): Promise<string[]> {
@@ -350,6 +322,34 @@ function itemsForAi(items: readonly TrendItem[]): IdeaSourceItem[] {
   });
 }
 
+/** Puts an idea before the ones that are there. It was paid for, so the others stay. */
+export async function addIdea(
+  { organizationId, customerId }: TrendClient,
+  idea: StoredIdea
+): Promise<void> {
+  for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
+    const set = await prisma.socialTrendIdeaSet.findFirst({
+      where: { organizationId, customerId },
+    });
+    const ideas = [idea, ...readStoredIdeas(set?.ideas)].slice(0, MAX_STORED_IDEAS);
+    const data = { ideas: toJson(ideas), generatedAt: new Date(), version: randomUUID() };
+    if (set) {
+      const { count } = await prisma.socialTrendIdeaSet.updateMany({
+        where: { id: set.id, version: set.version },
+        data,
+      });
+      if (count > 0) return;
+      continue;
+    }
+    const { count } = await prisma.socialTrendIdeaSet.createMany({
+      data: [{ ...data, organizationId, customerId }],
+      skipDuplicates: true,
+    });
+    if (count > 0) return;
+  }
+  throw new HttpError(409, 'Somebody else changed the ideas at this moment. Try again.');
+}
+
 async function saveFits(
   { customerId }: TrendClient,
   searchIds: readonly string[],
@@ -399,6 +399,15 @@ async function setDrafted(
 
 function toJson(ideas: readonly StoredIdea[]): Prisma.InputJsonValue {
   return ideas as unknown as Prisma.InputJsonValue;
+}
+
+/** For whoever makes the media. Another account's post is an example of a format, nothing more. */
+function formatBrief({ sourceName, detail, link }: SocialTrendItem): string {
+  return [
+    `Our own version of a post of ${sourceName}, for its format only: ${link}`,
+    ...(detail ? [`Its numbers: ${detail}`] : []),
+    'Film it new. Do not use their words, pictures, video or sound edit.',
+  ].join('\n');
 }
 
 // ------------------------------------------------------------------------------------- service
@@ -588,7 +597,7 @@ export const trendService = {
     const { organizationId, customerId } = client;
     const item = await loadOwnItem(client, body.itemId);
     const { ideaId } = body;
-    let brief: string | null = null;
+    const brief: string[] = [];
     if (ideaId) {
       const set = await prisma.socialTrendIdeaSet.findFirst({
         where: { organizationId, customerId },
@@ -600,8 +609,9 @@ export const trendService = {
       if (!(await setDrafted(client, ideaId, true))) {
         throw new HttpError(409, 'A draft of this idea was made already. Look in the calendar.');
       }
-      brief = `${TREND_IDEA_FORMAT_LABELS[idea.format]}. Opens with: ${idea.hook}`;
+      brief.push(`${TREND_IDEA_FORMAT_LABELS[idea.format]}. Opens with: ${idea.hook}`);
     }
+    if (item.origin === 'COMPETITOR') brief.push(formatBrief(item));
 
     let group: string;
     try {
@@ -625,7 +635,7 @@ export const trendService = {
     await prisma.socialPost.updateMany({
       where: { organizationId, customerId, group, deletedAt: null },
       // `description` is never published; it tells whoever makes the media what to make.
-      data: { approvalStep: 'INTERNAL', ...(brief ? { description: brief } : {}) },
+      data: { approvalStep: 'INTERNAL', ...(brief.length > 0 ? { description: brief.join('\n') } : {}) },
     });
     await logAudit({
       action: 'trend.make_draft',

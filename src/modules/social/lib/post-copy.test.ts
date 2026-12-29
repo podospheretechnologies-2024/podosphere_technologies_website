@@ -79,3 +79,9 @@ describe('copyOfPost', () => {
     expect(copyOfPost(earlierRun, NOW).publishDate).toBe('');
   });
 });
+
+it('keeps the channel options in the copy', () => {
+  const options = { instagram: { collaborators: ['asha'], trial: 'MANUAL' as const } };
+  const posts = original.posts.map((post) => ({ ...post, options }));
+  expect(copyOfPost({ ...original, posts }, NOW).posts[0].options).toEqual(options);
+});

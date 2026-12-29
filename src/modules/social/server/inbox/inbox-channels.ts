@@ -2,6 +2,7 @@ import 'server-only';
 import type { SocialIntegration } from '@/generated/prisma/client';
 import { HttpError } from '@/shared/server/http-error';
 import type { ClientScope } from '@/shared/server/client-scope';
+import type { OutgoingFile } from './inbox-files.service';
 import { metaInboxChannel } from './meta-channel';
 import { websiteInboxChannel } from './website-channel';
 
@@ -38,6 +39,11 @@ export interface InboxChannel {
   ): Promise<SentMessage>;
   /** Direct message to a person who wrote to us. */
   sendDirect(scope: ClientScope, thread: ChannelThread, text: string): Promise<SentMessage>;
+  /**
+   * One photo, video or PDF, as a message of its own, to a person who wrote to us. A service without
+   * this takes no files.
+   */
+  sendFile?(scope: ClientScope, thread: ChannelThread, file: OutgoingFile): Promise<SentMessage>;
   /** The one private message Meta allows to a person who commented. */
   sendPrivateReply(
     scope: ClientScope,

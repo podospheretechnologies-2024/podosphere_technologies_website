@@ -5,8 +5,14 @@ export interface CompetitorMediaItem {
   id: string;
   caption: string | null;
   likeCount: number;
+  /** The account hides its likes, so `likeCount` is 0. Not known for what was read before Dec 28. */
+  likesHidden?: boolean;
   commentsCount: number;
+  /** Null when Instagram gives none. */
+  viewCount?: number | null;
   mediaType: string;
+  /** FEED, REELS, ... Null when not known. */
+  productType?: string | null;
   permalink: string | null;
   timestamp: string;
   thumbnailUrl: string | null;
@@ -31,14 +37,22 @@ export function parseCompetitorMedia(value: Prisma.JsonValue | null | undefined)
       id,
       caption: typeof row.caption === 'string' ? row.caption : null,
       likeCount: Number(row.likeCount) || 0,
+      likesHidden: row.likesHidden === true,
       commentsCount: Number(row.commentsCount) || 0,
+      viewCount: typeof row.viewCount === 'number' ? row.viewCount : null,
       mediaType: MEDIA_TYPES.has(mediaType) ? mediaType : mediaType || 'IMAGE',
+      productType: typeof row.productType === 'string' ? row.productType : null,
       permalink: typeof row.permalink === 'string' ? row.permalink : null,
       timestamp: typeof row.timestamp === 'string' ? row.timestamp : '',
       thumbnailUrl: typeof row.thumbnailUrl === 'string' ? row.thumbnailUrl : null,
     });
   }
   return items;
+}
+
+/** Instagram makes every feed video a reel, so a video counts when the kind is not known. */
+export function isReel(item: Pick<CompetitorMediaItem, 'mediaType' | 'productType'>): boolean {
+  return item.productType ? item.productType === 'REELS' : /VIDEO|REEL/.test(item.mediaType);
 }
 
 export function competitorMediaToJson(items: CompetitorMediaItem[]): Prisma.InputJsonValue {

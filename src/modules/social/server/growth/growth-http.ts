@@ -9,10 +9,14 @@ export interface GrowthRequest {
   gc: GrowthClient;
   userId: string;
   userName: string;
+  /** May write drafts and do other day-to-day work on the desk. */
+  canDraft: boolean;
   /** May approve / send back tasks, decide ads and blogs, connect the store, change goals. */
   canReview: boolean;
   /** Organization owner / admin (connects org-wide logins such as Google Analytics). */
   isAdmin: boolean;
+  /** May see this other client of the organization as well. */
+  canSeeClient: (customerId: string) => boolean;
   /** May see ad spend, ROAS and ad suggestions: owner, admin, or the "View ads" right. */
   canViewAds: boolean;
   /** May see the names of the client's customers: owner, admin, or the "Leads" right. */
@@ -37,8 +41,10 @@ export async function growthRequest(
     gc,
     userId: access.user.id,
     userName: access.user.name || access.user.email,
+    canDraft: access.can('draft', gc.customerId),
     canReview: access.can('approve', gc.customerId),
     isAdmin: access.role === 'OWNER' || access.role === 'ADMIN',
+    canSeeClient: (customerId) => access.can('view', customerId),
     canViewAds,
     canSeeCustomers: access.can('leads', gc.customerId),
   };

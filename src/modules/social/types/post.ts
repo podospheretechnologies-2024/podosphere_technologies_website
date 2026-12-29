@@ -24,6 +24,11 @@ export interface PostMedia {
   /** How this post shows the file; the library format is only the first suggestion. */
   format?: MediaFormat;
   alt: string | null;
+  /**
+   * The alt text was settled when this post was saved. Left out on posts from before that was
+   * possible: they carry the automatic one of the library, which nobody saw for Instagram.
+   */
+  ownAlt?: boolean;
   /** What the checks before scheduling need. Left out on posts saved before they were kept. */
   mimeType?: string | null;
   width?: number | null;
@@ -130,6 +135,8 @@ export interface SavePostInput {
       mediaIds: string[];
       /** Chosen format by media id; left out, the format in the library is used. */
       mediaFormats?: Record<string, MediaFormat>;
+      /** Alt text by media id; left out, the post keeps the one it has or takes the library's. */
+      mediaAlts?: Record<string, string>;
       delay: number;
     }[];
   }[];

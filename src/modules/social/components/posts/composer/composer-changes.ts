@@ -22,7 +22,7 @@ function snapshot({ selectedIds, items, tagIds, ...rest }: ComposerContent): str
     items: items.map(({ content, media, delay }) => [
       content,
       delay,
-      media.map((item) => [item.id, item.format]),
+      media.map((item) => [item.id, item.format, item.alt?.trim() || null]),
     ]),
   });
 }

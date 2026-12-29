@@ -5,8 +5,13 @@ export const competitorDiscoveryMediaSchema = z
   .object({
     id: z.string().min(1),
     caption: z.string().optional().nullable().catch(null),
-    like_count: z.coerce.number().int().nonnegative().catch(0),
+    /** Left out when the account hides its likes; null then. */
+    like_count: z.coerce.number().int().nonnegative().nullable().catch(null),
     comments_count: z.coerce.number().int().nonnegative().catch(0),
+    /** Reels only, and only through Business Discovery. */
+    view_count: z.coerce.number().int().nonnegative().nullable().catch(null),
+    /** AD, FEED, STORY or REELS. */
+    media_product_type: z.string().optional().nullable().catch(null),
     media_type: z.string().optional().nullable().catch(null),
     permalink: z.string().optional().nullable().catch(null),
     timestamp: z.string().optional().nullable().catch(null),

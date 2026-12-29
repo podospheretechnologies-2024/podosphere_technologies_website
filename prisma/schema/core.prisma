@@ -60,6 +60,8 @@ model Organization {
   socialWritingRules  SocialWritingRule[]
   socialCampaignThemes SocialCampaignTheme[]
   socialPostSuggestions SocialPostSuggestion[]
+  socialAiTeamJobs    SocialAiTeamJob[]
+  socialCompetitorSites SocialCompetitorSite[]
   socialTrendItems    SocialTrendItem[]
   socialTrendSources  SocialTrendSource[]
   socialTrendIdeaSets SocialTrendIdeaSet[]

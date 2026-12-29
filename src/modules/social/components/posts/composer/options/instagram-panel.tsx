@@ -8,9 +8,14 @@ import { SegmentedControl } from '@/shared/components/ui/segmented-control';
 import {
   INSTAGRAM_FULL_VOLUME,
   instagramSoundName,
+  withoutSound,
   type InstagramOptions,
 } from '../../../../config/channel-options';
-import { instagramSoundProblem } from '../../../../config/publish-rules/instagram';
+import {
+  instagramHas,
+  instagramOptionProblems,
+  type InstagramOption,
+} from '../../../../config/publish-rules/instagram';
 import { useDebounced } from '../../../../hooks/use-inbox';
 import { useInstagramAudio } from '../../../../hooks/use-instagram-audio';
 import {
@@ -18,7 +23,14 @@ import {
   type InstagramAudioItem,
   type InstagramAudioKind,
 } from '../../../../types/instagram-audio';
-import type { PostMedia } from '../../../../types/post';
+import {
+  CollaboratorsSection,
+  hiddenNotes,
+  LocationSection,
+  OptionSection,
+  TagsSection,
+  TrialSection,
+} from './instagram-sections';
 import { PanelFrame } from './panel-frame';
 import type { ChannelOptionsPanelProps } from './panel-props';
 
@@ -44,12 +56,16 @@ export function withSound(value: InstagramOptions, sound: InstagramAudioItem): I
   };
 }
 
-function canHaveSound(media: PostMedia[]): boolean {
-  const options = { instagram: { audioId: 'any' } };
-  return instagramSoundProblem({ content: '', media, options }) === null;
-}
+const IS_SET: Record<InstagramOption, (value: InstagramOptions) => boolean> = {
+  collaborators: (value) => Boolean(value.collaborators?.length),
+  tags: (value) => Boolean(value.userTags?.length),
+  location: (value) => Boolean(value.locationId),
+  trial: (value) => Boolean(value.trial),
+  sound: (value) => Boolean(value.audioId),
+};
+const OPTIONS = Object.keys(IS_SET) as InstagramOption[];
 
-/** A sound of Instagram's own catalogue for a reel. */
+/** Who shares the post, who is on it, where it is, who sees it first and what it sounds like. */
 export function InstagramPanel({
   value,
   onChange,
@@ -57,68 +73,91 @@ export function InstagramPanel({
   media,
   disabled,
 }: ChannelOptionsPanelProps<'instagram'>) {
-  const listId = useId();
-  const [open, setOpen] = useState(false);
-  const chosen = Boolean(value.audioId);
-  const fits = canHaveSound(media);
-  const problem = instagramSoundProblem({ content: '', media, options: { instagram: value } });
-
-  if (!fits && !chosen) {
-    return (
-      <PanelFrame integration={integration}>
-        <p className="text-muted-foreground text-xs">
-          To use a sound from Instagram, attach one video that is not a story.
-        </p>
-      </PanelFrame>
-    );
-  }
+  // An option that is set stays visible when the files no longer fit, so that it can be removed.
+  const hidden = OPTIONS.filter((option) => !instagramHas(option, media) && !IS_SET[option](value));
+  const shows = (option: InstagramOption) => !hidden.includes(option);
+  const problems = instagramOptionProblems({ content: '', media, options: { instagram: value } });
+  const section = (option: InstagramOption) => ({
+    value,
+    onChange,
+    media,
+    problem: problems[option],
+    disabled,
+  });
 
   return (
     <PanelFrame integration={integration}>
-      <div className="space-y-1.5">
-        <p className="text-sm font-medium">Sound from Instagram</p>
-        <div className="flex flex-wrap items-center gap-2">
-          {chosen && (
-            <span className="flex min-w-0 items-center gap-1.5 text-sm">
-              <Music className="size-3.5 shrink-0" aria-hidden />
-              <span className="min-w-0 break-words">{instagramSoundName(value)}</span>
-            </span>
-          )}
-          {fits && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setOpen((current) => !current)}
-              disabled={disabled}
-              aria-expanded={open}
-              aria-controls={open ? listId : undefined}
-            >
-              {open ? 'Close the list' : chosen ? 'Change' : 'Choose a sound'}
-            </Button>
-          )}
-          {chosen && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onChange({})}
-              disabled={disabled}
-              aria-label="Remove the sound"
-            >
-              Remove
-            </Button>
-          )}
-        </div>
-        {problem && (
-          <p role="alert" className="text-danger text-xs">
-            {problem}
-          </p>
+      {shows('collaborators') && <CollaboratorsSection {...section('collaborators')} />}
+      {shows('tags') && <TagsSection {...section('tags')} />}
+      {shows('location') && (
+        <LocationSection {...section('location')} integrationId={integration.id} />
+      )}
+      {shows('trial') && <TrialSection {...section('trial')} />}
+      {shows('sound') && <SoundSection {...section('sound')} integrationId={integration.id} />}
+      {hidden.length > 0 && (
+        <p className="border-border text-muted-foreground border-t pt-3 text-xs">
+          {hiddenNotes(hidden, media).join(' ')}
+        </p>
+      )}
+    </PanelFrame>
+  );
+}
+
+/** A sound of Instagram's own catalogue for a reel. */
+function SoundSection({
+  value,
+  onChange,
+  media,
+  problem,
+  disabled,
+  integrationId,
+}: Pick<ChannelOptionsPanelProps<'instagram'>, 'value' | 'onChange' | 'media' | 'disabled'> & {
+  problem: string | undefined;
+  integrationId: string;
+}) {
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const chosen = Boolean(value.audioId);
+  const fits = instagramHas('sound', media);
+
+  return (
+    <OptionSection title="Sound from Instagram" problem={problem}>
+      <div className="flex flex-wrap items-center gap-2">
+        {chosen && (
+          <span className="flex min-w-0 items-center gap-1.5 text-sm">
+            <Music className="size-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 break-words">{instagramSoundName(value)}</span>
+          </span>
+        )}
+        {fits && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setOpen((current) => !current)}
+            disabled={disabled}
+            aria-expanded={open}
+            aria-controls={open ? listId : undefined}
+          >
+            {open ? 'Close the list' : chosen ? 'Change' : 'Choose a sound'}
+          </Button>
+        )}
+        {chosen && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onChange(withoutSound(value))}
+            disabled={disabled}
+            aria-label="Remove the sound"
+          >
+            Remove
+          </Button>
         )}
       </div>
 
       {fits && open && (
         <SoundPicker
           id={listId}
-          integrationId={integration.id}
+          integrationId={integrationId}
           chosenId={value.audioId}
           onUse={(sound) => {
             onChange(withSound(value, sound));
@@ -151,7 +190,7 @@ export function InstagramPanel({
         plays here too, so turn the video&apos;s own volume down if you use both. Instagram only
         offers sounds cleared for business use.
       </p>
-    </PanelFrame>
+    </OptionSection>
   );
 }
 

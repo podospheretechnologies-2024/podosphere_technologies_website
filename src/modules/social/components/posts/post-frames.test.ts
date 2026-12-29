@@ -155,3 +155,44 @@ describe('what changed', () => {
     expect(out).toContain('Title: New title');
   });
 });
+
+describe('the options of an Instagram post in the preview', () => {
+  const frame = (instagram: object | undefined, format: MediaFormat = 'post') =>
+    renderToStaticMarkup(
+      createElement(ChannelPostFrame, {
+        channel: {
+          name: 'Aroma Shop',
+          username: 'aroma.shop',
+          picture: null,
+          providerIdentifier: 'instagram',
+          providerName: 'Instagram',
+        },
+        main: {
+          key: 'main',
+          content: '',
+          media: [
+            { id: 'm', url: '/a', type: format === 'reel' ? 'video' : 'image', format, alt: null },
+          ],
+        },
+        comments: [],
+        ...(instagram ? { options: { instagram } } : {}),
+      })
+    );
+  const text = (html: string) => html.replace(/<[^>]+>/g, '');
+  const tagged = (mediaId: string) => ({ mediaId, username: 'ravi', x: 0.5, y: 0.5 });
+
+  it('shows who shares it, where it is and how many people are on it', () => {
+    const place = { locationId: 'SECRET', locationName: 'Clay House' };
+    const out = frame({ collaborators: ['asha'], ...place, userTags: [tagged('m'), tagged('x')] });
+    expect(text(out)).toContain('aroma.shop and ashaClay House');
+    expect(out).toContain('aria-label="1 person tagged"');
+    expect(out).not.toContain('SECRET');
+    expect(text(frame({ collaborators: ['asha', 'zoya'] }))).toContain('aroma.shop and 2 others');
+  });
+
+  it('marks a trial reel, and changes nothing for a post without options', () => {
+    expect(frame({ trial: 'MANUAL' }, 'reel')).toContain('Trial reel');
+    expect(frame(undefined, 'reel')).toBe(frame({}, 'reel'));
+    expect(frame(undefined, 'reel')).not.toMatch(/Trial reel| and |tagged/);
+  });
+});
