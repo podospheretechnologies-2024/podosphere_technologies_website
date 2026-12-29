@@ -8,6 +8,17 @@ const db = vi.hoisted(() => ({
 const logAudit = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/lib/prisma', () => ({ prisma: db }));
 vi.mock('@/shared/server/audit.service', () => ({ logAudit }));
+vi.mock('../ai/ai-settings.service', () => ({ aiSettingsService: {} }));
+vi.mock('../ai/branded-template.service', () => ({ resolveBrandVisuals: vi.fn() }));
+vi.mock('../ai/claude.client', () => ({ costFromTokenSums: vi.fn(), startOfUtcMonth: vi.fn() }));
+vi.mock('../ai/post-helper.service', () => ({ textKey: vi.fn() }));
+vi.mock('../billing/plan.service', () => ({ planService: {} }));
+vi.mock('../client-chat/client-chat.service', () => ({ chatTabLevel: () => 'act' }));
+vi.mock('../media/media.service', () => ({ mediaService: {} }));
+vi.mock('../posts/post.service', () => ({ postService: {} }));
+vi.mock('./team-jobs', () => ({}));
+vi.mock('./team-posts', () => ({}));
+vi.mock('./team-run.service', () => ({ startReview: vi.fn() }));
 
 import { teamSwitchService } from './team-switch.service';
 import { loadTeamClient } from './team.service';
