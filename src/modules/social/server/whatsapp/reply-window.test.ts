@@ -5,6 +5,7 @@ const agency = vi.fn();
 vi.mock('./agency-number', () => ({
   resolveAgencyNumber: (...args: unknown[]) => agency(...args),
 }));
+vi.mock('./whatsapp-call.number', () => ({ numberToCallFrom: async () => null }));
 vi.mock('../podocrm/crm-chat-link', () => ({ crmChatLink: async () => null }));
 vi.mock('@/shared/server/access', () => ({ getAccess: vi.fn() }));
 vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({ META_GRAPH_VERSION: 'v26.0' }) }));

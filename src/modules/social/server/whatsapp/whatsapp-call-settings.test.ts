@@ -20,6 +20,7 @@ import type { AccessContext } from '@/shared/server/access';
 import { dailyLimitOf } from '../../config/whatsapp-calls';
 import { GraphApiError } from '../integrations/providers/meta/graph-client';
 import { CLIENT, NUMBER, ORG, db, resetCalls } from './whatsapp-call.fixture';
+import { saveCallSettingsSchema } from './whatsapp-call.schema';
 import { whatsappCallSettingsService as settings } from './whatsapp-call-settings.service';
 
 const owner = { organizationId: ORG, customerId: CLIENT };
@@ -118,18 +119,69 @@ describe('switching', () => {
   });
 
   it('our own switch never tells Meta anything', async () => {
-    await settings.setEnabled(owner, id(), false);
+    await settings.save(owner, id(), { enabled: false });
     expect(await settings.list(owner)).toMatchObject([{ enabled: false, viaCrm: false }]);
     expect(setCalling).not.toHaveBeenCalled();
+  });
+
+  it('calls out and everything that keeps a call are off until an admin wants them', async () => {
+    expect(await settings.list(owner)).toMatchObject([
+      {
+        settings: {
+          outbound: false,
+          record: false,
+          transcribe: false,
+          summarize: false,
+          keepDays: 90,
+        },
+      },
+    ]);
+    // One switch leaves the others as they are.
+    await settings.save(owner, id(), { record: true });
+    await settings.save(owner, id(), { purpose: 'to help you', language: 'hi', keepDays: 30 });
+    expect(await settings.list(owner)).toMatchObject([
+      {
+        enabled: true,
+        settings: {
+          outbound: false,
+          record: true,
+          transcribe: false,
+          purpose: 'to help you',
+          language: 'hi',
+          keepDays: 30,
+        },
+      },
+    ]);
+  });
+
+  it('takes only what Meta and we can use', () => {
+    const numberId = id();
+    const fits = (change: object) =>
+      saveCallSettingsSchema.safeParse({ numberId, ...change }).success;
+    expect(fits({ keepDays: 30, language: 'hi', purpose: 'to help you' })).toBe(true);
+    for (const change of [
+      { keepDays: 6 },
+      { keepDays: 366 },
+      { language: 'xx' },
+      { purpose: ' x ' },
+      { purpose: 'x'.repeat(251) },
+      { record: 'yes' },
+    ]) {
+      expect(fits(change)).toBe(false);
+    }
   });
 
   it('not for a number that is linked with PodoCRM, or another client’s', async () => {
     db.crmLinks.push({ phoneNumberId: NUMBER, organizationId: ORG });
     expect(await settings.list(owner)).toMatchObject([{ viaCrm: true }]);
-    await expect(settings.setEnabled(owner, id(), true)).rejects.toMatchObject({ status: 422 });
+    await expect(settings.save(owner, id(), { enabled: true })).rejects.toMatchObject({
+      status: 422,
+    });
     await expect(settings.check(owner, id())).rejects.toMatchObject({ status: 422 });
     const other = { ...owner, customerId: 'client-b' };
-    await expect(settings.setEnabled(other, id(), true)).rejects.toMatchObject({ status: 404 });
+    await expect(settings.save(other, id(), { enabled: true })).rejects.toMatchObject({
+      status: 404,
+    });
   });
 });
 

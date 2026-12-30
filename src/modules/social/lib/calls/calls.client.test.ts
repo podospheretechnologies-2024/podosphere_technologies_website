@@ -10,7 +10,10 @@ const call = (partial: Partial<WhatsAppCallItem> = {}): WhatsAppCallItem => ({
   status: 'ended',
   startedAt: '2026-01-01T10:05:00.000Z',
   durationSec: 65,
-  answeredBy: 'Mia',
+  person: 'Mia',
+  recording: null,
+  transcript: null,
+  summary: null,
   ...partial,
 });
 

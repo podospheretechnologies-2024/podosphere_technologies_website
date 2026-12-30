@@ -6,10 +6,13 @@ import { GraphApiError } from '../integrations/providers/meta/graph-client';
 import {
   callAction,
   callErrorText,
+  callMedia,
+  callPermission,
   isClearNo,
   readCallSettings,
   readNumberFacts,
   setCalling,
+  startCall,
 } from './whatsapp-call.graph';
 
 const number = { graph: { version: 'v26.0' }, token: 'secret-token', phoneNumberId: '111' };
@@ -41,6 +44,53 @@ describe('what Meta is asked', () => {
       session,
     });
     expect(sent().init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('starts a call with our own id, and what to keep of it', async () => {
+    const recording = { status: 'ENABLED' as const, purpose: 'x', announcement_language: 'hi' };
+    const request = { to: '10000000001', sdp: 'v=0', reference: 'row-1', capture: { recording } };
+    answer({ calls: [{ id: 'wacid.9' }] });
+    expect(await startCall(number, request)).toBe('wacid.9');
+    expect(sent().path).toBe('/v26.0/111/calls');
+    expect(sent().body).toEqual({
+      messaging_product: 'whatsapp',
+      action: 'connect',
+      to: '10000000001',
+      session: { sdp_type: 'offer', sdp: 'v=0' },
+      biz_opaque_callback_data: 'row-1',
+      recording,
+    });
+    answer({});
+    await expect(startCall(number, request)).rejects.toThrow('no id');
+  });
+
+  it('reads whether someone may be called or asked', async () => {
+    const actions = (call: boolean, question: boolean) => [
+      { action_name: 'send_call_permission_request', can_perform_action: question },
+      { action_name: 'start_call', can_perform_action: call },
+    ];
+    answer({ permission: { status: 'temporary' }, actions: actions(true, false) });
+    answer({ permission: { status: 'temporary' }, actions: actions(false, false) });
+    answer({ permission: { status: 'no_permission' } });
+    const read = () => callPermission(number, '10000000001');
+    expect(await read()).toEqual({ canCall: true, canAsk: false });
+    expect(sent().url.pathname).toBe('/v26.0/111/call_permissions');
+    expect(sent().url.searchParams.get('user_wa_id')).toBe('10000000001');
+    // Allowed, but over a limit of Meta.
+    expect(await read()).toEqual({ canCall: false, canAsk: false });
+    expect(await read()).toEqual({ canCall: false, canAsk: true });
+  });
+
+  it('asks for a fresh address of a file', async () => {
+    answer({ url: 'https://lookaside.fbsbx.com/x', mime_type: 'audio/ogg', sha256: 'aa' });
+    expect(await callMedia(number, 'media-1')).toEqual({
+      url: 'https://lookaside.fbsbx.com/x',
+      mimeType: 'audio/ogg',
+      sha256: 'aa',
+    });
+    expect(sent().path).toBe('/v26.0/media-1');
+    answer({});
+    await expect(callMedia(number, 'media-1')).rejects.toThrow('no address');
   });
 
   it('switches the call button of a number on and off', async () => {

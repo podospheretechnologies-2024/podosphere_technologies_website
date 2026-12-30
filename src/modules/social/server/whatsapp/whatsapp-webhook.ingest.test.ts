@@ -84,10 +84,16 @@ vi.mock('../podocrm/podocrm-whatsapp-sync.service', () => ({
   },
 }));
 
+const assignNew = vi.fn();
+vi.mock('../assign/assign-engine', () => ({
+  assignNew: (...args: unknown[]) => assignNew(...args),
+}));
+
 vi.mock('./meta-webhook-signature', () => ({
   verifyMetaHubSignature: vi.fn(),
 }));
 
+import { codReplyService } from './cod-reply.service';
 import { leadWhatsAppService } from './lead-whatsapp.service';
 import { webhookPartFor, whatsappWebhookService } from './whatsapp-webhook.service';
 
@@ -459,7 +465,9 @@ describe('a number whose chats PodoCRM brings', () => {
     upsertConversation.mockResolvedValue({ id: 'chat-1', adSourceId: null });
     claimMessage.mockResolvedValue({ message: { id: 'm-1' }, isNew: true });
     const payload = inboundPayload('Price?');
-    Object.assign(payload.entry[0].changes[0].value.messages[0], { referral: { source_id: 'ad-1' } });
+    Object.assign(payload.entry[0].changes[0].value.messages[0], {
+      referral: { source_id: 'ad-1' },
+    });
     await whatsappWebhookService.ingest(payload as never);
     expect(upsertConversation).toHaveBeenCalledWith(
       expect.objectContaining({ customerId: 'client-a', crmNumberId: 'env-phone-number-id' })
@@ -473,6 +481,44 @@ describe('a number whose chats PodoCRM brings', () => {
     await whatsappWebhookService.ingest(payload as never);
     expect(upsertConversation).toHaveBeenCalledOnce();
     crmChatLink.mockReset();
+  });
+});
+
+describe('an answer to "may we call you"', () => {
+  const record = vi.spyOn(codReplyService, 'record');
+  const arrives = (reply: Record<string, string>) => {
+    const payload = inboundPayload('');
+    Object.assign(payload.entry[0].changes[0].value.messages[0], {
+      type: 'interactive',
+      text: undefined,
+      interactive: { type: 'call_permission_reply', call_permission_reply: reply },
+    });
+    return whatsappWebhookService.ingest(payload as never);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    findUniqueConnection.mockResolvedValue({ organizationId: 'org-1', customerId: 'client-1' });
+    upsertConversation.mockResolvedValue({ id: 'chat-1', adSourceId: null });
+    claimMessage.mockResolvedValue({ message: { id: 'm-1' }, isNew: true });
+    record.mockResolvedValue(undefined);
+  });
+
+  it.each([
+    ['accept', 'Allowed calls'],
+    ['reject', 'Did not allow calls'],
+  ])('%s is in the chat, and nothing answers it by itself', async (response, preview) => {
+    await arrives({ response, response_source: 'user_action' });
+    expect(upsertConversation).toHaveBeenCalledWith(expect.objectContaining({ preview }));
+    expect(maybeReply).toHaveBeenCalledWith(expect.objectContaining({ skip: true }));
+    expect(record).not.toHaveBeenCalled();
+    expect(assignNew).not.toHaveBeenCalled();
+  });
+
+  it('that Meta gives by itself, because they called, is no message', async () => {
+    await arrives({ response: 'accept', response_source: 'automatic' });
+    expect(claimMessage).not.toHaveBeenCalled();
+    expect(upsertConversation).not.toHaveBeenCalled();
   });
 });
 
@@ -494,7 +540,10 @@ describe('the part of a webhook that PodoCRM gets', () => {
     expect(part(payload({ id: 'waba-2', changes: [change(null, 'account_update')] }))).toBeNull();
     const mixed = part(
       payload(
-        { id: 'waba-1', changes: [change('other'), change('paired'), change(null, 'account_update')] },
+        {
+          id: 'waba-1',
+          changes: [change('other'), change('paired'), change(null, 'account_update')],
+        },
         { id: 'waba-2', changes: [change('other')] }
       )
     );

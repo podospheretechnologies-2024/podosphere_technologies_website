@@ -11,6 +11,11 @@ vi.mock('@/shared/lib/crypto', () => ({ decrypt: () => 'token' }));
 vi.mock('@/shared/lib/prisma', async () => ({
   prisma: (await import('./whatsapp-call.fixture')).prismaFake,
 }));
+const here = vi.hoisted(() => ({ isHere: true }));
+vi.mock('./whatsapp-call.presence', () => ({
+  isHere: async () => here.isHere,
+  markHere: vi.fn(),
+}));
 vi.mock('./whatsapp-call.graph', async (original) => ({
   ...(await original<typeof import('./whatsapp-call.graph')>()),
   callAction: (await import('./whatsapp-call.fixture')).fakeCallAction,
@@ -28,37 +33,9 @@ vi.mock('./auto-reply.service', () => ({
   autoReplyService: { maybeReply: (...args: unknown[]) => maybeReply(...args) },
 }));
 
-vi.mock('./whatsapp-chat.repository', async () => {
-  const { db } = await import('./whatsapp-call.fixture');
-  return {
-    whatsappChatRepository: {
-      upsertConversation: vi.fn(async (input: Record<string, unknown>) => {
-        const known = db.chats.find(
-          (chat) => chat.waId === input.waId && chat.customerId === input.customerId
-        );
-        if (known) return Object.assign(known, { lastPreview: input.preview });
-        const chat = {
-          id: `chat-${db.chats.length + 1}`,
-          assigneeId: null,
-          lastInboundAt: null,
-          unreadCount: 0,
-          crmNumberId: '',
-          organizationId: input.organizationId,
-          customerId: input.customerId,
-          waId: input.waId,
-          contactName: input.contactName,
-          lastPreview: input.preview,
-        };
-        db.chats.push(chat);
-        return chat;
-      }),
-      addMissedCall: vi.fn(async (id: string) => {
-        const chat = db.chats.find((row) => row.id === id)!;
-        Object.assign(chat, { lastPreview: 'Missed call', unreadCount: 1 });
-      }),
-    },
-  };
-});
+vi.mock('./whatsapp-chat.repository', async () => ({
+  whatsappChatRepository: (await import('./whatsapp-call.fixture')).repositoryFake,
+}));
 
 const access = vi.hoisted(() => ({
   person: 'mia',
@@ -149,6 +126,7 @@ const rings = () => service.ringing();
 beforeEach(() => {
   resetCalls();
   vi.clearAllMocks();
+  here.isHere = true;
   assignNew.mockResolvedValue({ result: 'kept' });
   Object.assign(access, { person: 'mia', clients: [CLIENT], can: ['inbox'], ownOnly: undefined });
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -165,10 +143,10 @@ describe('a customer calls', () => {
     expect(await service.claim(callId())).toEqual({ id: callId(), offer: OFFER });
     expect(await rings()).toEqual([]);
     expect(await service.answer(callId(), 'v=0 answer')).toEqual({ status: 'answered' });
-    expect(await service.beat(callId())).toEqual({ status: 'answered' });
+    expect(await service.beat(callId())).toEqual({ status: 'answered', answer: null });
 
     await event('terminate', answeredFor(42));
-    expect(await service.beat(callId())).toEqual({ status: 'ended' });
+    expect(await service.beat(callId())).toEqual({ status: 'ended', answer: null });
     expect(db.calls[0]).toMatchObject({
       status: 'ended',
       durationSec: 42,
@@ -179,9 +157,10 @@ describe('a customer calls', () => {
     expect(alertAboutChat).not.toHaveBeenCalled();
   });
 
-  it('is no message: no 24-hour window, no automatic answer', async () => {
+  it('is no message, so no automatic answer, but opens the 24-hour window', async () => {
     await event('connect');
     expect(db.chats).toMatchObject([{ lastInboundAt: null, lastPreview: 'Incoming call' }]);
+    expect(db.chats[0].lastCallAt).toBeInstanceOf(Date);
     expect(maybeReply).not.toHaveBeenCalled();
   });
 
@@ -301,6 +280,11 @@ describe('whose screen rings', () => {
   it('the person of the chat first, owners and admins 15 seconds later', async () => {
     expect(await targets('mia')).toEqual({ mia: 0, admin: 15 });
     expect(await targets('admin')).toEqual({ admin: 0 });
+  });
+
+  it('admins at once when that person has no page open', async () => {
+    here.isHere = false;
+    expect(await targets('mia')).toEqual({ mia: 0, admin: 0 });
   });
 
   it('a chat nobody has: everyone with the inbox', async () => {
@@ -511,7 +495,10 @@ it('a call that is over stays as it is', async () => {
   const before = { ...db.calls[0] };
   expect(await callState.claim(id, 'mia')).toBe(false);
   expect(await callState.keep(id, 'mia')).toBe(false);
-  expect(await callState.answered(id, 'mia')).toBe(false);
+  const asked = { recordingAsked: false, transcriptAsked: false, error: null };
+  expect(await callState.answered(id, 'mia', asked)).toBe(false);
+  expect(await callState.picked(id, new Date())).toBe(false);
+  expect(await callState.giveUp(id, 'missed')).toBe(false);
   expect(await callState.release(id, 'mia')).toBe(false);
   expect(await callState.decline(id)).toBe(false);
   expect(await callState.fail(id, 'mia', 'x')).toBe(false);

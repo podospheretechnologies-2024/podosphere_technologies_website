@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
   claim: vi.fn(),
+  start: vi.fn(),
   answer: vi.fn(),
   release: vi.fn(),
   end: vi.fn(),
@@ -11,6 +12,7 @@ const api = vi.hoisted(() => ({
 vi.mock('./calls.client', () => ({ callsApi: api }));
 
 import { LiveCall, type LiveCallState } from './call-client';
+import { requestCall, takeCallRequests } from './call-request';
 
 const ring = { id: 'call-1', name: 'Cora', clientName: null, startedAt: '2026-01-01T00:00:00Z' };
 
@@ -20,8 +22,11 @@ class Peer extends EventTarget {
   iceGatheringState = 'complete';
   connectionState = 'new';
   localDescription: { sdp: string } | null = null;
+  remoteDescription: { sdp: string } | null = null;
   onconnectionstatechange: (() => void) | null = null;
-  setRemoteDescription = vi.fn();
+  setRemoteDescription = vi.fn(async (description: { sdp: string }) => {
+    this.remoteDescription = description;
+  });
   addTrack = vi.fn();
   close = vi.fn();
   constructor() {
@@ -29,6 +34,7 @@ class Peer extends EventTarget {
     Peer.last = this;
   }
   createAnswer = async () => ({ type: 'answer', sdp: Peer.sdp });
+  createOffer = async () => ({ type: 'offer', sdp: 'v=0 ours' });
   async setLocalDescription(description: { sdp: string }) {
     this.localDescription = description;
   }
@@ -45,7 +51,7 @@ let states: LiveCallState[];
 let page: EventTarget;
 const start = () => {
   const call = new LiveCall(ring, (state) => states.push(state));
-  return { call, done: call.answer() };
+  return { call, done: call.answer('call-1') };
 };
 const now = () => states.at(-1)!;
 
@@ -175,4 +181,109 @@ describe('answering in the browser', () => {
     page.dispatchEvent(new Event('pagehide'));
     expect(api.endOnClose).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('calling from the browser', () => {
+  const dial = () => {
+    const call = new LiveCall(ring, (state) => states.push(state));
+    return { call, done: call.start('chat-1') };
+  };
+  const second = () => vi.advanceTimersByTimeAsync(1_000);
+
+  beforeEach(() => {
+    api.start.mockResolvedValue({ id: 'call-2' });
+    api.beat.mockResolvedValue({ status: 'ringing', answer: null });
+  });
+
+  it('rings until they take it, also when Meta connects the sound before', async () => {
+    const { call, done } = dial();
+    await done;
+    expect(api.start).toHaveBeenCalledWith('chat-1', 'v=0 ours');
+    expect(now()).toMatchObject({ id: 'call-2', phase: 'ringing' });
+
+    api.beat.mockResolvedValue({ status: 'ringing', answer: 'v=0 theirs' });
+    await second();
+    await second();
+    expect(Peer.last.setRemoteDescription).toHaveBeenCalledExactlyOnceWith({
+      type: 'answer',
+      sdp: 'v=0 theirs',
+    });
+    Peer.last.become('connected');
+    expect(now()).toMatchObject({ phase: 'ringing', talkingSince: null });
+
+    api.beat.mockResolvedValue({ status: 'answered', answer: 'v=0 theirs' });
+    await second();
+    expect(now().phase).toBe('talking');
+    // From here on only as often as in any other call.
+    api.beat.mockClear();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.beat).toHaveBeenCalledTimes(2);
+    call.hangUp();
+    expect(api.end).toHaveBeenCalledExactlyOnceWith('call-2');
+  });
+
+  it('they took it, but the sound never came', async () => {
+    await dial().done;
+    api.beat.mockResolvedValue({ status: 'answered', answer: 'v=0 theirs' });
+    await second();
+    expect(now().phase).toBe('connecting');
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(now()).toMatchObject({ phase: 'over', note: expect.stringContaining('firewall') });
+    expect(api.end).toHaveBeenCalledWith('call-2');
+  });
+
+  it.each([
+    ['declined', 'They declined the call.'],
+    ['missed', 'They did not answer.'],
+    ['failed', 'The call did not go through.'],
+  ])('%s is said in plain words', async (status, note) => {
+    await dial().done;
+    api.beat.mockResolvedValue({ status, answer: null });
+    await second();
+    expect(now()).toMatchObject({ phase: 'over', note });
+    expect(track.stop).toHaveBeenCalled();
+    expect(api.end).not.toHaveBeenCalled();
+  });
+
+  it('that was refused says why, and nothing is left open', async () => {
+    api.start.mockRejectedValue(new Error('There is a call with this person already.'));
+    await dial().done;
+    expect(now()).toMatchObject({
+      phase: 'over',
+      note: 'There is a call with this person already.',
+    });
+    expect(track.stop).toHaveBeenCalled();
+    expect(api.end).not.toHaveBeenCalled();
+  });
+
+  it('that they close while it is still starting is ended as soon as it is known', async () => {
+    let started: (call: { id: string }) => void = () => undefined;
+    api.start.mockReturnValue(new Promise((resolve) => (started = resolve)));
+    const { call, done } = dial();
+    await vi.advanceTimersByTimeAsync(0);
+    call.hangUp();
+    expect(api.end).not.toHaveBeenCalled();
+    started({ id: 'call-2' });
+    await done;
+    expect(api.end).toHaveBeenCalledExactlyOnceWith('call-2');
+    expect(now().phase).toBe('over');
+  });
+
+  it('without a microphone it is never made', async () => {
+    getUserMedia.mockRejectedValue({ name: 'NotFoundError' });
+    await dial().done;
+    expect(now().note).toContain('No microphone');
+    expect(api.start).not.toHaveBeenCalled();
+  });
+});
+
+it('a page without the shell of the workspace says what to do', () => {
+  const request = { conversationId: 'chat-1', name: 'Cora', clientName: null };
+  expect(requestCall(request)).toContain('Reload this page');
+  const take = vi.fn(() => null);
+  const stop = takeCallRequests(take);
+  expect(requestCall(request)).toBeNull();
+  expect(take).toHaveBeenCalledWith(request);
+  stop();
+  expect(requestCall(request)).toContain('Reload this page');
 });

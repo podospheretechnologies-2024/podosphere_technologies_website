@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import type { CallCapture, CallPermission } from './whatsapp-call.graph';
 
 /*
  * A small database in memory for the call tests: its updates honour `where`, because every step of a
@@ -102,6 +103,7 @@ const calls = table(
   {
     conversation: (row) => byId(db.chats, row.conversationId),
     answeredBy: (row) => byId(db.users, row.answeredById),
+    startedBy: (row) => byId(db.users, row.startedById),
     customer: (row) => ({ name: `Client ${String(row.customerId)}` }),
   },
   'metaCallId'
@@ -112,7 +114,24 @@ export const prismaFake = {
     ...calls,
     create: async ({ data: { rings, ...data } }: { data: Row }) => {
       const row = await calls.create({
-        data: { answeredById: null, answeredAt: null, startedById: null, remoteSdp: null, ...data },
+        data: {
+          metaCallId: null,
+          answeredById: null,
+          answeredAt: null,
+          startedById: null,
+          remoteSdp: null,
+          recordingAsked: false,
+          recordingState: null,
+          recordingKey: null,
+          transcriptAsked: false,
+          transcriptState: null,
+          transcript: null,
+          summaryState: null,
+          summary: null,
+          nextFetchAt: null,
+          fetchTries: 0,
+          ...data,
+        },
       });
       for (const ring of (rings as { create: Row[] } | undefined)?.create ?? []) {
         db.rings.push({ id: `ring-${(ids += 1)}`, callId: row.id, state: 'ringing', ...ring });
@@ -139,18 +158,76 @@ export const prismaFake = {
   socialChatAssignSettings: table(db.assignSettings),
 };
 
+/** The chats, as the repository of the inbox changes them. */
+export const repositoryFake = {
+  upsertConversation: vi.fn(async (input: Row) => {
+    const known = db.chats.find(
+      (chat) => chat.waId === input.waId && chat.customerId === input.customerId
+    );
+    if (known) return Object.assign(known, { lastPreview: input.preview });
+    const chat = {
+      id: `chat-${db.chats.length + 1}`,
+      assigneeId: null,
+      lastInboundAt: null,
+      unreadCount: 0,
+      crmNumberId: '',
+      organizationId: input.organizationId,
+      customerId: input.customerId,
+      waId: input.waId,
+      contactName: input.contactName,
+      lastPreview: input.preview,
+    };
+    db.chats.push(chat);
+    return chat;
+  }),
+  opensWindow: vi.fn(async (id: string, at: Date) => {
+    byId(db.chats, id)!.lastCallAt = at;
+  }),
+  addMissedCall: vi.fn(async (id: string) => {
+    Object.assign(byId(db.chats, id)!, { lastPreview: 'Missed call', unreadCount: 1 });
+  }),
+  addOutgoingCall: vi.fn(async (id: string) => {
+    byId(db.chats, id)!.lastPreview = 'Outgoing call';
+  }),
+  lastInboundNumber: vi.fn(async () => null),
+  lastInboundAt: vi.fn(async (id: string) => byId(db.chats, id)?.lastCallAt ?? null),
+  createMessage: vi.fn(async () => ({ id: 'message-1' })),
+};
+
 /** What Meta was asked. `answer` can throw for one of them. */
 export const meta = {
-  asked: [] as { action: string; call_id: string; sdp?: string }[],
+  asked: [] as { action: string; call_id: string; sdp?: string; keeps?: string[] }[],
   answer: vi.fn<(action: string) => Promise<void>>(async () => undefined),
+  permission: { canCall: true, canAsk: false } as CallPermission,
 };
+
+const keepsOf = (capture: CallCapture) => {
+  const keeps = Object.keys(capture);
+  return keeps.length > 0 ? { keeps } : {};
+};
+
+export async function fakeStartCall(
+  _number: unknown,
+  { reference, sdp, capture }: { reference: string; sdp: string; capture: CallCapture }
+): Promise<string> {
+  meta.asked.push({ action: 'connect', call_id: reference, sdp, ...keepsOf(capture) });
+  await meta.answer('connect');
+  return 'wacid.ours';
+}
+
+export const fakeCallPermission = async () => meta.permission;
 
 export async function fakeCallAction(
   _number: unknown,
-  body: { action: string; call_id: string; session?: { sdp: string } }
+  body: { action: string; call_id: string; session?: { sdp: string } } & CallCapture
 ): Promise<void> {
-  const { action, call_id, session } = body;
-  meta.asked.push({ action, call_id, ...(session ? { sdp: session.sdp } : {}) });
+  const { action, call_id, session, recording, transcription } = body;
+  meta.asked.push({
+    action,
+    call_id,
+    ...(session ? { sdp: session.sdp } : {}),
+    ...keepsOf({ ...(recording && { recording }), ...(transcription && { transcription }) }),
+  });
   await meta.answer(action);
 }
 
@@ -171,6 +248,7 @@ export function resetCalls() {
   for (const rows of Object.values(db)) rows.length = 0;
   meta.asked.length = 0;
   meta.answer.mockReset().mockResolvedValue(undefined);
+  meta.permission = { canCall: true, canAsk: false };
   db.users.push(
     { ...member('admin', 'Ada', []), role: 'ADMIN' },
     member('mia', 'Mia', ['inbox']),
@@ -186,6 +264,13 @@ export function resetCalls() {
     accessToken: 'encrypted',
     callsEnabled: true,
     callsWebhookAt: null,
+    callsOutbound: false,
+    callsRecord: false,
+    callsTranscribe: false,
+    callsSummarize: false,
+    callsRecordPurpose: 'quality',
+    callsLanguage: 'en',
+    callsKeepDays: 90,
   });
 }
 
