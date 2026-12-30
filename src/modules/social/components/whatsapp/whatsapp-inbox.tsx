@@ -17,14 +17,17 @@ import { cn } from '@/shared/lib/cn';
 import { fetcher } from '@/shared/lib/fetcher';
 import { isWhatsAppUserId, whatsAppNumberLabel } from '../../config/whatsapp';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
+import { useInboxMembers } from '../../hooks/use-inbox';
 import { WHATSAPP_API_ROUTE } from '../../hooks/use-whatsapp';
-import { replyThroughCrm, sendWhatsAppMessage } from '../../lib/whatsapp.client';
+import { assignableMembers } from '../../lib/inbox-access';
+import { assignWhatsAppChat, replyThroughCrm, sendWhatsAppMessage } from '../../lib/whatsapp.client';
 import type {
   WhatsAppChatMessage,
   WhatsAppConversationDetail,
   WhatsAppConversationItem,
   WhatsAppNumber,
 } from '../../types/whatsapp';
+import { AssigneeSelect } from '../inbox/assignee-select';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const COMPOSER_MAX_HEIGHT = 140;
@@ -238,12 +241,14 @@ export function WhatsAppInbox({
       refreshInterval: 15_000,
     }
   );
+  const { data: members = [] } = useInboxMembers();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showChatOnMobile, setShowChatOnMobile] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ChatFilter>('all');
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [assigning, setAssigning] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -312,6 +317,7 @@ export function WhatsAppInbox({
           type: 'text',
           to: detail.conversation.waId,
           text: draft.trim(),
+          conversationId: detail.conversation.id,
         });
       }
       setDraft('');
@@ -321,6 +327,23 @@ export function WhatsAppInbox({
       setSendError(err instanceof Error ? err.message : 'Could not send');
     } finally {
       setSending(false);
+    }
+  }
+
+  async function assign(assigneeId: string | null) {
+    if (!detail || assigning) return;
+    setAssigning(true);
+    setSendError(null);
+    try {
+      const conversation = await assignWhatsAppChat(detail.conversation.id, assigneeId);
+      await Promise.all([
+        mutateDetail((current) => current && { ...current, conversation }),
+        mutateList(),
+      ]);
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Could not change who handles this chat');
+    } finally {
+      setAssigning(false);
     }
   }
 
@@ -477,6 +500,14 @@ export function WhatsAppInbox({
                           >
                             {item.lastPreview || '—'}
                           </span>
+                          {item.assigneeName && (
+                            <span
+                              className="text-muted-foreground max-w-24 shrink-0 truncate text-[11px]"
+                              title={`Handled by ${item.assigneeName}`}
+                            >
+                              {item.assigneeName}
+                            </span>
+                          )}
                           {unread ? (
                             <span className="bg-wa-accent text-wa-accent-foreground flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-bold">
                               {item.unreadCount > 99 ? '99+' : item.unreadCount}
@@ -525,7 +556,7 @@ export function WhatsAppInbox({
             </div>
           ) : detail ? (
             <>
-              <header className="border-border bg-surface flex items-center gap-3 border-b px-3 py-2.5">
+              <header className="border-border bg-surface flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2.5">
                 <button
                   type="button"
                   onClick={() => setShowChatOnMobile(false)}
@@ -539,7 +570,7 @@ export function WhatsAppInbox({
                   waId={detail.conversation.waId}
                   size="sm"
                 />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-40">
                   <p className="truncate text-sm font-semibold">
                     {detail.conversation.contactName ||
                       whatsAppNumberLabel(detail.conversation.waId)}
@@ -548,6 +579,15 @@ export function WhatsAppInbox({
                     {whatsAppNumberLabel(detail.conversation.waId)}
                   </p>
                 </div>
+                <AssigneeSelect
+                  aria-label="Handled by"
+                  className="h-8 max-w-36 px-2 text-xs"
+                  assigneeId={detail.conversation.assigneeId}
+                  assigneeName={detail.conversation.assigneeName}
+                  members={assignableMembers(members, [detail.conversation.clientId])}
+                  disabled={assigning}
+                  onAssign={(assigneeId) => void assign(assigneeId)}
+                />
                 <span
                   className={cn(
                     'flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold',

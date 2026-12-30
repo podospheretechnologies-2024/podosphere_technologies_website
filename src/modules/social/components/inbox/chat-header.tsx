@@ -4,8 +4,8 @@ import { Button } from '@/shared/components/ui/button';
 import { WEBSITE_PLATFORM } from '../../config/website-chat';
 import { platformName, type InboxMember } from '../../lib/inbox.client';
 import type { InboxThreadDetail } from '../../types/inbox';
+import { AssigneeSelect } from './assignee-select';
 import { ChatAvatar } from './chat-avatar';
-import { Select } from './inbox-fields';
 import { MenuButton, MenuItem } from './menu-button';
 
 export interface ChatHeaderProps {
@@ -27,8 +27,6 @@ export interface ChatHeaderProps {
 export function ChatHeader({ chat, members, headingRef, busy, ...actions }: ChatHeaderProps) {
   const closed = chat.status === 'closed';
   const isComment = chat.kind === 'comment' && !chat.closedAt;
-  // The person may have left the team or lost access since the chat was assigned.
-  const assigneeMissing = !members.some((member) => member.id === chat.assigneeId);
 
   return (
     <header className="border-border flex flex-wrap items-center gap-2 border-b px-3 py-2.5">
@@ -57,23 +55,15 @@ export function ChatHeader({ chat, members, headingRef, busy, ...actions }: Chat
         </div>
       </div>
       <div className="flex min-w-0 items-center gap-1.5">
-        <Select
+        <AssigneeSelect
           aria-label="Assigned to"
           className="h-8 max-w-36 px-2 text-xs"
-          value={chat.assigneeId ?? ''}
+          assigneeId={chat.assigneeId}
+          assigneeName={chat.assigneeName}
+          members={members}
           disabled={busy}
-          onChange={(event) => actions.onAssign(event.target.value || null)}
-        >
-          <option value="">Not assigned</option>
-          {chat.assigneeId && assigneeMissing && (
-            <option value={chat.assigneeId}>{chat.assigneeName ?? 'Someone else'}</option>
-          )}
-          {members.map((member) => (
-            <option key={member.id} value={member.id}>
-              {member.name}
-            </option>
-          ))}
-        </Select>
+          onAssign={actions.onAssign}
+        />
         <Button
           variant="secondary"
           size="sm"
