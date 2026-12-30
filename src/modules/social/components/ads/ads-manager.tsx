@@ -28,7 +28,6 @@ import {
   LayoutGrid,
   Package,
   Plus,
-  RefreshCw,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -50,6 +49,7 @@ import {
   type AdsStatusFilter,
 } from '../../config/ads';
 import { useAdAudiences, useAdCatalogs } from '../../hooks/use-ads';
+import { savedNoteProps } from '../../hooks/use-saved';
 import { downloadAdsCsv } from '../../lib/ads-csv';
 import type {
   AdAccountItem,
@@ -67,6 +67,7 @@ import type { AdsDetailSelection } from './ads-detail-panel';
 import { ADS_EXTRA_COLUMNS, extraColumnText, type AdsExtraColumnId } from './ads-extra-columns';
 import { AdsLeadForms } from './ads-lead-forms';
 import { AdsReportingPanel } from './ads-reporting-panel';
+import { SavedNote } from './saved-note';
 
 const META_BLUE = '#1877F2';
 const META_GREEN = '#42B72A';
@@ -149,13 +150,14 @@ type ManagerRow = {
   status: string;
   deliveryLabel: string;
   recommendations: number;
-  results: number;
+  /** Null, like the spend: these days are not saved yet. */
+  results: number | null;
   resultsLabel: string;
   costPerResult: number | null;
   budgetLabel: string | null;
   budgetAmount: number | null;
   budgetType: 'daily' | 'lifetime' | null;
-  spend: number;
+  spend: number | null;
   impressions: number | null;
   reach: number | null;
   clicks: number | null;
@@ -389,9 +391,6 @@ const helper = createColumnHelper<typeof features, ManagerRow>();
 
 const numberFmt = new Intl.NumberFormat('en-IN');
 
-const clockTime = (iso: string) =>
-  new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
-
 function money(value: number, currency: string, digits = 2) {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
@@ -419,7 +418,21 @@ function scheduleLabel(start: string | null | undefined, end: string | null | un
   return 'Ongoing';
 }
 
-function campaignToRow(campaign: AdsCampaignItem): ManagerRow {
+/** For dates of which nothing is saved: every number is unknown, not 0. */
+const withoutNumbers = (row: ManagerRow): ManagerRow => ({
+  ...row,
+  results: null,
+  costPerResult: null,
+  spend: null,
+  impressions: null,
+  clicks: null,
+  ctr: null,
+  cpc: null,
+  landingPageViews: null,
+});
+
+/** Exported for its test. */
+export function campaignToRow(campaign: AdsCampaignItem): ManagerRow {
   return {
     id: campaign.id,
     level: 'campaigns',
@@ -440,7 +453,8 @@ function campaignToRow(campaign: AdsCampaignItem): ManagerRow {
     clicks: campaign.clicks,
     ctr: campaign.ctr,
     cpc: campaign.cpc,
-    landingPageViews: campaign.landingPageViews,
+    // With delivery the extra numbers know a dash (not read yet) from a real 0.
+    landingPageViews: campaign.extra ? campaign.extra.landingPageViews : campaign.landingPageViews,
     frequency: campaign.frequency,
     cpm: campaign.cpm,
     linkClicks: campaign.linkClicks,
@@ -1039,7 +1053,10 @@ function AudiencesPanel({
   accountName: string;
   onBack: () => void;
 }) {
-  const { data, isLoading, error } = useAdAudiences(accountId);
+  const saved = useAdAudiences(accountId);
+  const { data, isLoading } = saved;
+  // An error beside numbers stands in the line under the title.
+  const error = data ? undefined : saved.error;
   const audiences = data?.audiences ?? [];
 
   return (
@@ -1050,9 +1067,10 @@ function AudiencesPanel({
         onBack={onBack}
         onOpenInMeta={() => openMetaTool('audiences', accountId)}
       />
+      {data && <SavedNote {...savedNoteProps(saved)} className="mb-3" />}
       {isLoading && (
         <div className="rounded-lg border border-[#DADDE1] bg-white p-6 text-[13px] text-[#65676B]">
-          Loading audiences from Meta…
+          Loading audiences…
         </div>
       )}
       {error && (
@@ -1060,7 +1078,7 @@ function AudiencesPanel({
           {error.message}
         </div>
       )}
-      {!isLoading && !error && audiences.length === 0 && (
+      {data && audiences.length === 0 && (
         <div className="rounded-lg border border-[#DADDE1] bg-white p-6 text-[13px] text-[#65676B]">
           No custom audiences on this ad account, or the system user cannot read them yet.
         </div>
@@ -1106,7 +1124,9 @@ function CatalogsPanel({
   accountName: string;
   onBack: () => void;
 }) {
-  const { data, isLoading, error } = useAdCatalogs(accountId);
+  const saved = useAdCatalogs(accountId);
+  const { data, isLoading } = saved;
+  const error = data ? undefined : saved.error;
   const catalogs = data?.catalogs ?? [];
 
   return (
@@ -1122,9 +1142,10 @@ function CatalogsPanel({
           window.open(url, '_blank', 'noopener,noreferrer');
         }}
       />
+      {data && <SavedNote {...savedNoteProps(saved)} className="mb-3" />}
       {isLoading && (
         <div className="rounded-lg border border-[#DADDE1] bg-white p-6 text-[13px] text-[#65676B]">
-          Loading catalogs from Meta…
+          Loading catalogs…
         </div>
       )}
       {error && (
@@ -1132,12 +1153,12 @@ function CatalogsPanel({
           {error.message}
         </div>
       )}
-      {!isLoading && !error && !data?.businessId && (
+      {data && !data.businessId && (
         <div className="rounded-lg border border-[#DADDE1] bg-white p-6 text-[13px] text-[#65676B]">
           This ad account has no Business Manager attached, or the system user cannot see it.
         </div>
       )}
-      {!isLoading && !error && data?.businessId && catalogs.length === 0 && (
+      {data?.businessId && catalogs.length === 0 && (
         <div className="rounded-lg border border-[#DADDE1] bg-white p-6 text-[13px] text-[#65676B]">
           No catalogs owned by this business.
         </div>
@@ -1145,7 +1166,7 @@ function CatalogsPanel({
       {catalogs.length > 0 && (
         <div className="space-y-3">
           {catalogs.map((catalog) => {
-            const noProducts = (catalog.productCount ?? 0) === 0;
+            const noProducts = catalog.productCount === 0;
             return (
               <div
                 key={catalog.id}
@@ -1167,7 +1188,9 @@ function CatalogsPanel({
                     >
                       {noProducts
                         ? 'No products — check feed'
-                        : `${numberFmt.format(catalog.productCount ?? 0)} products`}
+                        : catalog.productCount == null
+                          ? 'Number of products not known'
+                          : `${numberFmt.format(catalog.productCount)} products`}
                     </span>
                     <span className="text-[12px] text-[#65676B]">
                       {catalog.feedCount == null
@@ -1219,8 +1242,10 @@ export function AdsManager({
   onUntil,
   onSelectDetail,
   onRefresh,
+  onChanged,
   canChangeStatus,
   isRefreshing = false,
+  refreshError = null,
 }: {
   data: AdsOverview;
   accounts: AdAccountItem[];
@@ -1234,9 +1259,13 @@ export function AdsManager({
   onUntil: (value: string) => void;
   onSelectDetail: (selection: AdsDetailSelection) => void;
   onRefresh?: () => void;
+  /** After a change in Meta: look at the saved numbers again, without asking Meta for all of them. */
+  onChanged?: () => void;
   /** OWNER/ADMIN: pause and turn on. Without it the page is view only. */
   canChangeStatus: boolean;
   isRefreshing?: boolean;
+  /** Why the last Refresh did not work. */
+  refreshError?: string | null;
 }) {
   const currency = data.account.currency;
   const [level, setLevel] = useState<ManagerLevel>('campaigns');
@@ -1354,7 +1383,7 @@ export function AdsManager({
     } finally {
       setStatusBusy(false);
       // Also after a failure: a part may be in place, or Meta has another value than this page.
-      onRefresh?.();
+      onChanged?.();
       void mutate(
         (key) => Array.isArray(key) && String(key[0]).endsWith(`${accountId}/change-log`)
       );
@@ -1462,12 +1491,14 @@ export function AdsManager({
   ]);
 
   const rows = useMemo<ManagerRow[]>(() => {
-    return level === 'campaigns'
-      ? filteredCampaigns.map(campaignToRow)
-      : level === 'adsets'
-        ? filteredAdSets.map(adsetToRow)
-        : filteredAds.map(adToRow);
-  }, [level, filteredCampaigns, filteredAdSets, filteredAds]);
+    const shown =
+      level === 'campaigns'
+        ? filteredCampaigns.map(campaignToRow)
+        : level === 'adsets'
+          ? filteredAdSets.map(adsetToRow)
+          : filteredAds.map(adToRow);
+    return data.notSaved ? shown.map(withoutNumbers) : shown;
+  }, [level, filteredCampaigns, filteredAdSets, filteredAds, data.notSaved]);
 
   // Sync rowSelection from level-specific selections when tab/data changes
   useEffect(() => {
@@ -1601,15 +1632,15 @@ export function AdsManager({
           );
         },
       }),
-      helper.accessor('results', {
+      helper.accessor((row) => row.results ?? undefined, {
         id: 'results',
         header: ({ column }) => <SortHeader label="Results" sorted={column.getIsSorted()} />,
         cell: ({ row }) => (
           <div className="text-right">
             <p className="text-[13px] text-[#050505] tabular-nums">
-              {row.original.results > 0 ? numberFmt.format(row.original.results) : '—'}
+              {row.original.results ? numberFmt.format(row.original.results) : '—'}
             </p>
-            {row.original.results > 0 && (
+            {Boolean(row.original.results) && (
               <p className="text-[11px] text-[#65676B]">{row.original.resultsLabel}</p>
             )}
           </div>
@@ -1644,14 +1675,15 @@ export function AdsManager({
         ),
         sortUndefined: 'last',
       }),
-      helper.accessor('spend', {
+      helper.accessor((row) => row.spend ?? undefined, {
         id: 'spend',
         header: ({ column }) => <SortHeader label="Amount spent" sorted={column.getIsSorted()} />,
         cell: ({ getValue }) => (
           <span className="block text-right text-[13px] text-[#050505] tabular-nums">
-            {money(getValue(), currency)}
+            {getValue() === undefined ? '—' : money(getValue() ?? 0, currency)}
           </span>
         ),
+        sortUndefined: 'last',
       }),
       helper.accessor((row) => row.impressions ?? undefined, {
         id: 'impressions',
@@ -1938,8 +1970,8 @@ export function AdsManager({
   }
 
   const totals = useMemo(() => {
-    const results = rows.reduce((sum, r) => sum + r.results, 0);
-    const spend = rows.reduce((sum, r) => sum + r.spend, 0);
+    const results = rows.reduce((sum, r) => sum + (r.results ?? 0), 0);
+    const spend = rows.reduce((sum, r) => sum + (r.spend ?? 0), 0);
     return {
       count: rows.length,
       results,
@@ -2048,22 +2080,18 @@ export function AdsManager({
               <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-[#65676B]" />
             </label>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[12px] text-[#65676B]">
-              {isRefreshing
-                ? 'Updating from Meta…'
-                : data.fetchedAt && `Read from Meta at ${clockTime(data.fetchedAt)}`}
-            </span>
-            <button
-              type="button"
-              onClick={onRefresh}
-              className="inline-flex size-9 items-center justify-center rounded-lg border border-[#DADDE1] bg-white text-[#050505] shadow-sm hover:bg-[#F5F6F7]"
-              aria-label="Refresh Meta data"
-              title="Refresh live Meta campaign data"
-            >
-              <RefreshCw className={cn('size-4', isRefreshing && 'animate-spin')} />
-            </button>
-          </div>
+          {/* The other views have their own line: they are read at other times. */}
+          {(shellView === 'campaigns' || shellView === 'overview') && (
+            <SavedNote
+              readAt={data.readAt}
+              refreshing={data.refreshing}
+              notice={data.notice}
+              error={refreshError}
+              onRefresh={onRefresh}
+              isRefreshing={isRefreshing}
+              className="max-w-xl"
+            />
+          )}
         </div>
 
         {/* Filter pills */}
@@ -2378,7 +2406,7 @@ export function AdsManager({
               <div>
                 <h2 className="text-[17px] font-bold text-[#050505]">Account overview</h2>
                 <p className="text-[13px] text-[#65676B]">
-                  Live Meta Marketing API data for {data.account.name} ({actNumber(accountId)}),{' '}
+                  Numbers from Meta for {data.account.name} ({actNumber(accountId)}),{' '}
                   {dayRangeLabel(data.since, data.until)}
                 </p>
               </div>
@@ -2394,7 +2422,10 @@ export function AdsManager({
                 [
                   { label: 'Amount spent', value: money(data.totals.spend, currency) },
                   { label: 'Impressions', value: numberFmt.format(data.totals.impressions) },
-                  { label: 'Reach', value: numberFmt.format(data.totals.reach) },
+                  {
+                    label: 'Reach',
+                    value: data.totals.reach === null ? '—' : numberFmt.format(data.totals.reach),
+                  },
                   { label: 'Clicks', value: numberFmt.format(data.totals.clicks) },
                   { label: 'CTR', value: `${data.totals.ctr.toFixed(2)}%` },
                   { label: 'CPC', value: money(data.totals.cpc, currency) },
@@ -2416,7 +2447,7 @@ export function AdsManager({
                     {stat.label}
                   </p>
                   <p className="mt-2 text-2xl font-semibold text-[#050505] tabular-nums">
-                    {stat.value}
+                    {data.notSaved && stat.label !== 'Reach' ? '—' : stat.value}
                   </p>
                 </div>
               ))}
@@ -2920,7 +2951,9 @@ export function AdsManager({
                       .filter((c) => !['select', 'toggle', 'name'].includes(c.id))
                       .map((col) => {
                         let content: ReactNode = '';
-                        if (col.id === 'results')
+                        if (data.notSaved && ['results', 'spend', 'impressions'].includes(col.id))
+                          content = <span className="block text-right text-[#8A8D91]">—</span>;
+                        else if (col.id === 'results')
                           content = (
                             <span className="block text-right tabular-nums">
                               {numberFmt.format(totals.results)}

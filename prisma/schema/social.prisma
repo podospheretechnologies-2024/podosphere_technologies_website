@@ -1478,6 +1478,8 @@ model SocialGoogleAdsAccount {
 
   connection SocialGoogleAdsConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
   customer   SocialCustomer?           @relation(fields: [customerId], references: [id])
+  entities   SocialGoogleAdsEntity[]
+  daily      SocialGoogleAdsDaily[]
 
   @@unique([connectionId, googleCustomerId])
   @@index([organizationId, customerId])
@@ -1797,6 +1799,11 @@ model AdEntity {
   learningStatus String?
   /// Ad sets only: last significant edit, when Meta last restarted learning.
   learningSince  DateTime?
+  /// The rest of what the Ads page shows (dates, bid strategy, targeting, creative), never Meta's raw
+  /// answer. Null = not read in this form yet. See `AdEntityDetails`.
+  details     Json?
+  /// Start of the read, or the moment of a change made here, that these values come from.
+  readAt      DateTime? @map("read_at")
   updatedAt   DateTime @updatedAt
 
   @@unique([adAccountId, externalId])
@@ -1806,8 +1813,9 @@ model AdEntity {
 model AdInsightDaily {
   id          String   @id @default(uuid())
   adAccountId String
+  /// campaign | adset | ad | account. Always choose one: "account" is Meta's own total of the same money.
   level       String
-  entityId    String // externalId of campaign / adset / ad
+  entityId    String // externalId of campaign / adset / ad, "act_…" for account
   date        DateTime @db.Date
   spend       Decimal  @db.Decimal(14, 2)
   impressions BigInt
@@ -1822,6 +1830,16 @@ model AdInsightDaily {
   frequency   Decimal? @db.Decimal(8, 4)
   ctr         Decimal? @db.Decimal(8, 4)
   cpc         Decimal? @db.Decimal(14, 4)
+  /// The next nine: null = this day was not read again since they were added.
+  linkClicks       Int? @map("link_clicks")
+  outboundClicks   Int? @map("outbound_clicks")
+  landingPageViews Int? @map("landing_page_views")
+  conversations    Int? @map("conversations")
+  thruPlays        Int? @map("thru_plays")
+  video25          Int? @map("video_25")
+  video50          Int? @map("video_50")
+  video75          Int? @map("video_75")
+  video100         Int? @map("video_100")
   fetchedAt   DateTime @updatedAt
 
   @@unique([level, entityId, date])
@@ -2552,4 +2570,87 @@ model AdChangeLog {
 
   @@index([adAccountId, createdAt])
   @@map("ad_change_logs")
+}
+
+/// Campaigns, ad groups and ads of a Google Ads account, as last read.
+model SocialGoogleAdsEntity {
+  id           String   @id @default(uuid())
+  accountId    String   @map("account_id")
+  /// campaign | ad_group | ad
+  level        String   @db.VarChar(16)
+  /// Google's id; of an ad "<ad group id>~<ad id>"
+  externalId   String   @map("external_id") @db.VarChar(64)
+  /// Ad group of an ad, campaign of an ad group.
+  parentId     String?  @map("parent_id") @db.VarChar(64)
+  campaignId   String?  @map("campaign_id") @db.VarChar(32)
+  name         String   @db.VarChar(512)
+  /// As Google sends it: ENABLED | PAUSED | …
+  status       String   @db.VarChar(24)
+  channelType  String?  @map("channel_type") @db.VarChar(48)
+  budgetMicros BigInt?  @map("budget_micros")
+  sharedBudget Boolean? @map("shared_budget")
+  /// Ads: { headline, descriptions }
+  details      Json?
+  /// Start of the read, or the moment of a change made here, that these values come from.
+  readAt       DateTime @map("read_at")
+  updatedAt    DateTime @updatedAt
+
+  account SocialGoogleAdsAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, level, externalId])
+  @@map("social_google_ads_entities")
+}
+
+/// Google Ads numbers per day. Removed campaigns are in it, so the campaign rows add up to the account.
+model SocialGoogleAdsDaily {
+  id               String   @id @default(uuid())
+  accountId        String   @map("account_id")
+  level            String   @db.VarChar(16)
+  entityId         String   @map("entity_id") @db.VarChar(64)
+  /// Day in the time zone of the ad account.
+  date             DateTime @db.Date
+  costMicros       BigInt   @map("cost_micros")
+  impressions      BigInt
+  clicks           Int
+  /// Booked on the day of the click, so a day can still grow for up to 90 days.
+  conversions      Decimal  @db.Decimal(18, 6)
+  conversionsValue Decimal  @map("conversions_value") @db.Decimal(18, 6)
+  fetchedAt        DateTime @default(now()) @map("fetched_at")
+
+  account SocialGoogleAdsAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, level, entityId, date])
+  @@index([accountId, level, date])
+  @@map("social_google_ads_daily")
+}
+
+/// Answers of outside APIs that can't be added up from daily rows (reach of a period, a split by age,
+/// audiences, …), and how far the daily rows of an account were read (kind "sync"). Pages read from
+/// here; the API is asked at most once per row at a time. See `saved-answer.ts`.
+model SocialSavedAnswer {
+  id             String    @id @default(uuid())
+  organizationId String
+  /// meta_ads | google_ads
+  provider       String    @db.VarChar(16)
+  /// AdAccount.id or SocialGoogleAdsAccount.id. Reach a row only through an account of the client in view.
+  accountId      String    @map("account_id") @db.VarChar(36)
+  kind           String    @db.VarChar(32)
+  key            String    @default("") @db.VarChar(160)
+  /// Null = never read.
+  payload        Json?
+  /// Start of the read that gave the payload.
+  readAt         DateTime? @map("read_at")
+  /// Last try, good or bad.
+  attemptAt      DateTime? @map("attempt_at")
+  lockedUntil    DateTime? @map("locked_until")
+  /// The API said to wait until then.
+  blockedUntil   DateTime? @map("blocked_until")
+  lastError      String?   @map("last_error") @db.VarChar(500)
+  openedAt       DateTime? @map("opened_at")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([provider, accountId, kind, key])
+  @@index([openedAt])
+  @@map("social_saved_answers")
 }

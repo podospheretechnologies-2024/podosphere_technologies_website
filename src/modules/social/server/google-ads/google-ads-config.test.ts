@@ -19,7 +19,16 @@ vi.mock('./google-ads-oauth-state', () => ({
 const prismaMock = {
   socialGoogleAdsConnection: { findUnique: vi.fn(), update: vi.fn() },
   socialGoogleAdsAccount: { upsert: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
+  socialSavedAnswer: { deleteMany: vi.fn() },
 };
+vi.mock('@/shared/lib/redis', () => ({
+  redis: {
+    incr: async () => 1,
+    expire: async () => 1,
+    get: async () => null,
+    set: async () => 'OK',
+  },
+}));
 vi.mock('@/shared/lib/prisma', () => ({ prisma: prismaMock }));
 
 const { googleAdsService } = await import('./google-ads.service');
@@ -41,6 +50,7 @@ beforeEach(() => {
   prismaMock.socialGoogleAdsConnection.findUnique.mockResolvedValue(connection);
   prismaMock.socialGoogleAdsConnection.update.mockResolvedValue(connection);
   prismaMock.socialGoogleAdsAccount.deleteMany.mockResolvedValue({ count: 0 });
+  prismaMock.socialGoogleAdsAccount.findMany.mockResolvedValue([]);
 });
 
 /** Captures the headers of every outbound Google Ads request. */
@@ -205,7 +215,28 @@ describe('sync', () => {
     const { where } = prismaMock.socialGoogleAdsAccount.deleteMany.mock.calls[0][0];
     expect(where.googleCustomerId.notIn).toEqual(['111', '222']);
     expect(where.OR).toEqual([{ loginCustomerId: null }, { loginCustomerId: { notIn: ['222'] } }]);
+    // An account that is kept keeps its row, and so its numbers and its client.
+    const [{ update }] = prismaMock.socialGoogleAdsAccount.upsert.mock.calls[0];
+    expect(Object.keys(update).sort()).toEqual([
+      'currency',
+      'loginCustomerId',
+      'name',
+      'status',
+      'timeZone',
+    ]);
     const { data } = prismaMock.socialGoogleAdsConnection.update.mock.calls[0][0];
     expect(data.lastError).toBeNull();
+  });
+
+  it('forgets the saved answers of an account that Google no longer lists', async () => {
+    stubCustomers({ '111': { id: '111', descriptiveName: 'Shop' } });
+    prismaMock.socialGoogleAdsAccount.findMany.mockResolvedValue([{ id: 'gone' }]);
+    await googleAdsService.refresh('org-1');
+    expect(prismaMock.socialSavedAnswer.deleteMany).toHaveBeenCalledWith({
+      where: { provider: 'google_ads', accountId: { in: ['gone'] } },
+    });
+    expect(prismaMock.socialGoogleAdsAccount.findMany.mock.calls[0][0].where).toEqual(
+      prismaMock.socialGoogleAdsAccount.deleteMany.mock.calls[0][0].where
+    );
   });
 });

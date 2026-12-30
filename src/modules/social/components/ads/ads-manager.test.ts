@@ -1,8 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { AdsCampaignItem, AdsOverview } from '../../types/ads';
-import { AdsManager } from './ads-manager';
+import type { AdsCampaignItem, AdsExtraMetrics, AdsOverview } from '../../types/ads';
+import { AdsManager, campaignToRow } from './ads-manager';
 
 const campaign = (id: string, spend: number, leads: number): AdsCampaignItem => ({
   id,
@@ -31,7 +31,10 @@ const campaign = (id: string, spend: number, leads: number): AdsCampaignItem => 
   recommendations: 0,
 });
 
-const page = (over: Partial<AdsOverview> = {}) => {
+const page = (
+  over: Partial<AdsOverview> = {},
+  props: Partial<Parameters<typeof AdsManager>[0]> = {}
+) => {
   const account = {
     id: 'act_1',
     name: 'Ads',
@@ -44,7 +47,10 @@ const page = (over: Partial<AdsOverview> = {}) => {
   const data: AdsOverview = {
     account,
     datePreset: 'last_30d',
-    fetchedAt: '2026-12-26T06:30:00.000Z',
+    readAt: '2026-12-26T06:30:00.000Z',
+    refreshing: false,
+    notice: null,
+    savedFrom: null,
     since: '2026-11-27',
     until: '2026-12-26',
     totals: {
@@ -80,6 +86,7 @@ const page = (over: Partial<AdsOverview> = {}) => {
       onUntil: none,
       onSelectDetail: none,
       canChangeStatus: true,
+      ...props,
     })
   );
 };
@@ -88,8 +95,44 @@ describe('AdsManager', () => {
   it('shows no score or count that Meta did not send, and when the numbers were read', () => {
     const html = page();
     expect(html).not.toMatch(/Opportunity score|Review and publish|Discard|just now/i);
-    expect(html).toContain('Read from Meta at');
-    expect(page({ fetchedAt: '' })).not.toContain('Read from Meta at');
+    expect(html).toMatch(/<time dateTime="2026-12-26T06:30:00.000Z" title="[^"]+">Updated /);
+    expect(page({ readAt: null })).toContain('Not read yet');
+  });
+
+  it('keeps the numbers and says in one line why a refresh did nothing', () => {
+    const notice = 'These are the newest numbers. Meta can be asked again in 3 minutes.';
+    const html = page({ notice }, { onRefresh: () => undefined });
+    expect(html).toContain('₹400.00');
+    expect(html).toContain(notice);
+    expect(html).toContain('Refresh</button>');
+    const failed = page({ notice }, { refreshError: 'No connection.' });
+    expect(failed).toContain('Could not read new numbers. No connection.');
+    expect(failed).toContain('₹400.00');
+  });
+
+  it('takes landing page views that were not read as unknown, and a real 0 as 0', () => {
+    const views = (landingPageViews: number | null) =>
+      campaignToRow({
+        ...campaign('a', 300, 4),
+        extra: { landingPageViews } as unknown as AdsExtraMetrics,
+      }).landingPageViews;
+    expect(views(null)).toBeNull();
+    expect(views(0)).toBe(0);
+    expect(campaignToRow(campaign('b', 0, 0)).landingPageViews).toBe(0);
+  });
+
+  it('shows a dash for a reach that is not known', () => {
+    const cells = (reach: number | null) =>
+      page({ campaigns: [{ ...campaign('a', 300, 4), reach }] }).match(/>—</g)?.length ?? 0;
+    expect(cells(null)).toBe(cells(0) + 1);
+  });
+
+  it('shows dashes, never 0, for dates of which nothing is saved', () => {
+    const zero = { ...campaign('a', 0, 0), impressions: 0, clicks: 0, reach: null };
+    const totals = { spend: 0, impressions: 0, reach: null, clicks: 0, ctr: 0, cpc: 0, leads: 0 };
+    const over = { campaigns: [zero], totals: { ...totals, costPerLead: null } };
+    expect(page(over)).toContain('₹0.00');
+    expect(page({ ...over, savedFrom: '2026-12-27', notSaved: true })).not.toContain('₹0.00');
   });
 
   it('says "in Meta" on the buttons that leave the app', () => {

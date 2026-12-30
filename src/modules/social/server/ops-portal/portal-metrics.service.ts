@@ -164,7 +164,7 @@ export const portalMetricsService = {
     const platforms = new Map<PortalPlatform, PlatformMetrics>();
     await organicMetrics(organizationId, customerId, days, instants, platforms);
     await metaAdsMetrics(organizationId, customerId, days, platforms);
-    // Google Ads is read live from Google and never stored, so it is not listed.
+    // Google Ads is not listed here yet, though its daily numbers are saved now.
 
     const posts = { organizationId, customerId, deletedAt: null, parentPostId: null };
     const inRange = { ...posts, publishDate: instants };

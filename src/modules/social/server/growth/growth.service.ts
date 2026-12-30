@@ -1,5 +1,6 @@
 import 'server-only';
-import { todayIn } from '@/shared/lib/metric-window';
+import { instantDayLabel } from '@/shared/lib/day-label';
+import { todayIn, zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import {
   organizationScope,
@@ -11,6 +12,7 @@ import { orgTimeZone } from '@/shared/server/org-time-zone';
 import type { GrowthClient } from './growth-scope';
 import { dayToDate, daysBetween, localDay, reportDue, roas, shiftDay } from './growth-metrics';
 import { googleAdsService } from '../google-ads/google-ads.service';
+import { savedOnlyFrom } from '../google-ads/google-ads-sync';
 import { roasStartDay } from './roas-start';
 import { shopifyService } from './shopify.service';
 import { moneyParts, oneCurrency } from '../../lib/money-parts';
@@ -124,6 +126,9 @@ function customerAdAccounts(organizationId: string, customerId: string) {
   });
 }
 
+/** The job reads every account at least once a day. Numbers older than this lack days. */
+const GOOGLE_TOO_OLD_MS = 36 * 60 * 60_000;
+
 const NO_GOOGLE_ADS = {
   hasGoogleAds: false,
   currency: null as string | null,
@@ -134,7 +139,29 @@ const NO_GOOGLE_ADS = {
   error: null as string | null,
 };
 
-/** Soft-live Google Ads for Growth: spend + campaigns for the date range. Never throws. */
+/**
+ * Why the saved Google numbers can't stand for these dates, or null. A part must not pass for the
+ * whole: days before the saved ones, or a period that ended after the last read.
+ */
+function missingGoogleDays(
+  { savedFrom, readAt, account }: Awaited<ReturnType<typeof googleAdsService.overview>>,
+  from: string,
+  to: string
+): string | null {
+  if (savedFrom) return savedOnlyFrom(savedFrom);
+  if (!readAt) return null;
+  // Google refuses an account that is closed or on hold, so its numbers never get newer.
+  if (to >= todayIn(account.timeZone) && account.status !== 'ENABLED') return null;
+  // A period that still runs is never complete, but the last days of it must not be missing.
+  const enough =
+    to >= todayIn(account.timeZone)
+      ? Date.now() - GOOGLE_TOO_OLD_MS
+      : +zonedDayRange(from, to, account.timeZone).lt;
+  if (+new Date(readAt) >= enough) return null;
+  return `Google Ads was last read on ${instantDayLabel(readAt, account.timeZone)}, before these dates ended.`;
+}
+
+/** Google Ads for Growth, from the saved numbers of the first linked account. Never throws. */
 async function googleAdsForDesk(
   organizationId: string,
   customerId: string,
@@ -160,11 +187,21 @@ async function googleAdsForDesk(
 
   try {
     const scope = organizationScope(organizationId, customerId);
-    const overview = await googleAdsService.overview(scope, accounts[0]!.googleCustomerId, {
-      mode: 'range',
-      since: from,
-      until: to,
-    });
+    const read = (options?: { fresh: true }) =>
+      googleAdsService.overview(
+        scope,
+        accounts[0]!.googleCustomerId,
+        { mode: 'range', since: from, until: to },
+        options
+      );
+    let overview = await read();
+    let missing = missingGoogleDays(overview, from, to);
+    if (missing && !overview.savedFrom) {
+      // Only the end is missing, and nothing else may read it in time for an automatic report.
+      overview = await read({ fresh: true });
+      missing = missingGoogleDays(overview, from, to);
+    }
+    if (missing) throw new HttpError(409, missing);
     const dailySpend = new Map<string, number>();
     for (const point of overview.daily) {
       if (!point.date) continue;
@@ -182,7 +219,7 @@ async function googleAdsForDesk(
         revenue: 0,
         roas: null,
         costPerPurchase: c.costPerLead,
-        // Google sends a percentage; the desk's tables take the share, like Meta's rows.
+        // The overview has a percentage; the desk's tables take the share, like Meta's rows.
         ctr: c.ctr / 100,
         atc: 0,
         currency: accounts[0]!.currency,

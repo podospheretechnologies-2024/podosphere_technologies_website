@@ -103,6 +103,20 @@ describe('a client who may not see ad spend', () => {
     expect(create.mock.lastCall![0].data.kpis).toMatchObject({ spend: 55740, roas: 6.86 });
   });
 
+  it('tells the AI when the spend is without Google Ads, but not this client', async () => {
+    vi.mocked(overview).mockResolvedValue({ ...numbers, googleError: 'Google Ads: x' } as never);
+    await generateGrowthReport(GC);
+    const [kpis, rest] = sent().split('WORK_DONE');
+    expect(kpis).toContain('Google Ads numbers are missing');
+    expect(rest).toContain('Google Ads numbers are missing');
+    expect(sent()).not.toContain('Google Ads: x');
+
+    ask.mockClear();
+    flags.portalTabs = { adSpendVisible: false };
+    await generateGrowthReport(GC);
+    expect(sent()).not.toContain('numbers are missing');
+  });
+
   it('is only that client: others still read about the target', async () => {
     await generateGrowthReport(GC);
     expect(sent()).toContain('55740');

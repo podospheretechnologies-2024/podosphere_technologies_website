@@ -9,6 +9,8 @@ vi.mock('@/shared/lib/prisma', () => ({
     adAccount: { findMany: vi.fn() },
     adEntity: { findMany: vi.fn() },
     adInsightDaily: { findMany: vi.fn(), groupBy: vi.fn() },
+    socialSyncState: { findMany: vi.fn() },
+    socialSavedAnswer: { findMany: vi.fn().mockResolvedValue([]) },
   },
 }));
 
@@ -47,8 +49,10 @@ const entity = (externalId: string, over: Record<string, unknown> = {}) => ({
 const adSet = (id: string, parentId: string, learningStatus: string | null, over = {}) =>
   entity(id, { level: 'adset', parentId, learningStatus, ...over });
 const insight = (entityId: string, day: string, spend: number, leads: number) => ({
+  adAccountId: 'acc',
   entityId,
   date: new Date(`${day}T00:00:00Z`),
+  fetchedAt: new Date('2026-12-01T00:00:00Z'),
   spend: dec(spend),
   leads,
   purchases: 0,
@@ -56,17 +60,21 @@ const insight = (entityId: string, day: string, spend: number, leads: number) =>
   clicks: 10,
   impressions: BigInt(1000),
   frequency: dec(1.2),
-  fetchedAt: NOW,
 });
 
-function given(input: { entities: unknown[]; daily: unknown[]; first?: Record<string, string>; fetchedAt?: Date | null }) {
+/** When Meta was last asked for all numbers of these accounts. */
+const readAt = (at: Date | null, ...accounts: string[]) =>
+  db.socialSyncState!.findMany!.mockResolvedValue(
+    (accounts.length ? accounts : ['acc']).map((adAccountId) => ({ adAccountId, lastSuccessAt: at, backfillDoneAt: at }))
+  );
+
+function given(input: { entities: unknown[]; daily: unknown[]; first?: Record<string, string>; readAt?: Date | null }) {
   db.adEntity!.findMany!.mockResolvedValue(input.entities);
   db.adInsightDaily!.findMany!.mockResolvedValue(input.daily);
-  db.adInsightDaily!.groupBy!.mockImplementation(async ({ by }: { by: string[] }) =>
-    by[0] === 'adAccountId'
-      ? [{ adAccountId: 'acc', _max: { fetchedAt: input.fetchedAt === undefined ? NOW : input.fetchedAt } }]
-      : Object.entries(input.first ?? {}).map(([entityId, d]) => ({ entityId, _min: { date: new Date(`${d}T00:00:00Z`) } }))
+  db.adInsightDaily!.groupBy!.mockResolvedValue(
+    Object.entries(input.first ?? {}).map(([entityId, d]) => ({ entityId, _min: { date: new Date(`${d}T00:00:00Z`) } }))
   );
+  readAt(input.readAt === undefined ? NOW : input.readAt);
 }
 
 const three = {
@@ -164,14 +172,22 @@ describe('ad advice service', () => {
     ]);
   });
 
-  it('does not take days that were never fetched for days without spend', async () => {
-    const old = new Date('2026-12-23T06:00:00Z');
-    const daily = [insight('a', '2026-12-19', 1077, 10), insight('a', '2026-12-18', 500, 5)].map(
-      (r) => ({ ...r, fetchedAt: old })
-    );
-    // The account is fresh through another campaign, this one's rows are not.
-    given({ ...three, entities: [entity('a')], daily });
-    expect((await getAdAdvice(GC, NOW)).accounts[0]!.advice!.items[0]!.reasons.alert).toBeNull();
+  it('never raises the budget of a campaign that stopped, right after midnight too', async () => {
+    // 00:30 in India. The hourly read asked for today and yesterday; this campaign has no row there.
+    const night = new Date('2026-12-25T19:00:00Z');
+    const daily = [insight('a', '2026-12-19', 1077, 10), insight('a', '2026-12-18', 500, 5)];
+    const yesterday = daily.map((row) => ({ ...row, fetchedAt: new Date('2026-12-25T04:30:00Z') }));
+    given({ ...three, entities: [entity('a', { updatedAt: night })], daily: yesterday, readAt: night });
+    const item = (await getAdAdvice(GC, night)).accounts[0]!.advice!.items[0]!;
+    expect(item).toMatchObject({ verdict: 'watch', reasons: { alert: 'delivery' } });
+  });
+
+  it('does not take days that were never read for days without spend', async () => {
+    const daily = [insight('a', '2026-12-19', 1077, 10), insight('a', '2026-12-18', 500, 5)];
+    given({ ...three, entities: [entity('a')], daily, readAt: new Date('2026-12-24T20:00:00Z') });
+    const { advice } = (await getAdAdvice(GC, NOW)).accounts[0]!;
+    // Read on the 25th in India: the 25th and 26th stay out.
+    expect(advice!.period.to).toBe('2026-12-24');
   });
 
   it('leaves out an ACTIVE campaign whose ad sets or ads were all turned off, not one with refused ads', async () => {
@@ -204,15 +220,35 @@ describe('ad advice service', () => {
   });
 
   it('says so instead of advising when the data is over 2 days old or missing', async () => {
-    given({ ...three, fetchedAt: new Date('2026-12-23T06:00:00Z') });
+    given({ ...three, readAt: new Date('2026-12-23T06:00:00Z') });
     expect((await getAdAdvice(GC, NOW)).accounts[0]).toMatchObject({ advice: null, message: expect.stringContaining('23 Dec ke baad') });
-    given({ ...three, fetchedAt: null });
+    given({ ...three, daily: [], readAt: null });
     expect((await getAdAdvice(GC, NOW)).accounts[0]).toMatchObject({ advice: null, fetchedAt: null });
+  });
+
+  it('advises an account whose 90 days Meta never gave, but not on numbers of days ago', async () => {
+    const newest = (newestAt: Date | null) =>
+      db.socialSavedAnswer!.findMany!.mockResolvedValueOnce(
+        newestAt ? [{ accountId: 'acc', payload: { from: '2026-11-27', newestAt: newestAt.toISOString() } }] : []
+      );
+    const result = async () => (await getAdAdvice(GC, NOW)).accounts[0]!;
+    const old = new Date('2026-12-22T06:00:00Z');
+    // Rows of an hour ago, as the last version left them.
+    const hourAgo = new Date(NOW.getTime() - 3_600_000);
+    given({ ...three, daily: three.daily.map((row) => ({ ...row, fetchedAt: hourAgo })), readAt: null });
+    expect(await result()).toMatchObject({ message: null, fetchedAt: hourAgo.toISOString() });
+    // Read an hour ago, and no campaign was shown since the 20th.
+    const daily = three.daily.map((row) => ({ ...row, fetchedAt: old }));
+    given({ ...three, daily, readAt: null });
+    newest(hourAgo);
+    expect(await result()).toMatchObject({ message: null, fetchedAt: hourAgo.toISOString() });
+    newest(old);
+    expect(await result()).toMatchObject({ advice: null, message: expect.stringContaining('22 Dec ke baad') });
   });
 
   it('ends the period at the last full day that was fetched', async () => {
     // Fetched midday on the 25th: the 25th is partial, so it stays out.
-    given({ ...three, fetchedAt: new Date('2026-12-25T06:30:00Z') });
+    given({ ...three, readAt: new Date('2026-12-25T06:30:00Z') });
     const advice = (await getAdAdvice(GC, NOW)).accounts[0]!.advice!;
     expect(advice.period).toEqual({ from: '2026-12-18', to: '2026-12-24' });
     expect(advice.items.find((i) => i.id === 'a')!.reasons).toMatchObject({ spend: 1577, results: 15 });
@@ -241,9 +277,8 @@ describe('ad advice service', () => {
   it('never moves budget from one ad account to another', async () => {
     db.adAccount!.findMany!.mockResolvedValue([account(), account('acc2')]);
     given({ ...three, entities: [entity('a'), entity('b', { adAccountId: 'acc2' })] });
-    db.adInsightDaily!.groupBy!.mockImplementation(async ({ by }: { by: string[] }) =>
-      by[0] === 'adAccountId' ? ['acc', 'acc2'].map((adAccountId) => ({ adAccountId, _max: { fetchedAt: NOW } })) : []
-    );
+    db.adInsightDaily!.groupBy!.mockResolvedValue([]);
+    readAt(NOW, 'acc', 'acc2');
     const [first, second] = (await getAdAdvice(GC, NOW)).accounts;
     expect(first!.advice!.items.map((i) => i.verdict)).toEqual(['scale']);
     expect(second!.advice!.items.map((i) => i.verdict)).toEqual(['fix']);
@@ -260,7 +295,8 @@ describe('ad advice service', () => {
       isAgencyAccount: false,
       status: 1,
     });
-    const reads = [db.adEntity!.findMany!, db.adInsightDaily!.findMany!, db.adInsightDaily!.groupBy!].flatMap((m) => m.mock.calls);
+    expect(db.socialSavedAnswer!.findMany!.mock.calls[0]![0].where.accountId).toEqual({ in: ['acc'] });
+    const reads = [db.adEntity!.findMany!, db.adInsightDaily!.findMany!, db.adInsightDaily!.groupBy!, db.socialSyncState!.findMany!].flatMap((m) => m.mock.calls);
     expect(reads).toHaveLength(4);
     for (const [args] of reads) expect(args.where.adAccountId).toEqual({ in: ['acc'] });
   });

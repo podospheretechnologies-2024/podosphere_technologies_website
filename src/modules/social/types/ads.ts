@@ -1,5 +1,15 @@
 import type { AdsDatePreset } from '../config/ads';
 
+/** Pages show numbers of our database; this says how old they are. */
+export interface SavedInfo {
+  /** When Meta or Google was asked for these numbers (ISO); null = not asked yet. */
+  readAt: string | null;
+  /** They are being read again right now: look once more in a few seconds. */
+  refreshing: boolean;
+  /** One plain line for the person, e.g. why a refresh did not happen. */
+  notice: string | null;
+}
+
 export interface AdAccountItem {
   /** Graph id, e.g. "act_623028240126874". */
   id: string;
@@ -17,7 +27,8 @@ export interface AdAccountItem {
 export interface AdsTotals {
   spend: number;
   impressions: number;
-  reach: number;
+  /** Null when it is not known for exactly these days: reach can't be added up. */
+  reach: number | null;
   clicks: number;
   /** Percent, e.g. 0.52 means 0.52%. */
   ctr: number;
@@ -219,7 +230,7 @@ export interface AdsReportRow {
   } | null;
 }
 
-export interface AdsReportResult {
+export interface AdsReportResult extends SavedInfo {
   level: AdsReportLevel;
   breakdown: AdsReportBreakdown;
   since: string;
@@ -228,6 +239,8 @@ export interface AdsReportResult {
   compareSince: string | null;
   compareUntil: string | null;
   rows: AdsReportRow[];
+  /** None of these days is saved yet, so there are no numbers to show, also not 0. */
+  notSaved?: boolean;
 }
 
 export type AdsEntityKind = 'ad' | 'campaign' | 'adset' | 'lead';
@@ -242,11 +255,14 @@ export interface AdsHistoryPoint {
   leads: number;
 }
 
-export interface AdsEntityHistory {
+export interface AdsEntityHistory extends SavedInfo {
   kind: Exclude<AdsEntityKind, 'lead'>;
   id: string;
+  /** Not real when `notSaved`. */
   totals: AdsTotals;
   history: AdsHistoryPoint[];
+  /** None of these days is saved yet. */
+  notSaved?: boolean;
 }
 
 /** A currently serving ad (effective_status ACTIVE). */
@@ -301,6 +317,10 @@ export interface AdsProductSetItem {
   productCount: number | null;
 }
 
+export interface AdsAudiencesResult extends SavedInfo {
+  audiences: AdsAudienceItem[];
+}
+
 export interface AdsCatalogItem {
   id: string;
   name: string;
@@ -310,21 +330,23 @@ export interface AdsCatalogItem {
   productSets: AdsProductSetItem[];
 }
 
-export interface AdsCatalogsResult {
+export interface AdsCatalogsResult extends SavedInfo {
   businessId: string | null;
   businessName: string | null;
   catalogs: AdsCatalogItem[];
 }
 
-export interface AdsOverview {
+export interface AdsOverview extends SavedInfo {
   account: AdAccountItem;
   /** Present when the request named a preset such as "30 days". */
   datePreset: AdsDatePreset | null;
-  /** When these numbers were read from Meta (ISO). They are kept for up to 15 minutes. */
-  fetchedAt: string;
   /** First and last day of the numbers (YYYY-MM-DD), also for a preset. */
   since: string;
   until: string;
+  /** First saved day, when that is later than `since`: the days before it are missing. */
+  savedFrom: string | null;
+  /** None of these days is saved yet: the page shows dashes for the zeros. */
+  notSaved?: boolean;
   totals: AdsTotals;
   daily: AdsDailyPoint[];
   campaigns: AdsCampaignItem[];
@@ -386,4 +408,8 @@ export interface AdsLeadFormPage {
   forms: AdsLeadForm[];
   /** Why Meta did not give the forms of this Page. */
   error: string | null;
+}
+
+export interface AdsLeadFormsResult extends SavedInfo {
+  pages: AdsLeadFormPage[];
 }

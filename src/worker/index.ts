@@ -6,6 +6,7 @@ import { startMetaEventWorker } from '@/modules/social/server/meta-events/meta-e
 import { startOpsPortalWorker } from '@/modules/social/server/ops-portal/portal-events.worker';
 import { startPublishWorker } from '@/modules/social/server/publishing/publish.worker';
 import { startAdsWorker } from '@/modules/social/server/ads/ads.worker';
+import { startGoogleAdsWorker } from '@/modules/social/server/google-ads/google-ads.worker';
 import { startAnalyticsWorker } from '@/modules/social/server/analytics/analytics.worker';
 import { startIntegrationWorker } from '@/modules/social/server/integrations/integration.worker';
 import { startAlertWorker } from '@/modules/social/server/alerts/alert.worker';
@@ -26,6 +27,7 @@ async function main() {
     await startPublishWorker(),
     await startAutomationWorker(),
     await startAdsWorker(),
+    await startGoogleAdsWorker(), // Google Ads numbers per day, every 3 h
     await startAnalyticsWorker(),
     await startIntegrationWorker(),
     await startAlertWorker(), // alerts.evaluate + alerts.slaSweep
