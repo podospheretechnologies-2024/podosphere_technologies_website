@@ -21,7 +21,7 @@ import {
 import {
   askForPost,
   postHelperUrl,
-  saveAltText,
+  keepInLibrary,
   suggestForPost,
 } from '../../../lib/post-helper.client';
 import type { ChannelItem } from '../../../types/integration';
@@ -39,6 +39,7 @@ interface PostHelperProps {
   disabled?: boolean;
   onContent: (content: string) => void;
   onFirstComment: (comment: string) => void;
+  /** Puts the alt text in this post. */
   onAlt: (mediaId: string, alt: string) => void;
 }
 
@@ -374,14 +375,15 @@ function HelperPanel({
                     ? `Description of picture ${index + 1} (alt text)`
                     : 'Description of the picture (alt text)'
                 }
-                why="Read out to people who cannot see the picture on Facebook, Threads and LinkedIn."
+                why="Read out to people who cannot see the picture on Instagram, Facebook, Threads and LinkedIn."
                 isIn={picture.alt === alt}
-                action="Save on the picture"
+                action="Use in this post and the library"
                 disabled={locked}
                 onUse={() =>
                   void run(async () => {
-                    await saveAltText(clientId, picture.id, alt);
+                    // The post has it either way, so it can always be saved.
                     onAlt(picture.id, alt);
+                    await keepInLibrary(clientId, picture.id, alt);
                   })
                 }
               >

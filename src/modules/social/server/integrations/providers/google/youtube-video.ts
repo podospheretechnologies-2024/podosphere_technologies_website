@@ -18,13 +18,14 @@ function titleFromCaption(caption: string): string {
 /**
  * The body of `videos.insert`. The description is always the whole caption, also when its start is
  * used as the title. A field nobody filled in is not sent, so YouTube uses the channel's setting.
+ * `written` is the caption before its links were swapped for tracked ones: titles come from there.
  */
-export function youtubeVideo(content: string, options: YouTubeOptions = {}) {
+export function youtubeVideo(content: string, options: YouTubeOptions = {}, written = content) {
   const caption = withoutAngleBrackets(content);
   const { title, tags, privacy, madeForKids, synthetic } = options;
   return {
     snippet: {
-      title: title || titleFromCaption(caption),
+      title: title || titleFromCaption(withoutAngleBrackets(written)),
       description: caption,
       ...(tags?.length ? { tags } : {}),
     },
@@ -34,6 +35,11 @@ export function youtubeVideo(content: string, options: YouTubeOptions = {}) {
       ...(synthetic ? { containsSyntheticMedia: true } : {}),
     },
   };
+}
+
+/** What the description takes at YouTube, which counts bytes. */
+export function descriptionBytes(content: string): number {
+  return Buffer.byteLength(withoutAngleBrackets(content));
 }
 
 /** Why the caption cannot be the description, instead of cutting it without a word. */

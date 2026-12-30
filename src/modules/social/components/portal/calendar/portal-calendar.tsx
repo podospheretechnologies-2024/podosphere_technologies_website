@@ -41,11 +41,14 @@ export function PortalCalendar({
   initial,
   waitingDocuments = 0,
   canAct,
+  showWaiting = false,
 }: {
   initial: PortalContentDto;
   /** Documents that wait for the client's answer. The page lists them above the calendar. */
   waitingDocuments?: number;
   canAct: boolean;
+  /** Start with every waiting post listed, not only the first ones. */
+  showWaiting?: boolean;
 }) {
   const [view, setView] = useState<View>('month');
   const [cursor, setCursor] = useState(
@@ -116,6 +119,7 @@ export function PortalCalendar({
         now={now}
         timeZone={timeZone}
         canAct={canAct}
+        startWithAll={showWaiting}
         onOpen={openPost}
         onApproveAll={(items) => show({ kind: 'all', items })}
       />

@@ -1,22 +1,17 @@
 'use client';
 
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { FileUp } from 'lucide-react';
+import { useRef, useState } from 'react';
 import useSWR from 'swr';
 import { Button } from '@/shared/components/ui/button';
-import { Input, inputClass } from '@/shared/components/ui/input';
 import { fetcher } from '@/shared/lib/fetcher';
-import {
-  DOCUMENT_KIND_LABELS,
-  DOCUMENT_KINDS,
-  DOCUMENT_TITLE_MAX_LENGTH,
-} from '../../config/client-documents';
-import {
-  createDocument,
-  documentFileProblem,
-  documentsRoute,
-} from '../../lib/client-documents.client';
-import type { ClientDocumentKind, DocumentList } from '../../types/client-document';
+import { DOCUMENTS_AT_ONCE } from '../../config/client-documents';
+import { useFileDrop } from '../../hooks/use-file-drop';
+import { documentsAddedText, documentsRoute } from '../../lib/client-documents.client';
+import type { DocumentList } from '../../types/client-document';
+import { DropOverlay } from '../upload/drop-overlay';
 import { DocumentCard } from './document-card';
+import { DocumentsTray } from './documents-tray';
 
 const PORTAL_HINT = {
   off: 'The Calendar is switched off in this client’s portal, so they cannot see documents. Switch it on in their portal settings before you send one.',
@@ -48,7 +43,9 @@ export function DocumentsPanel({ clientId, clientName }: { clientId: string; cli
       {hint && (
         <p className="border-warning/50 bg-warning/5 rounded-lg border px-3 py-2 text-sm">{hint}</p>
       )}
-      {rights.draft && <NewDocumentForm clientId={clientId} onAdded={refresh} />}
+      {rights.draft && (
+        <AddDocuments clientId={clientId} clientName={clientName} onAdded={refresh} />
+      )}
       {documents.length === 0 ? (
         <p className="border-border text-muted-foreground rounded-xl border border-dashed px-4 py-8 text-center text-sm">
           No documents yet.
@@ -72,121 +69,70 @@ export function DocumentsPanel({ clientId, clientName }: { clientId: string; cli
   );
 }
 
-function NewDocumentForm({
+/** One button for one or many PDFs. Files dropped or pasted on this window work as well. */
+function AddDocuments({
   clientId,
+  clientName,
   onAdded,
 }: {
   clientId: string;
+  clientName: string;
   onAdded: () => Promise<void>;
 }) {
-  const id = useId();
+  const area = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [title, setTitle] = useState('');
-  const [kind, setKind] = useState<ClientDocumentKind>('CONTENT_PLAN');
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [files, setFiles] = useState<File[] | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const dropping = useFileDrop({ area, enabled: !files, onFiles: open });
 
-  function pick(picked: File | null) {
-    const problem = picked && documentFileProblem(picked);
-    if (problem && fileInput.current) fileInput.current.value = '';
-    setFile(problem ? null : picked);
-    setMessage(problem ? { ok: false, text: problem } : null);
-    if (picked && !problem && !title.trim()) {
-      setTitle(picked.name.replace(/\.pdf$/i, '').slice(0, DOCUMENT_TITLE_MAX_LENGTH));
-    }
-  }
-
-  async function add(event: FormEvent) {
-    event.preventDefault();
-    if (!file) {
-      setMessage({ ok: false, text: 'Choose a PDF first.' });
-      return;
-    }
-    setBusy(true);
+  function open(picked: File[]) {
     setMessage(null);
-    try {
-      await createDocument(clientId, { file, title: title.trim(), kind });
-      setFile(null);
-      setTitle('');
-      if (fileInput.current) fileInput.current.value = '';
-      setMessage({ ok: true, text: 'Added. The client does not see it until it is sent.' });
-      await onAdded();
-    } catch (error) {
-      setMessage({
-        ok: false,
-        text: error instanceof Error ? error.message : 'Could not add the document.',
-      });
-    } finally {
-      setBusy(false);
-    }
+    setFiles(picked);
   }
 
   return (
-    <form
-      onSubmit={add}
-      aria-label="Add a document"
-      className="border-border bg-surface-muted/40 grid gap-3 rounded-xl border p-4 sm:grid-cols-2"
+    <div
+      ref={area}
+      className="border-border bg-surface-muted/40 flex flex-wrap items-center gap-3 rounded-xl border-2 border-dashed p-4"
     >
-      <div className="space-y-1 sm:col-span-2">
-        <label htmlFor={`${id}-file`} className="block text-sm font-medium">
-          PDF, up to 10 MB
-        </label>
-        <input
-          ref={fileInput}
-          id={`${id}-file`}
-          type="file"
-          accept="application/pdf,.pdf"
-          disabled={busy}
-          onChange={(event) => pick(event.target.files?.[0] ?? null)}
-          className="file:border-border file:bg-surface w-full text-sm file:mr-3 file:h-10 file:rounded-lg file:border file:px-3 file:text-sm file:font-medium"
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        hidden
+        aria-label="PDFs to add"
+        accept="application/pdf,.pdf"
+        onChange={(event) => {
+          const picked = Array.from(event.target.files ?? []);
+          event.target.value = '';
+          if (picked.length > 0) open(picked);
+        }}
+      />
+      <Button onClick={() => fileInput.current?.click()}>
+        <FileUp aria-hidden className="size-4" />
+        Add PDFs
+      </Button>
+      <p
+        className="text-muted-foreground min-w-0 flex-1 basis-48 text-sm"
+        role={message ? 'status' : undefined}
+      >
+        {message ??
+          `Or drop them here. Up to ${DOCUMENTS_AT_ONCE} at once, 10 MB each. Every PDF becomes one document.`}
+      </p>
+      <DropOverlay shown={dropping} text="Drop PDFs here" />
+      {files && (
+        <DocumentsTray
+          clientId={clientId}
+          clientName={clientName}
+          files={files}
+          onAdded={(count) => setMessage(documentsAddedText(count))}
+          onClose={() => {
+            setFiles(null);
+            // Also after giving up: some may have been added before one failed.
+            void onAdded().catch(() => undefined);
+          }}
         />
-      </div>
-      <div className="space-y-1">
-        <label htmlFor={`${id}-title`} className="block text-sm font-medium">
-          Title
-        </label>
-        <Input
-          id={`${id}-title`}
-          value={title}
-          maxLength={DOCUMENT_TITLE_MAX_LENGTH}
-          required
-          disabled={busy}
-          placeholder="January content plan"
-          onChange={(event) => setTitle(event.target.value)}
-        />
-      </div>
-      <div className="space-y-1">
-        <label htmlFor={`${id}-kind`} className="block text-sm font-medium">
-          Kind
-        </label>
-        <select
-          id={`${id}-kind`}
-          value={kind}
-          disabled={busy}
-          onChange={(event) => setKind(event.target.value as ClientDocumentKind)}
-          className={inputClass}
-        >
-          {DOCUMENT_KINDS.map((value) => (
-            <option key={value} value={value}>
-              {DOCUMENT_KIND_LABELS[value]}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
-        <Button type="submit" disabled={busy}>
-          {busy ? 'Uploading…' : 'Add document'}
-        </Button>
-        {message && (
-          <p
-            role={message.ok ? 'status' : 'alert'}
-            className={message.ok ? 'text-sm' : 'text-danger text-sm'}
-          >
-            {message.text}
-          </p>
-        )}
-      </div>
-    </form>
+      )}
+    </div>
   );
 }

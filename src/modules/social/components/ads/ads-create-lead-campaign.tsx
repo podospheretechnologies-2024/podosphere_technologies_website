@@ -14,10 +14,12 @@ import {
   type AdsLeadButton,
 } from '../../config/ads';
 import { createAdsLeadCampaign, useAdsLeadForms } from '../../hooks/use-ads';
+import { savedNoteProps } from '../../hooks/use-saved';
 import { useMediaLibrary } from '../../hooks/use-media-library';
 import type { MediaItem } from '../../types/media';
 import type { AdsChangeRunner } from './ads-change-dialog';
 import { shortMoney } from './ads-extra-columns';
+import { SavedNote } from './saved-note';
 
 // Countries of the EU are left out: Meta asks there who pays for the ad, and this form does not.
 const COUNTRY_CODES = [
@@ -230,7 +232,8 @@ export function AdsCreateLeadCampaign({
   const [summary, setSummary] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { data, error: loadError } = useAdsLeadForms(accountId);
+  const saved = useAdsLeadForms(accountId);
+  const { data, error: loadError } = saved;
 
   const set = (patch: Partial<LeadCampaignDraft>) => setDraft((now) => ({ ...now, ...patch }));
   const page = data?.pages.find((item) => item.pageId === draft.pageId);
@@ -308,7 +311,7 @@ export function AdsCreateLeadCampaign({
           />
         ) : (
           <>
-            {loadError && <p className="text-danger text-sm">{loadError.message}</p>}
+            {loadError && !data && <p className="text-danger text-sm">{loadError.message}</p>}
             {data?.pages.length === 0 && (
               <p className="text-danger text-sm">
                 No Facebook Page is connected for this client. Connect it on the Channels page
@@ -368,6 +371,14 @@ export function AdsCreateLeadCampaign({
             {page?.error && <p className="text-danger text-sm">{page.error}</p>}
             {page && !page.error && forms.length === 0 && (
               <p className="text-danger text-sm">This Page has no active lead form.</p>
+            )}
+            {data && (
+              <div className="flex flex-col gap-1">
+                <p className="text-muted-foreground text-xs">
+                  A form you just made in Meta is missing here? Press Refresh.
+                </p>
+                <SavedNote {...savedNoteProps(saved)} />
+              </div>
             )}
             <fieldset className="text-sm">
               <legend className="mb-1">Countries (up to 10)</legend>

@@ -1,10 +1,27 @@
 import { DEFAULT_MEDIA_FORMAT, MEDIA_FORMATS, type MediaFormat } from '../config/media';
+import type { MediaItem } from '../types/media';
 import type { PortalPostMedia } from '../types/portal-content';
+import type { PostMedia } from '../types/post';
 import { isSafeFileUrl } from './safe-url';
 
 /** A format as stored or sent, or undefined when there is none. */
 export function readMediaFormat(value: unknown): MediaFormat | undefined {
   return MEDIA_FORMATS.find((format) => format === value);
+}
+
+/** A library file as a post holds it, with what the checks before scheduling need. */
+export function toPostMedia(media: MediaItem, format: MediaFormat): PostMedia {
+  return {
+    id: media.id,
+    url: media.url,
+    type: media.type,
+    format,
+    alt: media.alt,
+    mimeType: media.mimeType,
+    width: media.width,
+    height: media.height,
+    fileSize: media.fileSize,
+  };
 }
 
 /**
@@ -20,11 +37,17 @@ export function withPostFormat<T extends { type?: string; format?: MediaFormat }
   });
 }
 
-/** The files of one item as the API takes them: which ones, in what order, and shown how. */
-export function mediaInput(media: readonly { id: string; type?: string; format?: MediaFormat }[]) {
+/**
+ * The files of one item as the API takes them: which ones, in what order, shown how, and what the
+ * pictures are described as. A video has no such text, so nothing is said about it.
+ */
+export function mediaInput(media: readonly Pick<PostMedia, 'id' | 'type' | 'format' | 'alt'>[]) {
   return {
     mediaIds: media.map((item) => item.id),
     mediaFormats: Object.fromEntries(withPostFormat(media).map((item) => [item.id, item.format])),
+    mediaAlts: Object.fromEntries(
+      media.flatMap((item) => (item.type === 'image' ? [[item.id, item.alt?.trim() ?? '']] : []))
+    ),
   };
 }
 

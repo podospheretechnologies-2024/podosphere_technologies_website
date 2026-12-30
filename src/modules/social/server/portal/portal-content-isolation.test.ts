@@ -182,6 +182,16 @@ describe('what a client sees in the calendar', () => {
     expect(Object.values(growth.counts)).toEqual(Array(7).fill(1));
   });
 
+  it('opens from a reminder on the month of the next waiting post', async () => {
+    store.socialPost = [
+      post('Late', { approvalStep: 'CLIENT', publishDate: new Date('2026-11-10T05:00:00Z') }),
+      post('Next', { approvalStep: 'CLIENT' }),
+    ];
+    expect((await portalContentService.get(session)).month).toBe('2026-12');
+    expect((await portalContentService.get(session, undefined, true)).month).toBe('2027-01');
+    expect((await portalContentService.get(session, '2027-03', true)).month).toBe('2027-03');
+  });
+
   it('counts a post on two channels once on the Growth page, what needs the client first', async () => {
     const both = (text: string, extra: Row) => [
       post(text, { ...extra, group: text }),
@@ -228,6 +238,29 @@ describe('what a client sees in the calendar', () => {
         { label: 'Link', value: 'https://shop.in/lamp' },
       ],
       undefined,
+    ]);
+    expect(JSON.stringify(needsYou)).not.toContain('SECRET');
+  });
+
+  it('says who shares an Instagram post, who is on it and where it is', async () => {
+    const instagram = {
+      collaborators: ['asha.decor'],
+      userTags: [{ mediaId: 'media-SECRET', username: 'ravi', x: 0.5, y: 0.5 }],
+      locationId: 'page-SECRET',
+      locationName: 'Clay House',
+    };
+    store.socialPost = [
+      post('Photo', {
+        approvalStep: 'CLIENT',
+        integrationId: 'ig',
+        settings: { options: { instagram } },
+      }),
+    ];
+    const { needsYou } = await january();
+    expect(needsYou[0]!.channels[0]!.details).toEqual([
+      { label: 'Collaborators', value: '@asha.decor' },
+      { label: 'Tagged people', value: '@ravi' },
+      { label: 'Location', value: 'Clay House' },
     ]);
     expect(JSON.stringify(needsYou)).not.toContain('SECRET');
   });

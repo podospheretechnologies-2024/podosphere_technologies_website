@@ -40,6 +40,7 @@ export function ChangeLogTab() {
     <Panel title="Change log">
       <p className="text-muted-foreground text-xs">
         Log every change made in Ads Manager or on the store, so the daily check can judge it the next day.
+        The client reads &quot;Where&quot; and &quot;What changed&quot; in the daily and weekly report under &quot;What we improved&quot;. &quot;Why&quot; stays in the team.
       </p>
       <div className="grid gap-2 md:grid-cols-3">
         <Input value={place} onChange={(e) => setPlace(e.target.value)} placeholder="Campaign / ad set / ad / page" aria-label="Where" />

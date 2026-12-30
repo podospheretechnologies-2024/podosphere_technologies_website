@@ -1,11 +1,14 @@
 import 'server-only';
 import { decrypt } from '@/shared/lib/crypto';
 import { prisma } from '@/shared/lib/prisma';
-import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
-import type { AdsLeadForm, AdsLeadFormPage } from '../../types/ads';
+import type { AdsLeadForm, AdsLeadFormPage, AdsLeadFormsResult } from '../../types/ads';
 import { GraphApiError, graphGetAll } from '../integrations/providers/meta/graph-client';
-import { adsGraphConfig } from './ads.service';
+import { readSaved, savedOrLoad } from '../saved-answers/saved-answer';
+import { adsGraphConfig } from './ads-graph';
+import { scopedAccount, type AdsReadOptions } from './ads-read';
+import { afterResponse, metaRef } from './ads-sync';
 
 interface AccountOwner {
   organizationId: string;
@@ -61,31 +64,59 @@ async function formsOfPage(page: {
   }));
 }
 
-/** Lead forms of the client's connected Facebook Pages. One Page that fails does not hide the others. */
+type SavedForms = { pages: AdsLeadFormPage[] };
+type PageRow = { internalId: string; name: string; accessToken: string };
+
+/** One Page that fails does not hide the others, and keeps the forms we knew. */
+async function readForms(pages: PageRow[], saved: SavedForms | null): Promise<SavedForms> {
+  return {
+    pages: await Promise.all(
+      pages.map(async (page): Promise<AdsLeadFormPage> => {
+        const row = { pageId: page.internalId, pageName: page.name };
+        try {
+          return { ...row, forms: await formsOfPage(page), error: null };
+        } catch (error) {
+          const known = saved?.pages.find((item) => item.pageId === page.internalId);
+          return { ...row, forms: known?.forms ?? [], error: readError(error) };
+        }
+      })
+    ),
+  };
+}
+
+/** Lead forms of the client's connected Facebook Pages, from our database. */
 export async function adsLeadForms(
   scope: ClientScope,
-  accountId: string
-): Promise<AdsLeadFormPage[]> {
-  const account = await prisma.adAccount.findFirst({
-    where: { externalId: accountId, ...scopeWhere(scope) },
-    select: { organizationId: true, customerId: true },
-  });
-  if (!account) throw new HttpError(404, 'Ad account not found in this workspace');
+  accountId: string,
+  options: AdsReadOptions = {}
+): Promise<AdsLeadFormsResult> {
+  const account = await scopedAccount(scope, accountId);
   const pages = await prisma.socialIntegration.findMany({
     where: pagesOf(account),
     select: PAGE_FIELDS,
     orderBy: { name: 'asc' },
   });
-  return Promise.all(
-    pages.map(async (page) => {
-      const row = { pageId: page.internalId, pageName: page.name };
-      try {
-        return { ...row, forms: await formsOfPage(page), error: null };
-      } catch (error) {
-        return { ...row, forms: [], error: readError(error) };
-      }
-    })
-  );
+  if (pages.length === 0) return { pages: [], readAt: null, refreshing: false, notice: null };
+  const ref = metaRef(account, 'lead_forms');
+  const { payload: saved } = await readSaved<SavedForms>(ref);
+  const known = new Map(saved?.pages.map((page) => [page.pageId, page]));
+  const incomplete = pages.some(({ internalId }) => known.get(internalId)?.error !== null);
+  const { answer, info } = await savedOrLoad<SavedForms>(ref, () => readForms(pages, saved), {
+    source: 'Meta',
+    // A Page that is new here, or that failed, is not left like that for a day.
+    ...(incomplete ? { maxAgeMs: 0 } : {}),
+    later: afterResponse,
+    ...options,
+  });
+  // The Pages of the client now: one that moved to another client is never shown from the saved answer.
+  const read = new Map(answer.payload.pages.map((page) => [page.pageId, page]));
+  return {
+    pages: pages.flatMap((page) => {
+      const forms = read.get(page.internalId);
+      return forms ? [{ ...forms, pageName: page.name }] : [];
+    }),
+    ...info,
+  };
 }
 
 /** Refuses a Page of another client and a form that is not on that Page or not active. */

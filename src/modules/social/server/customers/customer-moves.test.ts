@@ -8,6 +8,9 @@ vi.mock('./channel-mapping', () => ({
   countChannelRows: vi.fn(),
   moveChannelRows: vi.fn(),
 }));
+vi.mock('../creators/creator-removal.service', () => ({
+  creatorRemovalService: { forgetClient: vi.fn() },
+}));
 vi.mock('../billing/plan.service', () => ({
   planService: {
     assertClientCapacity: vi.fn(),
@@ -31,6 +34,7 @@ vi.mock('@/shared/lib/prisma', () => {
     socialIntegration: model(),
     adAccount: model(),
     socialGoogleAdsAccount: model(),
+    socialReviewCard: { deleteMany: vi.fn() },
   };
   prisma.$transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma));
   return { prisma };
@@ -190,6 +194,18 @@ describe('moving a channel or ad account from another client', () => {
     await expect(customerService.bulkAssign(ORG, { groups, force: true })).resolves.toEqual({
       created: 2,
       moved: 2,
+    });
+  });
+});
+
+describe('deleting a client', () => {
+  it('takes the reviews of their customers along, of this client only', async () => {
+    vi.clearAllMocks();
+    db.socialCustomer.findFirst.mockResolvedValue({ id: 'old', name: 'Francoleone' });
+    db.socialIntegration.findMany.mockResolvedValue([]);
+    await customerService.softDeleteClient(ORG, 'old');
+    expect(db.socialReviewCard.deleteMany).toHaveBeenCalledExactlyOnceWith({
+      where: { organizationId: ORG, customerId: 'old' },
     });
   });
 });

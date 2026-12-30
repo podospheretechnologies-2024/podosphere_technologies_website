@@ -1,7 +1,7 @@
 import 'server-only';
 import { z } from 'zod';
 import { channelOptionsSchema } from '../../config/channel-options';
-import { MEDIA_FORMATS } from '../../config/media';
+import { MEDIA_ALT_TEXT_MAX_LENGTH, MEDIA_FORMATS } from '../../config/media';
 import {
   POST_CONTENT_MAX_LENGTH,
   POST_LIST_FILTER_VALUES,
@@ -34,6 +34,19 @@ const threadItemSchema = z.object({
   mediaIds: z.array(z.string().min(1)).max(POST_MAX_MEDIA, 'Too many media files').default([]),
   /** Post, reel or story, by media id. Left out, the format in the library is used. */
   mediaFormats: z.record(z.string(), z.enum(MEDIA_FORMATS)).optional(),
+  /** Alt text by media id; empty for none. It belongs to this post, not to the library. */
+  mediaAlts: z
+    .record(
+      z.string(),
+      z
+        .string()
+        .trim()
+        .max(
+          MEDIA_ALT_TEXT_MAX_LENGTH,
+          `The alt text can have at most ${MEDIA_ALT_TEXT_MAX_LENGTH} characters`
+        )
+    )
+    .optional(),
   delay: z.number().int().min(0).max(10_080).default(0),
 });
 

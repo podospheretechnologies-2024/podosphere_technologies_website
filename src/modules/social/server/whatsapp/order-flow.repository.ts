@@ -89,6 +89,7 @@ export const orderFlowRepository = {
       onlyIf?: OrderFlowOnlyIf | Record<string, never>;
       variableMap?: OrderFlowVariableMap | Record<string, never>;
       stopIf?: OrderFlowStopIf;
+      cancelOnNo?: boolean;
     }
   ): Promise<OrderFlowRow> {
     return prisma.socialWhatsAppOrderFlow.update({
@@ -103,6 +104,7 @@ export const orderFlowRepository = {
         ...(data.variableMap !== undefined
           ? { variableMap: data.variableMap as Prisma.InputJsonValue }
           : {}),
+        ...(data.cancelOnNo !== undefined ? { cancelOnNo: data.cancelOnNo } : {}),
         ...(data.stopIf !== undefined ? { stopIf: data.stopIf as Prisma.InputJsonValue } : {}),
       },
     });

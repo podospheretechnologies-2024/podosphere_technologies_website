@@ -137,13 +137,13 @@ export async function insightsSummary(
     opts.includeAds
       ? prisma.socialGoogleAdsConnection.findUnique({
           where: { organizationId },
-          select: { lastError: true, lastSyncedAt: true },
+          select: { lastError: true },
         })
       : Promise.resolve(null),
     opts.includeAds
       ? prisma.socialGoogleAdsAccount.findMany({
           where: owned,
-          select: { customerId: true, currency: true },
+          select: { id: true, customerId: true, currency: true },
           orderBy: { name: 'asc' },
         })
       : Promise.resolve([]),
@@ -259,7 +259,19 @@ export async function insightsSummary(
 
   const adAccountIds = adAccounts.map((a) => a.id);
   const channelIds = channels.map((c) => c.id);
-  const [adSums, adSyncs, followerRows, channelSums] = await Promise.all([
+  const [googleReads, adSums, adSyncs, followerRows, channelSums] = await Promise.all([
+    googleAccounts.length
+      ? prisma.socialSavedAnswer.findMany({
+          where: {
+            organizationId,
+            provider: 'google_ads',
+            accountId: { in: googleAccounts.map((a) => a.id) },
+            kind: 'sync',
+            key: 'numbers',
+          },
+          select: { accountId: true, readAt: true },
+        })
+      : Promise.resolve([]),
     adAccountIds.length
       ? prisma.adInsightDaily.groupBy({
           by: ['adAccountId'],
@@ -305,6 +317,7 @@ export async function insightsSummary(
   const accountsByClient = byKey(adAccounts, (a) => a.customerId);
   const adSumByAccount = new Map(adSums.map((r) => [r.adAccountId, r]));
   const adSyncByAccount = new Map(adSyncs.map((r) => [r.adAccountId, r._max.fetchedAt]));
+  const googleReadByAccount = new Map(googleReads.map((r) => [r.accountId, r]));
   const channelsByClient = byKey(channels, (c) => c.customerId);
   const followersByChannel = new Map(followerRows.map((r) => [r.integrationId, r]));
   const sumsByChannel = byKey(channelSums, (r) => r.integrationId);
@@ -388,10 +401,19 @@ export async function insightsSummary(
           : `No Google Ads account is linked to ${clientName}.`,
       error: loginError,
     }[state];
+    const reads = linked.map((a) => googleReadByAccount.get(a.id));
+    const readAt = reads.map((r) => r?.readAt ?? null);
     return {
       state,
       reason,
-      lastSyncedAt: accounts > 0 ? (googleConnection?.lastSyncedAt?.toISOString() ?? null) : null,
+      // The oldest one, and nothing while one of them was never read.
+      lastSyncedAt: readAt.some((at) => at === null)
+        ? null
+        : (readAt
+            .map((at) => at!.toISOString())
+            .sort()
+            .at(0) ?? null),
+      // The numbers come from the growth overview: it reads older days itself, or says what is missing.
       savedFrom: null,
       accounts,
       currency: linked[0]?.currency ?? null,

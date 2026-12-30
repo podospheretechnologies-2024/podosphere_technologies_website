@@ -8,6 +8,7 @@ import {
   INTEGRATION_QUEUE_NAME,
 } from './integration.queue';
 import { prisma } from '@/shared/lib/prisma';
+import { postSalesRepository } from '../post-sales/post-sales.repository';
 
 async function processDataDeletion(integrationId: string) {
   console.log(`[integration-worker] Deleting data for integration ${integrationId}...`);
@@ -18,6 +19,7 @@ async function processDataDeletion(integrationId: string) {
   });
   // Hard delete to fulfill Meta data deletion requirements
   await prisma.$transaction([
+    ...(await postSalesRepository.forgetChannel(integrationId)),
     prisma.socialPostError.deleteMany({ where: { post: { integrationId } } }),
     prisma.socialTagsOnPosts.deleteMany({ where: { post: { integrationId } } }),
     prisma.socialPost.deleteMany({ where: { integrationId } }),
@@ -33,6 +35,13 @@ async function processDataDeletion(integrationId: string) {
               organizationId: channel.organizationId,
               accountId: channel.internalId,
               object: channel.providerIdentifier === 'instagram' ? 'instagram' : 'page',
+            },
+          }),
+          // Reviews picked from this channel's comments and messages.
+          prisma.socialReviewCard.deleteMany({
+            where: {
+              organizationId: channel.organizationId,
+              inboxMessage: { thread: { channelInternalId: channel.internalId } },
             },
           }),
         ]

@@ -1,3 +1,7 @@
+import {
+  FILES_BACKUP_QUEUE_NAME,
+  getFilesBackupQueue,
+} from '@/modules/admin/server/files-backup.queue';
 import { getAdsQueue, ADS_QUEUE_NAME } from '@/modules/social/server/ads/ads.queue';
 import { getAlertQueue, ALERT_QUEUE_NAME } from '@/modules/social/server/alerts/alert.queue';
 import {
@@ -12,10 +16,15 @@ import {
   AI_MEDIA_QUEUE_NAME,
   getAiMediaQueue,
 } from '@/modules/social/server/ai-media/ai-media.queue';
+import { AI_TEAM_QUEUE_NAME, getAiTeamQueue } from '@/modules/social/server/ai-team/team.queue';
 import {
   getWeeklyPlanQueue,
   AI_WEEKLY_PLAN_QUEUE_NAME,
 } from '@/modules/social/server/ai/weekly-plan.queue';
+import {
+  getGoogleAdsQueue,
+  GOOGLE_ADS_QUEUE_NAME,
+} from '@/modules/social/server/google-ads/google-ads.queue';
 import {
   getGoogleSheetsQueue,
   GOOGLE_SHEETS_QUEUE_NAME,
@@ -126,26 +135,23 @@ async function getQueueDepths(): Promise<Record<string, JobCounts>> {
     [REPORT_QUEUE_NAME, getReportQueue()],
     [AI_WEEKLY_PLAN_QUEUE_NAME, getWeeklyPlanQueue()],
     [AI_MEDIA_QUEUE_NAME, getAiMediaQueue()],
+    [AI_TEAM_QUEUE_NAME, getAiTeamQueue()],
     [GROWTH_QUEUE_NAME, getGrowthQueue()],
     [ORDER_FLOW_QUEUE_NAME, getOrderFlowQueue()],
+    [GOOGLE_ADS_QUEUE_NAME, getGoogleAdsQueue()],
     [GOOGLE_SHEETS_QUEUE_NAME, getGoogleSheetsQueue()],
     [PODOCRM_PING_QUEUE_NAME, getPodoCrmPingQueue()],
     [INBOX_QUEUE_NAME, getInboxQueue()],
     [META_EVENT_QUEUE_NAME, getMetaEventQueue()],
     [OPS_PORTAL_QUEUE_NAME, getOpsPortalQueue()],
     [TREND_QUEUE_NAME, getTrendQueue()],
+    [FILES_BACKUP_QUEUE_NAME, getFilesBackupQueue()],
   ] as const;
 
   const counts: Record<string, JobCounts> = {};
   await Promise.all(
     entries.map(async ([name, queue]) => {
-      const raw = await queue.getJobCounts(
-        'waiting',
-        'active',
-        'delayed',
-        'failed',
-        'completed'
-      );
+      const raw = await queue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed');
       counts[name] = {
         waiting: raw.waiting ?? 0,
         active: raw.active ?? 0,

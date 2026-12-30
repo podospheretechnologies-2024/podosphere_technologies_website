@@ -106,6 +106,7 @@ describe('the last 30 days are the same days on every page', () => {
   });
 
   it('client portal Ads', async () => {
+    db.socialSyncState.findMany.mockResolvedValueOnce([{ adAccountId: 'acc' }]);
     const ads = await portalAdsService.summary(SESSION);
     expect(ads).toMatchObject({ since: '2026-12-03', until: '2027-01-01' });
     expect(adDates()).toEqual([THIRTY, THIRTY]);

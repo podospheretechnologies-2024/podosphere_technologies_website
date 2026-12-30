@@ -2,6 +2,7 @@
 
 import {
   Bold,
+  Captions,
   Check,
   ChevronDown,
   ChevronUp,
@@ -16,17 +17,31 @@ import {
   Video,
   Wand2,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { AI_MEDIA_PAGE } from '../../../config/ai-media';
-import { MEDIA_FORMAT_OPTIONS, type MediaFormat } from '../../../config/media';
+import {
+  MEDIA_ALLOWED_MIME_TYPES,
+  MEDIA_FORMAT_OPTIONS,
+  type MediaFormat,
+} from '../../../config/media';
 import { POST_MAX_MEDIA } from '../../../config/posts';
 import { withPostFormat } from '../../../lib/post-media';
 import type { PostMedia } from '../../../types/post';
 import { ProviderMark } from '../../channels/provider-mark';
+import { AttachMenu } from '../../upload/attach-menu';
+import { AltTextFields } from './alt-text-fields';
 import { GeneratePostFromSheetsDialog } from './generate-post-from-sheets-dialog';
 import { MediaPicker } from './media-picker';
 import { MediaStrip } from './media-strip';
+
+/** Heavy (video, fonts), so it is loaded when it is opened. */
+const VideoEditorDialog = dynamic(
+  () => import('../../video-editor/video-editor-dialog').then((module) => module.VideoEditorDialog),
+  { ssr: false }
+);
 
 export interface ThreadItemDraft {
   key: string;
@@ -55,8 +70,14 @@ interface ThreadItemEditorProps {
   canMoveUp?: boolean;
   canMoveDown?: boolean;
   onChange: (item: ThreadItemDraft) => void;
+  /** Files of this computer for this item. */
+  onFiles: (files: File[]) => void;
+  /** PDFs go to the client's documents, as a post cannot have them. */
+  onPdfs: (files: File[]) => void;
   /** Tells how long a video is, once the browser has read it. */
   onVideoLength?: (mediaId: string, seconds: number) => void;
+  /** Somebody typed another alt text for this post. */
+  onAlt?: (mediaId: string, alt: string) => void;
   onRemove?: () => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
@@ -280,20 +301,23 @@ export function ThreadItemEditor({
   canMoveUp,
   canMoveDown,
   onChange,
+  onFiles,
+  onPdfs,
   onVideoLength,
+  onAlt,
   onRemove,
   onMoveUp,
   onMoveDown,
 }: ThreadItemEditorProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  /** The video that gets music or subtitles. */
+  const [editing, setEditing] = useState<PostMedia | null>(null);
   const [delayOpen, setDelayOpen] = useState(false);
   const [limitsOpen, setLimitsOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [generateOpen, setGenerateOpen] = useState(false);
   const [customDelay, setCustomDelay] = useState(
-    item.delay > 0 && !DELAY_PRESETS.some((p) => p.minutes === item.delay)
-      ? String(item.delay)
-      : ''
+    item.delay > 0 && !DELAY_PRESETS.some((p) => p.minutes === item.delay) ? String(item.delay) : ''
   );
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const delayRef = useRef<HTMLDivElement>(null);
@@ -305,7 +329,8 @@ export function ThreadItemEditor({
   const withinLimit = maxLength === null || length <= maxLength;
   const isCarousel = item.media.length > 1;
   const mediaFormat: MediaFormat = withPostFormat(item.media)[0]?.format ?? 'post';
-  const hasVideo = item.media.some((entry) => entry.type === 'video');
+  const videos = item.media.filter((entry) => entry.type === 'video');
+  const hasVideo = videos.length > 0;
 
   function setMediaFormat(format: MediaFormat) {
     onChange({
@@ -387,7 +412,7 @@ export function ThreadItemEditor({
   }
 
   return (
-    <div className="flex gap-2">
+    <div className="flex gap-2" data-post-item={item.key}>
       <div className="border-border bg-surface-muted/20 min-w-0 flex-1 overflow-hidden rounded-xl border">
         <textarea
           ref={textareaRef}
@@ -450,21 +475,52 @@ export function ThreadItemEditor({
               onChange={(media) => onChange({ ...item, media: withPostFormat(media) })}
               onVideoLength={onVideoLength}
             />
+            {onAlt && <AltTextFields media={item.media} onChange={onAlt} />}
+            {videos.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {videos.map((video) => (
+                  <Button
+                    key={video.id}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setEditing(video)}
+                  >
+                    <Captions className="size-3.5" />
+                    {isCarousel
+                      ? `Music & subtitles on slide ${item.media.indexOf(video) + 1}`
+                      : 'Music & subtitles'}
+                  </Button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         <div className="border-border flex flex-wrap items-center gap-1.5 border-t px-2 py-2">
+          <AttachMenu
+            text="Upload"
+            choices={[
+              {
+                kind: 'media',
+                label: 'Photos and videos',
+                accept: MEDIA_ALLOWED_MIME_TYPES.join(','),
+                onFiles,
+              },
+              {
+                kind: 'document',
+                label: 'Document (PDF)',
+                accept: 'application/pdf,.pdf',
+                onFiles: onPdfs,
+              },
+            ]}
+          />
           <ToolbarButton
             label="Insert Media"
             icon={<ImagePlus className="size-3.5" />}
             onClick={() => setPickerOpen(true)}
             disabled={item.media.length >= POST_MAX_MEDIA}
           />
-          <ToolbarButton
-            label="Design Media"
-            icon={<Wand2 className="size-3.5" />}
-            disabled
-          />
+          <ToolbarButton label="Design Media" icon={<Wand2 className="size-3.5" />} disabled />
           <ToolbarButton
             label="Generate Post"
             icon={<Sheet className="size-3.5" />}
@@ -562,10 +618,7 @@ export function ThreadItemEditor({
                     {channelLimits.map((channel) => {
                       const over = length > channel.maxLength;
                       return (
-                        <li
-                          key={channel.id}
-                          className="flex items-center gap-2 px-3 py-2 text-xs"
-                        >
+                        <li key={channel.id} className="flex items-center gap-2 px-3 py-2 text-xs">
                           <ProviderMark
                             identifier={channel.providerIdentifier}
                             name={channel.providerName}
@@ -703,6 +756,7 @@ export function ThreadItemEditor({
         open={pickerOpen}
         alreadySelected={item.media}
         clientId={clientId}
+        onPdfs={onPdfs}
         onClose={() => setPickerOpen(false)}
         onInsert={(media) => {
           const additions = media.filter(
@@ -715,6 +769,21 @@ export function ThreadItemEditor({
           onChange({ ...item, media: withPostFormat([...item.media, ...additions]) });
         }}
       />
+
+      {editing && (
+        <VideoEditorDialog
+          open
+          media={editing}
+          caption={item.content}
+          onClose={() => setEditing(null)}
+          onSaved={(saved) =>
+            onChange({
+              ...item,
+              media: item.media.map((entry) => (entry.id === editing.id ? saved : entry)),
+            })
+          }
+        />
+      )}
 
       <GeneratePostFromSheetsDialog
         open={generateOpen}

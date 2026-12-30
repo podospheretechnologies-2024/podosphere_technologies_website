@@ -87,3 +87,47 @@ it('does not pause for high usage when the caller has a time limit', async () =>
   vi.unstubAllGlobals();
   pause.mockRestore();
 });
+
+it('pauses for the usage of an ad account and of its reports, and not below 75 percent', async () => {
+  const pause = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void) => {
+    run();
+    return 0;
+  }) as never);
+  const read = async (name: string, value: string) => {
+    pause.mockClear();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ id: '1' }, { headers: { [name]: value } }))
+    );
+    await graphGet({ version: 'v1' }, '1', 'token');
+    return pause.mock.calls.length;
+  };
+  expect(await read('x-ad-account-usage', '{"acc_id_util_pct":80.5}')).toBe(1);
+  expect(await read('x-fb-ads-insights-throttle', '{"app_id_util_pct":90}')).toBe(1);
+  expect(await read('x-fb-ads-insights-throttle', '{"acc_id_util_pct":100}')).toBe(1);
+  expect(await read('x-business-use-case-usage', '{"1":[{"total_time":76}]}')).toBe(1);
+  expect(await read('x-ad-account-usage', '{"acc_id_util_pct":74}')).toBe(0);
+  expect(await read('x-ad-account-usage', 'odd')).toBe(0);
+  vi.unstubAllGlobals();
+  pause.mockRestore();
+});
+
+it('says how long a limit lasts, when Meta says it', async () => {
+  const limit = (headers: Record<string, string>) => {
+    const error = { message: 'too many calls', code: 80004 };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error }, { status: 400, headers }))
+    );
+    return graphGet({ version: 'v1' }, '1', 'token').catch((failure: GraphApiError) => failure);
+  };
+  const usage = {
+    '1': [{ estimated_time_to_regain_access: 3 }],
+    '2': [{ call_count: 100, estimated_time_to_regain_access: 12 }],
+  };
+  expect(await limit({ 'x-business-use-case-usage': JSON.stringify(usage) })).toMatchObject({
+    regainMs: 12 * 60_000,
+  });
+  expect(await limit({})).toMatchObject({ code: 80004, regainMs: undefined });
+  vi.unstubAllGlobals();
+});

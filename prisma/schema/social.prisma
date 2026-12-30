@@ -129,6 +129,12 @@ model SocialCustomer {
   autoPlanImages         Boolean @default(false) @map("auto_plan_images")
   /// Client approval: null = off. A post made after this moment is only published once it is APPROVED.
   clientApprovalSince    DateTime? @map("client_approval_since")
+  /// Remind the client by email and in their Chat tab while posts wait for their approval.
+  approvalReminderEnabled Boolean   @default(false) @map("approval_reminder_enabled")
+  /// When the last such reminder was claimed. Setting it is the lock, so none is sent twice.
+  approvalReminderLastAt  DateTime? @map("approval_reminder_last_at")
+  /// The AI team works for this client. Off = its page, its jobs and its costs do not exist here.
+  aiTeamEnabled           Boolean   @default(false) @map("ai_team_enabled")
   /// Off = the client's WhatsApp keyword rules answer nobody. The rules stay stored.
   whatsappAutoReplyEnabled Boolean @default(false) @map("whatsapp_auto_reply_enabled")
   /// Client id in the agency's Operations portal when the two are linked (unique per organization).
@@ -147,14 +153,18 @@ model SocialCustomer {
   media                 SocialMedia[]
   brandKits             SocialBrandKit[]
   writingRules          SocialWritingRule[]
+  reviewCards           SocialReviewCard[]
   campaignThemes        SocialCampaignTheme[]
   postSuggestions       SocialPostSuggestion[]
+  teamJobs              SocialAiTeamJob[]
+  competitorSites       SocialCompetitorSite[]
   aiMediaJobs           SocialAiMediaJob[]
   aiConsents            SocialAiConsent[]
   trendItems            SocialTrendItem[]
   trendSources          SocialTrendSource[]
   trendMarks            SocialTrendMark[]
   trendIdeaSets         SocialTrendIdeaSet[]
+  youtubeTopic        SocialYouTubeTopic?
   aiSettings            SocialAiSettings[]
   inboxThreads          SocialInboxThread[]
   leads                 SocialLead[]
@@ -177,11 +187,13 @@ model SocialCustomer {
   shortLinks            SocialShortLink[]
   hashtagGroups         SocialHashtagGroup[]
   bioPages              SocialBioPage[]
+  bioItems              SocialBioItem[]
   portalRequests        SocialPortalRequest[]
   clientMessages        SocialClientMessage[]
   clientDocuments       SocialClientDocument[]
   teamChats             SocialTeamChat[]
   clientMessageReads    SocialClientMessageRead[]
+  approvalReminders     SocialApprovalReminder[]
   opsClients            OpsClient[]
   inboxAutoSettings     SocialInboxAutoSettings?
   inboxAutoRules        SocialInboxAutoRule[]
@@ -384,6 +396,14 @@ model SocialShortLink {
   utmTerm        String?   @db.VarChar(120)
   utmContent     String?   @db.VarChar(120)
   clicks         Int       @default(0)
+  /// Set on a link that belongs to one post (sales per post): `SocialPost.group` and the channel.
+  postGroup      String?
+  integrationId  String?
+  /// "post" (in the published text) | "bio" | "dm" | "creator" (Creator desk, without a post).
+  /// Null on a link made by hand.
+  kind           String?   @db.VarChar(8)
+  /// Goes to the store as utm_content=pp-<trackKey>, so an order can be matched to the post.
+  trackKey       String?   @unique @db.VarChar(12)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   deletedAt      DateTime?
@@ -393,6 +413,7 @@ model SocialShortLink {
 
   @@index([organizationId])
   @@index([organizationId, customerId])
+  @@index([postGroup, integrationId])
   @@map("social_short_links")
 }
 
@@ -430,6 +451,12 @@ model SocialBioPage {
   theme          String    @default("light") @db.VarChar(20)
   published      Boolean   @default(false)
   views          Int       @default(0)
+  /// Own colours, font, logo and cover (BioLook in types/bio.ts). Null = the theme above.
+  look           Json?
+  /// Order of the blocks on the page (BioBlock[]). Null = the usual order.
+  layout         Json?
+  /// Asks search engines to leave the page out.
+  noindex        Boolean   @default(true)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   deletedAt      DateTime?
@@ -437,6 +464,7 @@ model SocialBioPage {
   organization Organization    @relation(fields: [organizationId], references: [id])
   customer     SocialCustomer? @relation(fields: [customerId], references: [id])
   links        SocialBioLink[]
+  items        SocialBioItem[]
 
   @@index([organizationId])
   @@index([organizationId, customerId])
@@ -458,6 +486,56 @@ model SocialBioLink {
 
   @@index([bioPageId])
   @@map("social_bio_links")
+}
+
+enum SocialBioItemKind {
+  PRODUCT
+  POST
+}
+
+/// A product card or a "Shop the post" tile on a link-in-bio page. Clicks are tracked via /bi/[id].
+/// Name, picture and price are what Shopify said at `priceCheckedAt`, never what a browser sent.
+model SocialBioItem {
+  id             String            @id @default(uuid())
+  bioPageId      String
+  organizationId String
+  customerId     String?
+  kind           SocialBioItemKind
+  position       Int               @default(0)
+  clicks         Int               @default(0)
+  /// Shopify ids. A post tile has them when it sells a product, else only a `targetUrl`.
+  productId      String?           @db.VarChar(64)
+  variantId      String?           @db.VarChar(64)
+  /// SocialPost.group of a published post, for a post tile.
+  postGroup      String?           @db.VarChar(191)
+  targetUrl      String            @db.VarChar(2048)
+  title          String            @db.VarChar(255)
+  /// Photo of the product. A post tile shows it only when it has neither of the next two.
+  imageUrl       String?           @db.VarChar(2048)
+  /// The post's own picture; null for a video, whose file has no cover.
+  postImageUrl   String?           @db.VarChar(2048)
+  /// Picture from the media library that somebody chose for a post tile.
+  coverUrl       String?           @db.VarChar(2048)
+  price          Decimal?          @db.Decimal(14, 2)
+  /// Other variants cost more, so the page says "From".
+  priceFrom      Boolean           @default(false)
+  compareAtPrice Decimal?          @db.Decimal(14, 2)
+  currency       String?           @db.VarChar(3)
+  /// In stock.
+  available      Boolean           @default(true)
+  /// Off when the shop no longer sells the product: the page leaves the item out.
+  active         Boolean           @default(true)
+  priceCheckedAt DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  bioPage      SocialBioPage   @relation(fields: [bioPageId], references: [id], onDelete: Cascade)
+  organization Organization    @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer? @relation(fields: [customerId], references: [id])
+
+  @@index([bioPageId, position])
+  @@index([organizationId, customerId])
+  @@map("social_bio_items")
 }
 
 // Canned inbox replies (agency-wide when customerId is null, or per client).
@@ -649,6 +727,79 @@ model SocialPostSuggestion {
   @@unique([customerId, group])
   @@index([organizationId])
   @@map("social_post_suggestions")
+}
+
+enum SocialAiTeamJobKind {
+  RESEARCH
+  MAKE
+  REVIEW
+  MESSAGE
+}
+
+enum SocialAiTeamJobStatus {
+  QUEUED
+  RUNNING
+  /// No AI key: the material is in the next work file.
+  NEEDS_ANSWER
+  READY
+  ACCEPTED
+  FAILED
+}
+
+/// One piece of work of the AI team (server/ai-team). The newest job of a subject is the one on
+/// screen; it has the activeKey. Older ones stay as history.
+model SocialAiTeamJob {
+  id             String                @id @default(uuid())
+  organizationId String
+  customerId     String
+  kind           SocialAiTeamJobKind
+  /// Post group for MAKE and REVIEW, 'research' or 'client' for the others.
+  subject        String
+  status         SocialAiTeamJobStatus @default(QUEUED)
+  activeKey      String?               @unique @db.VarChar(255)
+  /// What the person asked for (types in server/ai-team/team-jobs.ts).
+  request        Json
+  /// Instructions and input as the AI gets them, so that a work file says the same.
+  material       Json?
+  /// MadePost, PostReview, TeamResearch or TeamMessage (types/ai-team.ts).
+  output         Json?
+  note           String?               @db.VarChar(500)
+  /// Hash of the text it was made for.
+  textKey        String?               @db.VarChar(16)
+  /// "ai", "file" or "rules".
+  source         String?               @db.VarChar(8)
+  createdById    String?
+  decidedById    String?
+  decidedAt      DateTime?
+  startedAt      DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([organizationId])
+  @@index([customerId, kind, status])
+  @@map("social_ai_team_jobs")
+}
+
+/// Website of a competitor that the AI team reads. Instagram names are in SocialCompetitor.
+model SocialCompetitorSite {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  name           String
+  url            String   @db.VarChar(500)
+  /// The host, so that a site is there once per client.
+  host           String
+  createdAt      DateTime @default(now())
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@unique([customerId, host])
+  @@index([organizationId])
+  @@map("social_competitor_sites")
 }
 
 enum SocialWritingRuleStatus {
@@ -889,6 +1040,51 @@ model SocialTrendIdeaSet {
   @@map("social_trend_idea_sets")
 }
 
+// Public videos read from YouTube for the Trends page, shared by all clients. YouTube's rules: public
+// numbers may be kept for 30 days at most, so a row is read again daily and deleted after a week.
+model SocialYouTubeList {
+  id      String    @id @default(uuid())
+  /// 'chart:IN' or 'topic:<hash of the topic in lower case>'.
+  listKey String    @unique @db.VarChar(100)
+  /// YouTubeVideoItem[] (types/youtube-trend.ts), as YouTube gave them and in its order.
+  videos  Json
+  /// Last good read; null = none yet.
+  readAt  DateTime?
+  /// Last try, also a failed one.
+  triedAt DateTime
+  /// Why the last try failed.
+  note    String?   @db.VarChar(300)
+
+  @@index([triedAt])
+  @@map("social_youtube_lists")
+}
+
+// The topic a client's team follows on YouTube.
+model SocialYouTubeTopic {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String   @unique
+  topic          String   @db.VarChar(60)
+  updatedAt      DateTime @updatedAt
+
+  customer SocialCustomer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("social_youtube_topics")
+}
+
+// Searches done on YouTube per day. Google allows 100 a day for the whole app.
+model SocialYouTubeUsage {
+  /// 'YYYY-MM-DD' in US Pacific time, when Google's day starts.
+  day      String @db.VarChar(10)
+  /// 'job', 'people' (all workspaces together) or the id of one workspace.
+  who      String
+  searches Int    @default(0)
+
+  @@id([day, who])
+  @@map("social_youtube_usage")
+}
+
 // Per-client (or workspace default when customerId is null) AI provider + encrypted key.
 // Resolution order is client row -> workspace row -> .env; see ai-settings.service.ts.
 model SocialAiSettings {
@@ -961,7 +1157,7 @@ model SocialAiMediaJob {
   prompt         String              @db.Text
   /// Voice: { voiceId, style }. Clip: { seconds, shape, dialogue, dialogueLanguage, referenceMediaId }.
   options        Json
-  /// Set when the clip shows a real person; that consent must be approved.
+  /// Set when the clip shows a real person or the voice is a copy; that consent must be approved.
   consentId      String?
   /// Highest expected cost until the run is over, then the cost of what was made.
   costUsd        Decimal             @db.Decimal(10, 4)
@@ -991,14 +1187,24 @@ enum SocialAiConsentStatus {
   WITHDRAWN
 }
 
-// A real person's recorded yes to an AI video with their face. An admin listens to it first.
+enum SocialAiConsentKind {
+  PHOTO
+  VOICE
+}
+
+// A real person's recorded yes to an AI video with their face, or to a copy of their voice. An admin
+// listens to it first.
 model SocialAiConsent {
   id             String                @id @default(uuid())
+  kind           SocialAiConsentKind   @default(PHOTO)
   organizationId String
   customerId     String
   personName     String                @db.VarChar(120)
   purpose        String                @db.VarChar(300)
-  recordingKey   String                @db.VarChar(255)
+  /// A voice is copied from this same recording, so withdrawing a voice deletes the file.
+  recordingKey   String?               @db.VarChar(255)
+  /// Voice: four digits the person reads out, so an old recording cannot be used.
+  spokenCode     String?               @db.VarChar(4)
   status         SocialAiConsentStatus @default(WAITING)
   createdById    String?
   reviewedById   String?
@@ -1228,7 +1434,7 @@ model AdAccount {
   @@map("ad_accounts")
 }
 
-// Google Ads connector: one OAuth connection per organization (read-only reporting).
+// Google Ads connector: one OAuth connection per organization.
 model SocialGoogleAdsConnection {
   id              String    @id @default(uuid())
   organizationId  String    @unique
@@ -1272,6 +1478,8 @@ model SocialGoogleAdsAccount {
 
   connection SocialGoogleAdsConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
   customer   SocialCustomer?           @relation(fields: [customerId], references: [id])
+  entities   SocialGoogleAdsEntity[]
+  daily      SocialGoogleAdsDaily[]
 
   @@unique([connectionId, googleCustomerId])
   @@index([organizationId, customerId])
@@ -1405,6 +1613,29 @@ model SocialClientMessageRead {
   @@unique([customerId, readerType, readerId])
   @@index([organizationId])
   @@map("social_client_message_reads")
+}
+
+/// One automatic "posts wait for your approval" reminder to a client, written before it is sent.
+model SocialApprovalReminder {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  /// pending | sent | failed. A pending one may have been sent, so only a failed one is not counted.
+  status         String   @default("pending") @db.VarChar(16)
+  /// How many posts waited.
+  waiting        Int
+  /// Portal logins it was emailed to.
+  emails         Int      @default(0)
+  /// It is also a line in the client's Chat tab.
+  chat           Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, createdAt])
+  @@index([organizationId])
+  @@map("social_approval_reminders")
 }
 
 enum SocialTeamChatKind {
@@ -1568,6 +1799,11 @@ model AdEntity {
   learningStatus String?
   /// Ad sets only: last significant edit, when Meta last restarted learning.
   learningSince  DateTime?
+  /// The rest of what the Ads page shows (dates, bid strategy, targeting, creative), never Meta's raw
+  /// answer. Null = not read in this form yet. See `AdEntityDetails`.
+  details     Json?
+  /// Start of the read, or the moment of a change made here, that these values come from.
+  readAt      DateTime? @map("read_at")
   updatedAt   DateTime @updatedAt
 
   @@unique([adAccountId, externalId])
@@ -1577,8 +1813,9 @@ model AdEntity {
 model AdInsightDaily {
   id          String   @id @default(uuid())
   adAccountId String
+  /// campaign | adset | ad | account. Always choose one: "account" is Meta's own total of the same money.
   level       String
-  entityId    String // externalId of campaign / adset / ad
+  entityId    String // externalId of campaign / adset / ad, "act_…" for account
   date        DateTime @db.Date
   spend       Decimal  @db.Decimal(14, 2)
   impressions BigInt
@@ -1593,6 +1830,16 @@ model AdInsightDaily {
   frequency   Decimal? @db.Decimal(8, 4)
   ctr         Decimal? @db.Decimal(8, 4)
   cpc         Decimal? @db.Decimal(14, 4)
+  /// The next nine: null = this day was not read again since they were added.
+  linkClicks       Int? @map("link_clicks")
+  outboundClicks   Int? @map("outbound_clicks")
+  landingPageViews Int? @map("landing_page_views")
+  conversations    Int? @map("conversations")
+  thruPlays        Int? @map("thru_plays")
+  video25          Int? @map("video_25")
+  video50          Int? @map("video_50")
+  video75          Int? @map("video_75")
+  video100         Int? @map("video_100")
   fetchedAt   DateTime @updatedAt
 
   @@unique([level, entityId, date])
@@ -1607,6 +1854,8 @@ model SocialCompetitor {
   name           String
   platform       String // "instagram" or "facebook"
   externalId     String // The public ID or Username of the competitor
+  /// Why the last read gave nothing, e.g. a personal account. Null after a good read.
+  lastReadError  String?  @db.VarChar(300)
   createdAt      DateTime @default(now())
 
   snapshots CompetitorSnapshot[]
@@ -1738,16 +1987,22 @@ model SocialInboxMessage {
   direction  String
   body       String    @db.Text
   externalId String?
-  // Set when this inbound comment is hidden on Meta (is_hidden=true).
+  // Comments: the post it was written under, as Meta names it. Null when Meta did not say.
+  postExternalId String? @map("post_external_id") @db.VarChar(191)
+  // Set when this inbound comment is hidden or deleted on Meta.
   hiddenAt   DateTime?
   // 'comment' | 'dm': one person's comments and direct messages share a chat. Null on old rows.
   kind       String?   @db.VarChar(16)
   // Who wrote an outbound message: 'team' | 'auto' | 'client'. Null on inbound and old rows.
   sentBy     String?   @map("sent_by") @db.VarChar(16)
   senderName String?   @map("sender_name") @db.VarChar(120)
+  // Pictures, videos and files: InboxMediaItem[] (types/inbox.ts). Null = none, or an older row that
+  // only has "[Image] https://..." in its body.
+  media      Json?
   createdAt  DateTime  @default(now())
 
-  thread SocialInboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  thread      SocialInboxThread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  reviewCards SocialReviewCard[]
 
   @@index([threadId, createdAt])
   @@map("social_inbox_messages")
@@ -1819,6 +2074,8 @@ model SocialInboxAutoRule {
   active         Boolean   @default(true)
   source         String    @db.VarChar(16) // 'comment' | 'dm' | 'both'
   platform       String?   @db.VarChar(16) // null = Instagram and Facebook
+  // Only for comments under this post (its id at Meta). Null = under every post.
+  postExternalId String?   @map("post_external_id") @db.VarChar(191)
   trigger        String    @map("trigger_type") @db.VarChar(16) // 'keyword' | 'first_message' | 'any'
   keywords       Json // string[]
   when           String    @default("always") @map("when_active") @db.VarChar(16) // 'always' | 'open_hours' | 'closed_hours'
@@ -2287,23 +2544,24 @@ model SocialLeadForm {
   @@map("social_lead_forms")
 }
 
-/// Every change to a Meta ad account made from Podo Social, also the ones that failed. Never holds a token.
+/// Every change to a Meta or Google ad account made from Podo Social, also the ones that failed. Never holds a token.
 model AdChangeLog {
   id             String   @id @default(uuid())
   organizationId String
+  /// AdAccount.id, or `google:<customer id>` for a Google Ads account (that row is made anew on a reconnect)
   adAccountId    String
   /// The person who pressed the button (for support access: the support person).
   userId         String
-  /// status | budget | rename | duplicate | create_lead_campaign
+  /// status | budget | rename | duplicate | create_lead_campaign | exclude_term
   action         String   @db.VarChar(24)
-  /// campaign | adset | ad
+  /// campaign | adset | ad | ad_group (Google)
   level          String   @db.VarChar(16)
-  /// Meta id; empty when nothing was created.
+  /// Meta or Google id; empty when nothing was created.
   entityId       String
   entityName     String   @db.VarChar(512)
   before         Json
   after          Json
-  /// Objects Meta made for this change: { level, id }[].
+  /// Objects Meta or Google made for this change: { level, id }[].
   createdIds     Json?
   /// ok | failed | partial (something was left behind in Meta) | unsure (no clear answer, or never finished)
   result         String   @db.VarChar(12)
@@ -2312,4 +2570,87 @@ model AdChangeLog {
 
   @@index([adAccountId, createdAt])
   @@map("ad_change_logs")
+}
+
+/// Campaigns, ad groups and ads of a Google Ads account, as last read.
+model SocialGoogleAdsEntity {
+  id           String   @id @default(uuid())
+  accountId    String   @map("account_id")
+  /// campaign | ad_group | ad
+  level        String   @db.VarChar(16)
+  /// Google's id; of an ad "<ad group id>~<ad id>"
+  externalId   String   @map("external_id") @db.VarChar(64)
+  /// Ad group of an ad, campaign of an ad group.
+  parentId     String?  @map("parent_id") @db.VarChar(64)
+  campaignId   String?  @map("campaign_id") @db.VarChar(32)
+  name         String   @db.VarChar(512)
+  /// As Google sends it: ENABLED | PAUSED | …
+  status       String   @db.VarChar(24)
+  channelType  String?  @map("channel_type") @db.VarChar(48)
+  budgetMicros BigInt?  @map("budget_micros")
+  sharedBudget Boolean? @map("shared_budget")
+  /// Ads: { headline, descriptions }
+  details      Json?
+  /// Start of the read, or the moment of a change made here, that these values come from.
+  readAt       DateTime @map("read_at")
+  updatedAt    DateTime @updatedAt
+
+  account SocialGoogleAdsAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, level, externalId])
+  @@map("social_google_ads_entities")
+}
+
+/// Google Ads numbers per day. Removed campaigns are in it, so the campaign rows add up to the account.
+model SocialGoogleAdsDaily {
+  id               String   @id @default(uuid())
+  accountId        String   @map("account_id")
+  level            String   @db.VarChar(16)
+  entityId         String   @map("entity_id") @db.VarChar(64)
+  /// Day in the time zone of the ad account.
+  date             DateTime @db.Date
+  costMicros       BigInt   @map("cost_micros")
+  impressions      BigInt
+  clicks           Int
+  /// Booked on the day of the click, so a day can still grow for up to 90 days.
+  conversions      Decimal  @db.Decimal(18, 6)
+  conversionsValue Decimal  @map("conversions_value") @db.Decimal(18, 6)
+  fetchedAt        DateTime @default(now()) @map("fetched_at")
+
+  account SocialGoogleAdsAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, level, entityId, date])
+  @@index([accountId, level, date])
+  @@map("social_google_ads_daily")
+}
+
+/// Answers of outside APIs that can't be added up from daily rows (reach of a period, a split by age,
+/// audiences, …), and how far the daily rows of an account were read (kind "sync"). Pages read from
+/// here; the API is asked at most once per row at a time. See `saved-answer.ts`.
+model SocialSavedAnswer {
+  id             String    @id @default(uuid())
+  organizationId String
+  /// meta_ads | google_ads
+  provider       String    @db.VarChar(16)
+  /// AdAccount.id or SocialGoogleAdsAccount.id. Reach a row only through an account of the client in view.
+  accountId      String    @map("account_id") @db.VarChar(36)
+  kind           String    @db.VarChar(32)
+  key            String    @default("") @db.VarChar(160)
+  /// Null = never read.
+  payload        Json?
+  /// Start of the read that gave the payload.
+  readAt         DateTime? @map("read_at")
+  /// Last try, good or bad.
+  attemptAt      DateTime? @map("attempt_at")
+  lockedUntil    DateTime? @map("locked_until")
+  /// The API said to wait until then.
+  blockedUntil   DateTime? @map("blocked_until")
+  lastError      String?   @map("last_error") @db.VarChar(500)
+  openedAt       DateTime? @map("opened_at")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([provider, accountId, kind, key])
+  @@index([openedAt])
+  @@map("social_saved_answers")
 }
