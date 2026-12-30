@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 const { swr } = vi.hoisted(() => ({ swr: vi.fn() }));
 vi.mock('swr', () => ({ default: swr }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock('../../hooks/use-client-scope', () => ({ useClientScopeKey: () => 'c1' }));
 
 import { AgencyNotifyCard } from './agency-notify-card';

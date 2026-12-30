@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useWorkspaceRole } from '../shell/workspace-role-context';
+import { ChatAssignCard } from './chat-assign-card';
 import { DeletionRequestsCard } from './deletion-requests-card';
 import { HashtagGroupsCard } from './hashtag-groups-card';
 import { OpsPortalCard } from './ops-portal-card';
@@ -12,7 +13,14 @@ import { SignaturesCard } from './signatures-card';
 import { TagsCard } from './tags-card';
 import { TemplatesCard } from './templates-card';
 
-type SettingsTab = 'sets' | 'signatures' | 'tags' | 'hashtags' | 'operations' | 'deletion';
+type SettingsTab =
+  | 'sets'
+  | 'signatures'
+  | 'tags'
+  | 'hashtags'
+  | 'assign'
+  | 'operations'
+  | 'deletion';
 
 const tabs: { id: SettingsTab; label: string; description: string }[] = [
   {
@@ -32,6 +40,11 @@ const tabs: { id: SettingsTab; label: string; description: string }[] = [
     description: 'Saved hashtag groups to drop into posts from the composer.',
   },
   {
+    id: 'assign',
+    label: 'Who gets new chats',
+    description: 'Share new chats and leads out in the team, and choose who sees them.',
+  },
+  {
     id: 'operations',
     label: 'Operations portal',
     description: 'Share clients and activity with your agency Operations portal.',
@@ -43,7 +56,7 @@ const tabs: { id: SettingsTab; label: string; description: string }[] = [
   },
 ];
 
-const ADMIN_TABS: SettingsTab[] = ['operations', 'deletion'];
+const ADMIN_TABS: SettingsTab[] = ['assign', 'operations', 'deletion'];
 
 const externalLinks = [
   { href: `${SOCIAL_BASE_PATH}/automation`, label: 'Webhooks' },
@@ -102,6 +115,7 @@ export function SettingsPanel({ initialTab }: { initialTab?: string }) {
         {tab === 'signatures' && <SignaturesCard />}
         {tab === 'tags' && <TagsCard />}
         {tab === 'hashtags' && <HashtagGroupsCard />}
+        {tab === 'assign' && canManageCampaigns && <ChatAssignCard />}
         {tab === 'operations' && canManageCampaigns && <OpsPortalCard />}
         {tab === 'deletion' && canManageCampaigns && <DeletionRequestsCard />}
       </div>

@@ -11,6 +11,7 @@ import {
   Search,
   SendHorizontal,
 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { cn } from '@/shared/lib/cn';
@@ -242,8 +243,10 @@ export function WhatsAppInbox({
     }
   );
   const { data: members = [] } = useInboxMembers();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [showChatOnMobile, setShowChatOnMobile] = useState(false);
+  // A notification opens one chat right away.
+  const linkedId = useSearchParams().get('chat');
+  const [selectedId, setSelectedId] = useState<string | null>(linkedId);
+  const [showChatOnMobile, setShowChatOnMobile] = useState(linkedId !== null);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ChatFilter>('all');
   const [draft, setDraft] = useState('');
