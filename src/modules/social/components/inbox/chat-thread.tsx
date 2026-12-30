@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal } from '@/shared/components/ui/modal';
 import { ApiError } from '@/shared/lib/fetcher';
+import { useOwnOnly } from '../../hooks/use-client-rights';
 import { useInboxThread } from '../../hooks/use-inbox';
 import {
   addInboxNote,
@@ -36,6 +37,7 @@ export function ChatThread({
   setDraft,
   onBack,
   onChanged,
+  onGiven,
 }: {
   id: string;
   members: InboxMember[];
@@ -46,12 +48,15 @@ export function ChatThread({
   onBack: () => void;
   /** The list and its counts are out of date. */
   onChanged: () => void;
+  /** The chat went to this person, and whoever gave it does not see it any more. */
+  onGiven?: (name: string) => void;
 }) {
   const { data: chat, error: loadError, mutate } = useInboxThread(id);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const { canManageCampaigns: isAdmin } = useWorkspaceRole();
+  const ownOnly = useOwnOnly();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const loaded = Boolean(chat);
 
@@ -67,6 +72,8 @@ export function ChatThread({
     if (loaded) headingRef.current?.focus();
   }, [loaded]);
 
+  // Comments under a post are open to the whole team.
+  const isPublic = chat?.messages.every((message) => message.kind === 'comment') ?? false;
   const unread = chat?.unread ?? false;
   const lastMessageAt = chat?.lastMessageAt;
   useEffect(() => {
@@ -90,6 +97,19 @@ export function ChatThread({
 
   function update(input: UpdateInboxThreadInput) {
     void run('Saving…', async () => apply(await updateInboxThread(id, input)));
+  }
+
+  function assign(assigneeId: string | null) {
+    if (!chat || isPublic || ownOnly.keepsSeeing(chat.clientId, assigneeId)) {
+      update({ assigneeId });
+      return;
+    }
+    void run('Saving…', async () => {
+      const { assigneeName } = await updateInboxThread(id, { assigneeId });
+      onChanged();
+      onBack();
+      onGiven?.(assigneeName ?? 'someone else');
+    });
   }
 
   function markUnread() {
@@ -158,7 +178,7 @@ export function ChatThread({
           <>
             <p role="alert" className="text-danger text-center">
               {gone
-                ? 'This chat is not here any more. It was deleted, or it belongs to a client that is not picked at the top.'
+                ? 'This chat is not here any more. It was deleted, someone else has it now, or it belongs to a client that is not picked at the top.'
                 : errorText(loadError, 'Could not open this chat')}
             </p>
             <button type="button" className="font-medium underline" onClick={() => void mutate()}>
@@ -196,10 +216,11 @@ export function ChatThread({
         <ChatHeader
           chat={chat}
           members={assignableMembers(members, [chat.clientId])}
+          allowNobody={isPublic || ownOnly.mayLeaveToNobody(chat.clientId)}
           headingRef={headingRef}
           busy={busy !== null}
           onBack={onBack}
-          onAssign={(assigneeId) => update({ assigneeId })}
+          onAssign={assign}
           onToggleClosed={() => update({ status: chat.status === 'closed' ? 'open' : 'closed' })}
           onMarkUnread={markUnread}
           onTriage={() =>

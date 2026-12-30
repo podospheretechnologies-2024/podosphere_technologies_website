@@ -164,6 +164,7 @@ function mapThread(row: {
 
 function mapLead(row: {
   id: string;
+  customerId?: string | null;
   source: string;
   name: string | null;
   email: string | null;
@@ -188,6 +189,7 @@ function mapLead(row: {
 }) {
   return {
     id: row.id,
+    clientId: row.customerId ?? null,
     source: row.source,
     name: row.name,
     email: row.email,

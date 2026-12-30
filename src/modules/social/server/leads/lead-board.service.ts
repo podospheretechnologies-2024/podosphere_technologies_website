@@ -7,6 +7,16 @@ import type { LeadBoardQuery } from '../inbox/inbox.schema';
 import { listLeadMembers } from '../inbox/inbox-members';
 import { leadWhere } from './lead-filter';
 
+async function teamOf(organizationId: string, customerId: string) {
+  const settings = await prisma.socialChatAssignSettings.findUnique({
+    where: { customerId },
+    select: { autoAssign: true, ownOnly: true },
+  });
+  return settings?.autoAssign || settings?.ownOnly
+    ? listLeadMembers(organizationId, customerId)
+    : [];
+}
+
 export const leadBoardService = {
   /** One page of leads, newest first, with how many there are in every stage and all sources. */
   async get(scope: ClientScope, { before, beforeId, ...filter }: LeadBoardQuery) {
@@ -27,14 +37,14 @@ export const leadBoardService = {
         where: leadWhere(scope),
         orderBy: { source: 'asc' },
       }),
-      customerId ? listLeadMembers(scope.organizationId, customerId) : [],
+      customerId ? teamOf(scope.organizationId, customerId) : [],
     ]);
     return {
       leads,
       more: leads.length === LEADS_PAGE_SIZE,
       counts: Object.fromEntries(stages.map((row) => [row.stage, row._count._all])),
       sources: sources.map((row) => row.source),
-      /** Who can get a lead; empty while leads of several clients are shown. */
+      /** Who can get a lead. Empty with leads of several clients, and where chats are not shared out. */
       team,
     };
   },

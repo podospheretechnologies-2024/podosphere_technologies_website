@@ -146,7 +146,7 @@ function SettingsForm({
             <Switch
               checked={form.ownOnly}
               onChange={(ownOnly) => patch({ ownOnly })}
-              hint="Owners and admins still see all of them."
+              hint="Owners and admins still see all of them. Comments under posts are public, so the whole team keeps seeing those."
             >
               Team members see only their own chats and leads
             </Switch>

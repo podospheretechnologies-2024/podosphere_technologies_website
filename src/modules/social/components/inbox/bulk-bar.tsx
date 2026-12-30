@@ -11,13 +11,22 @@ import { MenuButton, MenuItem } from './menu-button';
 export interface BulkBarProps {
   count: number;
   members: InboxMember[];
+  /** False: the ticked chats can not be left with nobody. */
+  allowNobody?: boolean;
   busy: boolean;
   onAction: (input: Omit<InboxBulkInput, 'ids'>) => void;
   onCancel: () => void;
 }
 
 /** What can be done with the ticked chats. */
-export function BulkBar({ count, members, busy, onAction, onCancel }: BulkBarProps) {
+export function BulkBar({
+  count,
+  members,
+  allowNobody = true,
+  busy,
+  onAction,
+  onCancel,
+}: BulkBarProps) {
   const [label, setLabel] = useState('');
 
   return (
@@ -57,12 +66,14 @@ export function BulkBar({ count, members, busy, onAction, onCancel }: BulkBarPro
           text="Assign to"
           icon={<UserPlus className="size-3.5" aria-hidden />}
         >
-          <MenuItem
-            disabled={busy}
-            onClick={() => onAction({ action: 'assign', assigneeId: null })}
-          >
-            Nobody
-          </MenuItem>
+          {allowNobody && (
+            <MenuItem
+              disabled={busy}
+              onClick={() => onAction({ action: 'assign', assigneeId: null })}
+            >
+              Nobody
+            </MenuItem>
+          )}
           {members.map((member) => (
             <MenuItem
               key={member.id}

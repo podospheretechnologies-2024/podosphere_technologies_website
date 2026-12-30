@@ -12,6 +12,8 @@ export interface ChatHeaderProps {
   chat: InboxThreadDetail;
   /** The people who may open this chat. */
   members: InboxMember[];
+  /** False: it can not be left with nobody. */
+  allowNobody: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
   busy: boolean;
   onBack: () => void;
@@ -24,7 +26,14 @@ export interface ChatHeaderProps {
   onDetails: () => void;
 }
 
-export function ChatHeader({ chat, members, headingRef, busy, ...actions }: ChatHeaderProps) {
+export function ChatHeader({
+  chat,
+  members,
+  allowNobody,
+  headingRef,
+  busy,
+  ...actions
+}: ChatHeaderProps) {
   const closed = chat.status === 'closed';
   const isComment = chat.kind === 'comment' && !chat.closedAt;
 
@@ -61,6 +70,7 @@ export function ChatHeader({ chat, members, headingRef, busy, ...actions }: Chat
           assigneeId={chat.assigneeId}
           assigneeName={chat.assigneeName}
           members={members}
+          allowNobody={allowNobody}
           disabled={busy}
           onAssign={actions.onAssign}
         />

@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
-vi.mock('@/shared/lib/prisma', () => ({ prisma: { socialLead: { groupBy: vi.fn() } } }));
+vi.mock('@/shared/lib/prisma', () => ({
+  prisma: {
+    socialLead: { groupBy: vi.fn() },
+    socialChatAssignSettings: {
+      findUnique: vi.fn(async () => ({ autoAssign: true, ownOnly: false })),
+    },
+  },
+}));
 vi.mock('../inbox/inbox-members', () => ({
   listLeadMembers: vi.fn(async () => [{ id: 'user-1', name: 'Asha' }]),
 }));
@@ -44,6 +51,17 @@ describe('leads board', () => {
       { AND: [inScope] },
       { AND: [inScope] },
     ]);
+  });
+
+  it('names no team where chats are not shared out', async () => {
+    listLeads.mockResolvedValue([]);
+    vi.mocked(prisma.socialChatAssignSettings.findUnique).mockResolvedValueOnce(null);
+    expect((await leadBoardService.get(scope, {})).team).toEqual([]);
+  });
+
+  it('an alert opens one lead', () => {
+    expect(leadBoardQuerySchema.parse({ id: 'lead-1' })).toEqual({ id: 'lead-1' });
+    expect(leadWhere(scope, { id: 'lead-1' })).toEqual({ AND: [inScope, { id: 'lead-1' }] });
   });
 
   it('counts and lists with the same filters, and goes on after the last lead', async () => {

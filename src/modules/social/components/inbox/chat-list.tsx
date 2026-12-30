@@ -4,6 +4,7 @@ import { MessageCircle, Search, SlidersHorizontal } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 import type { InboxView } from '../../config/inbox';
+import { useOwnOnly } from '../../hooks/use-client-rights';
 import { useNow } from '../../hooks/use-inbox';
 import { assignableMembers } from '../../lib/inbox-access';
 import {
@@ -20,6 +21,7 @@ import { BulkBar } from './bulk-bar';
 import { ChatFilters } from './chat-filters';
 import { ChatRow } from './chat-row';
 import { ErrorLine } from './inbox-fields';
+import { OwnOnlyLine } from './own-only-line';
 
 const VIEWS: { value: InboxView; label: string; title: string }[] = [
   { value: 'open', label: 'Open', title: 'All chats that are not closed' },
@@ -55,6 +57,8 @@ export interface ChatListProps {
   onRetry: () => void;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  /** Said above the list, such as who got a chat. */
+  note?: string | null;
   /** These chats were changed together. */
   onBulkDone: (ids: string[]) => void;
 }
@@ -63,6 +67,7 @@ export function ChatList(props: ChatListProps) {
   const { view, search, filters, summary, threads, error, selectedId } = props;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const now = useNow();
+  const ownOnly = useOwnOnly();
   const filterCount = Object.entries(filters).filter(
     ([name, value]) => value && !(name === 'assigneeId' && view === 'mine')
   ).length;
@@ -162,9 +167,10 @@ export function ChatList(props: ChatListProps) {
             onClear={clearFilters}
             labels={summary?.labels ?? []}
             members={props.members}
-            hideAssignee={view === 'mine'}
+            hideAssignee={view === 'mine' || ownOnly.limited}
           />
         )}
+        <OwnOnlyLine what="chats and all public comments" />
         <div className="flex items-end justify-between gap-2">
           <div role="group" aria-label="Which chats to show" className="flex flex-wrap gap-1">
             {VIEWS.map((option) => {
@@ -234,6 +240,9 @@ export function ChatList(props: ChatListProps) {
                 props.members,
                 chosenThreads.map((thread) => thread.clientId)
               )}
+              allowNobody={chosenThreads.every((thread) =>
+                ownOnly.mayLeaveToNobody(thread.clientId)
+              )}
               busy={bulkBusy}
               onAction={(input) => void runBulk(input)}
               onCancel={stopSelecting}
@@ -247,8 +256,10 @@ export function ChatList(props: ChatListProps) {
         </div>
       )}
       <p role="status">
-        {bulkDone && (
-          <span className="border-border block border-b px-3 py-2 text-xs">{bulkDone}</span>
+        {(bulkDone ?? props.note) && (
+          <span className="border-border block border-b px-3 py-2 text-xs">
+            {bulkDone ?? props.note}
+          </span>
         )}
       </p>
 

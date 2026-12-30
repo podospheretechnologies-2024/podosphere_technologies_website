@@ -5,7 +5,10 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const { swr } = vi.hoisted(() => ({ swr: vi.fn() }));
 vi.mock('swr', () => ({ default: swr }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
-vi.mock('../../hooks/use-client-scope', () => ({ useClientScopeKey: () => 'c1' }));
+vi.mock('../../hooks/use-client-scope', async () => ({
+  useClientScopeKey: () => 'c1',
+  ClientScopeContext: (await import('react')).createContext(null),
+}));
 
 import { AgencyNotifyCard } from './agency-notify-card';
 import { SavedLine } from './saved-line';

@@ -1,10 +1,6 @@
 import { Input } from '@/shared/components/ui/input';
 import { Button } from '@/shared/components/ui/button';
-import {
-  hasLeadFilters,
-  NO_LEAD_FILTERS,
-  type LeadFilters,
-} from '../../lib/leads.client';
+import { hasLeadFilters, NO_LEAD_FILTERS, type LeadFilters } from '../../lib/leads.client';
 import { leadSourceLabel } from '../../lib/lead-source';
 import { Select } from './inbox-fields';
 
@@ -54,7 +50,7 @@ export function LeadFilterBar({
         placeholder="Name, phone or email"
         value={filters.search}
         maxLength={120}
-        onChange={(event) => onChange({ ...filters, search: event.target.value })}
+        onChange={(event) => onChange({ ...filters, id: '', search: event.target.value })}
         className="w-full sm:w-60"
       />
       {lists.map(
@@ -65,7 +61,7 @@ export function LeadFilterBar({
               aria-label={label}
               className="sm:w-auto sm:max-w-60"
               value={filters[key]}
-              onChange={(event) => onChange({ ...filters, [key]: event.target.value })}
+              onChange={(event) => onChange({ ...filters, id: '', [key]: event.target.value })}
             >
               <option value="">{all}</option>
               {options.map((option) => (

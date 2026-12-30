@@ -11,14 +11,23 @@ describe('leads board', () => {
   it('asks with every filter together, and after the last lead that is shown', () => {
     expect(leadsUrl(NO_LEAD_FILTERS)).toBe('/api/social/leads');
     expect(
-      leadsUrl({ stage: 'won', source: 'facebook', formId: 'f1', search: 'a b' }, lead('x', 1))
+      leadsUrl(
+        { id: '', stage: 'won', source: 'facebook', formId: 'f1', search: 'a b' },
+        lead('x', 1)
+      )
     ).toBe(
       '/api/social/leads?stage=won&source=facebook&formId=f1&search=a+b&before=2027-01-01T00%3A00%3A00.000Z&beforeId=x'
     );
   });
 
   it('stops at the end of the list', () => {
-    const page = { leads: [lead('b', 2), lead('a', 1)], more: true, counts: {}, sources: [] };
+    const page = {
+      leads: [lead('b', 2), lead('a', 1)],
+      more: true,
+      counts: {},
+      sources: [],
+      team: [],
+    };
     expect(markAfter(page)).toEqual({ id: 'a', createdAt: '2027-01-01T00:00:00.000Z' });
     expect(markAfter({ ...page, more: false })).toBeNull();
   });

@@ -5,6 +5,7 @@ import { Button } from '@/shared/components/ui/button';
 import { EmptyState } from '@/shared/components/ui/empty-state';
 import { Modal } from '@/shared/components/ui/modal';
 import { apiFetch } from '@/shared/lib/fetcher';
+import { useOwnOnly } from '../../hooks/use-client-rights';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
 import {
@@ -20,7 +21,9 @@ import { leadSourceLabel } from '../../lib/lead-source';
 import type { LeadAnswer } from '../../types/lead';
 import type { LeadWhatsAppChat, LeadWhatsAppSendResult } from '../../types/whatsapp-lead-flow';
 import { sendableTemplates, templateKey } from '../whatsapp/lead-flow-card';
+import { AssigneeSelect } from './assignee-select';
 import { LeadFilterBar } from './lead-filters';
+import { OwnOnlyLine } from './own-only-line';
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -61,6 +64,9 @@ interface Lead {
   fromInstagram: boolean;
   recovered: boolean;
   createdAt: string;
+  clientId: string | null;
+  assigneeId: string | null;
+  assigneeName: string | null;
 }
 
 interface FormOption {
@@ -101,11 +107,11 @@ function whatsAppStatus(lead: Lead): { text: string; bad: boolean } | null {
 }
 
 /** Another client on screen starts again: their leads, forms and sources are others. */
-export function LeadsPanel() {
-  return <LeadsBoard key={useClientScopeKey()} />;
+export function LeadsPanel({ leadId = '' }: { leadId?: string }) {
+  return <LeadsBoard key={`${useClientScopeKey()}:${leadId}`} leadId={leadId} />;
 }
 
-function LeadsBoard() {
+function LeadsBoard({ leadId }: { leadId: string }) {
   const [leads, setLeads] = useState<Lead[]>([]);
   /** How many leads match in every stage, also those that are not loaded yet. */
   const [counts, setCounts] = useState<Record<string, number> | null>(null);
@@ -117,11 +123,15 @@ function LeadsBoard() {
     all: null,
   });
   const [loadingStage, setLoadingStage] = useState<string | null>(null);
-  const [filters, setFilters] = useState(NO_LEAD_FILTERS);
+  /** Who can get a lead of the client on screen. */
+  const [team, setTeam] = useState<LeadPage<Lead>['team']>([]);
+  const ownOnly = useOwnOnly();
+  const [filters, setFilters] = useState({ ...NO_LEAD_FILTERS, id: leadId });
   /** What the leads on screen were asked with: the search waits for the last key. */
-  const [asked, setAsked] = useState(NO_LEAD_FILTERS);
+  const [asked, setAsked] = useState(filters);
   const askedRef = useRef(asked);
   const [error, setError] = useState<string | null>(null);
+  const [givenTo, setGivenTo] = useState<string | null>(null);
   const [crmNote, setCrmNote] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -163,6 +173,7 @@ function LeadsBoard() {
         setLeads(page.leads);
         setCounts(page.counts);
         setSources(page.sources);
+        setTeam(page.team);
         setMarks({ all: markAfter(page) });
         if (!hasLeadFilters(asked)) setForms(formsOf(page.leads));
         setSelected([]);
@@ -278,6 +289,31 @@ function LeadsBoard() {
     }
   }
 
+  async function assign(lead: Lead, assigneeId: string | null) {
+    setSavingId(lead.id);
+    setError(null);
+    setGivenTo(null);
+    try {
+      const [updated] = await apiFetch<Lead[]>('/api/social/leads', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leadIds: [lead.id], assigneeId }),
+      });
+      if (ownOnly.keepsSeeing(lead.clientId, assigneeId)) {
+        setLeads((prev) => prev.map((row) => (row.id === lead.id ? { ...row, ...updated } : row)));
+        return;
+      }
+      setGivenTo(updated?.assigneeName ?? 'someone else');
+      setSelected((prev) => prev.filter((id) => id !== lead.id));
+      setLeads((prev) => prev.filter((row) => row.id !== lead.id));
+      setCounts((all) => ({ ...all, [lead.stage]: Math.max(0, (all?.[lead.stage] ?? 0) - 1) }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not change who handles this lead');
+    } finally {
+      setSavingId(null);
+    }
+  }
+
   async function scoreLead(leadId: string) {
     setBusyId(leadId);
     setError(null);
@@ -309,8 +345,7 @@ function LeadsBoard() {
     try {
       const response = await fetch(`/api/social/leads/${leadId}/push`, { method: 'POST' });
       const payload = (await response.json()) as
-        | (Lead & { crmNote?: string | null })
-        | { error?: string };
+        (Lead & { crmNote?: string | null }) | { error?: string };
       if (!response.ok) {
         throw new Error(
           'error' in payload ? (payload.error ?? 'Could not send to CRM') : 'Could not send to CRM'
@@ -333,6 +368,10 @@ function LeadsBoard() {
     <div className="space-y-3">
       {error && <p className="text-danger text-sm">{error}</p>}
       {crmNote && <p className="text-warning text-sm">{crmNote}</p>}
+      <OwnOnlyLine what="leads" />
+      <p role="status" className="text-sm empty:hidden">
+        {givenTo && `Given to ${givenTo}.`}
+      </p>
       <LeadFilterBar
         filters={filters}
         onChange={setFilters}
@@ -517,6 +556,24 @@ function LeadsBoard() {
                             ))}
                           </select>
                         </label>
+                        {team.length > 0 ? (
+                          <AssigneeSelect
+                            aria-label={`Who handles ${lead.name || 'this lead'}`}
+                            className="mt-1.5 h-7 px-2 text-xs"
+                            assigneeId={lead.assigneeId}
+                            assigneeName={lead.assigneeName}
+                            members={team}
+                            allowNobody={ownOnly.mayLeaveToNobody(lead.clientId)}
+                            disabled={savingId === lead.id}
+                            onAssign={(assigneeId) => void assign(lead, assigneeId)}
+                          />
+                        ) : (
+                          lead.assigneeName && (
+                            <p className="text-muted-foreground mt-1.5 truncate text-xs">
+                              Handled by {lead.assigneeName}
+                            </p>
+                          )
+                        )}
                         <div className="mt-2 flex flex-wrap gap-1">
                           <button
                             type="button"

@@ -1,11 +1,19 @@
 export interface LeadFilters {
+  /** One lead, from the link in an alert. */
+  id: string;
   stage: string;
   source: string;
   formId: string;
   search: string;
 }
 
-export const NO_LEAD_FILTERS: LeadFilters = { stage: '', source: '', formId: '', search: '' };
+export const NO_LEAD_FILTERS: LeadFilters = {
+  id: '',
+  stage: '',
+  source: '',
+  formId: '',
+  search: '',
+};
 
 /** Enough of a lead to ask for the ones after it. */
 export interface LeadMark {
@@ -19,6 +27,8 @@ export interface LeadPage<T> {
   more: boolean;
   counts: Record<string, number>;
   sources: string[];
+  /** Who can get a lead. Empty with leads of several clients, and where chats are not shared out. */
+  team: { id: string; name: string }[];
 }
 
 export const hasLeadFilters = (filters: LeadFilters): boolean =>
@@ -49,4 +59,3 @@ export function mergeLeads<T extends LeadMark>(shown: T[], next: T[]): T[] {
     (a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : -1)
   );
 }
-

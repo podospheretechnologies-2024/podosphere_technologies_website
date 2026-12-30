@@ -18,10 +18,15 @@ import { cn } from '@/shared/lib/cn';
 import { fetcher } from '@/shared/lib/fetcher';
 import { isWhatsAppUserId, whatsAppNumberLabel } from '../../config/whatsapp';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
+import { useOwnOnly } from '../../hooks/use-client-rights';
 import { useInboxMembers } from '../../hooks/use-inbox';
 import { WHATSAPP_API_ROUTE } from '../../hooks/use-whatsapp';
 import { assignableMembers } from '../../lib/inbox-access';
-import { assignWhatsAppChat, replyThroughCrm, sendWhatsAppMessage } from '../../lib/whatsapp.client';
+import {
+  assignWhatsAppChat,
+  replyThroughCrm,
+  sendWhatsAppMessage,
+} from '../../lib/whatsapp.client';
 import type {
   WhatsAppChatMessage,
   WhatsAppConversationDetail,
@@ -29,6 +34,7 @@ import type {
   WhatsAppNumber,
 } from '../../types/whatsapp';
 import { AssigneeSelect } from '../inbox/assignee-select';
+import { OwnOnlyLine } from '../inbox/own-only-line';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const COMPOSER_MAX_HEIGHT = 140;
@@ -253,6 +259,9 @@ export function WhatsAppInbox({
   const [sending, setSending] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  /** Who got the chat that is not in this person's list any more. */
+  const [givenTo, setGivenTo] = useState<string | null>(null);
+  const ownOnly = useOwnOnly();
   const bottomRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
@@ -297,6 +306,7 @@ export function WhatsAppInbox({
     setSelectedId(id);
     setShowChatOnMobile(true);
     setSendError(null);
+    setGivenTo(null);
   }
 
   function resizeComposer() {
@@ -339,6 +349,13 @@ export function WhatsAppInbox({
     setSendError(null);
     try {
       const conversation = await assignWhatsAppChat(detail.conversation.id, assigneeId);
+      if (!ownOnly.keepsSeeing(conversation.clientId, assigneeId)) {
+        setGivenTo(conversation.assigneeName ?? 'someone else');
+        setSelectedId(null);
+        setShowChatOnMobile(false);
+        await mutateList();
+        return;
+      }
       await Promise.all([
         mutateDetail((current) => current && { ...current, conversation }),
         mutateList(),
@@ -397,6 +414,10 @@ export function WhatsAppInbox({
           )}
         >
           <div className="space-y-2.5 p-3">
+            <OwnOnlyLine what="chats" />
+            <p role="status" className="text-xs empty:hidden">
+              {givenTo && `Given to ${givenTo}.`}
+            </p>
             <label className="bg-surface-muted/70 focus-within:ring-wa-accent/40 flex h-9 items-center gap-2 rounded-lg px-3 transition focus-within:ring-2">
               <Search className="text-muted-foreground size-3.5 shrink-0" />
               <input
@@ -588,6 +609,7 @@ export function WhatsAppInbox({
                   assigneeId={detail.conversation.assigneeId}
                   assigneeName={detail.conversation.assigneeName}
                   members={assignableMembers(members, [detail.conversation.clientId])}
+                  allowNobody={ownOnly.mayLeaveToNobody(detail.conversation.clientId)}
                   disabled={assigning}
                   onAssign={(assigneeId) => void assign(assigneeId)}
                 />

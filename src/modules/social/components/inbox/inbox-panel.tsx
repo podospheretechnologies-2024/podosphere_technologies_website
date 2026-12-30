@@ -54,6 +54,7 @@ function Inbox({
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<InboxFilters>(NO_INBOX_FILTERS);
   const [selectedId, setSelectedId] = useState<string | null>(threadId);
+  const [note, setNote] = useState<string | null>(null);
   const { drafts, setDraft } = useDrafts();
   const list = useInboxList(view, useDebounced(search, SEARCH_DELAY_MS), filters);
   const summary = useInboxSummary();
@@ -99,7 +100,11 @@ function Inbox({
           onLoadMore={list.loadMore}
           onRetry={refresh}
           selectedId={selectedId}
-          onSelect={setSelectedId}
+          onSelect={(id) => {
+            setNote(null);
+            setSelectedId(id);
+          }}
+          note={note}
           onBulkDone={(ids) => {
             refresh();
             if (selectedId && ids.includes(selectedId)) {
@@ -119,6 +124,7 @@ function Inbox({
           setDraft={setDraft}
           onBack={back}
           onChanged={refresh}
+          onGiven={(name) => setNote(`Given to ${name}.`)}
         />
       ) : (
         <div className="bg-background text-muted-foreground hidden flex-col items-center justify-center gap-3 p-8 text-center text-sm lg:flex xl:col-span-2">
