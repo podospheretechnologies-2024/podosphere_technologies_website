@@ -10,7 +10,7 @@ import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.ser
 import { autoReplyService } from './auto-reply.service';
 import { codReplyService, isButton } from './cod-reply.service';
 import { leadWhatsAppService } from './lead-whatsapp.service';
-import { isBroadcastOptOut } from './opt-out';
+import { isBroadcastOptOut, isCrmOptOut } from './opt-out';
 import { orderFlowRepository } from './order-flow.repository';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 import { markWhatsAppOld, type WhatsAppSavedKind } from './whatsapp-saved';
@@ -424,7 +424,10 @@ export const whatsappWebhookService = {
             phoneNumberId: webhookPhoneNumberId,
             timestamp,
           });
-          if (isBroadcastOptOut(body)) {
+          const optsOut = crm
+            ? isCrmOptOut(body, isButton(message.type))
+            : isBroadcastOptOut(body);
+          if (optsOut) {
             await whatsappChatRepository.setOptedOut(conversation.id, timestamp);
           }
           // Before the automatic answer, which would become the last message they got from us. Also for
@@ -446,6 +449,7 @@ export const whatsappWebhookService = {
               codAnswerLost = true;
             });
           if (isNew) {
+            if (crm) await whatsappChatRepository.addUnread(conversation.id);
             await autoReplyService.maybeReply({
               organizationId,
               customerId,
@@ -454,7 +458,7 @@ export const whatsappWebhookService = {
               phoneNumberId: webhookPhoneNumberId,
               sentAt: timestamp,
               // Sending needs a phone number.
-              skip: Boolean(crm) || isBroadcastOptOut(body) || isWhatsAppUserId(waId),
+              skip: Boolean(crm) || optsOut || isWhatsAppUserId(waId),
             });
             void portalEvents.whatsappReceived({
               organizationId,

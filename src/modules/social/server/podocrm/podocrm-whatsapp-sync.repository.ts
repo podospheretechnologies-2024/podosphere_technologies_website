@@ -24,6 +24,14 @@ export const podoCrmWhatsAppSyncRepository = {
     });
   },
 
+  /** PodoCRM keeps one pairing per number, the newest: chats of an older one must not come here. */
+  async takeNumber(organizationId: string, phoneNumberId: string) {
+    await prisma.socialPodoCrmWhatsAppSync.updateMany({
+      where: { phoneNumberId, organizationId: { not: organizationId } },
+      data: { chatCustomerId: null },
+    });
+  },
+
   upsert(input: {
     organizationId: string;
     syncSecret: string;

@@ -692,7 +692,7 @@ export const whatsappService = {
     if (input.type === 'text' && !isWhatsAppUserId(input.to)) {
       // Meta takes a late text and drops it afterwards, so it would look sent.
       const crm = await crmChatLink(creds.phoneNumberId, scope.organizationId);
-      const chat = await whatsappChatRepository.findConversation(
+      const chat = await whatsappChatRepository.findNumberChat(
         scope.organizationId,
         input.to,
         crm?.crmNumberId

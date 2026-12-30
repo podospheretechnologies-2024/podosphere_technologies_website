@@ -22,7 +22,7 @@ vi.mock('../podocrm/podocrm-whatsapp-sync.service', () => ({
 const findConversation = vi.fn();
 vi.mock('./whatsapp-chat.repository', () => ({
   whatsappChatRepository: {
-    findConversation: (...args: unknown[]) => findConversation(...args),
+    findNumberChat: (...args: unknown[]) => findConversation(...args),
     upsertConversation: vi.fn().mockResolvedValue({ id: 'chat-1' }),
     createMessage: vi.fn().mockResolvedValue({ id: 'message-1' }),
   },

@@ -5,8 +5,12 @@ vi.mock('@/shared/server/access', () => ({ getAccess: vi.fn() }));
 vi.mock('@/shared/lib/crypto', () => ({ decrypt: (v: string) => v, encrypt: (v: string) => v }));
 vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({ APP_URL: 'http://localhost' }) }));
 vi.mock('@/shared/lib/prisma', () => ({
-  prisma: { socialCustomer: { findFirst: vi.fn(async () => ({ id: 'client-a' })) } },
+  prisma: {
+    socialCustomer: { findFirst: vi.fn(async () => ({ id: 'client-a' })) },
+    socialWhatsAppConnection: { findUnique: (...args: unknown[]) => connection(...args) },
+  },
 }));
+const connection = vi.fn();
 vi.mock('./podocrm-whatsapp-sync.repository', () => ({
   podoCrmWhatsAppSyncRepository: {
     findByOrganization: vi.fn(),
@@ -17,6 +21,7 @@ vi.mock('./podocrm-whatsapp-sync.repository', () => ({
 vi.mock('../whatsapp/whatsapp-chat.repository', () => ({
   whatsappChatRepository: {
     findMessageByWamid: vi.fn(),
+    findConversation: vi.fn(),
     findConversationById: vi.fn(),
     upsertConversation: vi.fn(async () => ({ id: 'chat-1' })),
     claimMessage: vi.fn(async () => ({ message: { id: 'message-1' }, isNew: true })),
@@ -24,9 +29,11 @@ vi.mock('../whatsapp/whatsapp-chat.repository', () => ({
     raiseMessageStatus: vi.fn(),
     setOptedOut: vi.fn(),
     moveCrmChats: vi.fn(),
+    adoptCrmChats: vi.fn(),
+    addUnread: vi.fn(),
   },
 }));
-vi.mock('../whatsapp/cod-reply.service', () => ({ codReplyService: { record: vi.fn() } }));
+vi.mock('../whatsapp/cod-reply.service', () => ({ codReplyService: { record: vi.fn(async () => undefined) } }));
 vi.mock('../whatsapp/lead-whatsapp.service', () => ({
   leadWhatsAppService: { onInbound: vi.fn() },
 }));
@@ -93,6 +100,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   use({});
+  connection.mockResolvedValue(null);
   chatRepo.findMessageByWamid.mockResolvedValue(null);
   chatRepo.findConversationById.mockResolvedValue(chat as never);
   fetchMock.mockImplementation(async () =>
@@ -122,18 +130,35 @@ describe('a customer message from PodoCRM', () => {
     expect(chatRepo.upsertConversation).not.toHaveBeenCalled();
   });
 
+  it('is no order answer on a number that sends no order messages', async () => {
+    await inbound({ text: 'no' });
+    expect(codReplyService.record).not.toHaveBeenCalled();
+  });
+
+  it('is asked for again when the order answer is lost, after everything else is done', async () => {
+    connection.mockResolvedValue({ id: 'conn-1' });
+    vi.mocked(codReplyService.record).mockRejectedValueOnce(new Error('db'));
+    await expect(inbound({ text: 'no' })).rejects.toMatchObject({ status: 503 });
+    expect(leadWhatsAppService.onInbound).toHaveBeenCalledOnce();
+  });
+
   it('counts once when it comes twice, but a missed COD answer is still taken', async () => {
+    connection.mockResolvedValue({ id: 'conn-1' });
     chatRepo.findMessageByWamid.mockResolvedValue({ conversationId: 'chat-1' } as never);
     chatRepo.claimMessage.mockResolvedValueOnce({ message: { id: 'm' }, isNew: false } as never);
     await expect(inbound()).resolves.toEqual({ stored: false });
     expect(chatRepo.upsertConversation).not.toHaveBeenCalled();
     expect(leadWhatsAppService.onInbound).not.toHaveBeenCalled();
+    expect(chatRepo.addUnread).not.toHaveBeenCalled();
     expect(codReplyService.record).toHaveBeenCalledOnce();
   });
 
   it('shows a file without text as its kind, and STOP stops the automatic messages', async () => {
     await inbound({ type: 'document', text: '' });
     expect(chatRepo.claimMessage).toHaveBeenCalledWith(expect.objectContaining({ body: '[document]' }));
+    await inbound({ text: 'Cancel' });
+    await inbound({ text: 'Stop', pressed_button: true });
+    expect(chatRepo.setOptedOut).not.toHaveBeenCalled();
     await inbound({ text: 'Stop.' });
     expect(chatRepo.setOptedOut).toHaveBeenCalledWith('chat-1', expect.any(Date));
   });
@@ -258,5 +283,18 @@ describe('what PodoCRM says it sent', () => {
       ['Hi', 'podosocial', 'Surbhi (PodoSocial)'],
       ['[image]', 'podocrm', 'PodoCRM'],
     ]);
+  });
+
+  it('goes to no inbox while none is chosen, unless the number is connected here', async () => {
+    use({ chatCustomerId: null });
+    await expect(echo({})).resolves.toEqual({ stored: false });
+    connection.mockResolvedValue({ organizationId: 'org-1', customerId: 'client-b' });
+    chatRepo.findConversation.mockResolvedValueOnce({ customerId: 'client-c' } as never);
+    await expect(echo({})).resolves.toEqual({ stored: false });
+    expect(chatRepo.upsertConversation).not.toHaveBeenCalled();
+    await expect(echo({})).resolves.toEqual({ stored: true });
+    expect(chatRepo.upsertConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ customerId: 'client-b', crmNumberId: undefined })
+    );
   });
 });

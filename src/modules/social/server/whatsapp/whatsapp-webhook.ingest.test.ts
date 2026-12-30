@@ -50,6 +50,7 @@ vi.mock('./whatsapp-chat.repository', () => ({
     claimMessage: (...args: unknown[]) => claimMessage(...args),
     findMessageByWamid: (...args: unknown[]) => findMessageByWamid(...args),
     setOptedOut: vi.fn(),
+    addUnread: vi.fn(),
     updateMessageStatus: (...args: unknown[]) => updateMessageStatus(...args),
   },
 }));

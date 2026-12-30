@@ -267,7 +267,8 @@ export function PodoCrmWhatsAppLinkCard() {
           </label>
           <p className="text-muted-foreground text-xs leading-relaxed">
             While this is on, PodoCRM answers automatically on this number and keeps its leads. Auto
-            replies and lead messages from here stay off for it.
+            replies and lead messages from here stay off for it, and its chats do not show in the client
+            portal.
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <Button

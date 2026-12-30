@@ -88,28 +88,17 @@ async function storeMessage(input: CreateMessageInput) {
   }
 }
 
-/** The person's chat on this number, or the older one of the same client, which then becomes it. */
-async function findCrmChat(input: UpsertConversationInput, crmNumberId: string) {
-  const { organizationId, waId, customerId } = input;
-  const own = await prisma.whatsAppConversation.findUnique({
-    where: { organizationId_waId_crmNumberId: { organizationId, waId, crmNumberId } },
-  });
-  if (own) return own;
-  const older = await prisma.whatsAppConversation.findUnique({
-    where: { organizationId_waId_crmNumberId: { organizationId, waId, crmNumberId: '' } },
-  });
-  if (!older || (older.customerId && older.customerId !== customerId)) return null;
-  // Only a chat of this very number: one that also used the agency's stays where it is.
+/**
+ * True when every message of the chat went through this number. One that also used another number,
+ * or has old messages that never recorded theirs, stays where it is.
+ */
+async function isOnlyOnNumber(conversationId: string, phoneNumberId: string): Promise<boolean> {
   const numbers = await prisma.whatsAppMessage.findMany({
-    where: { conversationId: older.id, phoneNumberId: { not: null } },
+    where: { conversationId },
     distinct: ['phoneNumberId'],
     select: { phoneNumberId: true },
   });
-  if (numbers.length !== 1 || numbers[0].phoneNumberId !== crmNumberId) return null;
-  return prisma.whatsAppConversation.update({
-    where: { id: older.id },
-    data: { crmNumberId, customerId: customerId ?? older.customerId },
-  });
+  return numbers.length === 1 && numbers[0].phoneNumberId === phoneNumberId;
 }
 
 export const whatsappChatRepository = {
@@ -129,14 +118,41 @@ export const whatsappChatRepository = {
     });
   },
 
-  /** The chat of a client with this person, also when PodoCRM brings it. */
+  /** The chat on a PodoCRM number, or the older one from before its chats came from there. */
+  async findNumberChat(organizationId: string, waId: string, crmNumberId = '') {
+    return (
+      (crmNumberId ? await this.findConversation(organizationId, waId, crmNumberId) : null) ??
+      (await this.findConversation(organizationId, waId))
+    );
+  },
+
+  /** The chat of a client with this person, also when PodoCRM brings it. Never another client's. */
   async findClientChat(organizationId: string, waId: string, customerId: string | null) {
     const own = await this.findConversation(organizationId, waId);
-    if (own || !customerId) return own;
+    if (!customerId) return own;
+    if (own && (!own.customerId || own.customerId === customerId)) return own;
     return prisma.whatsAppConversation.findFirst({
       where: { organizationId, waId, customerId },
       orderBy: { lastMessageAt: 'desc' },
     });
+  },
+
+  /** The chats that this number already has here, for the client that its inbox was given to. */
+  async adoptCrmChats(organizationId: string, crmNumberId: string, customerId: string) {
+    const older = await prisma.whatsAppConversation.findMany({
+      where: {
+        organizationId,
+        crmNumberId: '',
+        OR: [{ customerId: null }, { customerId }],
+        messages: { some: { phoneNumberId: crmNumberId } },
+      },
+      select: { id: true, waId: true },
+    });
+    for (const { id, waId } of older) {
+      if (!(await isOnlyOnNumber(id, crmNumberId))) continue;
+      if (await this.findConversation(organizationId, waId, crmNumberId)) continue;
+      await prisma.whatsAppConversation.update({ where: { id }, data: { crmNumberId, customerId } });
+    }
   },
 
   /** The chats of a PodoCRM number follow the client that its inbox was given to. */
@@ -144,6 +160,13 @@ export const whatsappChatRepository = {
     await prisma.whatsAppConversation.updateMany({
       where: { organizationId, crmNumberId },
       data: { customerId },
+    });
+  },
+
+  async addUnread(conversationId: string) {
+    await prisma.whatsAppConversation.update({
+      where: { id: conversationId },
+      data: { unreadCount: { increment: 1 } },
     });
   },
 
@@ -173,12 +196,14 @@ export const whatsappChatRepository = {
     });
   },
 
-  listMessages(organizationId: string, conversationId: string) {
-    return prisma.whatsAppMessage.findMany({
+  /** The newest 500, oldest first. */
+  async listMessages(organizationId: string, conversationId: string) {
+    const newest = await prisma.whatsAppMessage.findMany({
       where: { organizationId, conversationId },
-      orderBy: { timestamp: 'asc' },
+      orderBy: { timestamp: 'desc' },
       take: 500,
     });
+    return newest.reverse();
   },
 
   /** Most recent messages of one business number (for PodoCRM history backfill), oldest→newest. */
@@ -196,9 +221,9 @@ export const whatsappChatRepository = {
 
   async upsertConversation(input: UpsertConversationInput) {
     const { crmNumberId = '' } = input;
-    const existing = crmNumberId
-      ? await findCrmChat(input, crmNumberId)
-      : await this.findConversation(input.organizationId, input.waId);
+    // Such a message can come from PodoCRM and from Meta at once: addUnread counts it once stored.
+    const counts = input.inbound && !crmNumberId;
+    const existing = await this.findConversation(input.organizationId, input.waId, crmNumberId);
 
     if (existing) {
       // PodoCRM can bring a message late: it must not look like the newest one.
@@ -213,7 +238,7 @@ export const whatsappChatRepository = {
           lastMessageAt: late ? existing.lastMessageAt : input.timestamp,
           lastInboundAt: input.inbound && !lateInbound ? input.timestamp : existing.lastInboundAt,
           lastPreview: late ? existing.lastPreview : input.preview.slice(0, 500),
-          unreadCount: input.inbound ? existing.unreadCount + 1 : existing.unreadCount,
+          unreadCount: existing.unreadCount + (counts ? 1 : 0),
         },
       });
     }
@@ -228,7 +253,7 @@ export const whatsappChatRepository = {
         lastMessageAt: input.timestamp,
         lastInboundAt: input.inbound ? input.timestamp : null,
         lastPreview: input.preview.slice(0, 500),
-        unreadCount: input.inbound ? 1 : 0,
+        unreadCount: counts ? 1 : 0,
       },
     });
   },

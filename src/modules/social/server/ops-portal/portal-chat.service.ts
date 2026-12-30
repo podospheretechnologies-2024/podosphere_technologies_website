@@ -50,14 +50,15 @@ async function loadClient(organizationId: string, customerId: string) {
 async function findConversation(organizationId: string, customerId: string, waId: string | null) {
   // The agency number itself can be the one whose chats PodoCRM brings; its chats then carry its id.
   const crm = waId && (await crmChatLink(await agencyPhoneNumberId(organizationId), organizationId));
-  const conversation = waId
-    ? await prisma.whatsAppConversation.findFirst({
-        where: { organizationId, waId, crmNumberId: crm ? crm.crmNumberId : '' },
-        select: { id: true, customerId: true },
-      })
-    : null;
-  const foreign =
-    !crm && Boolean(conversation?.customerId && conversation.customerId !== customerId);
+  const find = (crmNumberId: string) =>
+    prisma.whatsAppConversation.findFirst({
+      where: { organizationId, waId: waId ?? '', crmNumberId },
+      select: { id: true, customerId: true },
+    });
+  const brought = crm ? await find(crm.crmNumberId) : null;
+  if (brought) return { conversation: brought, foreign: false };
+  const conversation = waId ? await find('') : null;
+  const foreign = Boolean(conversation?.customerId && conversation.customerId !== customerId);
   return { conversation, foreign };
 }
 

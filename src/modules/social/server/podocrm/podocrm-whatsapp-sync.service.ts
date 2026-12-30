@@ -202,6 +202,7 @@ export const podoCrmWhatsAppSyncService = {
     }
 
     await podoCrmWhatsAppSyncRepository.forgetOtherCompany(organizationId, companyId);
+    await podoCrmWhatsAppSyncRepository.takeNumber(organizationId, phoneNumberId);
     await podoCrmWhatsAppSyncRepository.upsert({
       organizationId,
       syncSecret: encrypt(syncSecret),
@@ -300,6 +301,20 @@ export const podoCrmWhatsAppSyncService = {
         : (pickString(body.text) ?? (type === 'text' ? '' : `[${type}]`));
     if (!text) throw new HttpError(400, 'Message text is empty');
 
+    let customerId = chatCustomerId;
+    if (!chatCustomerId) {
+      // Nobody chose an inbox. Only a number that is connected here itself has a client, and what was
+      // sent from it never goes into the chat of another one.
+      const connection = await prisma.socialWhatsAppConnection.findUnique({
+        where: { phoneNumberId },
+        select: { organizationId: true, customerId: true },
+      });
+      if (connection?.organizationId !== organizationId) return { stored: false };
+      const chat = await whatsappChatRepository.findConversation(organizationId, to);
+      if (chat?.customerId && chat.customerId !== connection.customerId) return { stored: false };
+      customerId = connection.customerId;
+    }
+
     const sentAt = new Date(body.sent_at ?? Date.now());
     const timestamp = Number.isNaN(sentAt.getTime()) ? new Date() : sentAt;
     const { sender } = body;
@@ -307,7 +322,7 @@ export const podoCrmWhatsAppSyncService = {
     const fromHere = typeof sender === 'object' && sender?.product === 'podo_social';
     const conversation = await whatsappChatRepository.upsertConversation({
       organizationId,
-      customerId: chatCustomerId,
+      customerId,
       waId: to,
       preview: text,
       timestamp,

@@ -1,6 +1,7 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { decrypt } from '@/shared/lib/crypto';
+import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
@@ -8,7 +9,7 @@ import type { PodoCrmWhatsAppSyncStatus } from '../../types/podocrm-whatsapp-syn
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { codReplyService } from '../whatsapp/cod-reply.service';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
-import { isBroadcastOptOut } from '../whatsapp/opt-out';
+import { isCrmOptOut } from '../whatsapp/opt-out';
 import { orderFlowRepository } from '../whatsapp/order-flow.repository';
 import { outboundSenderLabel } from '../whatsapp/outbound-message';
 import { isTemporarySendError, UNCONFIRMED_SEND } from '../whatsapp/send-retry';
@@ -74,6 +75,16 @@ function dateOr(value: string | undefined, fallback: Date): Date {
   return Number.isNaN(date.getTime()) ? fallback : date;
 }
 
+/** True for a number that this app itself can send from. */
+async function sendsFromHere(phoneNumberId: string): Promise<boolean> {
+  if (getServerEnv().WHATSAPP_PHONE_NUMBER_ID === phoneNumberId) return true;
+  const connection = await prisma.socialWhatsAppConnection.findUnique({
+    where: { phoneNumberId },
+    select: { id: true },
+  });
+  return Boolean(connection);
+}
+
 async function readAnswer<T>(response: Response): Promise<PodoCrmAnswer<T>> {
   return (await response.json().catch(() => ({}))) as PodoCrmAnswer<T>;
 }
@@ -122,6 +133,7 @@ export const podoCrmChatsService = {
       chatNumberPhone: number.display_phone?.slice(0, 32) ?? null,
       chatNumberName: number.business_name?.slice(0, 255) ?? null,
     });
+    await whatsappChatRepository.adoptCrmChats(organizationId, link.phoneNumberId, customerId);
     await whatsappChatRepository.moveCrmChats(organizationId, link.phoneNumberId, customerId);
     return toStatus(saved);
   },
@@ -177,23 +189,33 @@ export const podoCrmChatsService = {
       phoneNumberId,
       timestamp,
     });
-    if (isBroadcastOptOut(text)) {
+    const pressedButton = body.pressed_button === true;
+    if (isCrmOptOut(text, pressedButton)) {
       await whatsappChatRepository.setOptedOut(conversationId, timestamp);
     }
-    // Also for a repeated request: the first one may have stopped halfway. When it fails PodoCRM
-    // sends the message again.
-    await codReplyService.record({
-      organizationId,
-      conversationId,
-      waId,
-      wamid,
-      body: text,
-      pressedButton: body.pressed_button === true,
-      quotedWamid: pickString(body.reply_to_wamid) ?? null,
-      phoneNumberId,
-      sentAt: timestamp,
-    });
+    // Order messages go out from numbers that are connected here. On any other one a "no" is an
+    // answer to PodoCRM's bot. Also for a repeated request: the first one may have stopped halfway.
+    let codAnswerLost = false;
+    if (await sendsFromHere(phoneNumberId)) {
+      await codReplyService
+        .record({
+          organizationId,
+          conversationId,
+          waId,
+          wamid,
+          body: text,
+          pressedButton,
+          quotedWamid: pickString(body.reply_to_wamid) ?? null,
+          phoneNumberId,
+          sentAt: timestamp,
+        })
+        .catch((error: unknown) => {
+          console.error(`[order-flows] could not record a COD answer, message ${wamid}`, error);
+          codAnswerLost = true;
+        });
+    }
     if (isNew) {
+      await whatsappChatRepository.addUnread(conversationId);
       void portalEvents.whatsappReceived({
         organizationId,
         phoneNumberId,
@@ -202,6 +224,8 @@ export const podoCrmChatsService = {
       });
       await leadWhatsAppService.onInbound(organizationId, waId);
     }
+    // PodoCRM then sends it again. Everything above is stored and done only once.
+    if (codAnswerLost) throw new HttpError(503, 'Could not record an answer, send it again');
     return { stored: isNew };
   },
 

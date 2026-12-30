@@ -10,6 +10,7 @@ vi.mock('@/shared/lib/prisma', () => ({ prisma: {} }));
 vi.mock('./podocrm-whatsapp-sync.repository', () => ({
   podoCrmWhatsAppSyncRepository: {
     forgetOtherCompany: vi.fn(),
+    takeNumber: vi.fn(),
     upsert: vi.fn(),
     markPinged: vi.fn(),
     findByOrganization: vi.fn(async () => null),
