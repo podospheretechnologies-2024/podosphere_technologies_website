@@ -3,7 +3,12 @@ import { z } from 'zod';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
-import { assertMayGive, ownedWhere } from '@/shared/server/own-scope';
+import {
+  assertMayGive,
+  givableWhere,
+  isRestrictedAnywhere,
+  ownedWhere,
+} from '@/shared/server/own-scope';
 import { INBOX_LABEL_MAX, INBOX_LABELS_PER_THREAD } from '../../config/inbox';
 import {
   INBOX_BULK_ACTIONS,
@@ -68,7 +73,12 @@ export async function updateInboxThreads(
   { ids, action, assigneeId = null, label = '' }: InboxBulkInput
 ): Promise<InboxBulkResult> {
   const wanted = [...new Set(ids)];
-  const where = ownedWhere(scope, 'thread', { id: { in: wanted } });
+  const where = ownedWhere(
+    scope,
+    'thread',
+    { id: { in: wanted } },
+    action === 'assign' ? givableWhere(scope) : {}
+  );
 
   if (action === 'label') {
     const updated = await addLabel(where, label);
@@ -91,7 +101,11 @@ export async function updateInboxThreads(
     where,
     data:
       action === 'assign'
-        ? { assigneeId, assignedAt: assigneeId ? new Date() : null }
+        ? {
+            assigneeId,
+            assignedAt: assigneeId ? new Date() : null,
+            takenByMember: isRestrictedAnywhere(scope),
+          }
         : CHANGES[action],
   });
   return { updated, skipped: wanted.length - updated };

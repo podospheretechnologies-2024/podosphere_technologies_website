@@ -1,7 +1,11 @@
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const session = vi.hoisted(() => ({ role: 'ADMIN', permissions: ['view'] as string[] }));
+const session = vi.hoisted(() => ({
+  role: 'ADMIN',
+  permissions: ['view'] as string[],
+  ownOnly: false,
+}));
 
 vi.mock('server-only', () => ({}));
 vi.mock('next/headers', () => ({
@@ -13,7 +17,15 @@ vi.mock('next/headers', () => ({
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialClientMember: {
-      findMany: async () => [{ customerId: 'client-a', permissions: session.permissions }],
+      findMany: async () => [
+        {
+          customerId: 'client-a',
+          permissions: session.permissions,
+          customer: {
+            chatAssignSettings: { ownOnly: session.ownOnly, membersSeeUnassigned: false },
+          },
+        },
+      ],
     },
     socialCustomer: { findFirst: async () => ({ id: 'client-a' }) },
   },
@@ -67,6 +79,7 @@ const ROUTES = [
 beforeEach(() => {
   vi.clearAllMocks();
   session.role = 'ADMIN';
+  session.ownOnly = false;
 });
 
 describe.each(ROUTES)('POST %s', (name, POST, body, method) => {
@@ -146,6 +159,10 @@ describe('reading', () => {
     expect((await read('keywords')).status).toBe(200);
     session.permissions = ['view', 'ads_view', 'leads'];
     expect((await read('leads')).status).toBe(200);
+    // Google's list holds everyone's leads, not only this person's own.
+    session.ownOnly = true;
+    expect((await read('leads')).status).toBe(403);
+    expect((await read('keywords')).status).toBe(200);
     expect(vi.mocked(googleAdsReport).mock.calls[1][0]).toEqual({
       organizationId: 'org-a',
       customerIds: ['client-a'],

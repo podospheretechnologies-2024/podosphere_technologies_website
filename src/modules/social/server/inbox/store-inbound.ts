@@ -3,6 +3,7 @@ import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import type { InboxKind } from '../../config/inbox';
 import type { InboxMediaItem } from '../../types/inbox';
+import { DIRECT_BY_PERSON } from '@/shared/server/own-scope';
 import { assignNew } from '../assign/assign-engine';
 import { UNSENT_TEXT } from './dm-text';
 import { slaChangeForInbound } from './inbox-sla';
@@ -63,7 +64,13 @@ export async function storeInbound(input: InboundMessage): Promise<StoredInbound
   const { organizationId, platform, contactExternalId: externalId } = input;
   const existing = await prisma.socialInboxThread.findUnique({
     where: { organizationId_platform_externalId: { organizationId, platform, externalId } },
-    select: { id: true, lastDirection: true, firstResponseAt: true, slaDueAt: true },
+    select: {
+      id: true,
+      lastDirection: true,
+      firstResponseAt: true,
+      slaDueAt: true,
+      takenByMember: true,
+    },
   });
 
   let edited = false;
@@ -83,6 +90,16 @@ export async function storeInbound(input: InboundMessage): Promise<StoredInbound
       edited = Boolean(await prisma.socialInboxMessage.findFirst({ where, select: { id: true } }));
     }
   }
+
+  // A member who sees only their own could otherwise take public comments, and with them the direct
+  // messages that these people write later.
+  const newChat =
+    existing?.takenByMember && input.kind === 'dm'
+      ? !(await prisma.socialInboxMessage.findFirst({
+          where: { threadId: existing.id, ...DIRECT_BY_PERSON },
+          select: { id: true },
+        }))
+      : false;
 
   const knownName =
     input.contactName ?? (existing || !input.lookUpName ? null : await input.lookUpName());
@@ -112,6 +129,7 @@ export async function storeInbound(input: InboundMessage): Promise<StoredInbound
       // A hidden or deleted comment says nothing about what the person writes next.
       ...(edited ? {} : { hiddenAt: null, closedAt: null }),
       ...(knownName ? { contactName: knownName } : {}),
+      ...(newChat ? { assigneeId: null, assignedAt: null, takenByMember: false } : {}),
       ...slaChangeForInbound(existing, input.needsReply, slaDueFromNow()),
     },
   });

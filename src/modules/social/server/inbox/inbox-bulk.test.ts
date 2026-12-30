@@ -62,9 +62,21 @@ describe('bulk actions', () => {
     expect(db.user.findFirst).toHaveBeenCalledTimes(1);
     expect(db.user.findFirst.mock.calls[0][0].where).toMatchObject({ organizationId: 'org-1' });
     expect(db.socialInboxThread.updateMany.mock.calls.map(([args]) => args.data)).toEqual([
-      { assigneeId: 'user-1', assignedAt: expect.any(Date) },
-      { assigneeId: null, assignedAt: null },
+      { assigneeId: 'user-1', assignedAt: expect.any(Date), takenByMember: false },
+      { assigneeId: null, assignedAt: null, takenByMember: false },
     ]);
+  });
+
+  it('take no comment that a colleague has, for someone who sees only their own', async () => {
+    db.user.findFirst.mockResolvedValue({ role: 'ADMIN', clientMemberships: [] });
+    const restricted = [{ customerId: 'client-1', seeUnassigned: false }];
+    const limited = { ...scope, viewer: { userId: 'me', restricted } };
+    await updateInboxThreads(limited, { ids: ['a'], action: 'assign', assigneeId: 'me' });
+    const [{ where, data }] = db.socialInboxThread.updateMany.mock.calls[0];
+    expect(where.AND).toContainEqual({
+      OR: [{ customerId: { notIn: ['client-1'] } }, { assigneeId: 'me' }, { assigneeId: null }],
+    });
+    expect(data.takenByMember).toBe(true);
   });
 
   it('refuse an assignee from somewhere else', async () => {

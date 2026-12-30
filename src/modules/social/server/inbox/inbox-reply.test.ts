@@ -133,6 +133,33 @@ describe('inboxService.reply', () => {
     });
   });
 
+  it('writes no private message to the person of a colleague, for whoever sees only their own', async () => {
+    const restricted = [{ customerId: 'client-1', seeUnassigned: false }];
+    const limited = { ...scope, viewer: { userId: 'me', restricted } };
+    threadFindFirst.mockResolvedValue(
+      chat([inbound('comment', 'c-1', 1)], { assigneeId: 'colleague' })
+    );
+    await expect(inboxService.reply(limited, 'thread-1', 'Hi', { as: 'dm' })).rejects.toMatchObject(
+      { status: 403 }
+    );
+    await expect(
+      inboxService.updateThread(limited, 'thread-1', { assigneeId: 'me' })
+    ).rejects.toMatchObject({ status: 403 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    // The public answer is for everyone, and so is the rest without the switch.
+    await inboxService.reply(limited, 'thread-1', 'Thanks!');
+    await inboxService.reply(scope, 'thread-1', 'Hi', { as: 'dm' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('says not found when a chat went to someone else in between', async () => {
+    threadFindFirst.mockResolvedValue(chat([]));
+    threadUpdate.mockRejectedValue(Object.assign(new Error('gone'), { code: 'P2025' }));
+    await expect(
+      inboxService.updateThread(scope, 'thread-1', { status: 'closed' })
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
   it('sends a private message on the comment through the Page, with the Page connection', async () => {
     threadFindFirst.mockResolvedValue(chat([inbound('comment', 'c-1', 1)]));
     await inboxService.reply(scope, 'thread-1', 'Details here', { as: 'dm' });
@@ -256,8 +283,8 @@ describe('inboxService.updateThread', () => {
     await inboxService.updateThread(scope, 'thread-1', { assigneeId: 'user-1' });
     await inboxService.updateThread(scope, 'thread-1', { assigneeId: null });
     expect(threadUpdate.mock.calls.map(([args]) => args.data)).toEqual([
-      { assigneeId: 'user-1', assignedAt: expect.any(Date) },
-      { assigneeId: null, assignedAt: null },
+      { assigneeId: 'user-1', assignedAt: expect.any(Date), takenByMember: false },
+      { assigneeId: null, assignedAt: null, takenByMember: false },
     ]);
   });
 

@@ -26,6 +26,7 @@ vi.mock('../ai/claude.client', () => ({ askClaude: vi.fn(), isClaudeConfigured: 
 
 import type { ClientScope } from '@/shared/server/client-scope';
 import { findChatAdSource } from '../meta-events/ad-source.service';
+import { autoReplyService } from '../whatsapp/auto-reply.service';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
 import { whatsappService } from '../whatsapp/whatsapp.service';
 import { updateInboxThreads } from './inbox-bulk.service';
@@ -65,7 +66,8 @@ const ways: Record<string, (scope: ClientScope) => Promise<unknown>> = {
   'WhatsApp list': (scope) => whatsappService.listConversations(scope),
   'one WhatsApp chat': (scope) => whatsappService.getConversation(scope, 'x'),
   'give a WhatsApp chat': (scope) => whatsappService.assign(scope, 'x', 'me'),
-  'reply in a WhatsApp chat': (scope) => whatsappService.replyFrom(scope, 'x'),
+  'reply in a WhatsApp chat': (scope) =>
+    whatsappService.reply(scope, 'x', { type: 'text', to: '919800000001', text: 'Hi' }),
 };
 
 const TABLES = /^(socialInbox|socialLead$|whatsApp(Conversation|Message))/;
@@ -89,5 +91,21 @@ describe.each(Object.entries(ways))('%s', (_name, way) => {
     await way(everyone).catch(() => undefined);
     expect(questions().length).toBeGreaterThan(0);
     expect(JSON.stringify(questions())).not.toContain('notIn');
+  });
+});
+
+describe('settings that reach everyone of a client', () => {
+  const flow = { alertPhone: '919800000009' } as never;
+  const rule = {} as never;
+  it.each<[string, (scope: ClientScope) => Promise<unknown>]>([
+    ['messages to new leads', (scope) => leadWhatsAppService.saveFlow(scope, flow)],
+    ['a new automatic reply', (scope) => autoReplyService.create(scope, rule)],
+    ['an automatic reply', (scope) => autoReplyService.update(scope, 'x', rule)],
+    ['deleting an automatic reply', (scope) => autoReplyService.remove(scope, 'x')],
+  ])('%s: not for someone who sees only their own', async (_name, way) => {
+    await expect(way(limited)).rejects.toMatchObject({ status: 403 });
+    expect(asked).toEqual([]);
+    await way(everyone).catch(() => undefined);
+    expect(asked.length).toBeGreaterThan(0);
   });
 });

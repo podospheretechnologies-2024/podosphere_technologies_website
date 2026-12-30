@@ -11,7 +11,8 @@ DROP INDEX `whatsapp_conversations_organizationId_waId_crm_number_id_key` ON `wh
 CREATE INDEX `whatsapp_conversations_organizationId_assignee_id_idx` ON `whatsapp_conversations`(`organizationId`, `assignee_id`);
 ALTER TABLE `whatsapp_conversations` ADD CONSTRAINT `whatsapp_conversations_assignee_id_fkey` FOREIGN KEY (`assignee_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
 
-ALTER TABLE `social_inbox_threads` ADD COLUMN `assigned_at` DATETIME(3) NULL;
+ALTER TABLE `social_inbox_threads` ADD COLUMN `assigned_at` DATETIME(3) NULL,
+    ADD COLUMN `taken_by_member` BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE `social_leads` ADD COLUMN `assigned_at` DATETIME(3) NULL;
 
 -- Alerts for one person, or for owners and admins only. Old alerts stay for everyone.

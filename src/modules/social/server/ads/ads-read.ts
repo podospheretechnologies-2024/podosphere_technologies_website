@@ -4,7 +4,7 @@ import { zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
-import { ownedWhere } from '@/shared/server/own-scope';
+import { isRestrictedAnywhere, ownedWhere } from '@/shared/server/own-scope';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { previousAdsRange } from '../../config/ads';
 import {
@@ -684,7 +684,10 @@ async function overview(
       laterMissing: isLaterMissing(sums, entities),
       notice: lines(
         period.notice,
-        total.leads > 0 && leads.length === 0 && (await noPageNotice(account))
+        total.leads > 0 &&
+          leads.length === 0 &&
+          !isRestrictedAnywhere(scope) &&
+          (await noPageNotice(account))
       ),
     }),
   };

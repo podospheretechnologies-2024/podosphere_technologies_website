@@ -1957,6 +1957,9 @@ model SocialInboxThread {
   lastMessageAt   DateTime
   assigneeId      String?
   assignedAt      DateTime? @map("assigned_at")
+  /// Someone who sees only their own chats picked who has this public comment. That does not decide
+  /// who gets the person's first direct message.
+  takenByMember   Boolean   @default(false) @map("taken_by_member")
   slaDueAt        DateTime?
   firstResponseAt DateTime?
   // Set by alerts.slaSweep when slaDueAt passed with no first response.

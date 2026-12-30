@@ -10,6 +10,7 @@ import { getAccess } from '@/shared/server/access';
 import { getClientScope, singleAssignedCustomerId } from '@/shared/server/client-scope';
 import { getCurrentOrganization } from '@/shared/server/current-organization';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
+import { assertSeesAll } from '@/shared/server/own-scope';
 
 // One extra table of a Google Ads account (?view=search_terms, keywords, …). Saved for a day;
 // ?fresh=1 is the Refresh button.
@@ -25,6 +26,7 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ id: str
     if (view === 'leads' && !(await getAccess()).can('leads', singleAssignedCustomerId(scope))) {
       throw new HttpError(403, 'You need the leads right on this client to see form answers.');
     }
+    if (view === 'leads') assertSeesAll(scope, 'the list of form answers');
     return Response.json(
       await googleAdsReport(scope, accountId, date, view, { fresh: params.fresh === '1' })
     );

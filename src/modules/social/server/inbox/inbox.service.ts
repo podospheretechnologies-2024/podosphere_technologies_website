@@ -4,7 +4,14 @@ import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { organizationScope, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
-import { assertMayGive, hidesUnassigned, ownedWhere } from '@/shared/server/own-scope';
+import {
+  assertGivable,
+  assertMayGive,
+  givableWhere,
+  hidesUnassigned,
+  isRestricted,
+  ownedWhere,
+} from '@/shared/server/own-scope';
 import { askClaude, isClaudeConfigured } from '../ai/claude.client';
 import { integrationService } from '../integrations/integration.service';
 import { graphDelete, graphGet, graphPost } from '../integrations/providers/meta/graph-client';
@@ -653,10 +660,12 @@ export const inboxService = {
   ) {
     const existing = await prisma.socialInboxThread.findFirst({
       where: ownedWhere(scope, 'thread', { id }),
-      select: { id: true, customerId: true, kind: true },
+      select: { id: true, customerId: true, kind: true, assigneeId: true },
     });
     if (!existing) throw new HttpError(404, 'Thread not found');
 
+    const gives = input.assigneeId !== undefined;
+    if (gives) assertGivable(scope, existing);
     if (input.assigneeId) {
       await assertInboxAssignee(scope.organizationId, input.assigneeId, [existing.customerId]);
     } else if (input.assigneeId === null && existing.kind !== 'comment') {
@@ -664,11 +673,16 @@ export const inboxService = {
     }
 
     const labels = input.labels ? uniqueLabels(input.labels) : null;
-    const updated = await prisma.socialInboxThread.update({
-      where: { id },
+    const change = prisma.socialInboxThread.update({
+      // Asked again: an admin may have given it to someone else since.
+      where: { id, AND: [ownedWhere(scope, 'thread', gives ? givableWhere(scope) : {})] },
       data: {
-        ...(input.assigneeId !== undefined
-          ? { assigneeId: input.assigneeId, assignedAt: input.assigneeId ? new Date() : null }
+        ...(gives
+          ? {
+              assigneeId: input.assigneeId,
+              assignedAt: input.assigneeId ? new Date() : null,
+              takenByMember: isRestricted(scope, existing.customerId),
+            }
           : {}),
         ...(input.slaDueAt !== undefined
           ? { slaDueAt: input.slaDueAt ? new Date(input.slaDueAt) : null }
@@ -685,6 +699,10 @@ export const inboxService = {
           : {}),
       },
       include: THREAD_INCLUDE,
+    });
+    const updated = await change.catch((error: unknown) => {
+      const gone = (error as { code?: unknown } | null)?.code === 'P2025';
+      throw gone ? new HttpError(404, 'Thread not found') : error;
     });
     return mapThread(updated);
   },
@@ -768,6 +786,7 @@ export const inboxService = {
 
     const thread = await loadThreadInScope(scope, threadId);
     const kind = options?.as ?? resolveKind(thread, thread.messages);
+    if (kind === 'dm') assertGivable(scope, thread);
     const channel = channelFor(thread.platform);
     // A direct message goes to the person; after a comment only, it hangs on that comment.
     const privateReplyTo = kind === 'dm' ? commentForPrivateReply(thread) : null;
@@ -1081,7 +1100,8 @@ export const inboxService = {
     else assertMayGive(scope, customerIds, null);
 
     await prisma.socialLead.updateMany({
-      where: { id: { in: validIds } },
+      // Asked again: an admin may have given one to someone else since.
+      where: ownedWhere(scope, 'lead', { id: { in: validIds } }),
       data: { assigneeId, assignedAt: assigneeId ? new Date() : null },
     });
 

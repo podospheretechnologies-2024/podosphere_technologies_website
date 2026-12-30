@@ -4,7 +4,7 @@ import type { SocialLead, SocialWhatsAppLeadFlow } from '@/generated/prisma/clie
 import { prisma } from '@/shared/lib/prisma';
 import { singleAssignedCustomerId, organizationScope, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
-import { ownedWhere } from '@/shared/server/own-scope';
+import { assertSeesAll, isRestrictedAnywhere, ownedWhere } from '@/shared/server/own-scope';
 import { isWhatsAppUserId } from '../../config/whatsapp';
 import type { WhatsAppTemplate } from '../../types/whatsapp';
 import type { WhatsAppLeadFlow } from '../../types/whatsapp-lead-flow';
@@ -213,13 +213,16 @@ async function alertTeam(lead: SocialLead, flow: SocialWhatsAppLeadFlow | null) 
 
 export const leadWhatsAppService = {
   async getFlow(scope: ClientScope): Promise<WhatsAppLeadFlow> {
-    return toFlow(await flowFor(scope.organizationId, customerIdForWrite(scope)));
+    const flow = toFlow(await flowFor(scope.organizationId, customerIdForWrite(scope)));
+    return isRestrictedAnywhere(scope) ? { ...flow, alertPhone: null } : flow;
   },
 
   async saveFlow(
     scope: ClientScope,
     body: z.infer<typeof saveLeadFlowSchema>
   ): Promise<WhatsAppLeadFlow> {
+    // It sends every new lead of the client to one phone.
+    assertSeesAll(scope, 'this setting');
     if (body.enabled && (!body.welcomeTemplate || !body.welcomeLanguage)) {
       throw new HttpError(400, 'Choose the welcome template before switching this on');
     }

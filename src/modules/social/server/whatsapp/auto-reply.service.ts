@@ -2,6 +2,7 @@ import 'server-only';
 import type { SocialWhatsAppAutoReply } from '@/generated/prisma/client';
 import { singleAssignedCustomerId, organizationScope, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { assertSeesAll } from '@/shared/server/own-scope';
 import {
   WHATSAPP_AUTO_REPLY_MATCH_TYPES,
   WHATSAPP_AUTO_REPLY_REPLY_TYPES,
@@ -107,6 +108,7 @@ export const autoReplyService = {
   },
 
   async create(scope: ClientScope, body: SaveWhatsAppAutoReplyBody): Promise<WhatsAppAutoReplyItem> {
+    assertSeesAll(scope, 'this setting');
     const client = await requireOneClient(scope);
     return toItem(await autoReplyRepository.create(scope.organizationId, client.id, body));
   },
@@ -139,11 +141,13 @@ export const autoReplyService = {
     id: string,
     body: SaveWhatsAppAutoReplyBody
   ): Promise<WhatsAppAutoReplyItem> {
+    assertSeesAll(scope, 'this setting');
     await findOrThrow(scope, id);
     return toItem(await autoReplyRepository.update(id, body));
   },
 
   async remove(scope: ClientScope, id: string): Promise<void> {
+    assertSeesAll(scope, 'this setting');
     await findOrThrow(scope, id);
     await autoReplyRepository.softDelete(id);
   },
