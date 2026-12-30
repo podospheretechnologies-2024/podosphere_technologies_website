@@ -1,5 +1,5 @@
 import { baseProvider } from './channel-traits';
-import { instagramSoundProblem } from './publish-rules/instagram';
+import { instagramOptionsProblem } from './publish-rules/instagram';
 import { linkedinProblem } from './publish-rules/linkedin';
 import { pinterestProblem } from './publish-rules/pinterest';
 import { countVideos, type PublishRuleItem, type PublishRuleMedia } from './publish-rules/types';
@@ -113,7 +113,7 @@ export function publishProblem(providerIdentifier: string, item: PublishRuleItem
         const problem = instagramFileProblem(file, media.length > 1 ? index + 1 : null);
         if (problem) return problem;
       }
-      return instagramSoundProblem(item);
+      return instagramOptionsProblem(item);
 
     case 'facebook':
       if (hasStory) {

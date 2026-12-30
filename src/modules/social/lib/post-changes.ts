@@ -42,6 +42,22 @@ function changedMedia(before: PortalPostMedia[], now: PortalPostMedia[]) {
   };
 }
 
+/** Alt texts that changed on the same pictures; other pictures have other texts anyway. */
+function changedAlt(before: PortalPostMedia[], now: PortalPostMedia[]) {
+  const lines = (media: PortalPostMedia[]): OptionLine[] =>
+    media.flatMap(({ alt }, at) =>
+      (before[at].alt?.trim() ?? '') === (now[at].alt?.trim() ?? '')
+        ? []
+        : [
+            {
+              label: media.length > 1 ? `Alt text of slide ${at + 1}` : 'Alt text',
+              value: alt?.trim() || 'None',
+            },
+          ]
+    );
+  return { before: lines(before), now: lines(now) };
+}
+
 const commentsKey = (channel: Channel) =>
   JSON.stringify(
     channel.comments.map(({ text, media }) => [text.trim(), media.map((file) => file.url)])
@@ -58,15 +74,18 @@ function commentLines(channel: Channel): string[] {
 function changeOf(before: Channel, now: Channel): Omit<PostChannelChange, 'channels'> | null {
   const media = changedMedia(before.media, now.media);
   const format = changedFormat(before.media, now.media);
+  const alt = media ? { before: [], now: [] } : changedAlt(before.media, now.media);
+  const details = {
+    before: [...before.details, ...alt.before],
+    now: [...now.details, ...alt.now],
+  };
   const change = {
     ...(before.text.trim() !== now.text.trim()
       ? { text: { before: before.text, now: now.text } }
       : {}),
     ...(format ? { format } : {}),
     ...(media ? { media } : {}),
-    ...(JSON.stringify(before.details) !== JSON.stringify(now.details)
-      ? { details: { before: before.details, now: now.details } }
-      : {}),
+    ...(JSON.stringify(details.before) !== JSON.stringify(details.now) ? { details } : {}),
     ...(commentsKey(before) !== commentsKey(now)
       ? { comments: { before: commentLines(before), now: commentLines(now) } }
       : {}),

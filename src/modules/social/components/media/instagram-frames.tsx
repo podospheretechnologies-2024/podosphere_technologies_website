@@ -8,9 +8,11 @@ import {
   ChevronRight,
   Ellipsis,
   Heart,
+  MapPin,
   MessageCircle,
   Music,
   Send,
+  UserRound,
   Volume2,
   VolumeX,
   X,
@@ -18,6 +20,7 @@ import {
 import Image from 'next/image';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { cn } from '@/shared/lib/cn';
+import { instagramNames, type InstagramOptions } from '../../config/channel-options';
 import { STORY_IMAGE_DURATION_MS } from '../../config/media';
 import type { MediaItem } from '../../types/media';
 
@@ -33,6 +36,8 @@ interface FrameProps {
   /** Extra slides for Instagram carousel posts (composer preview). */
   gallery?: MediaItem[];
   picture?: string | null;
+  /** Collaborators, tags, location and trial of the post. */
+  options?: InstagramOptions;
   /** Only what is really in the post: no example counts, dates or handles, and the full caption. */
   plain?: boolean;
 }
@@ -55,6 +60,52 @@ function shortAge(iso: string): string {
   if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h`;
   if (minutes < 60 * 24 * 7) return `${Math.floor(minutes / (60 * 24))}d`;
   return `${Math.floor(minutes / (60 * 24 * 7))}w`;
+}
+
+/** The account and who shares the post with it, in Instagram's own words. */
+function AccountNames({ handle, collaborators }: { handle: string; collaborators?: string[] }) {
+  const others = collaborators ?? [];
+  return (
+    <span
+      className="block truncate text-[13px] font-semibold"
+      title={others.length > 0 ? instagramNames([handle, ...others]) : undefined}
+    >
+      {handle}
+      {others.length > 0 && (
+        <>
+          <span className="font-normal"> and </span>
+          {others.length === 1 ? others[0] : `${others.length} others`}
+        </>
+      )}
+    </span>
+  );
+}
+
+/** How many people are tagged on the file that is on screen. */
+function TagCount({
+  options,
+  mediaId,
+  className,
+}: {
+  options: InstagramOptions | undefined;
+  mediaId: string;
+  className: string;
+}) {
+  const count = options?.userTags?.filter((tag) => tag.mediaId === mediaId).length ?? 0;
+  if (count === 0) return null;
+  return (
+    <span
+      role="img"
+      aria-label={`${count} ${count === 1 ? 'person' : 'people'} tagged`}
+      className={cn(
+        'flex items-center gap-1 rounded-full bg-black/60 px-2 py-1 text-[11px] font-semibold text-white tabular-nums',
+        className
+      )}
+    >
+      <UserRound className="size-3 fill-current" />
+      {count}
+    </span>
+  );
 }
 
 function useActiveVideo(active: boolean) {
@@ -206,6 +257,7 @@ export function InstagramPostFrame({
   caption,
   gallery,
   picture,
+  options,
   plain,
 }: FrameProps) {
   const slides = gallery && gallery.length > 0 ? gallery : [media];
@@ -242,7 +294,14 @@ export function InstagramPostFrame({
     <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-900">
       <div className="flex items-center gap-2.5 px-3 py-2.5">
         <Avatar name={handle} picture={picture} ring />
-        <span className="truncate text-[13px] font-semibold">{handle}</span>
+        <span className="min-w-0 leading-tight">
+          <AccountNames handle={handle} collaborators={options?.collaborators} />
+          {options?.locationId && (
+            <span className="block truncate text-[11px]">
+              {options.locationName ?? 'Location of the Page'}
+            </span>
+          )}
+        </span>
         <Ellipsis className="ml-auto size-5 shrink-0" strokeWidth={ICON_STROKE} />
       </div>
 
@@ -273,6 +332,11 @@ export function InstagramPostFrame({
             className="absolute right-3 bottom-3 z-10"
           />
         )}
+        <TagCount
+          options={options}
+          mediaId={current.id}
+          className="absolute bottom-3 left-3 z-10"
+        />
         {isCarousel && (
           <>
             {index > 0 && (
@@ -350,6 +414,7 @@ export function InstagramReelFrame({
   controls,
   caption,
   picture,
+  options,
   plain,
 }: FrameProps) {
   const videoRef = useActiveVideo(active);
@@ -364,7 +429,14 @@ export function InstagramReelFrame({
       <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-black/70 to-transparent" />
 
       <div className="absolute inset-x-0 top-0 flex items-center justify-between p-3">
-        <span className="text-lg font-bold">Reels</span>
+        <span className="flex items-center gap-2 text-lg font-bold">
+          Reels
+          {options?.trial && (
+            <span className="rounded-full bg-white/90 px-2 py-0.5 text-[11px] font-semibold text-black">
+              Trial reel
+            </span>
+          )}
+        </span>
         <Camera className="size-6" strokeWidth={ICON_STROKE} />
       </div>
       {controls && (
@@ -394,7 +466,7 @@ export function InstagramReelFrame({
       <div className="absolute right-14 bottom-4 left-3 space-y-2">
         <div className="flex items-center gap-2">
           <Avatar name={handle} picture={picture} />
-          <span className="truncate text-[13px] font-semibold">{handle}</span>
+          <AccountNames handle={handle} collaborators={options?.collaborators} />
           {!plain && (
             <span className="shrink-0 rounded-lg border border-white/70 px-2 py-0.5 text-xs font-semibold">
               Follow
@@ -402,6 +474,13 @@ export function InstagramReelFrame({
           )}
         </div>
         <p className="truncate text-[13px]">{body}</p>
+        {options?.locationId && (
+          <p className="flex items-center gap-1.5 text-xs">
+            <MapPin className="size-3 shrink-0" />
+            <span className="truncate">{options.locationName ?? 'Location of the Page'}</span>
+          </p>
+        )}
+        <TagCount options={options} mediaId={media.id} className="w-fit" />
         {!plain && (
           <p className="flex items-center gap-1.5 text-xs">
             <Music className="size-3 shrink-0" />
@@ -419,6 +498,7 @@ export function InstagramStoryFrame({
   active,
   controls,
   picture,
+  options,
   plain,
 }: FrameProps) {
   const videoRef = useActiveVideo(active);
@@ -484,6 +564,8 @@ export function InstagramStoryFrame({
           <X className="size-6" strokeWidth={ICON_STROKE} />
         </div>
       </div>
+
+      <TagCount options={options} mediaId={media.id} className="absolute bottom-16 left-3" />
 
       <div className="absolute inset-x-3 bottom-3 flex items-center gap-3">
         <span className="flex-1 truncate rounded-full border border-white/70 px-4 py-2 text-[13px] text-white/90">

@@ -8,11 +8,25 @@ const plain = (value: unknown) => (value instanceof Date ? value.getTime() : (va
 
 function fits(value: unknown, filter: unknown): boolean {
   if (!isObject(filter)) return plain(value) === plain(filter);
+  if (typeof filter.path === 'string') {
+    const { path, ...rest } = filter;
+    const keys = String(path).replace(/^\$\./, '').split('.');
+    return fits(
+      keys.reduce<unknown>((at, key) => (isObject(at) ? at[key] : undefined), value),
+      rest
+    );
+  }
   return Object.entries(filter).every(([op, wanted]) => {
     const [a, b] = [plain(value), plain(wanted)];
     if (op === 'in') return (wanted as unknown[]).map(plain).includes(a);
     if (op === 'not') return a !== b;
+    if (op === 'equals') return a === b;
     if (a === null || b === null) return false;
+    if (op === 'array_contains')
+      return (wanted as Row[]).every((part) =>
+        (value as Row[]).some((item) => Object.entries(part).every(([k, v]) => item[k] === v))
+      );
+    if (op === 'contains') return String(a).toLowerCase().includes(String(b).toLowerCase());
     if (op === 'gte') return a >= b;
     if (op === 'gt') return a > b;
     if (op === 'lte') return a <= b;
@@ -44,9 +58,13 @@ export function fakeTable(defaults: Row = {}) {
     return row;
   };
   const update = (row: Row, data: Row) => Object.assign(row, data);
+  /** Only the columns that were asked for, so a test sees what a query really hands over. */
+  const pick = (row: Row, select?: Row) =>
+    select ? Object.fromEntries(Object.keys(select).map((key) => [key, row[key]])) : row;
   return {
     rows,
-    findMany: async ({ where }: { where?: Where } = {}) => find(where),
+    findMany: async ({ where, select }: { where?: Where; select?: Row } = {}) =>
+      find(where).map((row) => pick(row, select)),
     findFirst: async ({ where }: { where?: Where }) => find(where)[0] ?? null,
     findUnique: async ({ where }: { where: Where }) => find(where)[0] ?? null,
     count: async ({ where }: { where?: Where }) => find(where).length,

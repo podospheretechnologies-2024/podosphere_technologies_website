@@ -36,11 +36,15 @@ export interface AuthTokenDetails {
 }
 
 export interface PublishMedia {
+  /** In the media library; channel options name a file by it. */
+  id?: string;
   type: 'image' | 'video';
   /** Where the file was meant to go, e.g. an Instagram story or reel. */
   format: 'post' | 'reel' | 'story';
   mimeType: string;
   alt: string | null;
+  /** The alt text was settled with this post, see `PostMedia.ownAlt`. */
+  ownAlt?: boolean;
   /** Absolute URL of the file, for platforms that download media themselves. */
   url: string;
   /** Loads the file lazily so nothing is read for items that fail validation. */
@@ -72,6 +76,8 @@ export interface PublishTarget {
   accessToken: string;
   /** Provider-specific settings from the integration row (e.g. Pinterest boardId). */
   settings?: Record<string, unknown>;
+  /** The queue does not try again after this one. */
+  isLastAttempt?: boolean;
 }
 
 export interface PublishThread {

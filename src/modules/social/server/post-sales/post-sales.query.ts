@@ -11,6 +11,8 @@ import type { OrderToMatch, OrderVisit } from './post-sales.match';
  */
 
 export const PAGE_SIZE = 50;
+/** read_orders only returns the last 60 days of orders. */
+export const ORDER_HISTORY_DAYS = 60;
 
 const VISIT = `{
   source sourceType landingPage
