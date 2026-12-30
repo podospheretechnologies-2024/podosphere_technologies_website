@@ -177,7 +177,7 @@ export async function adsGraphPost<T>(
       if (error.code === 10 || error.code === 200 || error.code === 294) {
         throw new HttpError(
           403,
-          'The connected Facebook login may not change these ads. Ask a workspace admin to connect one that may.'
+          'This ad account is connected for reading only, so ads cannot be changed from here. Do it in Ads Manager.'
         );
       }
       if (error.code === 17 || error.code === 80004) {

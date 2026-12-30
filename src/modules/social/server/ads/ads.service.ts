@@ -20,8 +20,12 @@ import {
 
 export { AdsGraphError, adsGraphConfig, adsGraphGet, adsGraphPost } from './ads-graph';
 
-/** Facebook Login scopes for “Connect ad account” (App Review ads_read / ads_management). */
-const ADS_OAUTH_SCOPES = ['ads_read', 'ads_management', 'business_management'] as const;
+/**
+ * Facebook Login scope for “Connect ad account”: reading only. Meta refuses the whole login when the
+ * app lacks any scope in the list, so ask for nothing the numbers don't need. Pausing an ad needs
+ * ads_management, which accounts on the system user token can have.
+ */
+const ADS_OAUTH_SCOPES = ['ads_read'] as const;
 
 // The connected ad accounts. What their pages show is in ads-read.ts, what brings the numbers here in
 // ads-sync.ts, and everything that changes an ad account in ads-write.service.ts.
@@ -167,7 +171,7 @@ export const adsService = {
   },
 
   /**
-   * Starts Facebook Login for ads_read + ads_management (reuses Meta app credentials /
+   * Starts Facebook Login for ads_read (reuses Meta app credentials /
    * dialog/oauth pattern from the Facebook channel provider).
    */
   async getConnectUrl(
@@ -255,7 +259,6 @@ export const adsService = {
       name: row.name ?? row.id,
       currency: row.currency ?? 'INR',
       accountStatus: row.account_status ?? 1,
-      businessName: row.business?.name ?? null,
       timezoneName: row.timezone_name,
     }));
 
