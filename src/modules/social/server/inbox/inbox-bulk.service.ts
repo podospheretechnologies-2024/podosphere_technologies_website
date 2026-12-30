@@ -90,7 +90,10 @@ export async function updateInboxThreads(
   const updated = await prisma.socialInboxThread.count({ where });
   await prisma.socialInboxThread.updateMany({
     where,
-    data: action === 'assign' ? { assigneeId } : CHANGES[action],
+    data:
+      action === 'assign'
+        ? { assigneeId, assignedAt: assigneeId ? new Date() : null }
+        : CHANGES[action],
   });
   return { updated, skipped: wanted.length - updated };
 }

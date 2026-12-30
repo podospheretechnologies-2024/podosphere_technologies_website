@@ -6,6 +6,7 @@ import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import type { PodoCrmWhatsAppSyncStatus } from '../../types/podocrm-whatsapp-sync';
+import { assignNew } from '../assign/assign-engine';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { codReplyService } from '../whatsapp/cod-reply.service';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
@@ -223,6 +224,7 @@ export const podoCrmChatsService = {
         message: { id: message.id, text, type, createdAt: timestamp },
       });
       await leadWhatsAppService.onInbound(organizationId, waId, chatCustomerId);
+      void assignNew({ kind: 'whatsapp', id: conversationId, customerId: chatCustomerId });
     }
     // PodoCRM then sends it again. Everything above is stored and done only once.
     if (codAnswerLost) throw new HttpError(503, 'Could not record an answer, send it again');

@@ -159,10 +159,16 @@ async function takeOver(thread: ThreadRow, settings: InboxAutoSettings): Promise
       autoPausedAt: new Date(),
       status: 'open',
       unread: true,
-      ...(assign ? { assigneeId } : {}),
       ...(thread.slaDueAt ? {} : { slaDueAt: slaDueFromNow() }),
     },
   });
+  if (assign) {
+    // Someone may have got the chat since it was read.
+    await prisma.socialInboxThread.updateMany({
+      where: { id: thread.id, assigneeId: null },
+      data: { assigneeId, assignedAt: new Date() },
+    });
+  }
   await notificationService
     .create({
       organizationId: thread.organizationId,

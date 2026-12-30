@@ -3,6 +3,7 @@ import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import type { InboxKind } from '../../config/inbox';
 import type { InboxMediaItem } from '../../types/inbox';
+import { assignNew } from '../assign/assign-engine';
 import { UNSENT_TEXT } from './dm-text';
 import { slaChangeForInbound } from './inbox-sla';
 import { DEFAULT_INBOX_SLA_HOURS } from './inbox.schema';
@@ -127,6 +128,10 @@ export async function storeInbound(input: InboundMessage): Promise<StoredInbound
       ...(input.sentAt && input.sentAt < now && !edited ? { createdAt: input.sentAt } : {}),
     },
   });
+  // Comments wait for whoever looks after the posts. Nobody waits for this: it never throws.
+  if (input.kind === 'dm') {
+    void assignNew({ kind: 'thread', id: thread.id, customerId: thread.customerId });
+  }
   return { threadId: thread.id, messageId: message.id, edited };
 }
 

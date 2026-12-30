@@ -7,6 +7,7 @@ import { HttpError } from '@/shared/server/http-error';
 import { isWhatsAppUserId } from '../../config/whatsapp';
 import type { WhatsAppTemplate } from '../../types/whatsapp';
 import type { WhatsAppLeadFlow } from '../../types/whatsapp-lead-flow';
+import { assignNew } from '../assign/assign-engine';
 import { computeLeadScore, scoreReasonsToJson } from '../inbox/lead-score';
 import { notificationService } from '../notifications/notification.service';
 import { portalEvents } from '../ops-portal/portal-events.service';
@@ -435,6 +436,8 @@ export const leadWhatsAppService = {
           payload,
         },
       });
+      // The same person as the chat, whose owner gets the alert.
+      void assignNew({ kind: 'lead', id: lead.id, customerId: lead.customerId, quiet: true });
       void notificationService
         .newLead(input.organizationId, input.customerId, 'a WhatsApp ad', lead.id)
         .catch((error) => console.error('[lead-flow] new_lead notify failed', error));

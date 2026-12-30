@@ -256,8 +256,8 @@ describe('inboxService.updateThread', () => {
     await inboxService.updateThread(scope, 'thread-1', { assigneeId: 'user-1' });
     await inboxService.updateThread(scope, 'thread-1', { assigneeId: null });
     expect(threadUpdate.mock.calls.map(([args]) => args.data)).toEqual([
-      { assigneeId: 'user-1' },
-      { assigneeId: null },
+      { assigneeId: 'user-1', assignedAt: expect.any(Date) },
+      { assigneeId: null, assignedAt: null },
     ]);
   });
 

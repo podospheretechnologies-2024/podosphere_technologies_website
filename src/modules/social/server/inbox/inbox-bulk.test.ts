@@ -61,8 +61,8 @@ describe('bulk actions', () => {
     expect(db.user.findFirst).toHaveBeenCalledTimes(1);
     expect(db.user.findFirst.mock.calls[0][0].where).toMatchObject({ organizationId: 'org-1' });
     expect(db.socialInboxThread.updateMany.mock.calls.map(([args]) => args.data)).toEqual([
-      { assigneeId: 'user-1' },
-      { assigneeId: null },
+      { assigneeId: 'user-1', assignedAt: expect.any(Date) },
+      { assigneeId: null, assignedAt: null },
     ]);
   });
 

@@ -1,6 +1,7 @@
 import 'server-only';
 import type { Prisma, SocialIntegration, SocialLead } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
+import { assignNew } from '../assign/assign-engine';
 import { computeLeadScore, scoreReasonsToJson } from '../inbox/lead-score';
 import { metaTime } from '../inbox/store-inbound';
 import { notificationService } from '../notifications/notification.service';
@@ -201,6 +202,7 @@ async function ingestFromWebhook(
 
   // None of these hold up the answer to Meta.
   if (isNew) {
+    void assignNew({ kind: 'lead', id: lead.id, customerId: lead.customerId });
     void notificationService
       .newLead(organizationId, lead.customerId, SOURCE, lead.id)
       .catch((error) => console.error('[leads] new_lead notify failed', error));

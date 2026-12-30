@@ -657,7 +657,9 @@ export const inboxService = {
     const updated = await prisma.socialInboxThread.update({
       where: { id },
       data: {
-        ...(input.assigneeId !== undefined ? { assigneeId: input.assigneeId } : {}),
+        ...(input.assigneeId !== undefined
+          ? { assigneeId: input.assigneeId, assignedAt: input.assigneeId ? new Date() : null }
+          : {}),
         ...(input.slaDueAt !== undefined
           ? { slaDueAt: input.slaDueAt ? new Date(input.slaDueAt) : null }
           : {}),
@@ -1070,7 +1072,7 @@ export const inboxService = {
 
     await prisma.socialLead.updateMany({
       where: { id: { in: validIds } },
-      data: { assigneeId },
+      data: { assigneeId, assignedAt: assigneeId ? new Date() : null },
     });
 
     const updated = await prisma.socialLead.findMany({

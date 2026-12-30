@@ -590,11 +590,17 @@ describe('inboxAutoService.run', () => {
     expect(db.threadUpdate.mock.calls[0][0].data).toMatchObject({
       autoPausedAt: expect.any(Date),
       unread: true,
-      assigneeId: 'user-9',
     });
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ email: false }));
-    // The chat still waits for a person.
-    expect(db.threadUpdateMany).not.toHaveBeenCalled();
+    // Only the owner is written, and only when nobody took the chat meanwhile: it still waits.
+    expect(db.threadUpdateMany.mock.calls).toEqual([
+      [
+        {
+          where: { id: expect.any(String), assigneeId: null },
+          data: { assigneeId: 'user-9', assignedAt: expect.any(Date) },
+        },
+      ],
+    ]);
   });
 
   it('gives the chat to nobody when the saved person may not open this client', async () => {
@@ -607,6 +613,7 @@ describe('inboxAutoService.run', () => {
     const [{ data }] = db.threadUpdate.mock.calls[0];
     expect(data).toMatchObject({ autoPausedAt: expect.any(Date), unread: true });
     expect(data).not.toHaveProperty('assigneeId');
+    expect(db.threadUpdateMany).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -637,7 +644,8 @@ describe('inboxAutoService.run', () => {
     db.rules.mockResolvedValue([rule({ handOver: true })]);
     expect(await inboxAutoService.run(job)).toBe('handover');
     expect(sendDirect).toHaveBeenCalledTimes(1);
-    expect(db.threadUpdateMany).not.toHaveBeenCalled();
+    // Nothing marks the chat as read.
+    for (const [{ data }] of db.threadUpdateMany.mock.calls) expect(data).not.toHaveProperty('unread');
   });
 
   describe('AI answers', () => {

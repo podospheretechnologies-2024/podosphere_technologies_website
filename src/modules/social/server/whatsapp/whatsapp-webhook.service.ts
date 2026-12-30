@@ -4,6 +4,7 @@ import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 import { isWhatsAppUserId } from '../../config/whatsapp';
+import { assignNew } from '../assign/assign-engine';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { crmChatLink } from '../podocrm/crm-chat-link';
 import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
@@ -497,6 +498,9 @@ export const whatsappWebhookService = {
                   referral: { ...referral },
                 });
               }
+            }
+            if (!optsOut) {
+              void assignNew({ kind: 'whatsapp', id: conversation.id, customerId });
             }
           }
           stored += 1;
