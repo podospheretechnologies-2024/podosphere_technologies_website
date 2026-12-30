@@ -121,10 +121,8 @@ describe('who sees a client request or chat notification', () => {
     // The list, its count, one alert, all alerts.
     expect(wheres).toHaveLength(4);
     for (const where of wheres) {
-      expect(where).toMatchObject({
-        organizationId: 'org-a',
-        ...onlyTheirs,
-      });
+      expect(where).toMatchObject({ organizationId: 'org-a' });
+      expect(where.AND).toContainEqual(onlyTheirs);
     }
   });
 
@@ -172,6 +170,7 @@ describe('who sees a client request or chat notification', () => {
     expect(db.socialNotification.findMany.mock.calls[0]?.[0].where).toEqual({
       organizationId: 'org-a',
       deletedAt: null,
+      AND: [{ OR: [{ recipientUserId: null }, { recipientUserId: 'user-1' }] }, {}],
     });
   });
 });

@@ -221,6 +221,7 @@ describe('read per person', () => {
       readAt: null,
       createdAt: { gte: reader.createdAt },
       reads: { none: { userId: 'user-1' } },
+      AND: [{ OR: [{ recipientUserId: null }, { recipientUserId: 'user-1' }] }, {}],
     });
   });
 

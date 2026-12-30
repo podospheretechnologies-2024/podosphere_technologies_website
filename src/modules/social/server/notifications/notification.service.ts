@@ -32,6 +32,10 @@ export type CreateNotificationInput = {
   link?: string | null;
   /** The client it is about. Without one, only owners and admins see it. */
   customerId?: string | null;
+  /** Only this person sees it. */
+  recipientUserId?: string;
+  /** Only owners and admins see it. */
+  adminOnly?: boolean;
   /** When true (default), email OWNER/ADMIN if RESEND_API_KEY is set. Soft-fails. */
   email?: boolean;
   /** Also email the members who make, publish or approve posts of `customerId`. */
@@ -149,7 +153,7 @@ function toDto(
  * those are only for staff who may open that client's requests or chat. Campaign budget alerts
  * are for owners and admins, like the Ads page.
  */
-function visibleWhere({
+function clientsWhere({
   requests,
   chats,
   clients,
@@ -179,6 +183,20 @@ function visibleWhere({
             },
           ],
         }),
+  };
+}
+
+/** An alert for one person is for nobody else, admins included. Members work on picked clients. */
+function visibleWhere(
+  clients: BellClients,
+  reader: BellReader
+): Prisma.SocialNotificationWhereInput {
+  return {
+    AND: [
+      { OR: [{ recipientUserId: null }, { recipientUserId: reader.id }] },
+      ...(clients.clients === 'all' ? [] : [{ adminOnly: false }]),
+      clientsWhere(clients),
+    ],
   };
 }
 
@@ -242,6 +260,8 @@ export const notificationService = {
         type: input.type,
         content: input.content,
         link,
+        ...(input.recipientUserId ? { recipientUserId: input.recipientUserId } : {}),
+        ...(input.adminOnly ? { adminOnly: true } : {}),
       },
     });
 
@@ -281,7 +301,7 @@ export const notificationService = {
     const where = {
       organizationId,
       deletedAt: null,
-      ...visibleWhere(clients),
+      ...visibleWhere(clients, reader),
       ...(options?.unreadOnly ? unreadWhere(reader) : {}),
     };
 
@@ -297,7 +317,7 @@ export const notificationService = {
           organizationId,
           deletedAt: null,
           ...unreadWhere(reader),
-          ...visibleWhere(clients),
+          ...visibleWhere(clients, reader),
         },
       }),
     ]);
@@ -313,7 +333,7 @@ export const notificationService = {
     id: string
   ): Promise<NotificationDto | null> {
     const existing = await prisma.socialNotification.findFirst({
-      where: { id, organizationId, deletedAt: null, ...visibleWhere(clients) },
+      where: { id, organizationId, deletedAt: null, ...visibleWhere(clients, reader) },
       include: { reads: { where: { userId: reader.id }, select: { readAt: true } } },
     });
     if (!existing) return null;
@@ -334,7 +354,7 @@ export const notificationService = {
     reader: BellReader
   ): Promise<{ updated: number }> {
     const unread = await prisma.socialNotification.findMany({
-      where: { organizationId, deletedAt: null, ...unreadWhere(reader), ...visibleWhere(clients) },
+      where: { organizationId, deletedAt: null, ...unreadWhere(reader), ...visibleWhere(clients, reader) },
       select: { id: true },
     });
     for (let start = 0; start < unread.length; start += MARK_READ_BATCH) {
