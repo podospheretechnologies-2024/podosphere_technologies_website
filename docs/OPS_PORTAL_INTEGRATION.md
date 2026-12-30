@@ -41,6 +41,7 @@ Errors are `{ "message": string }`.
 | `GET /api/v1/ops/whatsapp/templates` | Approved templates |
 | `PUT /api/v1/ops/desk` | Mirror the portal Client Desk (send `X-Podo-Sync-Id`) |
 | `GET /api/v1/ops/portal-requests`, `PATCH …/:id` | Client requests |
+| `GET /api/v1/ops/tasks` | Unfinished growth desk tasks of linked clients, for the portal's HR page |
 | `POST /api/v1/ops/sso` | One-time sign-in link (`sso:issue`) |
 
 ## Events sent to the portal
