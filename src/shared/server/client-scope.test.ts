@@ -6,6 +6,7 @@ import {
   customerIdAllowed,
   customerIdFilter,
   requiredCustomerIdFilter,
+  requirePortalLoginRight,
   scopeWhereRequired,
   singleAssignedCustomerId,
   organizationScope,
@@ -16,10 +17,10 @@ import {
   socialCustomerIdWhere,
   UNASSIGNED_CLIENT_SCOPE,
 } from './client-scope';
-import type { AccessContext } from './access';
+import { requireClient, type AccessContext } from './access';
 
 vi.mock('server-only', () => ({}));
-vi.mock('./access', () => ({ getAccess: vi.fn() }));
+vi.mock('./access', () => ({ getAccess: vi.fn(), requireClient: vi.fn() }));
 
 const cookieGet = vi.fn();
 const headerGet = vi.fn();
@@ -120,6 +121,43 @@ describe('client scope', () => {
 
   it('MEMBER cannot pick Unassigned (404)', () => {
     expect(() => scopeFromAccess(ctx(['client-a']), UNASSIGNED_CLIENT_SCOPE)).toThrow('Not found');
+  });
+});
+
+describe('own chats and leads only', () => {
+  const limited = (clientIds: string[], ownOnly: [string, { seeUnassigned: boolean }][]) => ({
+    ...ctx(clientIds),
+    user: { id: 'me' } as AccessContext['user'],
+    ownOnly: new Map(ownOnly),
+  });
+
+  it('a member carries the limit of the client on screen in every scope', () => {
+    const access = limited(['client-a', 'client-b'], [['client-a', { seeUnassigned: true }]]);
+    expect(scopeFromAccess(access, 'client-a').viewer).toEqual({
+      userId: 'me',
+      restricted: [{ customerId: 'client-a', seeUnassigned: true }],
+    });
+    expect(scopeFromAccess(access, null).viewer?.userId).toBe('me');
+    expect(scopeFromAccess(access, 'client-b')).not.toHaveProperty('viewer');
+    expect(clientRights(access, 'client-a').ownOnly).toEqual({
+      userId: 'me',
+      seeUnassigned: true,
+    });
+    expect(clientRights(access, 'client-b')).not.toHaveProperty('ownOnly');
+  });
+
+  it('owners, admins and clients without the switch have no limit', () => {
+    expect(scopeFromAccess(ctx('all'), 'client-a')).not.toHaveProperty('viewer');
+    expect(scopeFromAccess(limited(['client-a'], []))).not.toHaveProperty('viewer');
+    expect(organizationScope('org-1', 'client-a')).not.toHaveProperty('viewer');
+  });
+
+  it('the client portal shows all, so someone with the limit gets no login to it', async () => {
+    const access = limited(['client-a'], [['client-a', { seeUnassigned: false }]]);
+    vi.mocked(requireClient).mockResolvedValue(access);
+    await expect(requirePortalLoginRight('client-a')).rejects.toMatchObject({ status: 403 });
+    vi.mocked(requireClient).mockResolvedValue(limited(['client-a'], []));
+    await expect(requirePortalLoginRight('client-a')).resolves.toBeDefined();
   });
 });
 

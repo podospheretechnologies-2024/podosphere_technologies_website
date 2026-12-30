@@ -39,6 +39,10 @@ vi.mock('../notifications/notification.service', () => ({
 vi.mock('../notifications/chat-alert', () => ({
   alertNewLead: (...args: unknown[]) => newLead(...args),
 }));
+const assignNew = vi.fn();
+vi.mock('../assign/assign-engine', () => ({
+  assignNew: (...args: unknown[]) => assignNew(...args),
+}));
 const onNewLead = vi.fn();
 vi.mock('../whatsapp/lead-whatsapp.service', () => ({
   leadWhatsAppService: { onNewLead: (...args: unknown[]) => onNewLead(...args) },
@@ -291,6 +295,8 @@ describe('the lead catch-up', () => {
       payload: { page_id: 'page-1', form_name: 'Diwali offer' },
     });
     expect(effects()).toEqual([0, 0, 0, 0]);
+    // Only the lead of the last two days still goes to someone in the team.
+    expect(assignNew.mock.calls).toEqual([[{ kind: 'lead', id: leads[1]!.id, customerId: 'c1' }]]);
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify.mock.calls[0]![0]).toMatchObject({
       organizationId: 'org-a',

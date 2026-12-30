@@ -29,7 +29,8 @@ async function freeLost(
     db.whatsAppConversation.findMany({ where: owned, ...by }),
     db.socialLead.findMany({ where: { ...owned, ...openLead }, ...by }),
   ]);
-  const ids = (rows: { assigneeId: string | null }[]) => rows.flatMap((row) => row.assigneeId ?? []);
+  const ids = (rows: { assigneeId: string | null }[]) =>
+    rows.flatMap((row) => row.assigneeId ?? []);
   const lost = async (right: 'inbox' | 'leads', owners: string[]) => {
     const may = await eligibleMembers(db, organizationId, customerId, right, owners);
     return owners.filter((id) => !may.has(id));
@@ -121,6 +122,7 @@ export async function releaseMember(organizationId: string, userId: string): Pro
         }
       }
       const shared = [...got.values()].reduce((sum, n) => sum + n, 0);
+      const left = freed.length - shared;
       const base = { organizationId, customerId, type: 'alert', email: false } as const;
       for (const [recipientUserId, n] of got) {
         await notificationService.create({
@@ -133,7 +135,7 @@ export async function releaseMember(organizationId: string, userId: string): Pro
       await notificationService.create({
         ...base,
         adminOnly: true,
-        content: `${customer.name}: ${amount(freed.length)} lost the person who had them. ${shared} went to others in the team${freed.length > shared ? `, ${freed.length - shared} have nobody now` : ''}.`,
+        content: `${customer.name}: ${amount(freed.length)} lost the person who had them. ${shared} went to others in the team${left > 0 ? `, ${left} ${left === 1 ? 'has' : 'have'} nobody now` : ''}.`,
         link: '/dashboard/social/settings?tab=assign',
       });
     }
