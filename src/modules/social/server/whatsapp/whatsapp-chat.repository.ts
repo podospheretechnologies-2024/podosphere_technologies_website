@@ -1,4 +1,5 @@
 import 'server-only';
+import type { WhatsAppConversation } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 
@@ -30,6 +31,13 @@ export interface CreateMessageInput {
   /** Business number the message went through. Required so no write path can forget it. */
   phoneNumberId: string | null;
   timestamp: Date;
+}
+
+/** The key of a chat is never null, so that the database keeps a person's chats apart. */
+const clientKeyOf = (customerId: string | null | undefined): string => customerId ?? '';
+
+function isDuplicate(error: unknown): boolean {
+  return (error as { code?: string } | null)?.code === 'P2002';
 }
 
 /** The stored message with this wamid, with missing source/sender/number filled in. */
@@ -81,7 +89,7 @@ async function storeMessage(input: CreateMessageInput) {
     return { message: await insertMessage(input), isNew: true };
   } catch (error) {
     // Lost the race on the unique wamid: another delivery stored it in between.
-    if ((error as { code?: string } | null)?.code !== 'P2002') throw error;
+    if (!isDuplicate(error)) throw error;
     const stored = await fillKnownMessage(input);
     if (!stored) throw error;
     return { message: stored, isNew: false };
@@ -101,36 +109,123 @@ async function isOnlyOnNumber(conversationId: string, phoneNumberId: string): Pr
   return numbers.length === 1 && numbers[0].phoneNumberId === phoneNumberId;
 }
 
+/** Every business number that the messages of a chat recorded. */
+async function numbersOf(conversationId: string): Promise<string[]> {
+  const rows = await prisma.whatsAppMessage.findMany({
+    where: { conversationId, phoneNumberId: { not: null } },
+    distinct: ['phoneNumberId'],
+    select: { phoneNumberId: true },
+  });
+  return rows.flatMap(({ phoneNumberId }) => (phoneNumberId ? [phoneNumberId] : []));
+}
+
+/**
+ * A chat that still has the empty key and is this client's: made before the number had a client. One
+ * that also used another number, like the workspace's own, is not.
+ */
+async function findAdoptable(organizationId: string, waId: string, customerId: string) {
+  const chat = await prisma.whatsAppConversation.findFirst({
+    where: { organizationId, waId, crmNumberId: '', clientKey: '' },
+  });
+  if (!chat || chat.customerId === customerId) return chat;
+  if (chat.customerId) return null;
+  const numbers = await numbersOf(chat.id);
+  const own = await prisma.socialWhatsAppConnection.count({
+    where: { organizationId, customerId, phoneNumberId: { in: numbers } },
+  });
+  return own === numbers.length ? chat : null;
+}
+
+/** The numbers in a chat that belong to another client now. None when the chat used one number only. */
+async function otherClientsNumbers(
+  organizationId: string,
+  conversationId: string,
+  customerId: string
+): Promise<string[]> {
+  const numbers = await numbersOf(conversationId);
+  // The number itself may have moved to another client since; the chat did not.
+  if (numbers.length < 2) return [];
+  const others = await prisma.socialWhatsAppConnection.findMany({
+    where: {
+      organizationId,
+      phoneNumberId: { in: numbers },
+      AND: [{ customerId: { not: null } }, { customerId: { not: customerId } }],
+    },
+    select: { phoneNumberId: true },
+  });
+  return others.map(({ phoneNumberId }) => phoneNumberId);
+}
+
+/** Puts a message on top of its chat. */
+function addToChat(existing: WhatsAppConversation, input: UpsertConversationInput, counts: boolean) {
+  // PodoCRM can bring a message late: it must not look like the newest one.
+  const late = Boolean(input.crmNumberId) && input.timestamp < existing.lastMessageAt;
+  const lateInbound =
+    Boolean(input.crmNumberId) &&
+    existing.lastInboundAt &&
+    input.timestamp < existing.lastInboundAt;
+  return prisma.whatsAppConversation.update({
+    where: { id: existing.id },
+    data: {
+      contactName: input.contactName ?? existing.contactName,
+      lastMessageAt: late ? existing.lastMessageAt : input.timestamp,
+      lastInboundAt: input.inbound && !lateInbound ? input.timestamp : existing.lastInboundAt,
+      lastPreview: late ? existing.lastPreview : input.preview.slice(0, 500),
+      unreadCount: existing.unreadCount + (counts ? 1 : 0),
+    },
+  });
+}
+
+/** For the name of who handles a chat. */
+const withAssignee = { assignee: { select: { name: true } } } as const;
+
 export const whatsappChatRepository = {
   /** `ownOnly`: without the chats that PodoCRM brings. */
   listConversations(scope: ClientScope, { ownOnly }: { ownOnly?: boolean } = {}) {
     return prisma.whatsAppConversation.findMany({
       where: { ...scopeWhere(scope), ...(ownOnly ? { crmNumberId: '' } : {}) },
+      include: withAssignee,
       orderBy: { lastMessageAt: 'desc' },
       take: 200,
     });
   },
 
-  /** The chat with this person; of the ones on a PodoCRM number only when `crmNumberId` names it. */
-  findConversation(organizationId: string, waId: string, crmNumberId = '') {
+  /** A client's chat with this person; without a client, the workspace's own one. */
+  findConversation(
+    organizationId: string,
+    waId: string,
+    customerId: string | null,
+    crmNumberId = ''
+  ) {
     return prisma.whatsAppConversation.findUnique({
-      where: { organizationId_waId_crmNumberId: { organizationId, waId, crmNumberId } },
+      where: {
+        organizationId_waId_crmNumberId_clientKey: {
+          organizationId,
+          waId,
+          crmNumberId,
+          clientKey: clientKeyOf(customerId),
+        },
+      },
     });
   },
 
-  /** The chat on a PodoCRM number, or the older one from before its chats came from there. */
-  async findNumberChat(organizationId: string, waId: string, crmNumberId = '') {
-    return (
-      (crmNumberId ? await this.findConversation(organizationId, waId, crmNumberId) : null) ??
-      (await this.findConversation(organizationId, waId))
-    );
-  },
-
-  /** The chat of a client with this person, also when PodoCRM brings it. Never another client's. */
-  async findClientChat(organizationId: string, waId: string, customerId: string | null) {
-    const own = await this.findConversation(organizationId, waId);
-    if (!customerId) return own;
-    if (own && (!own.customerId || own.customerId === customerId)) return own;
+  /**
+   * The chat of a client with this person, also when PodoCRM brings it: first the one on the PodoCRM
+   * number that is given, then the client's own. Never another client's.
+   */
+  async findClientChat(
+    organizationId: string,
+    waId: string,
+    customerId: string | null,
+    crmNumberId = ''
+  ) {
+    const own =
+      (crmNumberId
+        ? await this.findConversation(organizationId, waId, customerId, crmNumberId)
+        : null) ??
+      (await this.findConversation(organizationId, waId, customerId)) ??
+      (customerId ? await findAdoptable(organizationId, waId, customerId) : null);
+    if (own || !customerId) return own;
     return prisma.whatsAppConversation.findFirst({
       where: { organizationId, waId, customerId },
       orderBy: { lastMessageAt: 'desc' },
@@ -150,16 +245,42 @@ export const whatsappChatRepository = {
     });
     for (const { id, waId } of older) {
       if (!(await isOnlyOnNumber(id, crmNumberId))) continue;
-      if (await this.findConversation(organizationId, waId, crmNumberId)) continue;
-      await prisma.whatsAppConversation.update({ where: { id }, data: { crmNumberId, customerId } });
+      if (await this.findConversation(organizationId, waId, customerId, crmNumberId)) continue;
+      await prisma.whatsAppConversation.update({
+        where: { id },
+        data: { crmNumberId, customerId, clientKey: customerId },
+      });
     }
   },
 
-  /** The chats of a PodoCRM number follow the client that its inbox was given to. */
+  /**
+   * The chats of a PodoCRM number follow the client that its inbox was given to. One with a person
+   * who has a chat there already stays where it is: two chats are never put together.
+   */
   async moveCrmChats(organizationId: string, crmNumberId: string, customerId: string) {
-    await prisma.whatsAppConversation.updateMany({
-      where: { organizationId, crmNumberId },
-      data: { customerId },
+    const ofNumber = { organizationId, crmNumberId };
+    const before = await prisma.whatsAppConversation.findMany({
+      where: { ...ofNumber, clientKey: { not: customerId } },
+      distinct: ['clientKey'],
+      select: { clientKey: true },
+    });
+    // One client at a time: a person has one chat in each, so no two can get the same key.
+    for (const { clientKey } of before) {
+      const taken = await prisma.whatsAppConversation.findMany({
+        where: { ...ofNumber, clientKey: customerId },
+        select: { waId: true },
+      });
+      await prisma.whatsAppConversation.updateMany({
+        where: { ...ofNumber, clientKey, waId: { notIn: taken.map(({ waId }) => waId) } },
+        data: { customerId, clientKey: customerId },
+      });
+    }
+  },
+
+  setAssignee(scope: ClientScope, id: string, assigneeId: string | null) {
+    return prisma.whatsAppConversation.updateMany({
+      where: { id, ...scopeWhere(scope) },
+      data: { assigneeId, assignedAt: assigneeId ? new Date() : null },
     });
   },
 
@@ -193,17 +314,45 @@ export const whatsappChatRepository = {
   findConversationById(scope: ClientScope, id: string, { ownOnly }: { ownOnly?: boolean } = {}) {
     return prisma.whatsAppConversation.findFirst({
       where: { id, ...scopeWhere(scope), ...(ownOnly ? { crmNumberId: '' } : {}) },
+      include: withAssignee,
     });
   },
 
-  /** The newest 500, oldest first. */
-  async listMessages(organizationId: string, conversationId: string) {
+  /**
+   * The newest 500, oldest first. `forClient` leaves out what went through another client's number:
+   * a chat from before each client had its own can hold both.
+   */
+  async listMessages(
+    organizationId: string,
+    conversationId: string,
+    { forClient }: { forClient?: string | null } = {}
+  ) {
+    const hidden = forClient
+      ? await otherClientsNumbers(organizationId, conversationId, forClient)
+      : [];
     const newest = await prisma.whatsAppMessage.findMany({
-      where: { organizationId, conversationId },
+      where: {
+        organizationId,
+        conversationId,
+        // Old rows that never recorded their number stay.
+        ...(hidden.length
+          ? { OR: [{ phoneNumberId: null }, { phoneNumberId: { notIn: hidden } }] }
+          : {}),
+      },
       orderBy: { timestamp: 'desc' },
       take: 500,
     });
     return newest.reverse();
+  },
+
+  /** The number this person last wrote to in a chat. */
+  async lastInboundNumber(conversationId: string): Promise<string | null> {
+    const last = await prisma.whatsAppMessage.findFirst({
+      where: { conversationId, direction: 'inbound', phoneNumberId: { not: null } },
+      orderBy: { timestamp: 'desc' },
+      select: { phoneNumberId: true },
+    });
+    return last?.phoneNumberId ?? null;
   },
 
   /** Most recent messages of one business number (for PodoCRM history backfill), oldest→newest. */
@@ -221,41 +370,57 @@ export const whatsappChatRepository = {
 
   async upsertConversation(input: UpsertConversationInput) {
     const { crmNumberId = '' } = input;
+    const customerId = input.customerId ?? null;
     // Such a message can come from PodoCRM and from Meta at once: addUnread counts it once stored.
     const counts = input.inbound && !crmNumberId;
-    const existing = await this.findConversation(input.organizationId, input.waId, crmNumberId);
+    const existing = await this.findOrAdopt(input);
+    if (existing) return addToChat(existing, input, counts);
 
-    if (existing) {
-      // PodoCRM can bring a message late: it must not look like the newest one.
-      const late = Boolean(crmNumberId) && input.timestamp < existing.lastMessageAt;
-      const lateInbound =
-        Boolean(crmNumberId) && existing.lastInboundAt && input.timestamp < existing.lastInboundAt;
-      return prisma.whatsAppConversation.update({
-        where: { id: existing.id },
+    try {
+      return await prisma.whatsAppConversation.create({
         data: {
-          contactName: input.contactName ?? existing.contactName,
-          customerId: existing.customerId ?? input.customerId ?? null,
-          lastMessageAt: late ? existing.lastMessageAt : input.timestamp,
-          lastInboundAt: input.inbound && !lateInbound ? input.timestamp : existing.lastInboundAt,
-          lastPreview: late ? existing.lastPreview : input.preview.slice(0, 500),
-          unreadCount: existing.unreadCount + (counts ? 1 : 0),
+          organizationId: input.organizationId,
+          customerId,
+          clientKey: clientKeyOf(customerId),
+          waId: input.waId,
+          crmNumberId,
+          contactName: input.contactName ?? null,
+          lastMessageAt: input.timestamp,
+          lastInboundAt: input.inbound ? input.timestamp : null,
+          lastPreview: input.preview.slice(0, 500),
+          unreadCount: counts ? 1 : 0,
         },
       });
+    } catch (error) {
+      // Another message of the same person made the chat in between.
+      if (!isDuplicate(error)) throw error;
+      const made = await this.findOrAdopt(input);
+      if (!made) throw error;
+      return addToChat(made, input, counts);
     }
+  },
 
-    return prisma.whatsAppConversation.create({
-      data: {
-        organizationId: input.organizationId,
-        customerId: input.customerId ?? null,
-        waId: input.waId,
-        crmNumberId,
-        contactName: input.contactName ?? null,
-        lastMessageAt: input.timestamp,
-        lastInboundAt: input.inbound ? input.timestamp : null,
-        lastPreview: input.preview.slice(0, 500),
-        unreadCount: counts ? 1 : 0,
-      },
-    });
+  /** The chat a message belongs in. A client takes over its chat from before it had a client. */
+  async findOrAdopt({
+    organizationId,
+    waId,
+    customerId = null,
+    crmNumberId = '',
+  }: Pick<UpsertConversationInput, 'organizationId' | 'waId' | 'customerId' | 'crmNumberId'>) {
+    const find = () => this.findConversation(organizationId, waId, customerId, crmNumberId);
+    const known = await find();
+    if (known || !customerId || crmNumberId) return known;
+    const older = await findAdoptable(organizationId, waId, customerId);
+    if (!older) return null;
+    await prisma.whatsAppConversation
+      .updateMany({
+        where: { id: older.id, clientKey: '' },
+        data: { customerId, clientKey: customerId },
+      })
+      .catch((error: unknown) => {
+        if (!isDuplicate(error)) throw error;
+      });
+    return find();
   },
 
   /** Automatic replies sent in one chat since a moment (loop protection). */

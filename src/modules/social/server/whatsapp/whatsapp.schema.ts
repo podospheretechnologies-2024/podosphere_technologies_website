@@ -11,6 +11,11 @@ const recipient = z
       .regex(WHATSAPP_PHONE_PATTERN, 'Enter the number with country code, e.g. 919876543210')
   );
 
+export const assignWhatsAppChatSchema = z.object({ assigneeId: z.string().uuid().nullable() });
+
+/** The chat that a message answers, so that it goes out from the number of that chat's client. */
+export const whatsAppReplyToSchema = z.object({ conversationId: z.string().min(1).optional() });
+
 export const sendWhatsAppSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('text'),

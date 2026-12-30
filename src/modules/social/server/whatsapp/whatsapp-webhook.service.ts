@@ -172,7 +172,15 @@ async function resolveOwner(
     return connection;
   }
 
+  // A person can have a chat with several clients: first the one that used this number.
   const conversation =
+    (phoneNumberId
+      ? await prisma.whatsAppConversation.findFirst({
+          where: { waId, crmNumberId: '', messages: { some: { phoneNumberId } } },
+          orderBy: { lastMessageAt: 'desc' },
+          select: { organizationId: true, customerId: true },
+        })
+      : null) ??
     (await prisma.whatsAppConversation.findFirst({
       where: { waId, crmNumberId: '' },
       orderBy: { lastMessageAt: 'desc' },
@@ -468,7 +476,7 @@ export const whatsappWebhookService = {
             });
 
             // A reply stops the lead's follow-ups; a chat from an ad becomes a lead.
-            await leadWhatsAppService.onInbound(organizationId, waId);
+            await leadWhatsAppService.onInbound(organizationId, waId, customerId);
             const referral = message.referral;
             if (referral && !conversation.adSourceId) {
               await prisma.whatsAppConversation.update({

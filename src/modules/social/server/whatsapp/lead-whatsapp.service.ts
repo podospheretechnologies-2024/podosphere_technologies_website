@@ -335,11 +335,19 @@ export const leadWhatsAppService = {
     return { sent, stopped };
   },
 
-  /** A contact messaged the number: stop their follow-ups and mark messaged leads as contacted. */
-  async onInbound(organizationId: string, waId: string): Promise<void> {
+  /**
+   * A contact messaged a client's number: stop that client's follow-ups and mark messaged leads as
+   * contacted. Another client's lead with the same person goes on.
+   */
+  async onInbound(organizationId: string, waId: string, customerId: string | null): Promise<void> {
     try {
       const leads = await prisma.socialLead.findMany({
-        where: { organizationId, waId, waRepliedAt: null },
+        where: {
+          organizationId,
+          waId,
+          waRepliedAt: null,
+          ...(customerId ? { OR: [{ customerId }, { customerId: null }] } : { customerId: null }),
+        },
       });
       for (const lead of leads) {
         const moveStage = lead.stage === 'new' && lead.waStep > 0;
@@ -382,16 +390,24 @@ export const leadWhatsAppService = {
     referral: Record<string, unknown>;
   }): Promise<void> {
     try {
-      const key = {
+      const keyOf = (externalId: string) => ({
         organizationId: input.organizationId,
         source: 'whatsapp_ad',
-        externalId: input.waId,
-      };
-      const existing = await prisma.socialLead.findUnique({
-        where: { organizationId_source_externalId: key },
-        select: { id: true },
+        externalId,
       });
-      if (existing) return;
+      const find = (externalId: string) =>
+        prisma.socialLead.findUnique({
+          where: { organizationId_source_externalId: keyOf(externalId) },
+          select: { id: true, customerId: true },
+        });
+      let key = keyOf(input.waId);
+      const existing = await find(input.waId);
+      if (existing) {
+        if (!existing.customerId || existing.customerId === input.customerId) return;
+        // Another client's lead has the plain key: this client gets its own.
+        key = keyOf(`${input.waId}:${input.customerId ?? ''}`);
+        if (await find(key.externalId)) return;
+      }
 
       // Without a phone number the lead is kept, but nothing can be sent to it.
       const waId = isWhatsAppUserId(input.waId) ? null : input.waId;

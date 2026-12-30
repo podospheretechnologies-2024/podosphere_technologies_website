@@ -35,7 +35,8 @@ function matches(row: Row, where: Record<string, unknown>): boolean {
     const value = row[key as keyof Row];
     if (condition === null || typeof condition !== 'object') return value === condition;
     if (condition instanceof Date) return (value as Date).getTime() === condition.getTime();
-    const { lt, not } = condition as { lt?: unknown; not?: unknown };
+    const { lt, not, in: list } = condition as { lt?: unknown; not?: unknown; in?: unknown[] };
+    if (list) return list.includes(value);
     if (lt !== undefined) return (value as Date | string) < (lt as Date | string);
     if (not === null) return value !== null;
     throw new Error(`unsupported condition on ${key}`);
@@ -50,7 +51,7 @@ vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialCustomer: { findFirst: vi.fn() },
     socialWhatsAppConnection: { findFirst: vi.fn() },
-    whatsAppConversation: { findFirst: vi.fn() },
+    whatsAppConversation: { findMany: vi.fn() },
     whatsAppMessage: {
       findMany: vi.fn(async ({ where, take }) => newestFirst(where).slice(0, take)),
       findFirst: vi.fn(async ({ where }) => newestFirst(where)[0] ?? null),
@@ -88,6 +89,8 @@ function message(
   };
 }
 
+const conversation = (id: string, customerId: string | null) => ({ id, customerId, crmNumberId: '' });
+
 const thread = () => portalChatService.thread('org-a', 'client-a', { limit: 50 });
 const texts = async () => (await thread()).messages.map((m) => m.text);
 const sendText = () =>
@@ -102,7 +105,7 @@ describe('agency thread by business number', () => {
       whatsappPhone: '+919876543210',
     });
     db.socialWhatsAppConnection.findFirst.mockResolvedValue({ phoneNumberId: AGENCY });
-    db.whatsAppConversation.findFirst.mockResolvedValue({ id: 'conv-1', customerId: null });
+    db.whatsAppConversation.findMany.mockResolvedValue([conversation('conv-1', null)]);
   });
 
   it('shows agency-number and legacy messages, not those on a client’s own number', async () => {
@@ -161,14 +164,28 @@ describe('agency thread by business number', () => {
   });
 
   it('shows only agency-number messages from a chat filed under another client', async () => {
-    db.whatsAppConversation.findFirst.mockResolvedValue({ id: 'conv-1', customerId: 'client-b' });
+    db.whatsAppConversation.findMany.mockResolvedValue([conversation('conv-1', 'client-b')]);
     table = [
       message('legacy', 'inbound', null, 3),
       message('theirs', 'inbound', CLIENT_LINE, 2),
       message('to-agency', 'inbound', AGENCY, 1),
     ];
     await expect(texts()).resolves.toEqual(['to-agency']);
-    await expect(thread()).resolves.toMatchObject({ canSendFreeText: false });
-    await expect(sendText()).rejects.toMatchObject({ status: 422 });
+    // The answer goes into the workspace's own chat with them, not into that one.
+    await expect(thread()).resolves.toMatchObject({ canSendFreeText: true });
+  });
+
+  it('reads as one thread over an old shared chat and the new one of the workspace', async () => {
+    db.whatsAppConversation.findMany.mockResolvedValue([
+      conversation('conv-1', 'client-a'),
+      conversation('conv-2', null),
+    ]);
+    table = [
+      message('before', 'inbound', AGENCY, 60),
+      message('to-client-line', 'inbound', CLIENT_LINE, 50),
+      { ...message('after', 'inbound', AGENCY, 1), conversationId: 'conv-2' },
+    ];
+    await expect(texts()).resolves.toEqual(['before', 'after']);
+    await expect(thread()).resolves.toMatchObject({ canSendFreeText: true });
   });
 });

@@ -185,7 +185,8 @@ export const autoReplyService = {
 
       const existing = await whatsappChatRepository.findConversation(
         input.organizationId,
-        input.waId
+        input.waId,
+        input.customerId
       );
       if (await whatsappChatRepository.hasOptedOut(input.organizationId, input.waId)) {
         return { matched: false };

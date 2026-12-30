@@ -222,7 +222,7 @@ export const podoCrmChatsService = {
         waId,
         message: { id: message.id, text, type, createdAt: timestamp },
       });
-      await leadWhatsAppService.onInbound(organizationId, waId);
+      await leadWhatsAppService.onInbound(organizationId, waId, chatCustomerId);
     }
     // PodoCRM then sends it again. Everything above is stored and done only once.
     if (codAnswerLost) throw new HttpError(503, 'Could not record an answer, send it again');

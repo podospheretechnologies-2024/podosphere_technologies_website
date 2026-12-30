@@ -303,15 +303,12 @@ export const podoCrmWhatsAppSyncService = {
 
     let customerId = chatCustomerId;
     if (!chatCustomerId) {
-      // Nobody chose an inbox. Only a number that is connected here itself has a client, and what was
-      // sent from it never goes into the chat of another one.
+      // Nobody chose an inbox. Only a number that is connected here itself has a client.
       const connection = await prisma.socialWhatsAppConnection.findUnique({
         where: { phoneNumberId },
         select: { organizationId: true, customerId: true },
       });
       if (connection?.organizationId !== organizationId) return { stored: false };
-      const chat = await whatsappChatRepository.findConversation(organizationId, to);
-      if (chat?.customerId && chat.customerId !== connection.customerId) return { stored: false };
       customerId = connection.customerId;
     }
 

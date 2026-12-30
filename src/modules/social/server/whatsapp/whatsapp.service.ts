@@ -1,12 +1,12 @@
 import 'server-only';
-import type { SocialWhatsAppConnection } from '@/generated/prisma/client';
+import type { SocialWhatsAppConnection, WhatsAppConversation } from '@/generated/prisma/client';
 import { decrypt } from '@/shared/lib/crypto';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
 import {
   customerIdAllowed,
+  isConcreteCustomerIds,
   organizationScope,
-  singleAssignedCustomerId,
   scopeWhere,
   type ClientScope,
 } from '@/shared/server/client-scope';
@@ -24,6 +24,7 @@ import type {
 } from '../../types/whatsapp';
 import type { SavedInfo } from '../../types/ads';
 import { graphErrorText } from '../analytics/insight-rows';
+import { assertInboxAssignee } from '../inbox/inbox-members';
 import { readSaved, refreshSaved } from '../saved-answers/saved-answer';
 import { resolveAgencyNumber } from './agency-number';
 import { outboundPreview, outboundSenderLabel } from './outbound-message';
@@ -101,6 +102,8 @@ interface TemplateCredentials extends WhatsAppSavedAccount {
 
 interface Credentials extends TemplateCredentials {
   phoneNumberId: string;
+  /** The client of the number: what it sends goes into that client's chat. */
+  customerId: string | null;
 }
 
 function graphConfig(): GraphConfig {
@@ -119,6 +122,7 @@ function envCredentials(organizationId: string): Credentials | null {
     graph: graphConfig(),
     token: env.WHATSAPP_ACCESS_TOKEN,
     phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID,
+    customerId: null,
     wabaId: env.WHATSAPP_WABA_ID || undefined,
   };
 }
@@ -135,6 +139,7 @@ function connectionCredentials(connection: SocialWhatsAppConnection): Credential
     graph: graphConfig(),
     token: decrypt(connection.accessToken),
     phoneNumberId: connection.phoneNumberId,
+    customerId: connection.customerId,
     wabaId: connection.wabaId,
   };
 }
@@ -420,7 +425,7 @@ function withinWindow(lastInboundAt: Date | null): boolean {
 }
 
 function toConversationItem(
-  row: Awaited<ReturnType<typeof whatsappChatRepository.listConversations>>[number]
+  row: WhatsAppConversation & { assignee?: { name: string } | null }
 ): WhatsAppConversationItem {
   return {
     id: row.id,
@@ -433,6 +438,9 @@ function toConversationItem(
     withinWindow: withinWindow(row.lastInboundAt),
     adHeadline: row.adSourceId ? row.adHeadline || 'WhatsApp ad' : null,
     viaCrm: row.crmNumberId !== '',
+    clientId: row.customerId,
+    assigneeId: row.assigneeId,
+    assigneeName: row.assignee?.name ?? null,
   };
 }
 
@@ -472,27 +480,22 @@ async function crmNumberFor(scope: ClientScope): Promise<WhatsAppOverview['crmNu
   };
 }
 
-/** Single selected client → that id; 'all' → null (agency-shared). */
-function customerIdForWrite(scope: ClientScope): string | null {
-  return singleAssignedCustomerId(scope);
-}
-
 async function recordOutbound(
-  scope: ClientScope,
+  creds: Credentials,
   to: string,
   body: string,
   messageId: string,
   waId: string | null,
   senderLabel: string,
-  phoneNumberId: string,
   type: 'text' | 'template' = 'text'
 ) {
+  const { organizationId, phoneNumberId } = creds;
   const contactId = waId ?? to;
   const timestamp = new Date();
-  const crm = await crmChatLink(phoneNumberId, scope.organizationId);
+  const crm = await crmChatLink(phoneNumberId, organizationId);
   const conversation = await whatsappChatRepository.upsertConversation({
-    organizationId: scope.organizationId,
-    customerId: crm ? crm.customerId : customerIdForWrite(scope),
+    organizationId,
+    customerId: crm ? crm.customerId : creds.customerId,
     waId: contactId,
     preview: body,
     timestamp,
@@ -500,7 +503,7 @@ async function recordOutbound(
     crmNumberId: crm?.crmNumberId,
   });
   return whatsappChatRepository.createMessage({
-    organizationId: scope.organizationId,
+    organizationId,
     conversationId: conversation.id,
     wamid: messageId || null,
     direction: 'outbound',
@@ -604,12 +607,46 @@ export const whatsappService = {
     await whatsappChatRepository.markRead(scope, conversationId);
     const messages = await whatsappChatRepository.listMessages(
       scope.organizationId,
-      conversationId
+      conversationId,
+      { forClient: isConcreteCustomerIds(scope.customerIds) ? conversation.customerId : null }
     );
     return {
       conversation: toConversationItem({ ...conversation, unreadCount: 0 }),
       messages: messages.map(toChatMessage),
     };
+  },
+
+  /** Gives a chat to someone who may open that client's inbox, or to nobody. */
+  async assign(
+    scope: ClientScope,
+    conversationId: string,
+    assigneeId: string | null
+  ): Promise<WhatsAppConversationItem> {
+    const chat = await whatsappChatRepository.findConversationById(scope, conversationId);
+    if (!chat) throw new HttpError(404, 'Conversation not found');
+    if (assigneeId) {
+      await assertInboxAssignee(scope.organizationId, assigneeId, [chat.customerId]);
+    }
+    await whatsappChatRepository.setAssignee(scope, conversationId, assigneeId);
+    const saved = await whatsappChatRepository.findConversationById(scope, conversationId);
+    if (!saved) throw new HttpError(404, 'Conversation not found');
+    return toConversationItem(saved);
+  },
+
+  /**
+   * Where an answer in one chat goes out from: a number of that chat's client. With all clients shown
+   * it could otherwise be any client's number.
+   */
+  async replyFrom(
+    scope: ClientScope,
+    conversationId: string
+  ): Promise<{ scope: ClientScope; fromPhoneNumberId?: string }> {
+    const chat = await whatsappChatRepository.findConversationById(scope, conversationId);
+    if (!chat) throw new HttpError(404, 'Conversation not found');
+    if (chat.customerId) return { scope: { ...scope, customerIds: [chat.customerId] } };
+    const number = await whatsappChatRepository.lastInboundNumber(chat.id);
+    const connected = number && (await this.isConfiguredForScope(scope, number));
+    return connected ? { scope, fromPhoneNumberId: number } : { scope };
   },
 
   /** Templates of the number connected for this scope; empty when nothing is connected. */
@@ -672,7 +709,9 @@ export const whatsappService = {
       customerId
     );
     if (!conversation) return null;
-    const messages = await whatsappChatRepository.listMessages(organizationId, conversation.id);
+    const messages = await whatsappChatRepository.listMessages(organizationId, conversation.id, {
+      forClient: customerId,
+    });
     return {
       conversation: toConversationItem(conversation),
       messages: messages.map(toChatMessage),
@@ -692,9 +731,10 @@ export const whatsappService = {
     if (input.type === 'text' && !isWhatsAppUserId(input.to)) {
       // Meta takes a late text and drops it afterwards, so it would look sent.
       const crm = await crmChatLink(creds.phoneNumberId, scope.organizationId);
-      const chat = await whatsappChatRepository.findNumberChat(
+      const chat = await whatsappChatRepository.findClientChat(
         scope.organizationId,
         input.to,
+        crm ? crm.customerId : creds.customerId,
         crm?.crmNumberId
       );
       if (!withinWindow(chat?.lastInboundAt ?? null)) throw new WhatsAppWindowError();
@@ -838,13 +878,12 @@ async function dispatch(
   const preview = outboundPreview(input);
   const senderLabel = outboundSenderLabel(options?.senderName);
   const stored = await recordOutbound(
-    scope,
+    creds,
     input.to,
     preview,
     result.messageId,
     result.waId,
     senderLabel,
-    creds.phoneNumberId,
     recordType
   );
 

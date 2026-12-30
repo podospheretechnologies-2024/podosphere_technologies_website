@@ -21,7 +21,6 @@ vi.mock('./podocrm-whatsapp-sync.repository', () => ({
 vi.mock('../whatsapp/whatsapp-chat.repository', () => ({
   whatsappChatRepository: {
     findMessageByWamid: vi.fn(),
-    findConversation: vi.fn(),
     findConversationById: vi.fn(),
     upsertConversation: vi.fn(async () => ({ id: 'chat-1' })),
     claimMessage: vi.fn(async () => ({ message: { id: 'message-1' }, isNew: true })),
@@ -120,7 +119,7 @@ describe('a customer message from PodoCRM', () => {
         inbound: true,
       })
     );
-    expect(leadWhatsAppService.onInbound).toHaveBeenCalledOnce();
+    expect(leadWhatsAppService.onInbound).toHaveBeenCalledWith('org-1', '919800000001', 'client-a');
   });
 
   it('is refused with a wrong secret, and while the chats are off', async () => {
@@ -288,10 +287,10 @@ describe('what PodoCRM says it sent', () => {
   it('goes to no inbox while none is chosen, unless the number is connected here', async () => {
     use({ chatCustomerId: null });
     await expect(echo({})).resolves.toEqual({ stored: false });
-    connection.mockResolvedValue({ organizationId: 'org-1', customerId: 'client-b' });
-    chatRepo.findConversation.mockResolvedValueOnce({ customerId: 'client-c' } as never);
+    connection.mockResolvedValue({ organizationId: 'org-2', customerId: 'client-c' });
     await expect(echo({})).resolves.toEqual({ stored: false });
     expect(chatRepo.upsertConversation).not.toHaveBeenCalled();
+    connection.mockResolvedValue({ organizationId: 'org-1', customerId: 'client-b' });
     await expect(echo({})).resolves.toEqual({ stored: true });
     expect(chatRepo.upsertConversation).toHaveBeenCalledWith(
       expect.objectContaining({ customerId: 'client-b', crmNumberId: undefined })

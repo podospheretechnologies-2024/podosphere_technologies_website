@@ -85,7 +85,7 @@ describe('ops endpoints tenant isolation', () => {
     await expect(portalChatService.thread(ORG, OTHER, { limit: 50 })).rejects.toMatchObject({
       status: 404,
     });
-    expect(db.whatsAppConversation.findFirst).not.toHaveBeenCalled();
+    expect(db.whatsAppConversation.findMany).not.toHaveBeenCalled();
   });
 
   it('scopes a request update to the organization', async () => {
@@ -103,16 +103,14 @@ describe('ops endpoints tenant isolation', () => {
 describe('agency thread', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('hides a chat filed under another client, and will not message it', async () => {
+  it("hides a chat filed under another client, whose window is not the agency's", async () => {
     db.socialCustomer.findFirst.mockResolvedValue({
       id: 'client-a',
       whatsappPhone: '+919876543210',
     });
-    db.whatsAppConversation.findFirst.mockResolvedValue({
-      id: 'conv-1',
-      customerId: 'client-b',
-      lastInboundAt: new Date(),
-    });
+    db.whatsAppConversation.findMany.mockResolvedValue([
+      { id: 'conv-1', customerId: 'client-b', crmNumberId: '' },
+    ]);
     await expect(portalChatService.thread(ORG, 'client-a', { limit: 50 })).resolves.toMatchObject({
       messages: [],
       canSendFreeText: false,
@@ -120,6 +118,6 @@ describe('agency thread', () => {
     });
     await expect(
       portalChatService.send({ organizationId: ORG, apiClientId: 'k' }, 'client-a', { text: 'hi' })
-    ).rejects.toMatchObject({ status: 422 });
+    ).rejects.toMatchObject({ status: 409 });
   });
 });

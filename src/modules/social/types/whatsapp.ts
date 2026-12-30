@@ -81,6 +81,11 @@ export interface WhatsAppConversationItem {
   adHeadline: string | null;
   /** The chat comes from PodoCRM, and replies go out through it. */
   viaCrm: boolean;
+  /** Whose number the person wrote to; null for a number without a client. */
+  clientId: string | null;
+  /** The team member who handles the chat. */
+  assigneeId: string | null;
+  assigneeName: string | null;
 }
 
 export interface WhatsAppChatMessage {

@@ -290,6 +290,27 @@ describe('whatsappWebhookService.ingest redelivery', () => {
     );
   });
 
+  it("stops the follow-ups of that number's client only", async () => {
+    claimMessage.mockResolvedValue({ message: { id: 'msg-1' }, isNew: true });
+    await whatsappWebhookService.ingest(inboundPayload('price'));
+    expect(leadWhatsAppService.onInbound).toHaveBeenCalledWith('org-1', '919999000011', 'client-1');
+  });
+
+  it("files a message to the server's own number in the chat that used it", async () => {
+    findUniqueConnection.mockResolvedValue(null);
+    env.WHATSAPP_PHONE_NUMBER_ID = 'phone-of-client';
+    findFirstConversation.mockImplementation(async ({ where }: { where: { messages?: object } }) =>
+      where.messages
+        ? { organizationId: 'org-1', customerId: null }
+        : { organizationId: 'org-1', customerId: 'client-9' }
+    );
+    claimMessage.mockResolvedValue({ message: { id: 'msg-1' }, isNew: false });
+    await whatsappWebhookService.ingest(inboundPayload('price'));
+    expect(upsertConversation).toHaveBeenCalledWith(expect.objectContaining({ customerId: null }));
+    env.WHATSAPP_PHONE_NUMBER_ID = 'env-phone-number-id';
+    findFirstConversation.mockResolvedValue(null);
+  });
+
   it('does not answer or notify again when Meta delivers the same message twice', async () => {
     claimMessage.mockResolvedValue({ message: { id: 'msg-1' }, isNew: false });
 

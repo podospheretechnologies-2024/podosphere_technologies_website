@@ -42,24 +42,32 @@ async function loadClient(organizationId: string, customerId: string) {
   return { ...customer, waId: toWaId(customer.whatsappPhone) };
 }
 
+interface PersonChat {
+  id: string;
+  foreign: boolean;
+}
+
 /**
- * One chat per organization and contact: that is how conversations are stored. A chat filed under
- * a different client (the number also writes to that client's business line) is `foreign`: only
- * messages known to have used the agency number may be shown from it, and it is not messaged.
+ * This person's chats that can hold messages of the agency number: the workspace's own one, and
+ * older ones from when a person had a single chat for all numbers. A chat filed under a different
+ * client is `foreign`: only messages known to have used the agency number may be shown from it.
  */
-async function findConversation(organizationId: string, customerId: string, waId: string | null) {
+async function findChats(
+  organizationId: string,
+  customerId: string,
+  waId: string | null
+): Promise<PersonChat[]> {
+  if (!waId) return [];
   // The agency number itself can be the one whose chats PodoCRM brings; its chats then carry its id.
-  const crm = waId && (await crmChatLink(await agencyPhoneNumberId(organizationId), organizationId));
-  const find = (crmNumberId: string) =>
-    prisma.whatsAppConversation.findFirst({
-      where: { organizationId, waId: waId ?? '', crmNumberId },
-      select: { id: true, customerId: true },
-    });
-  const brought = crm ? await find(crm.crmNumberId) : null;
-  if (brought) return { conversation: brought, foreign: false };
-  const conversation = waId ? await find('') : null;
-  const foreign = Boolean(conversation?.customerId && conversation.customerId !== customerId);
-  return { conversation, foreign };
+  const crm = await crmChatLink(await agencyPhoneNumberId(organizationId), organizationId);
+  const rows = await prisma.whatsAppConversation.findMany({
+    where: { organizationId, waId, crmNumberId: { in: ['', ...(crm ? [crm.crmNumberId] : [])] } },
+    select: { id: true, customerId: true, crmNumberId: true },
+  });
+  return rows.map((row) => ({
+    id: row.id,
+    foreign: !row.crmNumberId && Boolean(row.customerId) && row.customerId !== customerId,
+  }));
 }
 
 /**
@@ -77,33 +85,46 @@ export function threadFilter(
   return { OR: [{ phoneNumberId: agencyNumberId }, { phoneNumberId: null }] };
 }
 
+/** The agency thread over all of the person's chats; null when nothing may be shown. */
+function threadWhere(
+  organizationId: string,
+  agencyNumberId: string | null,
+  chats: PersonChat[]
+): Prisma.WhatsAppMessageWhereInput | null {
+  const parts = chats.flatMap(({ id, foreign }) => {
+    const filter = threadFilter(agencyNumberId, foreign);
+    return filter ? [{ conversationId: id, ...filter }] : [];
+  });
+  return parts.length ? { organizationId, OR: parts } : null;
+}
+
 /** When the client last wrote to the agency number, which is what opens Meta's 24h window. */
 async function lastAgencyInbound(
-  base: { organizationId: string; conversationId: string },
-  agencyNumberId: string
+  organizationId: string,
+  agencyNumberId: string,
+  chats: PersonChat[]
 ): Promise<Date | null> {
-  const latest = (where: Prisma.WhatsAppMessageWhereInput) =>
+  const latest = (from: PersonChat[], where: Prisma.WhatsAppMessageWhereInput) =>
     prisma.whatsAppMessage.findFirst({
-      where: { ...base, ...where },
+      where: { organizationId, conversationId: { in: from.map(({ id }) => id) }, ...where },
       orderBy: { timestamp: 'desc' },
       select: { timestamp: true },
     });
-  const onAgency = await latest({ direction: 'inbound', phoneNumberId: agencyNumberId });
+  const onAgency = await latest(chats, { direction: 'inbound', phoneNumberId: agencyNumberId });
   if (onAgency) return onAgency.timestamp;
-  // Older rows count only while the chat has no row at all that says which number it used.
-  if (await latest({ phoneNumberId: { not: null } })) return null;
-  return (await latest({ direction: 'inbound' }))?.timestamp ?? null;
+  // Older rows count only while their chat has no row at all that says which number it used.
+  const own = chats.filter(({ foreign }) => !foreign);
+  if (await latest(own, { phoneNumberId: { not: null } })) return null;
+  return (await latest(own, { direction: 'inbound' }))?.timestamp ?? null;
 }
 
 async function replyWindow(
   organizationId: string,
   agencyNumberId: string | null,
-  { conversation, foreign }: Awaited<ReturnType<typeof findConversation>>
+  chats: PersonChat[]
 ): Promise<Date | null> {
-  if (!agencyNumberId || !conversation || foreign) return null;
-  return windowEnd(
-    await lastAgencyInbound({ organizationId, conversationId: conversation.id }, agencyNumberId)
-  );
+  if (!agencyNumberId || chats.length === 0) return null;
+  return windowEnd(await lastAgencyInbound(organizationId, agencyNumberId, chats));
 }
 
 const MAX_SAME_INSTANT = 200;
@@ -157,22 +178,16 @@ export const portalChatService = {
     page: { before?: string; beforeId?: string; limit: number }
   ) {
     const client = await loadClient(organizationId, customerId);
-    const [configured, agencyNumberId, chat] = await Promise.all([
+    const [configured, agencyNumberId, chats] = await Promise.all([
       whatsappService.agencyConfigured(organizationId),
       agencyPhoneNumberId(organizationId),
-      findConversation(organizationId, client.id, client.waId),
+      findChats(organizationId, client.id, client.waId),
     ]);
-    const filter = threadFilter(agencyNumberId, chat.foreign);
-    const { rows, hasMore } =
-      chat.conversation && filter
-        ? await pageMessages(
-            { organizationId, conversationId: chat.conversation.id, ...filter },
-            page
-          )
-        : { rows: [], hasMore: false };
-    const expires = configured
-      ? await replyWindow(organizationId, agencyNumberId, chat)
-      : null;
+    const where = threadWhere(organizationId, agencyNumberId, chats);
+    const { rows, hasMore } = where
+      ? await pageMessages(where, page)
+      : { rows: [], hasMore: false };
+    const expires = configured ? await replyWindow(organizationId, agencyNumberId, chats) : null;
     return {
       configured,
       phone: client.whatsappPhone,
@@ -214,17 +229,12 @@ export const portalChatService = {
     if (!(await whatsappService.agencyConfigured(organizationId))) {
       throw new HttpError(422, 'The agency WhatsApp number is not set up in Podo Social');
     }
-    const chat = await findConversation(organizationId, client.id, client.waId);
-    // Sending would file this message in the other client's inbox.
-    if (chat.foreign) {
-      throw new HttpError(
-        422,
-        'This number has a WhatsApp chat under another client in Podo Social, so it cannot be messaged from here'
-      );
-    }
     if ('text' in body) {
-      const agencyNumberId = await agencyPhoneNumberId(organizationId);
-      if (!(await replyWindow(organizationId, agencyNumberId, chat))) {
+      const [agencyNumberId, chats] = await Promise.all([
+        agencyPhoneNumberId(organizationId),
+        findChats(organizationId, client.id, client.waId),
+      ]);
+      if (!(await replyWindow(organizationId, agencyNumberId, chats))) {
         throw new HttpError(409, OUTSIDE_WINDOW);
       }
     }
