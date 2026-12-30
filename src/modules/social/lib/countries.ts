@@ -30,11 +30,9 @@ const plain = (text: string) =>
     .replace(/[^\p{L}]/gu, '');
 
 const BY_NAME = new Map<string, string>([
-  ...COUNTRY_CODES.flatMap((code) => [
-    [plain(countryName(code)), code] as const,
-    [code.toLowerCase(), code] as const,
-  ]),
+  ...COUNTRY_CODES.map((code) => [plain(countryName(code)), code] as const),
   ['uae', 'AE'],
+  ['us', 'US'],
   ['usa', 'US'],
   ['unitedstatesofamerica', 'US'],
   ['america', 'US'],
@@ -46,7 +44,10 @@ const BY_NAME = new Map<string, string>([
   ['bharat', 'IN'],
 ]);
 
-/** Country that someone wrote as an answer, or null. */
-export function countryOfAnswer(answer: string): string | null {
-  return BY_NAME.get(plain(answer)) ?? null;
+const CODES = new Map<string, string>(COUNTRY_CODES.map((code) => [code.toLowerCase(), code]));
+
+/** Country that someone wrote as an answer, or null. `codes`: also a two-letter code, like "ae". */
+export function countryOfAnswer(answer: string, { codes = false } = {}): string | null {
+  const said = plain(answer);
+  return BY_NAME.get(said) ?? (codes ? (CODES.get(said) ?? null) : null);
 }

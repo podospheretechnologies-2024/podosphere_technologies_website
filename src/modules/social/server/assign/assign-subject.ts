@@ -33,6 +33,20 @@ const inboundOf = {
   take: MESSAGES_READ,
 };
 
+/** Meta's own questions about the person. Their name or address says nothing about a product. */
+const PERSON_KEYS = new Set([
+  'name',
+  'full_name',
+  'first_name',
+  'last_name',
+  'email',
+  'work_email',
+  'phone',
+  'phone_number',
+  'work_phone_number',
+  'whatsapp_number',
+]);
+
 /** The person's id in a `whatsapp_ad` lead: a second client's lead has the client behind it. */
 const adLeadWaId = (externalId: string) => externalId.split(':')[0];
 
@@ -116,6 +130,7 @@ async function loadLead(db: Db, id: string): Promise<SubjectRow | null> {
       source: true,
       externalId: true,
       name: true,
+      email: true,
       phone: true,
       waId: true,
       payload: true,
@@ -128,6 +143,10 @@ async function loadLead(db: Db, id: string): Promise<SubjectRow | null> {
     Object.entries((payload.answers ?? {}) as Record<string, unknown>).flatMap(([key, value]) =>
       typeof value === 'string' ? [[key, value]] : []
     )
+  );
+  const person = [row.name, row.email, row.phone];
+  const aboutProduct = Object.entries(answers).flatMap(([key, answer]) =>
+    PERSON_KEYS.has(key.toLowerCase()) || person.includes(answer) ? [] : [answer]
   );
   const fromAd = row.source === 'whatsapp_ad';
   const adPerson = fromAd && row.externalId ? adLeadWaId(row.externalId) : null;
@@ -144,7 +163,7 @@ async function loadLead(db: Db, id: string): Promise<SubjectRow | null> {
         ...LEAD_NAME_KEYS.map((key) => payload[key]).filter(
           (value): value is string => typeof value === 'string'
         ),
-        ...Object.values(answers),
+        ...aboutProduct,
       ],
     },
     what: `the lead ${named(row.name, 'without a name')}`,

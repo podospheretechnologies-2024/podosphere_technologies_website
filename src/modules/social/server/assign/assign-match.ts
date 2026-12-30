@@ -27,14 +27,30 @@ export function countryOfContact(waId: string): string | null {
 /** Lead forms: what the person answered about the country counts more than their phone number. */
 export function countryOfLead(answers: Record<string, string>, phone: string | null) {
   for (const [question, answer] of Object.entries(answers)) {
-    const country = question.toLowerCase().includes('country') && countryOfAnswer(answer);
+    const field = question
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+    // A code only where nothing else can be meant: "no" is an answer before it is Norway.
+    const codes = field === 'country' || field === 'country code';
+    const country = field.includes('country') && countryOfAnswer(answer, { codes });
     if (country) return country;
   }
   const waId = toWaId(phone);
   return waId ? countryOfNumber(waId) : null;
 }
 
-const normal = (text: string) => text.normalize('NFKC').toLowerCase();
+const normal = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
+
+/** The word on its own, also as a plural: "ring" is in "2 rings", not in "during". */
+function saysWord(said: string, word: string): boolean {
+  const wanted = normal(word)
+    .trim()
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${wanted}(?:e?s)?(?![\\p{L}\\p{M}\\p{N}])`, 'u').test(
+    said
+  );
+}
 
 /** The first active rule, in the order given, where every condition that is filled in holds. */
 export function matchRule<T extends AssignRuleConditions>(
@@ -48,8 +64,7 @@ export function matchRule<T extends AssignRuleConditions>(
         rule.active &&
         (rule.channels.length === 0 || channels.some((item) => rule.channels.includes(item))) &&
         (rule.countries.length === 0 || (country !== null && rule.countries.includes(country))) &&
-        (rule.productWords.length === 0 ||
-          rule.productWords.some((word) => said.includes(normal(word))))
+        (rule.productWords.length === 0 || rule.productWords.some((word) => saysWord(said, word)))
     ) ?? null
   );
 }

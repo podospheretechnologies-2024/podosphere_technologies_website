@@ -153,6 +153,29 @@ describe('who gets it', () => {
     });
   });
 
+  it('the rule looks at what the lead wants, not at their name or address', async () => {
+    const lead = (answers: object) => ({
+      organizationId: 'org-a',
+      customerId: 'client-a',
+      assigneeId: null,
+      source: 'facebook',
+      externalId: '1',
+      name: 'Gold Verma',
+      email: 'gold@example.com',
+      phone: null,
+      waId: null,
+      payload: { answers: { full_name: 'Gold Verma', 'Your name?': 'Gold Verma', ...answers } },
+    });
+    db.socialChatAssignRule!.findMany!.mockResolvedValue([
+      rule({ productWords: ['gold'], memberIds: ['dev'] }),
+    ]);
+    const give = () => assignNew({ ...request, kind: 'lead', id: 'lead-1' });
+    db.socialLead!.findUnique!.mockResolvedValue(lead({ email: 'gold@example.com' }));
+    expect(await give()).toMatchObject({ assigneeId: 'asha' });
+    db.socialLead!.findUnique!.mockResolvedValue(lead({ 'What do you want?': 'Gold ring' }));
+    expect(await give()).toMatchObject({ assigneeId: 'dev' });
+  });
+
   it('for a lead only someone with the leads right', async () => {
     db.socialLead!.findUnique!.mockResolvedValue({
       organizationId: 'org-a',

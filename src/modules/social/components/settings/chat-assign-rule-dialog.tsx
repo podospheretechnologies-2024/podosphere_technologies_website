@@ -120,7 +120,7 @@ function RuleForm({
       />
       <TagInput
         label="Words about the product"
-        hint="One of them in the ad, the form, the answers or the message is enough."
+        hint="One of them in the ad, the form, the answers or the message is enough. Whole words only: “ring” also takes “rings”, not “during”."
         values={form.productWords}
         onChange={(productWords) => patch({ productWords })}
         max={ASSIGN_WORDS_MAX}

@@ -193,7 +193,8 @@ export const podoCrmChatsService = {
       timestamp,
     });
     const pressedButton = body.pressed_button === true;
-    if (isCrmOptOut(text, pressedButton)) {
+    const optsOut = isCrmOptOut(text, pressedButton);
+    if (optsOut) {
       await whatsappChatRepository.setOptedOut(conversationId, timestamp);
     }
     // Order messages go out from numbers that are connected here. On any other one a "no" is an
@@ -226,7 +227,9 @@ export const podoCrmChatsService = {
         message: { id: message.id, text, type, createdAt: timestamp },
       });
       await leadWhatsAppService.onInbound(organizationId, waId, chatCustomerId);
-      void assignNew({ kind: 'whatsapp', id: conversationId, customerId: chatCustomerId });
+      if (!optsOut) {
+        void assignNew({ kind: 'whatsapp', id: conversationId, customerId: chatCustomerId });
+      }
     }
     // PodoCRM then sends it again. Everything above is stored and done only once.
     if (codAnswerLost) throw new HttpError(503, 'Could not record an answer, send it again');

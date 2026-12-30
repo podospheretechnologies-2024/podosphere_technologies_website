@@ -43,7 +43,8 @@ describe('country', () => {
     ['India', 'IN'],
     ['U.A.E.', 'AE'],
     ['united states', 'US'],
-    ['ae', 'AE'],
+    ['us', 'US'],
+    ['No', null],
     ['somewhere', null],
   ])('answered as %s is %s', (answer, country) => expect(countryOfAnswer(answer)).toBe(country));
 
@@ -51,6 +52,12 @@ describe('country', () => {
     expect(countryOfLead({ which_country: 'Nepal' }, '+919812345678')).toBe('NP');
     expect(countryOfLead({ which_country: 'not sure' }, '9812345678')).toBe('IN');
     expect(countryOfLead({}, null)).toBeNull();
+  });
+
+  it('of a lead: a two-letter code only in a field that asks for nothing else', () => {
+    expect(countryOfLead({ 'Country?': 'ae' }, null)).toBe('AE');
+    expect(countryOfLead({ country_code: 'NO' }, null)).toBe('NO');
+    expect(countryOfLead({ 'Are you outside the country?': 'No' }, '+919812345678')).toBe('IN');
   });
 });
 
@@ -71,6 +78,27 @@ describe('matchRule', () => {
     expect(matchRule(rules, subject({ texts: ['a SOFA please'] }))).toBeNull();
     expect(matchRule(rules, subject({ country: 'AE', texts: ['a SOFA please'] }))).not.toBeNull();
     expect(matchRule(rules, subject({ country: 'AE' }))).toBeNull();
+  });
+
+  it.each([
+    ['call during lunch, not boring', false],
+    ['a RING please', true],
+    ['two rings', true],
+    ['gold_ring_dec', true],
+    ['string', false],
+  ])('product word "ring" in "%s": %s', (text, fits) =>
+    expect(
+      matchRule([rule('r', { productWords: ['ring'] })], subject({ texts: [text] })) !== null
+    ).toBe(fits)
+  );
+
+  it('product words work in Hindi, with spaces and with signs', () => {
+    const fits = (word: string, text: string) =>
+      matchRule([rule('r', { productWords: [word] })], subject({ texts: [text] })) !== null;
+    expect(fits('साड़ी', 'मुझे साड़ी चाहिए')).toBe(true);
+    expect(fits('साड़', 'मुझे साड़ी चाहिए')).toBe(false);
+    expect(fits('wall  clock', 'a Wall clock?')).toBe(true);
+    expect(fits('c++ (course)', 'the C++ (course), please')).toBe(true);
   });
 
   it('a country rule does not take someone whose country is unknown', () =>

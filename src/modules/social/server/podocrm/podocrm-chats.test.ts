@@ -34,6 +34,7 @@ vi.mock('../whatsapp/whatsapp-chat.repository', () => ({
 }));
 const freeLostAfterMove = vi.hoisted(() => vi.fn());
 vi.mock('../assign/assign-release', () => ({ freeLostAfterMove }));
+vi.mock('../assign/assign-engine', () => ({ assignNew: vi.fn() }));
 vi.mock('../whatsapp/cod-reply.service', () => ({
   codReplyService: { record: vi.fn(async () => undefined) },
 }));
@@ -49,6 +50,7 @@ vi.mock('../ops-portal/portal-events.service', () => ({
 
 import { buildSignature } from '@/shared/lib/podo-signature';
 import { organizationScope } from '@/shared/server/client-scope';
+import { assignNew } from '../assign/assign-engine';
 import { codReplyService } from '../whatsapp/cod-reply.service';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
 import { whatsappChatRepository } from '../whatsapp/whatsapp-chat.repository';
@@ -124,6 +126,13 @@ describe('a customer message from PodoCRM', () => {
       })
     );
     expect(leadWhatsAppService.onInbound).toHaveBeenCalledWith('org-1', '919800000001', 'client-a');
+  });
+
+  it('gets someone of the team, but not for a STOP', async () => {
+    await inbound();
+    expect(assignNew).toHaveBeenCalledTimes(1);
+    await inbound({ text: 'STOP' });
+    expect(assignNew).toHaveBeenCalledTimes(1);
   });
 
   it('is refused with a wrong secret, and while the chats are off', async () => {

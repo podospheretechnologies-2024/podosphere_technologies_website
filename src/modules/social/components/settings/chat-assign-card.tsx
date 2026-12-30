@@ -151,13 +151,17 @@ function SettingsForm({
               Team members see only their own chats and leads
             </Switch>
             {form.ownOnly && (
-              <div className="pl-7">
+              <div className="space-y-3 pl-7">
                 <Switch
                   checked={form.membersSeeUnassigned}
                   onChange={(membersSeeUnassigned) => patch({ membersSeeUnassigned })}
                 >
                   They also see chats and leads that nobody has yet
                 </Switch>
+                <p className="text-muted-foreground text-xs">
+                  A client portal password that a member set or knows still opens all chats there.
+                  Change it on the client’s page.
+                </p>
               </div>
             )}
           </div>
