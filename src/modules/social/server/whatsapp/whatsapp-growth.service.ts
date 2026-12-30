@@ -6,6 +6,7 @@ import { singleAssignedCustomerId, scopeWhere, type ClientScope } from '@/shared
 import { HttpError } from '@/shared/server/http-error';
 import { assertSeesAll } from '@/shared/server/own-scope';
 import { whatsappBroadcastRatePaise } from '../../config/billing';
+import { CALL_KEEP_DAYS } from '../../config/whatsapp-calls';
 import {
   parsePortalTabsConfig,
   portalWhatsAppDailyCap,
@@ -20,6 +21,19 @@ import { toWaId } from './wa-id';
 import { savedForPage, TOKEN_DEAD, type WhatsAppSavedAccount } from './whatsapp-saved';
 
 const STATS_DAYS = 30;
+
+/** A number that goes to another client starts without calls: nobody there agreed to recordings. */
+const CALLS_OFF = {
+  callsEnabled: false,
+  callsOutbound: false,
+  callsRecord: false,
+  callsTranscribe: false,
+  callsSummarize: false,
+  callsRecordPurpose: '',
+  callsLanguage: 'hi',
+  callsKeepDays: CALL_KEEP_DAYS.default,
+  callsWebhookAt: null,
+};
 
 type GraphErrorBody = { message?: string; code?: number; error_subcode?: number };
 
@@ -172,11 +186,16 @@ export const whatsappOnboardingService = {
       });
       if (!client) throw new HttpError(404, 'Client not found');
     }
-    const updated = await prisma.socialWhatsAppConnection.updateMany({
+    const before = await prisma.socialWhatsAppConnection.findFirst({
       where: { id: connectionId, organizationId },
-      data: { customerId },
+      select: { customerId: true },
     });
-    if (updated.count === 0) throw new HttpError(404, 'WhatsApp connection not found');
+    if (!before) throw new HttpError(404, 'WhatsApp connection not found');
+    const moved = before.customerId !== customerId;
+    await prisma.socialWhatsAppConnection.updateMany({
+      where: { id: connectionId, organizationId },
+      data: { customerId, ...(moved ? CALLS_OFF : {}) },
+    });
     return this.listConnections(organizationId);
   },
 
@@ -229,6 +248,13 @@ export const whatsappOnboardingService = {
       }
     }
     const customerId = customerIdForWrite(scope);
+    const before = await prisma.socialWhatsAppConnection.findUnique({
+      where: { phoneNumberId: input.phoneNumberId },
+      select: { organizationId: true, customerId: true },
+    });
+    const moved =
+      before &&
+      (before.organizationId !== scope.organizationId || before.customerId !== customerId);
     const saved = await prisma.socialWhatsAppConnection.upsert({
       where: { phoneNumberId: input.phoneNumberId },
       create: {
@@ -247,6 +273,7 @@ export const whatsappOnboardingService = {
         displayPhone,
         businessName,
         accessToken: encrypt(payload.access_token),
+        ...(moved ? CALLS_OFF : {}),
       },
     });
     // The number may have been another workspace's or another account's until now.
