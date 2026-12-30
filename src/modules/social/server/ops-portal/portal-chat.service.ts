@@ -178,8 +178,8 @@ export const portalChatService = {
     };
   },
 
-  async templates(organizationId: string) {
-    const templates = await whatsappService.agencyTemplates(organizationId);
+  async templates(organizationId: string, options: { fresh?: boolean } = {}) {
+    const templates = await whatsappService.agencyTemplates(organizationId, options);
     return templates
       .filter(
         (template) =>

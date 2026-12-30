@@ -1,3 +1,5 @@
+import type { SavedInfo } from './ads';
+
 export interface WhatsAppNumber {
   id: string;
   displayPhoneNumber: string;
@@ -37,6 +39,8 @@ export interface WhatsAppOverview {
   templates: WhatsAppTemplate[];
   /** False when WHATSAPP_WABA_ID is missing, so templates can't be listed. */
   templatesAvailable: boolean;
+  /** How old the number and the templates are; null when nothing is connected. */
+  saved: SavedInfo | null;
 }
 
 export type SendWhatsAppInput =

@@ -198,15 +198,18 @@ export function PortalWhatsAppPanel({
     setTries((current) => current + 1);
   }
 
-  async function refreshOrderDays(days: 7 | 30) {
+  /** `fresh`: WhatsApp is asked again for the number and the totals. */
+  async function loadSummary(days: 7 | 30, fresh = false) {
     setLoadingOrderDays(true);
     setError(null);
     try {
-      const payload = await apiFetch<PortalWhatsAppSummary>(`/api/portal/whatsapp?days=${days}`);
+      const payload = await apiFetch<PortalWhatsAppSummary>(
+        `/api/portal/whatsapp?days=${days}${fresh ? '&fresh=1' : ''}`
+      );
       setSummary(payload);
       setOrderDays(days);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not refresh order recovery');
+      setError(err instanceof ApiError ? err.message : 'Could not refresh these numbers');
     } finally {
       setLoadingOrderDays(false);
     }
@@ -502,6 +505,21 @@ export function PortalWhatsAppPanel({
             </div>
           )}
 
+          {summary.connected ? (
+            <div className="text-muted-foreground mb-3 flex flex-wrap items-center gap-3 text-xs">
+              {summary.updatedAt ? (
+                <span>Updated {formatDayTime(summary.timeZone, summary.updatedAt)}</span>
+              ) : null}
+              <button
+                type="button"
+                disabled={loadingOrderDays}
+                onClick={() => void loadSummary(orderDays, true)}
+                className="text-foreground min-h-10 font-medium underline disabled:opacity-50"
+              >
+                {loadingOrderDays ? 'Loading…' : 'Refresh'}
+              </button>
+            </div>
+          ) : null}
           <div className="mb-8 grid gap-3 sm:grid-cols-3">
             <div className="border-border bg-surface rounded-xl border p-4 shadow-sm">
               <p className="text-muted-foreground text-sm">Sent (30d)</p>
@@ -555,7 +573,7 @@ export function PortalWhatsAppPanel({
                         key={days}
                         type="button"
                         disabled={loadingOrderDays}
-                        onClick={() => void refreshOrderDays(days)}
+                        onClick={() => void loadSummary(days)}
                         className={`min-h-10 flex-1 rounded-lg px-3 py-2 text-sm font-medium sm:flex-none ${
                           active
                             ? 'bg-foreground text-background'
@@ -600,7 +618,7 @@ export function PortalWhatsAppPanel({
               ) : (
                 <LoadError
                   message="Could not load these numbers."
-                  onRetry={() => void refreshOrderDays(orderDays)}
+                  onRetry={() => void loadSummary(orderDays)}
                 />
               )}
             </div>

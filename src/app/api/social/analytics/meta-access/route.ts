@@ -21,6 +21,7 @@ export async function POST(request: NextRequest) {
       },
       select: {
         id: true,
+        organizationId: true,
         providerIdentifier: true,
         internalId: true,
         accessToken: true,

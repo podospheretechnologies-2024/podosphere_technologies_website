@@ -33,6 +33,7 @@ import {
 import { planService } from '../billing/plan.service';
 import { clientTemplateService } from '../client-templates/client-template.service';
 import { getAnalyticsQueue, ANALYTICS_JOB } from '../analytics/analytics.queue';
+import { renewMetaAccess } from '../analytics/meta-access';
 
 // Refresh tokens this long before they expire so a scheduled post never uses a stale one.
 const REFRESH_BUFFER_MS = 10 * 60 * 1000;
@@ -217,6 +218,8 @@ async function persistConnectedAccounts(
           data: { lastError: null, failures: 0 },
         })
         .catch((error) => console.error('[social] could not reset the insights state', error));
+      // For the Audience page; not waited for, because a login can bring many Pages.
+      void renewMetaAccess(saved);
 
       // ~90-day media/insights backfill (analytics worker skips if already done).
       void getAnalyticsQueue()

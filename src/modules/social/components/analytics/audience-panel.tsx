@@ -12,8 +12,9 @@ import { apiFetch, fetcher } from '@/shared/lib/fetcher';
 import { SOCIAL_BASE_PATH } from '../../config/navigation';
 import { useClientScope } from '../../hooks/use-client-scope';
 import { AudienceDemographics, type AudienceChannel } from './audience-demographics';
-import { MetaAccessNote } from './meta-access-note';
+import { isBeingChecked, MetaAccessNote } from './meta-access-note';
 import { providerLabel } from '../../lib/portal-calendar';
+import { LOOK_AGAIN_MS } from '../../lib/saved-info';
 
 interface CompetitorTopPost {
   id: string;
@@ -52,8 +53,15 @@ interface CompetitorRow {
 export function AudiencePanel() {
   const { scopeKey, clients } = useClientScope();
   const clientChosen = scopeKey !== 'all' && scopeKey !== 'unassigned';
-  const { data, error, mutate } = useSWR(['/api/social/analytics/audience', scopeKey], ([url]) =>
-    fetcher<unknown>(url)
+  const { data, error, mutate } = useSWR(
+    ['/api/social/analytics/audience', scopeKey],
+    ([url]) => fetcher<unknown>(url),
+    {
+      refreshInterval: (latest) => {
+        const { integrations = [] } = (latest ?? {}) as { integrations?: AudienceChannel[] };
+        return integrations.some(isBeingChecked) ? LOOK_AGAIN_MS : 0;
+      },
+    }
   );
   const [newCompetitor, setNewCompetitor] = useState({
     name: '',
@@ -182,7 +190,10 @@ export function AudiencePanel() {
 
   // Only what a person can fix; "wait" and "too few followers" are said next to the empty charts.
   const broken = integrations.filter(
-    ({ access }) => access?.reason === 'permission' || access?.reason === 'token'
+    (channel) =>
+      channel.access?.reason === 'permission' ||
+      channel.access?.reason === 'token' ||
+      isBeingChecked(channel)
   );
 
   return (

@@ -9,6 +9,7 @@ import {
   portalWhatsAppBroadcastNeedsApproval,
   portalWhatsAppDailyCap,
 } from '../../config/portal-tabs';
+import type { SavedInfo } from '../../types/ads';
 import type { PortalSession } from '../approvals/approval.service';
 import { orderFlowService } from '../whatsapp/order-flow.service';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
@@ -16,6 +17,7 @@ import {
   broadcastService,
   whatsappOnboardingService,
 } from '../whatsapp/whatsapp-growth.service';
+import { isTemporarySendError, isUnconfirmedSend, UNCONFIRMED_SEND } from '../whatsapp/send-retry';
 import { whatsappService } from '../whatsapp/whatsapp.service';
 import { portalPlugsService } from './portal-plugs.service';
 
@@ -56,6 +58,8 @@ export type PortalWhatsAppSummary = {
   orderFlows: PortalWhatsAppOrderFlows | null;
   /** The workspace's time zone: every time a client reads is in it. */
   timeZone: string;
+  /** When WhatsApp was asked for the number and the sent and delivered totals; null = not yet. */
+  updatedAt: string | null;
 };
 
 export type PortalWhatsAppBroadcastRow = {
@@ -247,6 +251,29 @@ async function senderLabelFor(session: PortalSession): Promise<string> {
   return approver?.name?.trim() || approver?.email || 'Client portal';
 }
 
+function updatedAt(...answers: (SavedInfo | null | undefined)[]): string | null {
+  const times = answers.flatMap((answer) => answer?.readAt ?? []);
+  return times.sort()[0] ?? null;
+}
+
+/**
+ * A client does not read what Meta said, or that a token expired: that is for the agency. "Did not
+ * take" only when that is certain, or the client sends the message twice.
+ */
+function plainSendError(error: unknown): never {
+  const refused =
+    error instanceof HttpError ? !isUnconfirmedSend(error) : isTemporarySendError(error);
+  if (!refused) {
+    console.error('[portal] WhatsApp send without a clear answer', error);
+    throw new HttpError(502, UNCONFIRMED_SEND);
+  }
+  if (!(error instanceof HttpError) || error.status >= 500 || error.status === 403) {
+    console.error('[portal] WhatsApp send failed', error);
+    throw new HttpError(503, 'WhatsApp did not take this message. Tell your agency.');
+  }
+  throw error;
+}
+
 /**
  * Client-portal WhatsApp: session org + customer only.
  * No access tokens, phone_number_id, waba ids, staff notes, or other clients.
@@ -254,9 +281,10 @@ async function senderLabelFor(session: PortalSession): Promise<string> {
 export const portalWhatsAppService = {
   async summary(
     session: Pick<PortalSession, 'organizationId' | 'customerId'>,
-    options?: { days?: number | null }
+    options?: { days?: number | null; fresh?: boolean }
   ): Promise<PortalWhatsAppSummary> {
     const { organizationId, customerId } = session;
+    const asked = { fresh: options?.fresh };
     const scope = portalScope(session);
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const orderDays = normalizeOrderDays(options?.days);
@@ -280,8 +308,8 @@ export const portalWhatsAppService = {
         select: { displayPhone: true, businessName: true },
         orderBy: { createdAt: 'asc' },
       }),
-      whatsappService.overview(scope).catch(() => null),
-      whatsappOnboardingService.messageStats(scope, 30).catch(() => ({
+      whatsappService.overview(scope, asked).catch(() => null),
+      whatsappOnboardingService.messageStats(scope, asked).catch(() => ({
         status: 'ERROR' as const,
       })),
       prisma.whatsAppMessage.count({
@@ -359,6 +387,7 @@ export const portalWhatsAppService = {
           }
         : null,
       timeZone,
+      updatedAt: updatedAt(overview?.saved, metaStats.status === 'OK' ? metaStats.saved : null),
     };
   },
 
@@ -408,10 +437,17 @@ export const portalWhatsAppService = {
     };
   },
 
+  /** `sending`: the template that is about to be sent, see `TemplateOptions`. */
   async listTemplates(
-    session: Pick<PortalSession, 'organizationId' | 'customerId'>
+    session: Pick<PortalSession, 'organizationId' | 'customerId'>,
+    sending?: { name: string; language: string }
   ): Promise<{ templates: PortalWhatsAppTemplateRow[] }> {
-    const templates = await whatsappService.templates(portalScope(session));
+    const templates = await whatsappService
+      .templates(portalScope(session), { sending })
+      .catch((error) => {
+        console.error('[portal] WhatsApp templates failed', error);
+        throw new HttpError(503, 'Your templates did not load. Try again in a few minutes.');
+      });
     return {
       templates: templates
         .filter((template) => template.status === 'APPROVED' && !template.unsupportedReason)
@@ -454,11 +490,13 @@ export const portalWhatsAppService = {
 
     const scope = portalScope(session);
     const senderName = await senderLabelFor(session);
-    const result = await whatsappService.send(
-      scope,
-      { type: 'text', to: before.conversation.contactPhone, text: trimmed },
-      { senderName }
-    );
+    const result = await whatsappService
+      .send(
+        scope,
+        { type: 'text', to: before.conversation.contactPhone, text: trimmed },
+        { senderName }
+      )
+      .catch(plainSendError);
 
     await logAudit({
       action: 'portal.whatsapp.reply',
@@ -504,7 +542,10 @@ export const portalWhatsAppService = {
   ): Promise<PortalWhatsAppSendResult> {
     const { dailyCap } = await assertUnderDailyCap(session);
     const scope = portalScope(session);
-    const templates = await this.listTemplates(session);
+    const templates = await this.listTemplates(session, {
+      name: input.templateName,
+      language: input.language,
+    });
     const match = templates.templates.find(
       (row) => row.name === input.templateName && row.language === input.language
     );
@@ -514,17 +555,19 @@ export const portalWhatsAppService = {
     }
 
     const senderName = await senderLabelFor(session);
-    const result = await whatsappService.send(
-      scope,
-      {
-        type: 'template',
-        to: input.to,
-        templateName: input.templateName,
-        language: input.language,
-        variables: input.variables,
-      },
-      { senderName }
-    );
+    const result = await whatsappService
+      .send(
+        scope,
+        {
+          type: 'template',
+          to: input.to,
+          templateName: input.templateName,
+          language: input.language,
+          variables: input.variables,
+        },
+        { senderName }
+      )
+      .catch(plainSendError);
 
     await logAudit({
       action: 'portal.whatsapp.template_send',
@@ -583,7 +626,10 @@ export const portalWhatsAppService = {
     }
   ) {
     const scope = portalScope(session);
-    const templates = await this.listTemplates(session);
+    const templates = await this.listTemplates(session, {
+      name: input.templateName,
+      language: input.language,
+    });
     const match = templates.templates.find(
       (row) => row.name === input.templateName && row.language === input.language
     );

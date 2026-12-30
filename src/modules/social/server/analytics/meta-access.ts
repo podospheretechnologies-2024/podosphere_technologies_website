@@ -1,20 +1,22 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
+import { after } from 'next/server';
 import { decrypt } from '@/shared/lib/crypto';
 import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
-import { redis } from '@/shared/lib/redis';
 import { INSIGHTS_KIND, MAIN_DAILY_METRICS } from '../../config/daily-metrics';
 import type { MetaAccess, MetaAccessReason } from '../../types/analytics';
 import { graphGet } from '../integrations/providers/meta/graph-client';
+import { forgetSaved, readSaved, refreshSaved, type SavedRef } from '../saved-answers/saved-answer';
 import { graphErrorText } from './insight-rows';
 
-const CACHE_SECONDS = 60 * 60;
-/** No answer is remembered too, so a page that is opened again doesn't wait again. */
-const FAILURE_CACHE_SECONDS = 5 * 60;
-/** The page waits this long for all its channels, so a slow Meta or Redis counts as no answer. */
-const TOKEN_CHECK_TIMEOUT_MS = 5_000;
-const TOKEN_CHECKS_AT_ONCE = 4;
+/** The "Check again" button waits this long, and so does one check of the daily job. */
+const CHECK_TIMEOUT_MS = 5_000;
+const JOB_TIMEOUT_MS = 5 * 60_000;
+const CHECKS_AT_ONCE = 4;
+/** The daily job asks once a day; a page asks itself only when that did not happen. */
+const ASK_AGAIN_AFTER_MS = 48 * 60 * 60_000;
+const RETRY_AFTER_MS = 5 * 60_000;
 /** Meta shows an Instagram audience only from this many followers up. */
 const MIN_FOLLOWERS = 100;
 
@@ -28,6 +30,7 @@ const ADS_SCOPES = ['ads_read', 'ads_management'];
 
 export interface MetaAccessIntegration {
   id: string;
+  organizationId: string;
   providerIdentifier: string;
   internalId: string;
   accessToken: string;
@@ -76,66 +79,103 @@ async function askMeta(integration: MetaAccessIntegration, token: string): Promi
   };
 }
 
-async function cachedCheck(
-  integration: MetaAccessIntegration,
-  token: string,
-  key: string,
-  force: boolean
-): Promise<TokenCheck | null> {
-  const cached = force ? null : await redis.get(key).catch(() => null);
-  if (cached) return JSON.parse(cached) as TokenCheck | null;
-
-  const check = await askMeta(integration, token);
-  // Not waited for: the answer is there already.
-  void redis.set(key, JSON.stringify(check), 'EX', CACHE_SECONDS).catch(() => null);
-  return check;
+/** One row per token (its hash), so a reconnected channel never shows the answer about the old one. */
+function checkRef(integration: MetaAccessIntegration): { ref: SavedRef; token: string } {
+  const token = decrypt(integration.accessToken);
+  const { id: accountId, organizationId } = integration;
+  const key = createHash('sha256').update(token).digest('hex').slice(0, 16);
+  return {
+    ref: { organizationId, provider: 'meta_pages', accountId, kind: 'token_check', key },
+    token,
+  };
 }
 
-/** Null when Meta can't tell: unknown is not the same as missing. */
-async function checkToken(
+/** Asks Meta and saves the answer. Null when Meta can't tell: unknown is not the same as missing. */
+async function askAndSave(
   integration: MetaAccessIntegration,
-  force: boolean,
-  timeoutMs: number
+  { timeoutMs, minGapMs = 0 }: { timeoutMs: number; minGapMs?: number }
 ): Promise<TokenCheck | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let key: string | undefined;
-  try {
-    const token = decrypt(integration.accessToken);
-    // The token's hash is part of the key, so a reconnected channel is checked at once.
-    const hash = createHash('sha256').update(token).digest('hex').slice(0, 16);
-    key = `meta-access:${integration.id}:${hash}`;
-    return await Promise.race([
-      cachedCheck(integration, token, key, force),
+  const inTime = <T>(answer: Promise<T>) =>
+    Promise.race([
+      answer,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('No answer in time')), timeoutMs);
       }),
-    ]);
+    ]).finally(() => clearTimeout(timer));
+  try {
+    const { ref, token } = checkRef(integration);
+    let live: TokenCheck | null = null;
+    // The reason is saved too, so it goes through graphErrorText: Meta may repeat the token.
+    const load = async () => {
+      try {
+        return (live = await inTime(askMeta(integration, token)));
+      } catch (error) {
+        throw new Error(graphErrorText(error));
+      }
+    };
+    const { ran, error } = await refreshSaved(ref, load, { minGapMs, lockMs: 60_000 });
+    if (live) return live;
+    if (error) throw error;
+    // Somebody else is asking right now, or the last try is too young to ask again.
+    return ran || minGapMs > 0 ? null : await inTime(askMeta(integration, token));
   } catch (error) {
     console.warn(`[meta-access] ${integration.id}: ${graphErrorText(error)}`);
-    // NX: a real answer that is saved already stays.
-    if (key) void redis.set(key, 'null', 'EX', FAILURE_CACHE_SECONDS, 'NX').catch(() => null);
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
 /** A few at a time; a channel whose turn doesn't come in time stays unknown. */
-async function checkTokens(
+async function askAll(
   integrations: MetaAccessIntegration[],
-  force: boolean
+  options: { totalMs: number; minGapMs?: number }
 ): Promise<Map<string, TokenCheck | null>> {
   const checks = new Map<string, TokenCheck | null>();
   const queue = [...integrations];
-  const deadline = Date.now() + TOKEN_CHECK_TIMEOUT_MS;
+  const deadline = Date.now() + options.totalMs;
   const work = async () => {
     while (queue.length > 0 && Date.now() < deadline) {
       const integration = queue.shift()!;
-      checks.set(integration.id, await checkToken(integration, force, deadline - Date.now()));
+      const timeoutMs = Math.min(CHECK_TIMEOUT_MS, deadline - Date.now());
+      const { minGapMs } = options;
+      checks.set(integration.id, await askAndSave(integration, { timeoutMs, minGapMs }));
     }
   };
-  await Promise.all(Array.from({ length: TOKEN_CHECKS_AT_ONCE }, work));
+  await Promise.all(Array.from({ length: CHECKS_AT_ONCE }, work));
   return checks;
+}
+
+/**
+ * The saved answers. What was never read, or not for two days, is asked for after the response.
+ * `asking`: channels whose first answer is not there yet; a try that failed ends that.
+ */
+async function savedChecks(
+  integrations: MetaAccessIntegration[],
+  later: (run: () => Promise<void>) => void
+): Promise<{ checks: Map<string, TokenCheck | null>; asking: Set<string> }> {
+  const checks = new Map<string, TokenCheck | null>();
+  const asking = new Set<string>();
+  const old: MetaAccessIntegration[] = [];
+  await Promise.all(
+    integrations.map(async (integration) => {
+      try {
+        const saved = await readSaved<TokenCheck>(checkRef(integration).ref, { opened: true });
+        checks.set(integration.id, saved.payload);
+        if (saved.payload === null && saved.error === null) asking.add(integration.id);
+        if (!saved.readAt || Date.now() - saved.readAt.getTime() > ASK_AGAIN_AFTER_MS) {
+          old.push(integration);
+        }
+      } catch (error) {
+        console.warn(`[meta-access] ${integration.id}: ${graphErrorText(error)}`);
+      }
+    })
+  );
+  if (old.length > 0) {
+    later(async () => {
+      await askAll(old, { totalMs: JOB_TIMEOUT_MS, minGapMs: RETRY_AFTER_MS });
+    });
+  }
+  return { checks, asking };
 }
 
 function saysNoPermission(error: string | null): boolean {
@@ -191,7 +231,8 @@ async function loadStates(ids: string[]): Promise<Map<string, SavedState>> {
 function describeAccess(
   integration: MetaAccessIntegration,
   state: SavedState | undefined,
-  token: TokenCheck | null
+  token: TokenCheck | null,
+  asking: boolean
 ): MetaAccess {
   const lastError = state?.lastError ?? null;
   const hasNumbers = state?.hasNumbers ?? false;
@@ -223,7 +264,7 @@ function describeAccess(
   const permissionMissing = missing.length > 0 || (refusedForLong && !token);
   let reason: MetaAccessReason = 'ok';
   if (!tokenValid) reason = 'token';
-  else if (!numbersArrive(state) && permissionMissing) reason = 'permission';
+  else if (!numbersArrive(state) && permissionMissing) reason = asking ? 'checking' : 'permission';
   else if (small) reason = 'small_account';
   else if (!hasNumbers) reason = 'waiting';
 
@@ -240,30 +281,51 @@ function numbersArrive(state: SavedState | undefined): boolean {
   return Boolean(state?.lastSuccessAt) && !state?.lastError;
 }
 
+/** A channel marked for a reconnect is not synced until then, whatever Meta says about its token. */
+function needsCheck(
+  { id, refreshNeeded }: MetaAccessIntegration,
+  states: Map<string, SavedState>
+): boolean {
+  return !refreshNeeded && !numbersArrive(states.get(id));
+}
+
 /**
- * Why Facebook or Instagram channels miss their numbers, by channel id. Meta is asked only when
- * something looks wrong, or with `force`; the answer holds permission names, never the token. Never
- * throws. The channels must come from a scoped lookup.
+ * Why Facebook or Instagram channels miss their numbers, by channel id, from our database: the daily
+ * job asked Meta. With `force` Meta is asked now. The answer holds permission names, never the token.
+ * Never throws. The channels must come from a scoped lookup.
  */
 export async function checkMetaAccessOf(
   integrations: MetaAccessIntegration[],
-  { force = false }: { force?: boolean } = {}
+  {
+    force = false,
+    later = after,
+  }: { force?: boolean; later?: (run: () => Promise<void>) => void } = {}
 ): Promise<Map<string, MetaAccess>> {
   const states = await loadStates(integrations.map(({ id }) => id)).catch((error) => {
     console.warn(`[meta-access] ${graphErrorText(error)}`);
     return new Map<string, SavedState>();
   });
-  const tokens = await checkTokens(
-    // A channel marked for a reconnect is not synced until then, whatever Meta says about its token.
-    integrations.filter(
-      ({ id, refreshNeeded }) => !refreshNeeded && (force || !numbersArrive(states.get(id)))
-    ),
-    force
-  );
+  const { checks, asking } = force
+    ? {
+        checks: await askAll(
+          integrations.filter(({ refreshNeeded }) => !refreshNeeded),
+          { totalMs: CHECK_TIMEOUT_MS }
+        ),
+        asking: new Set<string>(),
+      }
+    : await savedChecks(
+        integrations.filter((integration) => needsCheck(integration, states)),
+        later
+      );
   return new Map(
     integrations.map((integration) => [
       integration.id,
-      describeAccess(integration, states.get(integration.id), tokens.get(integration.id) ?? null),
+      describeAccess(
+        integration,
+        states.get(integration.id),
+        checks.get(integration.id) ?? null,
+        asking.has(integration.id)
+      ),
     ])
   );
 }
@@ -273,4 +335,28 @@ export async function checkMetaAccess(
   options?: { force?: boolean }
 ): Promise<MetaAccess> {
   return (await checkMetaAccessOf([integration], options)).get(integration.id)!;
+}
+
+/**
+ * For the end of the daily numbers job: asks Meta about every channel whose numbers do not arrive and
+ * saves the answers for the Audience page.
+ */
+export async function saveMetaAccess(integrations: MetaAccessIntegration[]): Promise<void> {
+  if (integrations.length === 0) return;
+  const states = await loadStates(integrations.map(({ id }) => id));
+  const waiting = integrations.filter((integration) => needsCheck(integration, states));
+  await askAll(waiting, { totalMs: JOB_TIMEOUT_MS });
+}
+
+/**
+ * After a reconnect. Meta can give the same token again with more permissions, so the old answers go
+ * first. Never throws.
+ */
+export async function renewMetaAccess(integration: MetaAccessIntegration): Promise<void> {
+  try {
+    await forgetSaved('meta_pages', [integration.id]);
+    await askAndSave(integration, { timeoutMs: CHECK_TIMEOUT_MS });
+  } catch (error) {
+    console.warn(`[meta-access] ${integration.id}: ${graphErrorText(error)}`);
+  }
 }

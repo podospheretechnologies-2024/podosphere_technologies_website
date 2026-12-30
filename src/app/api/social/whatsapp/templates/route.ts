@@ -11,10 +11,12 @@ const schema = z.object({
   body: z.string().trim().min(1).max(1024),
 });
 
-export async function GET() {
+/** The saved templates. `?fresh=1` asks Meta again. */
+export async function GET(request: NextRequest) {
   try {
     const scope = await getClientScope('inbox');
-    return Response.json(await whatsappOnboardingService.listTemplates(scope));
+    const fresh = request.nextUrl.searchParams.get('fresh') === '1';
+    return Response.json(await whatsappOnboardingService.listTemplates(scope, { fresh }));
   } catch (error) {
     return errorResponse(error);
   }

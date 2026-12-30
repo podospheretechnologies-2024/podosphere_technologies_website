@@ -73,6 +73,14 @@ describe('the number a lead is messaged from', () => {
     expect(send.mock.calls[0][0]).toEqual({ organizationId: 'org-1', customerIds: ['client-1'] });
   });
 
+  it('gets new values when the template turns out to be another one', async () => {
+    findLead.mockResolvedValue({ ...lead(1000), name: 'Asha' });
+    await leadWhatsAppService.onNewLead('lead-1');
+    const [, input, { valuesFor }] = send.mock.calls[0];
+    expect(input.variables).toEqual([]);
+    expect(valuesFor({ variables: ['1', 'phone'] })).toEqual({ variables: ['Asha', '9876543210'] });
+  });
+
   it("is never a client's number when the lead has no client", async () => {
     findLead.mockResolvedValue({ ...lead(1000), customerId: null });
     await leadWhatsAppService.onNewLead('lead-1');
