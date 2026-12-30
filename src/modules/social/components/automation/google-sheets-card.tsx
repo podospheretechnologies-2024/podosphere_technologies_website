@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Card } from '@/shared/components/ui/card';
 import { useGoogleSheets } from '../../hooks/use-automation';
+import { ago } from '../../lib/ago';
 import {
   disconnectGoogleSheets,
   refreshGoogleSheets,
@@ -19,16 +20,6 @@ function formatWhen(iso: string | null | undefined) {
   } catch {
     return iso;
   }
-}
-
-function ago(iso: string | null | undefined) {
-  if (!iso) return 'never';
-  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours} h ago`;
-  return `${Math.round(hours / 24)} days ago`;
 }
 
 function GoogleMark({ className }: { className?: string }) {

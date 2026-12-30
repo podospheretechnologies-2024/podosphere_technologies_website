@@ -108,7 +108,23 @@ describe('publishing channel options', () => {
       queued(options, {});
       expect(await publishService.publish(job, true)).toBe('published');
       expect(Object.keys(item())).toEqual(['content', 'media']);
+      // Tagged people are found by the id of their picture.
+      expect(item().media[0]).toMatchObject({ id: 'film' });
       expect(mediaRepository.findManyByIds).toHaveBeenLastCalledWith('org-a', ['film']);
+    }
+  });
+
+  it('tells the provider whose alt text it is, and when the queue gives up', async () => {
+    queued(undefined, {});
+    const row = await publishRepository.findPost('post-1');
+    for (const ownAlt of [true, undefined]) {
+      post.mockClear();
+      const media = [{ id: 'film', type: 'image', alt: 'A lamp', ...(ownAlt && { ownAlt }) }];
+      vi.mocked(publishRepository.findPost).mockResolvedValue({ ...row, media } as never);
+      await publishService.publish(job, Boolean(ownAlt));
+      expect(item().media[0]).toMatchObject({ alt: 'A lamp' });
+      expect(item().media[0]!.ownAlt).toBe(ownAlt);
+      expect(post.mock.calls[0]![0]).toMatchObject({ isLastAttempt: Boolean(ownAlt) });
     }
   });
 

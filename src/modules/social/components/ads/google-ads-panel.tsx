@@ -15,6 +15,7 @@ import { downloadAdsCsv } from '../../lib/ads-csv';
 import { ClientScopeContext } from '../../hooks/use-client-scope';
 import type { AdsAdItem, AdsAdSetItem, AdsCampaignItem } from '../../types/ads';
 import type { AdsWriteKind } from '../../hooks/use-ads';
+import { savedNoteProps } from '../../hooks/use-saved';
 import {
   assignGoogleAdsAccount,
   disconnectGoogleAds,
@@ -32,6 +33,8 @@ import { AdsChangeDialog, type AdsChange, type AdsChangeRunner } from './ads-cha
 import { AdsChangeLog } from './ads-change-log';
 import { GOOGLE_ADS_TABS, GoogleAdsReportTab, type GoogleAdsTab } from './google-ads-reports';
 import { count, GoogleAdsTable, money, NameCell, StatusPill } from './google-ads-table';
+import { ReadError } from './read-error';
+import { SavedNote } from './saved-note';
 
 function GoogleMark({ className }: { className?: string }) {
   return (
@@ -65,15 +68,20 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Totals({ totals, currency }: { totals: AdsTotals; currency: string }) {
+const orDash = (value: number | null, show: (value: number) => string) =>
+  value === null ? '–' : show(value);
+
+type AnyTotals = { [K in keyof AdsTotals]: AdsTotals[K] | null };
+
+function Totals({ totals, currency }: { totals: AnyTotals; currency: string }) {
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-      <Stat label="Spend" value={money(totals.spend, currency)} />
-      <Stat label="Impressions" value={count(totals.impressions)} />
-      <Stat label="Clicks" value={count(totals.clicks)} />
-      <Stat label="CTR" value={`${totals.ctr.toFixed(2)}%`} />
-      <Stat label="Avg. CPC" value={money(totals.cpc, currency)} />
-      <Stat label="Conversions" value={totals.leads.toFixed(1)} />
+      <Stat label="Spend" value={orDash(totals.spend, (value) => money(value, currency))} />
+      <Stat label="Impressions" value={orDash(totals.impressions, count)} />
+      <Stat label="Clicks" value={orDash(totals.clicks, count)} />
+      <Stat label="CTR" value={orDash(totals.ctr, (value) => `${value.toFixed(2)}%`)} />
+      <Stat label="Avg. CPC" value={orDash(totals.cpc, (value) => money(value, currency))} />
+      <Stat label="Conversions" value={orDash(totals.leads, (value) => value.toFixed(1))} />
     </div>
   );
 }
@@ -355,13 +363,13 @@ export function GoogleAdsPanel() {
     } finally {
       setChanging(false);
       // Also after a failure: it may be in place, or Google has another value than this page.
-      void overview.mutate();
+      overview.reload();
       void mutate(
         (key) =>
           Array.isArray(key) &&
           key[0] === `${GOOGLE_ADS_ACCOUNTS_API_ROUTE}/${accountId}/change-log`
       );
-      // The extra tables are only read again when they are empty: the open one now, others later.
+      // The extra tables: the open one is read again now, the others when they are opened.
       if (accountId) void mutate(isGoogleAdsReportOf(accountId), undefined);
     }
   };
@@ -653,24 +661,18 @@ export function GoogleAdsPanel() {
             />
           )}
 
-          {tab === 'overview' && overview.error && (
-            <p
-              role="alert"
+          {tab === 'overview' && overview.data && <SavedNote {...savedNoteProps(overview)} />}
+          {tab === 'overview' && overview.error && !overview.data && (
+            <ReadError
+              message={overview.error.message}
+              onRetry={() => overview.mutate()}
               className="border-danger/40 bg-danger/10 text-danger rounded-xl border px-3 py-2.5 text-sm"
-            >
-              {overview.error.message}{' '}
-              <button
-                type="button"
-                className="underline"
-                disabled={overview.isValidating}
-                onClick={() => void overview.mutate()}
-              >
-                {overview.isValidating ? 'Loading…' : 'Try again'}
-              </button>
-            </p>
+            />
           )}
           {tab === 'overview' && !overview.data && !overview.error && (
-            <p className="text-muted-foreground text-sm">Loading live data from Google Ads…</p>
+            <p className="text-muted-foreground text-sm">
+              Loading the numbers. The first time this can take a minute.
+            </p>
           )}
           {tab === 'overview' && overview.data && (
             <GoogleOverviewBody
@@ -736,31 +738,31 @@ export function GoogleAdsPanel() {
                   detail.kind === 'campaign'
                     ? detail.campaign.impressions
                     : detail.kind === 'adset'
-                      ? (detail.adset.impressions ?? 0)
+                      ? detail.adset.impressions
                       : detail.ad.impressions,
                 reach:
                   detail.kind === 'campaign'
-                    ? (detail.campaign.reach ?? 0)
+                    ? detail.campaign.reach
                     : detail.kind === 'adset'
-                      ? (detail.adset.reach ?? 0)
-                      : (detail.ad.reach ?? 0),
+                      ? detail.adset.reach
+                      : detail.ad.reach,
                 clicks:
                   detail.kind === 'campaign'
                     ? detail.campaign.clicks
                     : detail.kind === 'adset'
-                      ? (detail.adset.clicks ?? 0)
+                      ? detail.adset.clicks
                       : detail.ad.clicks,
                 ctr:
                   detail.kind === 'campaign'
                     ? detail.campaign.ctr
                     : detail.kind === 'adset'
-                      ? (detail.adset.ctr ?? 0)
+                      ? detail.adset.ctr
                       : detail.ad.ctr,
                 cpc:
                   detail.kind === 'campaign'
                     ? detail.campaign.cpc
                     : detail.kind === 'adset'
-                      ? (detail.adset.cpc ?? 0)
+                      ? detail.adset.cpc
                       : detail.ad.cpc,
                 leads:
                   detail.kind === 'campaign'

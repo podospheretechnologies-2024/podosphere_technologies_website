@@ -4,6 +4,9 @@ import { z } from 'zod';
 const graphString = z.union([z.string(), z.number()]).transform(String);
 
 const optionalGraphString = graphString.optional().catch(undefined);
+const optionalText = z.string().optional().catch(undefined);
+/** Only an object; its inside is read with care where it is used. */
+const optionalObject = z.record(z.string(), z.unknown()).optional().catch(undefined);
 
 export const adCampaignNodeSchema = z
   .object({
@@ -12,6 +15,10 @@ export const adCampaignNodeSchema = z
     effective_status: z.string().optional().catch(undefined),
     objective: z.string().optional().catch(undefined),
     daily_budget: optionalGraphString,
+    lifetime_budget: optionalGraphString,
+    start_time: optionalText,
+    stop_time: optionalText,
+    bid_strategy: optionalText,
   })
   .passthrough();
 
@@ -21,6 +28,13 @@ export const adSetNodeSchema = z
     name: z.string().optional().catch(undefined),
     effective_status: z.string().optional().catch(undefined),
     campaign_id: z.string().optional().catch(undefined),
+    daily_budget: optionalGraphString,
+    lifetime_budget: optionalGraphString,
+    start_time: optionalText,
+    end_time: optionalText,
+    bid_strategy: optionalText,
+    attribution_spec: z.array(z.record(z.string(), z.unknown())).optional().catch(undefined),
+    targeting: optionalObject,
     learning_stage_info: z
       .object({
         /** LEARNING | SUCCESS | FAIL */
@@ -40,6 +54,7 @@ export const adNodeSchema = z
     effective_status: z.string().optional().catch(undefined),
     adset_id: z.string().optional().catch(undefined),
     campaign_id: z.string().optional().catch(undefined),
+    creative: optionalObject,
   })
   .passthrough();
 
@@ -49,6 +64,8 @@ const adInsightActionSchema = z
     value: graphString.catch('0'),
   })
   .passthrough();
+
+const optionalActions = z.array(adInsightActionSchema).optional().catch(undefined);
 
 export const adInsightRowSchema = z
   .object({
@@ -63,8 +80,15 @@ export const adInsightRowSchema = z
     cpc: optionalGraphString,
     ctr: optionalGraphString,
     frequency: optionalGraphString,
-    actions: z.array(adInsightActionSchema).optional().catch(undefined),
-    action_values: z.array(adInsightActionSchema).optional().catch(undefined),
+    actions: optionalActions,
+    action_values: optionalActions,
+    inline_link_clicks: optionalGraphString,
+    outbound_clicks: optionalActions,
+    video_thruplay_watched_actions: optionalActions,
+    video_p25_watched_actions: optionalActions,
+    video_p50_watched_actions: optionalActions,
+    video_p75_watched_actions: optionalActions,
+    video_p100_watched_actions: optionalActions,
   })
   .passthrough();
 

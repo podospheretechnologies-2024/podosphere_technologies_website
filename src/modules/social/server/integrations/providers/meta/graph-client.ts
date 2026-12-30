@@ -38,7 +38,9 @@ export class GraphApiError extends Error {
     public type?: string,
     public fbtraceId?: string,
     /** Meta's own explanation for people; often the only place with the real reason. */
-    public userMessage?: string
+    public userMessage?: string,
+    /** A limit: how long Meta says it takes until calls are allowed again. */
+    public regainMs?: number
   ) {
     super(message);
   }
@@ -194,49 +196,48 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Highest percent among call_count / total_cputime / total_time in `x-app-usage`. */
-function maxAppUsagePercent(raw: string | null): number {
-  if (!raw) return 0;
+type UsageEntry = Record<string, unknown>;
+
+/** A usage header as an object; `{}` when it is missing or odd. */
+function usageHeader(headers: Headers, name: string): UsageEntry {
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return Math.max(
-      Number(parsed.call_count) || 0,
-      Number(parsed.total_cputime) || 0,
-      Number(parsed.total_time) || 0
-    );
+    const parsed: unknown = JSON.parse(headers.get(name) ?? '{}');
+    return parsed && typeof parsed === 'object' ? (parsed as UsageEntry) : {};
   } catch {
-    return 0;
+    return {};
   }
 }
 
-/** Highest percent across business-use-case usage buckets. */
-function maxBusinessUsagePercent(raw: string | null): number {
-  if (!raw) return 0;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, Array<Record<string, unknown>>>;
-    let max = 0;
-    for (const entries of Object.values(parsed)) {
-      if (!Array.isArray(entries)) continue;
-      for (const entry of entries) {
-        max = Math.max(
-          max,
-          Number(entry.call_count) || 0,
-          Number(entry.total_cputime) || 0,
-          Number(entry.total_time) || 0
-        );
-      }
-    }
-    return max;
-  } catch {
-    return 0;
-  }
+/** The usage buckets of every business, page and ad account in `x-business-use-case-usage`. */
+const businessUsage = (headers: Headers): UsageEntry[] =>
+  Object.values(usageHeader(headers, 'x-business-use-case-usage')).flatMap((entries) =>
+    Array.isArray(entries) ? (entries as UsageEntry[]) : []
+  );
+
+const highest = (entries: UsageEntry[], fields: string[]) =>
+  Math.max(0, ...entries.flatMap((entry) => fields.map((field) => Number(entry?.[field]) || 0)));
+
+/** Highest percent of any limit that Meta reports with an answer. */
+function usagePercent(headers: Headers): number {
+  return highest(
+    [
+      usageHeader(headers, 'x-app-usage'),
+      ...businessUsage(headers),
+      usageHeader(headers, 'x-ad-account-usage'),
+      usageHeader(headers, 'x-fb-ads-insights-throttle'),
+    ],
+    ['call_count', 'total_cputime', 'total_time', 'acc_id_util_pct', 'app_id_util_pct']
+  );
+}
+
+/** Meta gives this in minutes, and only while a limit is reached. */
+function regainMsOf(headers: Headers): number | undefined {
+  const minutes = highest(businessUsage(headers), ['estimated_time_to_regain_access']);
+  return minutes > 0 ? minutes * 60_000 : undefined;
 }
 
 async function maybeBackoffFromUsageHeaders(headers: Headers): Promise<void> {
-  const usage = Math.max(
-    maxAppUsagePercent(headers.get('x-app-usage')),
-    maxBusinessUsagePercent(headers.get('x-business-use-case-usage'))
-  );
+  const usage = usagePercent(headers);
   if (usage < USAGE_BACKOFF_THRESHOLD) return;
   const delayMs = USAGE_BACKOFF_MS + Math.floor((usage - USAGE_BACKOFF_THRESHOLD) * 80);
   await sleep(delayMs);
@@ -262,7 +263,8 @@ async function fetchJson<T>(url: URL, init: RequestInit = {}): Promise<T> {
       e.error_subcode,
       e.type,
       e.fbtrace_id,
-      e.error_user_msg || undefined
+      e.error_user_msg || undefined,
+      regainMsOf(res.headers)
     );
   }
 

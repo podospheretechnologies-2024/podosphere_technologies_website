@@ -15,12 +15,13 @@ export interface ShortLinkCreateData {
   /** Only on a link that belongs to one post. */
   postGroup?: string;
   integrationId?: string;
-  kind?: PostLinkKind;
+  /** "creator" is a link of the Creator desk: it has a key as well, but no post. */
+  kind?: PostLinkKind | 'creator';
   trackKey?: string;
 }
 
 export const shortLinkRepository = {
-  /** The links made by hand; those of a post are on the Growth desk. */
+  /** The links made by hand; those of a post or a creator are on the Growth desk. */
   list(scope: ClientScope): Promise<SocialShortLink[]> {
     return prisma.socialShortLink.findMany({
       where: { ...scopeWhere(scope), deletedAt: null, kind: null },

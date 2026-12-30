@@ -2,7 +2,14 @@
 
 import { MessageCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import useSWR from 'swr';
 import { Button } from '@/shared/components/ui/button';
+import { apiFetch, fetcher } from '@/shared/lib/fetcher';
+import { useClientScopeKey } from '../../hooks/use-client-scope';
+import { useWhatsApp } from '../../hooks/use-whatsapp';
+import { freshUrl, refreshInterval } from '../../lib/saved-info';
+import type { SavedInfo } from '../../types/ads';
+import { SavedLine } from './saved-line';
 
 interface WaConnection {
   id: string;
@@ -41,7 +48,8 @@ type AccountHealth =
   | {
       status: 'CONFIGURED';
       verificationStatus?: string;
-      namespace?: string;
+      namespace?: string | null;
+      saved: SavedInfo;
     };
 
 type MessageStats =
@@ -52,10 +60,34 @@ type MessageStats =
       days: number;
       sent: number;
       delivered: number;
+      saved: SavedInfo;
     };
 
+/** Saved numbers of Meta; the page looks again while the server asks Meta, until that is done. */
+function useSavedNumbers<T extends object>(url: string) {
+  const scopeKey = useClientScopeKey();
+  const { data, mutate } = useSWR<T>([url, scopeKey], () => fetcher<T>(url), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+    refreshInterval: (latest) =>
+      refreshInterval((latest as { saved?: SavedInfo } | undefined)?.saved),
+  });
+  return {
+    data: data ?? null,
+    reload: () => void mutate(),
+    /** The Refresh button: Meta is asked now. */
+    refresh: () => mutate(apiFetch<T>(freshUrl(url)), { revalidate: false }),
+  };
+}
+
 export function WhatsAppGrowthTools() {
-  const [stats, setStats] = useState<MessageStats | null>(null);
+  const { mutate: reloadTemplates } = useWhatsApp();
+  const { data: stats, ...savedStats } = useSavedNumbers<MessageStats>(
+    '/api/social/whatsapp/stats'
+  );
+  const { data: health, ...savedHealth } = useSavedNumbers<AccountHealth>(
+    '/api/social/whatsapp/settings'
+  );
   const [config, setConfig] = useState<SignupConfig | null>(null);
   const [broadcasts, setBroadcasts] = useState<BroadcastRow[]>([]);
   const [pendingBroadcasts, setPendingBroadcasts] = useState<BroadcastRow[]>([]);
@@ -82,7 +114,6 @@ export function WhatsAppGrowthTools() {
     ratePaise: number;
   } | null>(null);
 
-  const [health, setHealth] = useState<AccountHealth | null>(null);
   const [webhookUrl, setWebhookUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -108,15 +139,14 @@ export function WhatsAppGrowthTools() {
           setPendingBroadcasts(Array.isArray(data) ? data : [])
         )
         .catch(() => setPendingBroadcasts([])),
-      fetch('/api/social/whatsapp/settings')
-        .then((response) => response.json())
-        .then((data: AccountHealth) => setHealth(data)),
     ]).finally(() => setLoading(false));
-    // Not part of the gate above: a slow or failed stats call must not hold up the page.
-    void fetch('/api/social/whatsapp/stats')
-      .then((response) => response.json())
-      .then((data: MessageStats) => setStats(data))
-      .catch(() => setStats(null));
+  }
+
+  /** After another number was connected or this one went. */
+  function reloadNumber() {
+    reload();
+    savedHealth.reload();
+    savedStats.reload();
   }
 
   useEffect(() => {
@@ -167,7 +197,7 @@ export function WhatsAppGrowthTools() {
       return;
     }
     setMessage('WhatsApp number disconnected.');
-    reload();
+    reloadNumber();
   }
 
   useEffect(() => {
@@ -208,7 +238,7 @@ export function WhatsAppGrowthTools() {
         const payload = (await result.json()) as { error?: string };
         if (!result.ok) throw new Error(payload.error || 'Connect failed');
         setMessage('WhatsApp number connected.');
-        reload();
+        reloadNumber();
       })
       .catch((error: Error) => setMessage(error.message));
   }
@@ -309,6 +339,7 @@ export function WhatsAppGrowthTools() {
       body: JSON.stringify(template),
     });
     const payload = (await response.json()) as { error?: string; status?: string };
+    if (response.ok) void reloadTemplates();
     setMessage(
       response.ok
         ? `Template submitted (${payload.status ?? 'PENDING'}). Meta must approve it.`
@@ -569,6 +600,9 @@ export function WhatsAppGrowthTools() {
               <span className="mb-1 block font-semibold">Template Namespace:</span>
               <span className="text-muted-foreground">{health.namespace || 'N/A'}</span>
             </div>
+            <div className="basis-full">
+              <SavedLine saved={health.saved} onRefresh={savedHealth.refresh} />
+            </div>
           </div>
         )}
 
@@ -594,6 +628,7 @@ export function WhatsAppGrowthTools() {
             <p className="text-muted-foreground mt-2">
               Counted by Meta for this number, including messages sent from other tools.
             </p>
+            <SavedLine saved={stats.saved} onRefresh={savedStats.refresh} />
           </div>
         )}
         {stats?.status === 'ERROR' && (

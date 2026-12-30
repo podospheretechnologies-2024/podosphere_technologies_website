@@ -22,6 +22,10 @@ import {
   AI_WEEKLY_PLAN_QUEUE_NAME,
 } from '@/modules/social/server/ai/weekly-plan.queue';
 import {
+  getGoogleAdsQueue,
+  GOOGLE_ADS_QUEUE_NAME,
+} from '@/modules/social/server/google-ads/google-ads.queue';
+import {
   getGoogleSheetsQueue,
   GOOGLE_SHEETS_QUEUE_NAME,
 } from '@/modules/social/server/google-sheets/google-sheets.queue';
@@ -134,6 +138,7 @@ async function getQueueDepths(): Promise<Record<string, JobCounts>> {
     [AI_TEAM_QUEUE_NAME, getAiTeamQueue()],
     [GROWTH_QUEUE_NAME, getGrowthQueue()],
     [ORDER_FLOW_QUEUE_NAME, getOrderFlowQueue()],
+    [GOOGLE_ADS_QUEUE_NAME, getGoogleAdsQueue()],
     [GOOGLE_SHEETS_QUEUE_NAME, getGoogleSheetsQueue()],
     [PODOCRM_PING_QUEUE_NAME, getPodoCrmPingQueue()],
     [INBOX_QUEUE_NAME, getInboxQueue()],

@@ -116,6 +116,7 @@ vi.mock('@/shared/lib/prisma', () => {
 
 import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
+import { HttpError } from '@/shared/server/http-error';
 import { orderFlowService } from '../whatsapp/order-flow.service';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
 import {
@@ -178,8 +179,10 @@ describe('portal WhatsApp tenant isolation', () => {
       customerId: CLIENT_A,
       status: { in: ['sent', 'partial'] },
     });
-    expect(whatsappService.overview).toHaveBeenCalledWith(scopeA);
-    expect(whatsappOnboardingService.messageStats).toHaveBeenCalledWith(scopeA, 30);
+    expect(whatsappService.overview).toHaveBeenCalledWith(scopeA, { fresh: undefined });
+    expect(whatsappOnboardingService.messageStats).toHaveBeenCalledWith(scopeA, {
+      fresh: undefined,
+    });
 
     // Portal shape: no phone_number_id / Meta id leaked from overview.
     expect(summary.number).toEqual({
@@ -370,7 +373,7 @@ describe('portal WhatsApp tenant isolation', () => {
       customerId: CLIENT_A,
     });
 
-    expect(whatsappService.templates).toHaveBeenCalledWith(scopeA);
+    expect(whatsappService.templates).toHaveBeenCalledWith(scopeA, { sending: undefined });
     expect(result.templates).toEqual([
       {
         name: 'hello',
@@ -741,5 +744,49 @@ describe('portal WhatsApp tenant isolation', () => {
       followUp2Template: null,
     });
     expect(JSON.stringify(result)).not.toContain('secret-alert-phone');
+  });
+
+  it('never shows a client what Meta or our token said', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const secret = new HttpError(502, 'Meta: (#190) Expired token');
+    (whatsappService.templates as ReturnType<typeof vi.fn>).mockRejectedValueOnce(secret);
+    await expect(
+      portalWhatsAppService.listTemplates({ organizationId: ORG, customerId: CLIENT_A })
+    ).rejects.toThrow('Your templates did not load. Try again in a few minutes.');
+
+    (whatsappService.templates as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { name: 'offer', language: 'en', status: 'APPROVED', body: 'Hi', variables: [] },
+    ]);
+    (whatsappService.send as ReturnType<typeof vi.fn>).mockRejectedValueOnce(secret);
+    const input = { to: '919876543210', templateName: 'offer', language: 'en', variables: [] };
+    await expect(portalWhatsAppService.sendTemplate(sessionA, input)).rejects.toThrow(
+      'WhatsApp did not take this message. Tell your agency.'
+    );
+    // Without a clear answer the client looks first, or the person gets it twice.
+    const unclear = 'We could not confirm that this message was sent. Look at the chat before you';
+    const marked = Object.assign(new HttpError(502, 'Meta: (#131000)'), { unconfirmed: true });
+    for (const error of [marked, new TypeError('fetch failed')]) {
+      vi.mocked(whatsappService.send).mockRejectedValueOnce(error);
+      await expect(portalWhatsAppService.sendTemplate(sessionA, input)).rejects.toThrow(unclear);
+    }
+    const offline = new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+    vi.mocked(whatsappService.send).mockRejectedValueOnce(offline);
+    await expect(portalWhatsAppService.sendTemplate(sessionA, input)).rejects.toThrow('did not');
+
+    // Saved numbers after a failed read: their age is shown, the reason is not.
+    const saved = { readAt: '2026-12-29T05:00:00.000Z', refreshing: false, notice: 'Meta: no' };
+    (whatsappService.overview as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      configured: true,
+      number: null,
+      templates: [],
+      templatesAvailable: true,
+      saved,
+    });
+    const summary = await portalWhatsAppService.summary({
+      organizationId: ORG,
+      customerId: CLIENT_A,
+    });
+    expect(summary.updatedAt).toBe(saved.readAt);
+    expect(JSON.stringify(summary)).not.toContain('Meta: no');
   });
 });

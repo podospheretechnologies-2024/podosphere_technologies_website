@@ -10,8 +10,17 @@ import {
   portalWhatsAppDailyCap,
 } from '../../config/portal-tabs';
 import { planService } from '../billing/plan.service';
+import { forgetSaved } from '../saved-answers/saved-answer';
+import { graphErrorText } from '../analytics/insight-rows';
 import { whatsappService } from '../whatsapp/whatsapp.service';
+import { GraphApiError } from '../integrations/providers/meta/graph-client';
+import { resolveAgencyNumber } from './agency-number';
 import { toWaId } from './wa-id';
+import { savedForPage, TOKEN_DEAD, type WhatsAppSavedAccount } from './whatsapp-saved';
+
+const STATS_DAYS = 30;
+
+type GraphErrorBody = { message?: string; code?: number; error_subcode?: number };
 
 /** Single selected client → that id; 'all' → null (agency-shared connection). */
 function customerIdForWrite(scope: ClientScope): string | null {
@@ -66,6 +75,34 @@ async function unsubscribeWabaApps(wabaId: string, accessToken: string): Promise
       }`
     );
   }
+}
+
+/** The text of a failed read; a dead token always has the same one, see `savedForPage`. */
+function readError(status: number, error: GraphErrorBody | undefined, text: string): HttpError {
+  const { message = '', code, error_subcode: subcode } = error ?? {};
+  const dead = new GraphApiError(message, status, code, subcode).isAuthError;
+  return dead ? new HttpError(503, TOKEN_DEAD) : new HttpError(502, text);
+}
+
+/**
+ * The WhatsApp Business account of this scope. Without a connection the one of .env, but only where
+ * this workspace also sends from it (`resolveAgencyNumber`): it belongs to whoever runs this server.
+ */
+async function accountOf(
+  scope: ClientScope
+): Promise<(WhatsAppSavedAccount & { wabaId: string; token: string }) | null> {
+  const { organizationId } = scope;
+  const connection = await prisma.socialWhatsAppConnection.findFirst({ where: scopeWhere(scope) });
+  if (connection) {
+    const { id, wabaId, accessToken } = connection;
+    return { organizationId, savedId: id, wabaId, token: decrypt(accessToken) };
+  }
+  const env = getServerEnv();
+  const { WHATSAPP_WABA_ID: wabaId, WHATSAPP_ACCESS_TOKEN: token } = env;
+  if (!wabaId || !token) return null;
+  const agency = await resolveAgencyNumber(organizationId);
+  if (!agency || agency.connection) return null;
+  return { organizationId, savedId: agency.phoneNumberId, wabaId, token };
 }
 
 export const whatsappOnboardingService = {
@@ -191,7 +228,7 @@ export const whatsappOnboardingService = {
       }
     }
     const customerId = customerIdForWrite(scope);
-    await prisma.socialWhatsAppConnection.upsert({
+    const saved = await prisma.socialWhatsAppConnection.upsert({
       where: { phoneNumberId: input.phoneNumberId },
       create: {
         organizationId: scope.organizationId,
@@ -211,6 +248,8 @@ export const whatsappOnboardingService = {
         accessToken: encrypt(payload.access_token),
       },
     });
+    // The number may have been another workspace's or another account's until now.
+    await forgetSaved('whatsapp', [saved.id]);
     // Without this, Meta never delivers this WABA's messages/statuses to our webhook.
     await subscribeWabaApps(input.wabaId, payload.access_token);
     return this.connection(scope);
@@ -243,6 +282,7 @@ export const whatsappOnboardingService = {
     }
 
     await prisma.socialWhatsAppConnection.delete({ where: { id: connection.id } });
+    await forgetSaved('whatsapp', [connection.id]);
     return { success: true as const, id: connection.id };
   },
 
@@ -251,60 +291,68 @@ export const whatsappOnboardingService = {
     input: { name: string; language: string; category: string; body: string }
   ) {
     const env = getServerEnv();
-    const connection = await prisma.socialWhatsAppConnection.findFirst({ where: scopeWhere(scope) });
-    const wabaId = connection?.wabaId ?? env.WHATSAPP_WABA_ID;
-    const token = connection ? decrypt(connection.accessToken) : env.WHATSAPP_ACCESS_TOKEN;
-    if (!wabaId || !token) {
+    const account = await accountOf(scope);
+    if (!account) {
       throw new HttpError(400, 'Connect a WhatsApp number or set WHATSAPP_WABA_ID before creating templates');
     }
-    const response = await fetch(`https://graph.facebook.com/${env.META_GRAPH_VERSION}/${wabaId}/message_templates`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: input.name,
-        language: input.language,
-        category: input.category,
-        components: [{ type: 'BODY', text: input.body }],
-      }),
-    });
+    const response = await fetch(
+      `https://graph.facebook.com/${env.META_GRAPH_VERSION}/${account.wabaId}/message_templates`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: input.name,
+          language: input.language,
+          category: input.category,
+          components: [{ type: 'BODY', text: input.body }],
+        }),
+      }
+    );
     const payload = (await response.json().catch(() => ({}))) as {
       id?: string;
       status?: string;
+      category?: string;
       error?: { message?: string };
     };
     if (!response.ok) {
       throw new HttpError(502, payload.error?.message || 'Meta rejected the template');
     }
-    return { id: payload.id ?? null, status: payload.status ?? 'PENDING' };
+    const { name, language, category, body } = input;
+    const status = payload.status ?? 'PENDING';
+    await whatsappService.refreshTemplates(account, {
+      created: {
+        id: payload.id ?? `${name}:${language}`,
+        name,
+        language,
+        status,
+        category: payload.category ?? category,
+        components: [{ type: 'BODY', text: body }],
+      },
+    });
+    return { id: payload.id ?? null, status };
   },
 
-  async listTemplates(scope: ClientScope) {
-    const env = getServerEnv();
-    const connection = await prisma.socialWhatsAppConnection.findFirst({ where: scopeWhere(scope) });
-    const wabaId = connection?.wabaId ?? env.WHATSAPP_WABA_ID;
-    const token = connection ? decrypt(connection.accessToken) : env.WHATSAPP_ACCESS_TOKEN;
-    if (!wabaId || !token) throw new HttpError(400, 'WhatsApp not configured');
-
-    const response = await fetch(`https://graph.facebook.com/${env.META_GRAPH_VERSION}/${wabaId}/message_templates`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (!response.ok) throw new HttpError(502, 'Could not fetch templates from Meta');
-    return await response.json();
+  /** The saved templates. `data` as in Meta's own answer, without its links, which hold the token. */
+  async listTemplates(scope: ClientScope, options: { fresh?: boolean } = {}) {
+    const account = await accountOf(scope);
+    if (!account) throw new HttpError(400, 'WhatsApp not configured');
+    const { templates, saved } = await whatsappService.accountTemplates(account, options);
+    return { data: templates, saved };
   },
 
   async deleteTemplate(scope: ClientScope, name: string) {
     const env = getServerEnv();
-    const connection = await prisma.socialWhatsAppConnection.findFirst({ where: scopeWhere(scope) });
-    const wabaId = connection?.wabaId ?? env.WHATSAPP_WABA_ID;
-    const token = connection ? decrypt(connection.accessToken) : env.WHATSAPP_ACCESS_TOKEN;
-    if (!wabaId || !token) throw new HttpError(400, 'WhatsApp not configured');
+    const account = await accountOf(scope);
+    if (!account) throw new HttpError(400, 'WhatsApp not configured');
 
-    const response = await fetch(`https://graph.facebook.com/${env.META_GRAPH_VERSION}/${wabaId}/message_templates?name=${name}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` }
-    });
+    const response = await fetch(
+      `https://graph.facebook.com/${env.META_GRAPH_VERSION}/${account.wabaId}/message_templates?name=${encodeURIComponent(name)}`,
+      { method: 'DELETE', headers: { Authorization: `Bearer ${account.token}` } }
+    );
     if (!response.ok) throw new HttpError(502, 'Could not delete template from Meta');
-    return await response.json();
+    const result = await response.json();
+    await whatsappService.refreshTemplates(account, { deleted: name });
+    return result;
   },
 
   /**
@@ -392,60 +440,81 @@ export const whatsappOnboardingService = {
     };
   },
 
-  async getAccountHealth(scope: ClientScope) {
+  async getAccountHealth(scope: ClientScope, options: { fresh?: boolean } = {}) {
     const env = getServerEnv();
-    const connection = await prisma.socialWhatsAppConnection.findFirst({ where: scopeWhere(scope) });
-    const wabaId = connection?.wabaId ?? env.WHATSAPP_WABA_ID;
-    const token = connection ? decrypt(connection.accessToken) : env.WHATSAPP_ACCESS_TOKEN;
-    if (!wabaId || !token) return { status: 'NOT_CONFIGURED' };
+    const account = await accountOf(scope);
+    if (!account) return { status: 'NOT_CONFIGURED' as const };
 
-    const response = await fetch(`https://graph.facebook.com/${env.META_GRAPH_VERSION}/${wabaId}?fields=business_verification_status,message_template_namespace`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (!response.ok) return { status: 'ERROR', details: 'Could not fetch health data' };
-    const data = await response.json();
-    
-    return {
-      status: 'CONFIGURED',
-      verificationStatus: data.business_verification_status || 'UNKNOWN',
-      namespace: data.message_template_namespace
+    const load = async () => {
+      const response = await fetch(
+        `https://graph.facebook.com/${env.META_GRAPH_VERSION}/${account.wabaId}?fields=business_verification_status,message_template_namespace`,
+        { headers: { Authorization: `Bearer ${account.token}` } }
+      );
+      const data = (await response.json().catch(() => ({}))) as {
+        business_verification_status?: string;
+        message_template_namespace?: string;
+        error?: GraphErrorBody;
+      };
+      if (!response.ok) throw readError(response.status, data.error, 'Could not fetch health data');
+      return {
+        verificationStatus: data.business_verification_status || 'UNKNOWN',
+        namespace: data.message_template_namespace ?? null,
+      };
     };
+    try {
+      const { payload, saved } = await savedForPage(account, 'health', load, options);
+      return { status: 'CONFIGURED' as const, ...payload, saved };
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      return { status: 'ERROR' as const, details: error.message };
+    }
   },
 
   /**
-   * Messages sent and delivered per day for the connected number, straight from Meta
+   * Messages sent and delivered per day for the connected number, as Meta counts them
    * (so it also counts sends made outside this dashboard). Read counts are not part of
    * this report; Meta only exposes them per template after a one-way opt-in.
    */
-  async messageStats(scope: ClientScope, days = 30) {
+  async messageStats(scope: ClientScope, options: { fresh?: boolean } = {}) {
     const env = getServerEnv();
     const connection = await prisma.socialWhatsAppConnection.findFirst({ where: scopeWhere(scope) });
     if (!connection) return { status: 'NOT_CONFIGURED' as const };
 
-    const end = Math.floor(Date.now() / 1000);
-    const start = end - days * 86_400;
-    const phone = connection.displayPhone?.replace(/\D/g, '');
-    const filters =
-      `analytics.start(${start}).end(${end}).granularity(DAY)` + (phone ? `.phone_numbers(["${phone}"])` : '');
-    const response = await fetch(
-      `https://graph.facebook.com/${env.META_GRAPH_VERSION}/${connection.wabaId}?fields=${encodeURIComponent(filters)}`,
-      { headers: { Authorization: `Bearer ${decrypt(connection.accessToken)}` } }
-    );
-    const payload = (await response.json().catch(() => ({}))) as {
-      analytics?: { data_points?: { start: number; sent?: number; delivered?: number }[] };
-      error?: { message?: string };
+    const load = async () => {
+      const end = Math.floor(Date.now() / 1000);
+      const start = end - STATS_DAYS * 86_400;
+      const phone = connection.displayPhone?.replace(/\D/g, '');
+      const filters =
+        `analytics.start(${start}).end(${end}).granularity(DAY)` +
+        (phone ? `.phone_numbers(["${phone}"])` : '');
+      const response = await fetch(
+        `https://graph.facebook.com/${env.META_GRAPH_VERSION}/${connection.wabaId}?fields=${encodeURIComponent(filters)}`,
+        { headers: { Authorization: `Bearer ${decrypt(connection.accessToken)}` } }
+      );
+      const payload = (await response.json().catch(() => ({}))) as {
+        analytics?: { data_points?: { start: number; sent?: number; delivered?: number }[] };
+        error?: GraphErrorBody;
+      };
+      if (!response.ok) {
+        const text = graphErrorText(payload.error?.message ?? 'Could not fetch message stats');
+        throw readError(response.status, payload.error, text);
+      }
+      const points = payload.analytics?.data_points ?? [];
+      return {
+        sent: points.reduce((sum, point) => sum + (point.sent ?? 0), 0),
+        delivered: points.reduce((sum, point) => sum + (point.delivered ?? 0), 0),
+      };
     };
-    if (!response.ok) {
-      return { status: 'ERROR' as const, details: payload.error?.message ?? 'Could not fetch message stats' };
+    const { organizationId } = scope;
+    const account = { organizationId, savedId: connection.id, wabaId: connection.wabaId };
+    try {
+      const { payload, saved } = await savedForPage(account, 'stats_30', load, options);
+      return { status: 'OK' as const, days: STATS_DAYS, ...payload, saved };
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      return { status: 'ERROR' as const, details: error.message };
     }
-    const points = payload.analytics?.data_points ?? [];
-    return {
-      status: 'OK' as const,
-      days,
-      sent: points.reduce((sum, point) => sum + (point.sent ?? 0), 0),
-      delivered: points.reduce((sum, point) => sum + (point.delivered ?? 0), 0),
-    };
-  }
+  },
 };
 
 function normalizePhones(phones: string[]) {

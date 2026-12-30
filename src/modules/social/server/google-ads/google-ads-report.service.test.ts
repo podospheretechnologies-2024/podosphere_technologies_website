@@ -8,18 +8,35 @@ vi.mock('@/shared/lib/crypto', () => ({
 vi.mock('@/shared/lib/env', () => ({
   getServerEnv: () => ({ GOOGLE_ADS_CLIENT_ID: 'id', GOOGLE_ADS_CLIENT_SECRET: 's' }),
 }));
+vi.mock('@/shared/server/org-time-zone', () => ({ orgTimeZone: async () => 'Asia/Kolkata' }));
+const redis = vi.hoisted(() => ({
+  incr: vi.fn(async () => 1),
+  expire: vi.fn(async () => 1),
+  get: vi.fn(async (): Promise<string | null> => null),
+  set: vi.fn(async (): Promise<string | null> => 'OK'),
+}));
+vi.mock('@/shared/lib/redis', () => ({ redis }));
+vi.mock('next/server', () => ({ after: vi.fn() }));
+const saved = await vi.hoisted(async () =>
+  (await import('../saved-answers/saved-answer.fake')).fakeSavedAnswers()
+);
 vi.mock('@/shared/lib/prisma', () => ({
-  prisma: { socialGoogleAdsAccount: { findFirst: vi.fn() } },
+  prisma: { socialGoogleAdsAccount: { findFirst: vi.fn() }, socialSavedAnswer: saved.table },
 }));
 
 import { prisma } from '@/shared/lib/prisma';
 import type { GoogleAdsReportView } from '../../types/google-ads';
-import { googleAdsReport } from './google-ads-report.service';
+import { changeSavedRows, googleAdsReport } from './google-ads-report.service';
 
 const scope = { organizationId: 'org-1', customerIds: ['client-a'] };
 const date = { mode: 'range' as const, since: '2026-12-01', until: '2026-12-07' };
-const read = <V extends GoogleAdsReportView>(view: V) =>
-  googleAdsReport(scope, '1234567890', date, view);
+const open = <V extends GoogleAdsReportView>(view: V, options = {}) =>
+  googleAdsReport(scope, '1234567890', date, view, options);
+/** As the first person who opens it. */
+const read = <V extends GoogleAdsReportView>(view: V) => {
+  saved.rows.length = 0;
+  return open(view);
+};
 
 let queries: string[];
 /** What Google answers, by a word of the query. */
@@ -30,7 +47,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   queries = [];
   answers = {};
+  saved.rows.length = 0;
   findFirst.mockResolvedValue({
+    id: 'acc',
+    googleCustomerId: '1234567890',
     organizationId: 'org-1',
     loginCustomerId: null,
     connection: { accessToken: 'x', tokenExpiration: null },
@@ -302,5 +322,119 @@ describe('googleAdsReport', () => {
         ],
       },
     ]);
+  });
+});
+
+describe('saved tables', () => {
+  const term = (status: string) => ({
+    searchTermView: { searchTerm: 'free sweets', status },
+    campaign: { id: '10', name: 'Diwali' },
+    adGroup: { id: '20', name: 'Sweets' },
+    metrics: metrics(50, 4, 2),
+  });
+
+  it('asks once a day, however often a table is opened', async () => {
+    answers = { search_term_view: [term('NONE')] };
+    const first = await open('search_terms');
+    expect(queries).toHaveLength(2);
+    expect(await open('search_terms')).toEqual(first);
+    expect(queries).toHaveLength(2);
+
+    saved.rows[0].readAt = saved.rows[0].attemptAt = new Date(Date.now() - 25 * 3_600_000);
+    const later = vi.fn();
+    expect(await open('search_terms', { later })).toMatchObject({ refreshing: true });
+    expect(queries).toHaveLength(2);
+    await later.mock.calls[0][0]();
+    expect(queries).toHaveLength(4);
+    // Refresh, right after that read.
+    expect((await open('search_terms', { fresh: true })).notice).toContain('can be asked again');
+    expect(queries).toHaveLength(4);
+  });
+
+  it('reads the form answers every time, and keeps nothing of them', async () => {
+    const log = (['log', 'warn', 'error'] as const).map((name) =>
+      vi.spyOn(console, name).mockImplementation(() => {})
+    );
+    answers = {
+      lead_form_submission_data: [
+        {
+          leadFormSubmissionData: {
+            id: 'l1',
+            leadFormSubmissionFields: [{ fieldType: 'EMAIL', fieldValue: 'test@example.com' }],
+          },
+        },
+      ],
+    };
+    expect((await open('leads')).rows[0].answers[0].answer).toBe('test@example.com');
+    await open('leads');
+    expect(queries).toHaveLength(2);
+    expect(saved.rows).toEqual([]);
+    for (const spy of log) expect(spy).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it('asks for the form answers again at most once a minute, and not after a limit', async () => {
+    await open('leads', { fresh: true });
+    expect(redis.set).toHaveBeenLastCalledWith('gads:leads:acc', '1', 'EX', 60, 'NX');
+    redis.set.mockResolvedValueOnce(null);
+    await expect(open('leads', { fresh: true })).rejects.toMatchObject({
+      status: 429,
+      message: 'Google was asked for them just now. Try again in a minute.',
+    });
+    expect(queries).toHaveLength(1);
+    // Nothing is saved, so whoever opens the tab still gets them.
+    redis.set.mockResolvedValueOnce(null);
+    await open('leads');
+    expect(queries).toHaveLength(2);
+
+    redis.get.mockResolvedValueOnce(new Date(Date.now() + 60_000).toISOString());
+    await expect(open('leads')).rejects.toMatchObject({ status: 429 });
+    expect(queries).toHaveLength(2);
+    // Without Redis there is no limit here.
+    redis.set.mockRejectedValueOnce(new Error('down'));
+    await open('leads', { fresh: true });
+    expect(queries).toHaveLength(3);
+  });
+
+  it('has other rows for "last 7 days" after midnight, and the same ones for the same dates', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-07T18:00:00.000Z') });
+    const week = () =>
+      googleAdsReport(scope, '1234567890', { mode: 'preset', datePreset: 'last_7d' }, 'keywords');
+    await week();
+    await open('keywords');
+    expect(queries).toHaveLength(1);
+    // Midnight in India.
+    vi.setSystemTime(new Date('2026-12-07T19:00:00.000Z'));
+    await week();
+    expect(queries[1]).toContain("BETWEEN '2026-12-02' AND '2026-12-08'");
+    vi.useRealTimers();
+  });
+
+  it('has one answer of the suggestions for all dates', async () => {
+    await open('recommendations');
+    await googleAdsReport(
+      scope,
+      '1234567890',
+      { mode: 'preset', datePreset: 'last_7d' },
+      'recommendations'
+    );
+    expect(queries).toHaveLength(1);
+    expect(saved.rows.map((row) => row.key)).toEqual(['recommendations:']);
+  });
+
+  it('does not save half a table for a day when a limit stopped the other half', async () => {
+    answers = { 'segments.keyword': 429, search_term_view: [term('NONE')] };
+    await expect(open('search_terms')).rejects.toMatchObject({ status: 429 });
+    expect(saved.rows[0]).toMatchObject({ payload: null });
+  });
+
+  it('puts a change that was made here into every saved range', async () => {
+    answers = { search_term_view: [term('NONE')] };
+    await open('search_terms');
+    await changeSavedRows('acc', 'search_terms', (row) => ({ ...row, status: 'EXCLUDED' }));
+    expect((await open('search_terms')).rows[0]).toMatchObject({ status: 'EXCLUDED', spend: 50 });
+    await changeSavedRows('other', 'search_terms', (row) => ({ ...row, status: 'NONE' }));
+    expect((await open('search_terms')).rows[0].status).toBe('EXCLUDED');
+    expect(queries).toHaveLength(2);
   });
 });

@@ -39,9 +39,9 @@ export interface MetaAdsInsight extends InsightSource, MetaAdsNumbers {
 }
 
 export interface GoogleAdsInsight extends InsightSource {
-  /** Linked accounts. Google Ads numbers are read live, they are not stored. */
+  /** Linked accounts. */
   accounts: number;
-  /** Currency of the first linked account, the one the live numbers come from. */
+  /** Currency of the first linked account, the one the numbers come from. */
   currency: string | null;
 }
 

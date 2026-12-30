@@ -164,7 +164,10 @@ export function ContentSheetPanel({ canReview }: { canReview: boolean }) {
             <span className="text-muted-foreground text-xs">{link.tab ? `tab "${link.tab}"` : 'all tabs'}</span>
           </div>
           {status?.sheet && (
-            <p className="text-muted-foreground text-xs">Read {new Date(status.sheet.syncedAt).toLocaleString('en-IN')} · refreshes every 15 minutes when opened</p>
+            <p className="text-muted-foreground text-xs">
+              Read {new Date(status.sheet.syncedAt).toLocaleString('en-IN')} · checked for changes
+              every 15 minutes
+            </p>
           )}
           <div className="flex flex-wrap gap-2">
             <a href={link.url} target="_blank" rel="noopener noreferrer" className="text-primary text-sm underline">

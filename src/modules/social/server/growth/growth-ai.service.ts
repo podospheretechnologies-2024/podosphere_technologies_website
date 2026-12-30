@@ -33,6 +33,12 @@ const taskSchema = z.object({
   priority: z.enum(['high', 'med', 'low']),
 });
 
+/** Without this the AI takes the spend of Meta alone for all of it. */
+const googleMissing = (o: { googleError: string | null }) =>
+  o.googleError
+    ? { ads_note: 'Google Ads numbers are missing here: the spend is too low and a ROAS on it too high.' }
+    : {};
+
 /**
  * `clientFacing`: the client can read what this call writes (reports, ad plan, blogs), so the
  * agency-only ad suggestions stay out of it. `hideSpend`: this client may not see what the ads cost,
@@ -132,6 +138,7 @@ async function buildContext(
               : null,
           roas_primary: o.totals.roas,
           meta_reported_roas: o.totals.metaRoas,
+          ...googleMissing(o),
         }),
   });
 
@@ -603,7 +610,7 @@ export async function generateGrowthReport(gc: GrowthClient) {
     const context = await buildContext(gc, { clientFacing: true, hideSpend });
     const told = hideSpend
       ? { ...kpis, spend: undefined, roas: undefined, metaRoas: undefined, targetRoas: undefined }
-      : kpis;
+      : { ...kpis, ...googleMissing(period) };
     out = await askAI({
       scope: gc.scope,
       feature: 'growth-report',

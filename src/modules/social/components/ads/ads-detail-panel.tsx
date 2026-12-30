@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { cn } from '@/shared/lib/cn';
 import { useAdsEntityHistory, type AdsOverviewDateInput } from '../../hooks/use-ads';
+import { savedNoteProps } from '../../hooks/use-saved';
 import type {
   AdsAdItem,
   AdsAdSetItem,
@@ -13,6 +14,7 @@ import type {
   AdsLeadItem,
   AdsLiveAd,
 } from '../../types/ads';
+import { SavedNote } from './saved-note';
 
 const count = new Intl.NumberFormat('en-IN');
 
@@ -142,7 +144,7 @@ function asAdItem(ad: AdsAdItem | AdsLiveAd): AdsAdItem {
     reach: null,
     frequency: null,
     cpm: null,
-    linkClicks: ad.clicks,
+    linkClicks: null,
     startsAt: null,
     endsAt: null,
     attributionLabel: null,
@@ -273,6 +275,8 @@ export function AdsDetailPanel({
           : null;
 
   const history = useAdsEntityHistory(accountId, historyKind, historyId, date);
+  /** Nothing of these dates is saved: a number would be 0, and that is not true. */
+  const known = (value: string) => (history.data?.notSaved ? '—' : value);
 
   const title =
     selection.kind === 'ad'
@@ -317,13 +321,13 @@ export function AdsDetailPanel({
 
         <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
           {selection.kind === 'ad' && (
-            <AdDetails ad={asAdItem(selection.ad)} currency={currency} />
+            <AdDetails ad={asAdItem(selection.ad)} currency={currency} known={known} />
           )}
           {selection.kind === 'campaign' && (
-            <CampaignDetails campaign={selection.campaign} currency={currency} />
+            <CampaignDetails campaign={selection.campaign} currency={currency} known={known} />
           )}
           {selection.kind === 'adset' && (
-            <AdSetDetails adset={selection.adset} currency={currency} />
+            <AdSetDetails adset={selection.adset} currency={currency} known={known} />
           )}
           {selection.kind === 'lead' && <LeadDetails lead={selection.lead} />}
 
@@ -334,23 +338,24 @@ export function AdsDetailPanel({
                 <p className="text-muted-foreground text-xs">
                   Totals for the selected date range from Meta.
                 </p>
+                {history.data && <SavedNote {...savedNoteProps(history)} className="mt-1" />}
               </div>
               {history.isLoading && (
                 <p className="text-muted-foreground text-sm">Loading period totals…</p>
               )}
-              {history.error && (
+              {history.error && !history.data && (
                 <p className="text-danger text-sm">{history.error.message}</p>
               )}
               {history.data && (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  <MetricChip label="Spend" value={money(history.data.totals.spend, currency)} />
+                  <MetricChip label="Spend" value={known(money(history.data.totals.spend, currency))} />
                   <MetricChip
                     label="Impressions"
-                    value={count.format(history.data.totals.impressions)}
+                    value={known(count.format(history.data.totals.impressions))}
                   />
-                  <MetricChip label="Clicks" value={count.format(history.data.totals.clicks)} />
-                  <MetricChip label="Leads" value={count.format(history.data.totals.leads)} />
-                  <MetricChip label="CTR" value={`${history.data.totals.ctr.toFixed(2)}%`} />
+                  <MetricChip label="Clicks" value={known(count.format(history.data.totals.clicks))} />
+                  <MetricChip label="Leads" value={known(count.format(history.data.totals.leads))} />
+                  <MetricChip label="CTR" value={known(`${history.data.totals.ctr.toFixed(2)}%`)} />
                   <MetricChip
                     label="CPC"
                     value={
@@ -359,7 +364,14 @@ export function AdsDetailPanel({
                         : '—'
                     }
                   />
-                  <MetricChip label="Reach" value={count.format(history.data.totals.reach)} />
+                  <MetricChip
+                    label="Reach"
+                    value={
+                      history.data.totals.reach === null
+                        ? '—'
+                        : count.format(history.data.totals.reach)
+                    }
+                  />
                   <MetricChip
                     label="Cost / lead"
                     value={
@@ -383,7 +395,11 @@ export function AdsDetailPanel({
                 <p className="text-muted-foreground text-sm">Loading history…</p>
               )}
               {history.data && history.data.history.length === 0 && (
-                <p className="text-muted-foreground text-sm">No daily rows for this period.</p>
+                <p className="text-muted-foreground text-sm">
+                  {history.data.notSaved
+                    ? 'The numbers of these dates are not saved yet.'
+                    : 'No daily rows for this period.'}
+                </p>
               )}
               {history.data && history.data.history.length > 0 && (
                 <div className="border-border overflow-hidden rounded-xl border">
@@ -447,7 +463,10 @@ export function AdsDetailPanel({
   );
 }
 
-function AdDetails({ ad, currency }: { ad: AdsAdItem; currency: string }) {
+/** Gives a dash in place of a number that is not known. */
+type Known = (value: string) => string;
+
+function AdDetails({ ad, currency, known }: { ad: AdsAdItem; currency: string; known: Known }) {
   const live = ad.status === 'ACTIVE';
   return (
     <section className="space-y-4">
@@ -473,13 +492,13 @@ function AdDetails({ ad, currency }: { ad: AdsAdItem; currency: string }) {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <MetricChip label="Spend" value={money(ad.spend, currency)} />
-        <MetricChip label="Leads" value={count.format(ad.leads)} />
+        <MetricChip label="Spend" value={known(money(ad.spend, currency))} />
+        <MetricChip label="Leads" value={known(count.format(ad.leads))} />
         <MetricChip
           label="Cost / lead"
           value={ad.costPerLead === null ? '—' : money(ad.costPerLead, currency)}
         />
-        <MetricChip label="CTR" value={`${ad.ctr.toFixed(2)}%`} />
+        <MetricChip label="CTR" value={known(`${ad.ctr.toFixed(2)}%`)} />
       </div>
 
       {(ad.headline || ad.description || ad.primaryText) && (
@@ -516,8 +535,8 @@ function AdDetails({ ad, currency }: { ad: AdsAdItem; currency: string }) {
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Field label="Campaign" value={ad.campaignName} />
         <Field label="Ad set" value={ad.adsetName} />
-        <Field label="Impressions" value={count.format(ad.impressions)} />
-        <Field label="Clicks" value={count.format(ad.clicks)} />
+        <Field label="Impressions" value={known(count.format(ad.impressions))} />
+        <Field label="Clicks" value={known(count.format(ad.clicks))} />
         <Field label="CPC" value={ad.cpc ? money(ad.cpc, currency, 2) : '—'} />
         <Field label="Ad ID" value={<span className="font-mono text-xs">{ad.id}</span>} />
       </div>
@@ -528,17 +547,19 @@ function AdDetails({ ad, currency }: { ad: AdsAdItem; currency: string }) {
 function CampaignDetails({
   campaign,
   currency,
+  known,
 }: {
   campaign: AdsCampaignItem;
   currency: string;
+  known: Known;
 }) {
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        <MetricChip label="Spend" value={money(campaign.spend, currency)} />
-        <MetricChip label="Leads" value={count.format(campaign.leads)} />
-        <MetricChip label="Impressions" value={count.format(campaign.impressions)} />
-        <MetricChip label="CTR" value={`${campaign.ctr.toFixed(2)}%`} />
+        <MetricChip label="Spend" value={known(money(campaign.spend, currency))} />
+        <MetricChip label="Leads" value={known(count.format(campaign.leads))} />
+        <MetricChip label="Impressions" value={known(count.format(campaign.impressions))} />
+        <MetricChip label="CTR" value={known(`${campaign.ctr.toFixed(2)}%`)} />
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Field label="Status" value={campaign.status.replace(/_/g, ' ')} />
@@ -553,8 +574,15 @@ function CampaignDetails({
             campaign.costPerLead === null ? '—' : money(campaign.costPerLead, currency)
           }
         />
-        <Field label="Clicks" value={count.format(campaign.clicks)} />
-        <Field label="Landing page views" value={count.format(campaign.landingPageViews)} />
+        <Field label="Clicks" value={known(count.format(campaign.clicks))} />
+        <Field
+          label="Landing page views"
+          value={
+            campaign.extra && campaign.extra.landingPageViews === null
+              ? '—'
+              : known(count.format(campaign.landingPageViews))
+          }
+        />
         <Field label="Reach" value={campaign.reach == null ? '—' : count.format(campaign.reach)} />
         <Field label="Attribution" value={campaign.attributionLabel ?? '—'} />
         <Field label="Bid strategy" value={campaign.bidStrategyLabel ?? '—'} />
@@ -565,7 +593,15 @@ function CampaignDetails({
   );
 }
 
-function AdSetDetails({ adset, currency }: { adset: AdsAdSetItem; currency: string }) {
+function AdSetDetails({
+  adset,
+  currency,
+  known,
+}: {
+  adset: AdsAdSetItem;
+  currency: string;
+  known: Known;
+}) {
   const age =
     adset.targeting.ageMin !== null || adset.targeting.ageMax !== null
       ? `${adset.targeting.ageMin ?? '—'}–${adset.targeting.ageMax ?? '—'}`
@@ -573,8 +609,8 @@ function AdSetDetails({ adset, currency }: { adset: AdsAdSetItem; currency: stri
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        <MetricChip label="Spend" value={money(adset.spend, currency)} />
-        <MetricChip label="Leads" value={count.format(adset.leads)} />
+        <MetricChip label="Spend" value={known(money(adset.spend, currency))} />
+        <MetricChip label="Leads" value={known(count.format(adset.leads))} />
         <MetricChip
           label="Cost / lead"
           value={adset.costPerLead === null ? '—' : money(adset.costPerLead, currency)}

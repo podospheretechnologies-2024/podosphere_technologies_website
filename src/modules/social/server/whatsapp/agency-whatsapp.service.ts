@@ -15,6 +15,7 @@ import type {
   WhatsAppClientNotify,
 } from '../../types/whatsapp-agency';
 import { selectReminderPayments } from './payment-reminder-sources';
+import { isTemplateRefused } from './send-retry';
 import { toWaId } from './wa-id';
 import { whatsappService } from './whatsapp.service';
 
@@ -76,9 +77,13 @@ type TemplateInput = Omit<
   'type' | 'to' | 'templateName' | 'language'
 >;
 
+/** `valuesOf` fills the template as it is; called again when Meta has a newer one than we saved. */
+type ValuesOf = (template: WhatsAppTemplate | undefined) => TemplateInput;
+
 /**
  * One approved template to a client, from the agency number. The client's own connection is only
- * used when the picked template exists there and not on the agency number.
+ * used when the picked template is approved there and not on the agency number, also when that only
+ * turns out at the send.
  */
 async function templateSender(
   organizationId: string,
@@ -87,25 +92,46 @@ async function templateSender(
   language: string
 ) {
   const scope = organizationScope(organizationId, customerId);
+  const options = { sending: { name: templateName, language } };
   // A pending or paused copy on one number must not hide the approved one on the other.
   const matches = (item: { name: string; language: string; status: string }) =>
     item.name === templateName && item.language === language && item.status === 'APPROVED';
   const onAgency = (
-    await whatsappService.agencyTemplates(organizationId).catch((error): WhatsAppTemplate[] => {
-      console.error(`[agency-wa] agency templates failed: ${errorText(error)}`);
-      return [];
-    })
+    await whatsappService
+      .agencyTemplates(organizationId, options)
+      .catch((error): WhatsAppTemplate[] => {
+        console.error(`[agency-wa] agency templates failed: ${errorText(error)}`);
+        return [];
+      })
   ).find(matches);
-  const onClient = onAgency
-    ? undefined
-    : (await whatsappService.templates(scope).catch((): WhatsAppTemplate[] => [])).find(matches);
+  const findOnClient = async () =>
+    (await whatsappService.templates(scope, options).catch((): WhatsAppTemplate[] => [])).find(
+      matches
+    );
+  let onClient = onAgency ? undefined : await findOnClient();
 
   return {
-    template: onAgency ?? onClient,
-    async send(to: string, input: TemplateInput): Promise<void> {
-      const message = { type: 'template' as const, to, templateName, language, ...input };
-      if (onClient) await whatsappService.send(scope, message, { senderName: SENDER });
-      else await whatsappService.sendFromAgency(organizationId, message, { senderName: SENDER });
+    async send(to: string, valuesOf: ValuesOf): Promise<void> {
+      const message = (template: WhatsAppTemplate | undefined) => ({
+        type: 'template' as const,
+        to,
+        templateName,
+        language,
+        ...valuesOf(template),
+      });
+      const from = { senderName: SENDER, valuesFor: valuesOf };
+      if (!onClient) {
+        try {
+          await whatsappService.sendFromAgency(organizationId, message(onAgency), from);
+          return;
+        } catch (error) {
+          // Only when it certainly did not go out, e.g. the agency's copy was paused meanwhile.
+          if (!onAgency || !isTemplateRefused(error)) throw error;
+          onClient = await findOnClient();
+          if (!onClient) throw error;
+        }
+      }
+      await whatsappService.send(scope, message(onClient), from);
     },
   };
 }
@@ -133,7 +159,7 @@ async function sendApprovalTemplate(
   recipients: ApprovalRecipient[]
 ): Promise<boolean> {
   if (!agency.approvalTemplate || !agency.approvalLanguage || recipients.length === 0) return false;
-  const { template, send } = await templateSender(
+  const { send } = await templateSender(
     client.organizationId,
     client.id,
     agency.approvalTemplate,
@@ -143,13 +169,13 @@ async function sendApprovalTemplate(
   let sent = false;
   for (const { to, buttonUrlParam } of recipients) {
     try {
-      await send(to, {
+      await send(to, (template) => ({
         variables: pool.slice(0, template?.variables.length ?? 2),
         buttonUrlParams:
           (template?.buttonUrlParamCount ?? 0) > 0
             ? [buttonUrlParam ?? 'portal/content']
             : undefined,
-      });
+      }));
       sent = true;
     } catch (error) {
       console.error(`[agency-wa] approval remind failed client=${client.id}: ${errorText(error)}`);
@@ -395,17 +421,18 @@ export const agencyWhatsAppService = {
         opts.spend ? formatMoneyParts(opts.spend) || '₹0' : '-',
         formatMoneyParts(opts.costPerLead) || '-',
       ];
-      const { template, send } = await templateSender(
+      const { send } = await templateSender(
         opts.organizationId,
         opts.customerId,
         target.template,
         target.language
       );
-      await send(target.to, {
+      const headerDocumentUrl = absoluteUrl(opts.pdfUrl);
+      await send(target.to, (template) => ({
         variables: pool.slice(0, template?.variables.length ?? pool.length),
-        headerDocumentUrl: absoluteUrl(opts.pdfUrl),
+        headerDocumentUrl,
         headerDocumentFilename: `${opts.title.replace(/[^\w.-]+/g, '_')}.pdf`,
-      });
+      }));
       return target.to;
     } catch (error) {
       console.error(
@@ -569,16 +596,16 @@ export const agencyWhatsAppService = {
       const amount = due.hasAmount ? `₹${due.total.toLocaleString('en-IN')}` : 'your invoice';
       const dueText = due.dueDate.toISOString().slice(0, 10);
       try {
-        const { template, send } = await templateSender(
+        const { send } = await templateSender(
           due.organizationId,
           customer.id,
           agency.paymentTemplate,
           agency.paymentLanguage
         );
         const pool = [customer.name, amount, dueText];
-        await send(to, {
+        await send(to, (template) => ({
           variables: pool.slice(0, template?.variables.length ?? pool.length),
-        });
+        }));
         await prisma.socialCustomer.update({
           where: { id: customer.id },
           data: { whatsappPaymentLastKey: dayKey },

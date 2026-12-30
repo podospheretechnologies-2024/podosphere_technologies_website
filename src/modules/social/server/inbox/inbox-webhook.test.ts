@@ -343,6 +343,19 @@ describe('inboxService.ingestPageWebhook', () => {
       expect(queueAutoReply).not.toHaveBeenCalled();
     });
 
+    it('stores an edit as the newest text, whatever time comes with it', async () => {
+      const created_time = Date.now() / 1000 - 3600;
+      await inboxService.ingestPageWebhook(change({ ...pageComment, created_time }));
+      expect(messageCreate.mock.calls[0][0].data).toHaveProperty('createdAt');
+      messageCreate.mockClear();
+      threadFindUnique.mockResolvedValue(waiting);
+      messageFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'message-0' });
+      await inboxService.ingestPageWebhook(
+        change({ ...pageComment, verb: 'edited', message: 'Other words', created_time })
+      );
+      expect(messageCreate.mock.calls[0][0].data).not.toHaveProperty('createdAt');
+    });
+
     it('leaves a photo without words to the team', async () => {
       await inboxService.ingestPageWebhook({
         object: 'page',

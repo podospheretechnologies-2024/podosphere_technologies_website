@@ -13,6 +13,10 @@ export interface DmMessage {
   attachments?: { type?: string; payload?: { url?: string; sticker_id?: number | string } }[];
 }
 
+/** Stands in place of a message that the person took back. */
+export const UNSENT_TEXT = '[Message unsent by the person]';
+const APP_ONLY_TEXT = '[Message that can only be seen in the app]';
+
 const ATTACHMENT_LABELS: Record<string, string> = {
   image: 'Image',
   video: 'Video',
@@ -71,11 +75,30 @@ export function dmText(message: DmMessage | undefined): DmContent | null {
   });
   if (parts.length === 0) {
     if (!message.is_unsupported) return null;
-    parts.push({ label: '[Message that can only be seen in the app]', url: null });
+    parts.push({ label: APP_ONLY_TEXT, url: null });
   }
   return {
     body: parts.map(({ label, url }) => (url ? `${label} ${url}` : label)).join('\n'),
     preview: parts.map(({ label }) => label).join(' '),
     media,
   };
+}
+
+const OUR_LINE = new RegExp(
+  `^\\[(?:${['Attachment', ...new Set(Object.values(ATTACHMENT_LABELS))].join('|')})\\](?: https://\\S+)?$`
+);
+
+/** True when the inbox wrote this text itself: the person did not write any words. */
+export function isOurText(body: string): boolean {
+  return body
+    .trim()
+    .split('\n')
+    .every(
+      (line) =>
+        line === UNSENT_TEXT ||
+        line === APP_ONLY_TEXT ||
+        OUR_LINE.test(line) ||
+        // A button that was pressed, with the business's own words on it.
+        /^\[Button\](?: |$)/.test(line)
+    );
 }

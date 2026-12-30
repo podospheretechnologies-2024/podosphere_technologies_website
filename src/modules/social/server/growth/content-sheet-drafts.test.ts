@@ -425,7 +425,7 @@ describe('daily drafts', () => {
     });
     expect(result.clients).toBe(3);
     expect(mocked(googleSheetsService.clientSpreadsheet).mock.calls.map((call) => call[2])).toEqual(
-      [{ force: true }, { force: false }, { force: false }]
+      [true, false, false].map((force) => ({ force, liveWhenOld: true }))
     );
     expect(notificationService.sheetDraftsReady).toHaveBeenCalledExactlyOnceWith(
       'org',

@@ -48,6 +48,53 @@ export async function adsCoverage(
   );
 }
 
+/**
+ * First day that a version without "sync/numbers" saved, or null. `firstTryAt`: when this version
+ * first asked for the account. Newer rows can be the half of a first read that failed or still runs.
+ */
+export async function oldRowsSince(
+  adAccountId: string,
+  firstTryAt: Date | null
+): Promise<string | null> {
+  const row = await prisma.adInsightDaily.findFirst({
+    where: { adAccountId, ...(firstTryAt ? { fetchedAt: { lt: firstTryAt } } : {}) },
+    select: { date: true },
+    orderBy: { date: 'asc' },
+  });
+  return row?.date.toISOString().slice(0, 10) ?? null;
+}
+
+/** Those of these accounts whose numbers were ever read to the end. The others may have some rows. */
+export async function accountsWithNumbers(accountIds: string[]): Promise<Set<string>> {
+  if (accountIds.length === 0) return new Set();
+  const [older, tries] = await Promise.all([
+    prisma.socialSyncState.findMany({
+      where: {
+        adAccountId: { in: accountIds },
+        kind: INSIGHTS_SYNC_KIND,
+        lastSuccessAt: { not: null },
+      },
+      select: { adAccountId: true },
+    }),
+    prisma.socialSavedAnswer.findMany({
+      where: { provider: 'meta_ads', accountId: { in: accountIds }, kind: 'sync', key: 'numbers' },
+      select: { accountId: true, readAt: true, createdAt: true },
+    }),
+  ]);
+  const read = new Set<string>();
+  for (const id of accountIds) {
+    const tried = tries.find((row) => row.accountId === id);
+    if (
+      tried?.readAt ||
+      older.some((row) => row.adAccountId === id) ||
+      (await oldRowsSince(id, tried?.createdAt ?? null))
+    ) {
+      read.add(id);
+    }
+  }
+  return read;
+}
+
 /** The day from which all of these accounts are complete; null when one was never read. */
 export function allSince(coverage: Iterable<AdsCoverage>): string | null {
   let since: string | null = '0000-01-01';

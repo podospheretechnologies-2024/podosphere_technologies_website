@@ -24,6 +24,7 @@ vi.mock('@/shared/lib/prisma', () => {
       adInsightDaily: model(),
       socialGoogleAdsConnection: model(),
       socialGoogleAdsAccount: model(),
+      socialSavedAnswer: model(),
       socialIntegration: model(),
       socialInsightDaily: model(),
       socialShopifyStore: model(),
@@ -161,6 +162,41 @@ describe('insightsSummary', () => {
         customerId: { in: ['a', 'b'] },
       },
       orderBy: [{ publishDate: 'desc' }, { group: 'asc' }],
+    });
+  });
+
+  it('says how old the saved Google numbers are, and nothing of days that are read when they are opened', async () => {
+    withClients('a', 'b');
+    db.socialGoogleAdsConnection.findUnique.mockResolvedValueOnce({ lastError: null });
+    db.socialGoogleAdsAccount.findMany.mockResolvedValueOnce([
+      { id: 'g1', customerId: 'a', currency: 'INR' },
+      { id: 'g2', customerId: 'a', currency: 'INR' },
+      { id: 'g3', customerId: 'b', currency: 'INR' },
+    ]);
+    db.socialSavedAnswer.findMany.mockResolvedValueOnce([
+      {
+        accountId: 'g1',
+        readAt: new Date('2026-12-07T09:00:00Z'),
+        payload: { from: '2026-09-01' },
+      },
+      {
+        accountId: 'g2',
+        readAt: new Date('2026-12-07T06:00:00Z'),
+        payload: { from: '2026-12-03' },
+      },
+    ]);
+    const { clients } = await run(['a', 'b']);
+    expect(clients[0].googleAds).toMatchObject({
+      state: 'ok',
+      accounts: 2,
+      lastSyncedAt: '2026-12-07T06:00:00.000Z',
+      savedFrom: null,
+    });
+    // Never read yet.
+    expect(clients[1].googleAds).toMatchObject({ lastSyncedAt: null, savedFrom: null });
+    expect(db.socialSavedAnswer.findMany.mock.calls[0][0].where).toMatchObject({
+      organizationId: ORG,
+      accountId: { in: ['g1', 'g2', 'g3'] },
     });
   });
 

@@ -23,6 +23,12 @@ export class NoAccountsError extends BadBodyError {}
 // The platform is busy, rate limiting or unreachable; the same request can work later.
 export class TransientProviderError extends ProviderError {}
 
+// The platform turned the request away because there were too many.
+export class RateLimitError extends TransientProviderError {}
+
+// There was no answer at all, so nothing says that the request itself was wrong.
+export class NoAnswerError extends TransientProviderError {}
+
 // The platform may have published the item but never confirmed it. Sending it again
 // could post it twice, so a person has to look first.
 export class UnconfirmedPublishError extends ProviderError {

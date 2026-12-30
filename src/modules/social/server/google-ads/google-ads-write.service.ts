@@ -19,7 +19,9 @@ import {
   num,
   openGoogleAdsAccount,
   type GaqlRow,
-} from './google-ads.service';
+} from './google-ads-client';
+import { changeSavedRows } from './google-ads-report.service';
+import { googleEntityChanged } from './google-ads-sync';
 
 /*
  * Everything that changes a Google Ads account. Same safety as the Meta side (ads-write.service.ts):
@@ -228,6 +230,44 @@ function ownDailyBudget(budget: LiveEntity['budget']): { resourceName: string; m
   return { resourceName: budget.resourceName, micros };
 }
 
+/** Google has the change already, so a problem with our own copy must not look like a failed change. */
+async function updateSaved(update: () => Promise<void>): Promise<void> {
+  await update().catch((error) =>
+    console.error('[google-ads] a change is not in the saved numbers yet', error)
+  );
+}
+
+/**
+ * For a change without a clear answer: saves what Google has now, so that the page does not show the
+ * old state until the next read. The change is never sent again, and the error stays the same.
+ */
+async function savedThenThrown(error: unknown, readBack: () => Promise<void>): Promise<never> {
+  if (error instanceof UnsureError) await updateSaved(readBack);
+  throw error;
+}
+
+async function saveStatus(
+  google: OpenAccount,
+  kind: GoogleAdsWriteKind,
+  id: string,
+  { resourceName, status }: Pick<LiveEntity, 'resourceName' | 'status'>
+): Promise<void> {
+  if (status !== 'ACTIVE' && status !== 'PAUSED') return;
+  await googleEntityChanged(google.row.id, kind, savedId(resourceName), {
+    status: status === 'ACTIVE' ? 'ENABLED' : 'PAUSED',
+  });
+  if (kind === 'campaign') {
+    await changeSavedRows(google.row.id, 'campaigns', (row) =>
+      row.id === id ? { ...row, status } : row
+    );
+  }
+}
+
+/** "customers/1/adGroupAds/20~30" is saved as "20~30". */
+const savedId = (resourceName: string) => resourceName.split('/').pop() ?? '';
+
+const EXCLUDED: Record<string, string> = { NONE: 'EXCLUDED', ADDED: 'ADDED_EXCLUDED' };
+
 const UPDATE_OPERATION: Record<GoogleAdsWriteKind, string> = {
   campaign: 'campaignOperation',
   ad_group: 'adGroupOperation',
@@ -261,7 +301,12 @@ export const googleAdsWriteService = {
                 status: status === 'ACTIVE' ? 'ENABLED' : 'PAUSED',
               },
             },
-          });
+          }).catch((error) =>
+            savedThenThrown(error, async () =>
+              saveStatus(google, kind, id, await readLive(google, kind, id))
+            )
+          );
+          await updateSaved(() => saveStatus(google, kind, id, { ...live, status }));
         });
         return { id, status };
       }
@@ -294,8 +339,12 @@ export const googleAdsWriteService = {
           note({ entityName: live.name });
           const budget = ownDailyBudget(live.budget);
           const now = budget.micros / MICROS;
+          const saveBudget = (micros: number) =>
+            googleEntityChanged(google.row.id, 'campaign', id, { budgetMicros: BigInt(micros) });
           note({ before: { dailyBudget: now } });
           if (toMicros(expectedCurrent) !== budget.micros) {
+            // The page shows the saved budget: it has to be right after the reload asked for here.
+            await updateSaved(() => saveBudget(budget.micros));
             throw new HttpError(
               409,
               `The daily budget in Google Ads is ${now} ${currency} now. Refresh the page and try again.`,
@@ -325,7 +374,13 @@ export const googleAdsWriteService = {
               updateMask: 'amount_micros',
               update: { resourceName: budget.resourceName, amountMicros: next },
             },
-          });
+          }).catch((error) =>
+            savedThenThrown(error, async () => {
+              const after = await readLive(google, 'campaign', id, true);
+              await saveBudget(ownDailyBudget(after.budget).micros);
+            })
+          );
+          await updateSaved(() => saveBudget(next));
         });
         return { id, dailyBudget: amount };
       }
@@ -371,6 +426,13 @@ export const googleAdsWriteService = {
                 }
           );
           note({ createdIds: [{ level: 'negative', id: made.split('/').pop() ?? made }] });
+          await updateSaved(() =>
+            changeSavedRows(google.row.id, 'search_terms', (row) =>
+              row.term === term && (level === 'campaign' ? row.campaignId : row.adGroupId) === id
+                ? { ...row, status: EXCLUDED[row.status] ?? row.status }
+                : row
+            )
+          );
         });
         return { id, term };
       }

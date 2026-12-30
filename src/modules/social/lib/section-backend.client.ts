@@ -1,9 +1,5 @@
 import { apiFetch } from '@/shared/lib/fetcher';
-import {
-  ADS_DEFAULT_DATE_PRESET,
-  getSectionBackendEndpoints,
-  type SectionBackendEndpoint,
-} from '../config/section-backend';
+import { getSectionBackendEndpoints, type SectionBackendEndpoint } from '../config/section-backend';
 import { POST_LIST_FILTER_VALUES } from '../config/posts';
 
 export interface SectionBackendResult {
@@ -127,27 +123,6 @@ async function expandWhatsApp(endpoints: SectionBackendResult[]) {
   endpoints.push(...details);
 }
 
-async function expandAds(endpoints: SectionBackendResult[]) {
-  const accountsResult = endpoints.find(
-    (entry) => entry.url === '/api/social/ads/accounts' && entry.status === 'ok'
-  );
-  if (!accountsResult?.data || typeof accountsResult.data !== 'object') {
-    return;
-  }
-
-  const body = accountsResult.data as { accounts?: { id: string; name?: string }[] };
-  const accounts = body.accounts ?? [];
-  const details = await Promise.all(
-    accounts.slice(0, MAX_NESTED).map((account) =>
-      fetchOne({
-        label: `Ad account overview · ${account.name ?? account.id}`,
-        url: `/api/social/ads/accounts/${encodeURIComponent(account.id)}?datePreset=${ADS_DEFAULT_DATE_PRESET}`,
-      })
-    )
-  );
-  endpoints.push(...details);
-}
-
 async function expandCalendarGroups(endpoints: SectionBackendResult[]) {
   const calendar = endpoints.find(
     (entry) => entry.label.startsWith('Calendar posts') && entry.status === 'ok'
@@ -216,9 +191,8 @@ export async function loadFullSectionBackend(
   if (sectionKey === 'whatsapp') {
     await expandWhatsApp(endpoints);
   }
-  if (sectionKey === 'ads') {
-    await expandAds(endpoints);
-  }
+  // Ads: the list of accounts only. The overview of an account that was never read asks Meta, and
+  // this panel would do that for all of them at once.
 
   return {
     endpoints,

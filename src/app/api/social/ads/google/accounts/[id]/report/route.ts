@@ -11,7 +11,8 @@ import { getClientScope, singleAssignedCustomerId } from '@/shared/server/client
 import { getCurrentOrganization } from '@/shared/server/current-organization';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 
-// One extra table of a Google Ads account (?view=search_terms, keywords, …), read when its tab opens.
+// One extra table of a Google Ads account (?view=search_terms, keywords, …). Saved for a day;
+// ?fresh=1 is the Refresh button.
 export async function GET(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
     const scope = await getClientScope('ads_view');
@@ -24,7 +25,9 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ id: str
     if (view === 'leads' && !(await getAccess()).can('leads', singleAssignedCustomerId(scope))) {
       throw new HttpError(403, 'You need the leads right on this client to see form answers.');
     }
-    return Response.json(await googleAdsReport(scope, accountId, date, view));
+    return Response.json(
+      await googleAdsReport(scope, accountId, date, view, { fresh: params.fresh === '1' })
+    );
   } catch (error) {
     return errorResponse(error);
   }

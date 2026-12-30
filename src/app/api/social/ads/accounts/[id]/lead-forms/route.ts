@@ -7,12 +7,13 @@ import { getCurrentOrganization } from '@/shared/server/current-organization';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 
 // Lead forms of the client's connected Facebook Pages.
-export async function GET(_request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+export async function GET(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
     const scope = await getClientScope('ads_view');
     if (!canUseAds(await getCurrentOrganization())) throw new HttpError(404, 'Not found');
     const accountId = adAccountIdSchema.parse((await ctx.params).id);
-    return Response.json({ pages: await adsLeadForms(scope, accountId) });
+    const fresh = request.nextUrl.searchParams.get('fresh') === '1';
+    return Response.json(await adsLeadForms(scope, accountId, { fresh }));
   } catch (error) {
     return errorResponse(error);
   }

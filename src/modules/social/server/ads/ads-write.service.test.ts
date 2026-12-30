@@ -6,6 +6,7 @@ const db = vi.hoisted(() => ({
 }));
 
 vi.mock('server-only', () => ({}));
+vi.mock('next/server', () => ({ after: vi.fn() }));
 vi.mock('bullmq', () => ({ Worker: vi.fn(), Queue: vi.fn() }));
 vi.mock('@/shared/lib/queue', () => ({ createQueueConnection: vi.fn() }));
 vi.mock('@/shared/lib/crypto', () => ({
@@ -28,12 +29,12 @@ vi.mock('@/shared/lib/redis', () => ({
       if (db.store.get(key) !== mine) return 0;
       return Number(db.store.delete(key));
     }),
-    incr: vi.fn(async () => 1),
   },
 }));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     adAccount: { findFirst: vi.fn(), updateMany: vi.fn() },
+    adEntity: { updateMany: vi.fn(async () => ({ count: 1 })) },
     adChangeLog: { create: vi.fn(), update: vi.fn(), findMany: vi.fn() },
     socialIntegration: { findFirst: vi.fn(), findMany: vi.fn() },
     user: { findMany: vi.fn(async () => []) },
@@ -51,6 +52,7 @@ vi.mock('../storage/storage.factory', () => ({
   getStorage: () => ({ read: async () => Buffer.from('picture') }),
 }));
 
+import { after } from 'next/server';
 import { prisma } from '@/shared/lib/prisma';
 import { redis } from '@/shared/lib/redis';
 import {
@@ -100,6 +102,8 @@ const fail = async (work: Promise<unknown>) => {
   expect(error).not.toBeNull();
   return error as Error & { status: number };
 };
+/** What was written to the saved campaigns, ad sets and ads. */
+const ourRow = () => mock(prisma.adEntity.updateMany).mock.calls.map(([args]) => args);
 const lastLog = () => db.log[db.log.length - 1];
 
 beforeEach(() => {
@@ -195,7 +199,7 @@ describe('daily budget', () => {
       expectedCurrent,
     });
 
-  it('sends paise, writes the log and drops the kept numbers', async () => {
+  it('sends paise, writes the log and changes our row, in paise as well', async () => {
     await to(360.5, 300);
     expect(posts()).toEqual([{ path: '10', body: { daily_budget: 36050 } }]);
     expect(lastLog()).toMatchObject({
@@ -207,7 +211,14 @@ describe('daily budget', () => {
       result: 'ok',
       error: null,
     });
-    expect(redis.incr).toHaveBeenCalledWith(`ads:overview:ver:${ACT}`);
+    expect(ourRow()).toEqual([
+      {
+        where: { adAccountId: 'acc', externalId: '10' },
+        data: { dailyBudget: 36050, readAt: expect.any(Date) },
+      },
+    ]);
+    // Nothing else of the account changes with a budget.
+    expect(after).not.toHaveBeenCalled();
   });
 
   it('sends whole units for a currency without decimals', async () => {
@@ -289,6 +300,57 @@ describe('daily budget', () => {
   });
 });
 
+describe('our own rows after a change', () => {
+  const change = { kind: 'campaign' as const, id: '10' };
+  const setStatus = (ids: string[]) =>
+    adsWriteService.setEntityStatus(scope, ACT, 'u', 'campaign', ids, 'ACTIVE');
+
+  it('follow at once, and the lists are read once after the answer', async () => {
+    live['11'] = campaign({ id: '11' });
+    await setStatus(['10', '11', '99']);
+    expect(ourRow().map(({ where, data }) => [where.externalId, data.status])).toEqual([
+      ['10', 'ACTIVE'],
+      ['11', 'ACTIVE'],
+    ]);
+    expect(after).toHaveBeenCalledTimes(1);
+    await adsWriteService.rename(scope, ACT, 'u', { ...change, name: 'New' });
+    expect(ourRow().at(-1)).toMatchObject({ data: { name: 'New' } });
+    expect(after).toHaveBeenCalledTimes(1);
+  });
+
+  it('stay when Meta refuses; without a clear answer the lists are read', async () => {
+    mock(graphPost).mockRejectedValueOnce(new GraphApiError('No', 400, 100));
+    await setStatus(['10']);
+    expect(after).not.toHaveBeenCalled();
+    mock(graphPost).mockRejectedValue(new Error('socket hang up'));
+    await setStatus(['10']);
+    expect(after).toHaveBeenCalledTimes(1);
+    await fail(adsWriteService.rename(scope, ACT, 'u', { ...change, name: 'New' }));
+    expect(after).toHaveBeenCalledTimes(2);
+    expect(ourRow()).toEqual([]);
+  });
+
+  it('never turn a change that Meta took into a failed one', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mock(prisma.adEntity.updateMany).mockRejectedValueOnce(new Error('database down'));
+    mock(after).mockImplementationOnce(() => {
+      throw new Error('outside a request');
+    });
+    expect(await setStatus(['10'])).toEqual({ updated: ['10'], failed: [] });
+  });
+
+  it('get the real budget of Meta when the page had an old one', async () => {
+    await fail(
+      adsWriteService.changeDailyBudget(scope, ACT, 'u', {
+        ...change,
+        amount: 310,
+        expectedCurrent: 250,
+      })
+    );
+    expect(ourRow()).toMatchObject([{ data: { dailyBudget: 30000 } }]);
+  });
+});
+
 describe('log of a failed change', () => {
   it('has a row for every object when the token is missing', async () => {
     mock(prisma.adAccount.findFirst).mockResolvedValue({ ...account, accessTokenEncrypted: null });
@@ -357,6 +419,7 @@ describe('copy', () => {
   it('makes a paused deep copy, once for a repeated request', async () => {
     expect(await copy()).toEqual({ id: '11', note: null });
     expect(await copy()).toEqual({ id: '11', note: null });
+    expect(after).toHaveBeenCalledTimes(1);
     expect(posts()).toEqual([
       { path: '10/copies', body: { status_option: 'PAUSED', deep_copy: true } },
     ]);

@@ -1,5 +1,4 @@
 import dayjs from 'dayjs';
-import { ADS_DEFAULT_DATE_PRESET } from './ads';
 import type { SocialAppNavItem } from './app-nav';
 import { POST_LIST_FILTER_VALUES } from './posts';
 
@@ -79,5 +78,3 @@ export function getSectionBackendEndpoints(
       return [];
   }
 }
-
-export { ADS_DEFAULT_DATE_PRESET };

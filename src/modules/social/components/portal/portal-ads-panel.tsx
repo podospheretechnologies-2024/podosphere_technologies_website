@@ -1,9 +1,11 @@
 import { dayRangeLabel } from '@/shared/lib/day-label';
 import { formatMoneyParts } from '@/modules/social/lib/money-parts';
+import { oldNumbersText } from '@/modules/social/lib/saved-info';
 import {
   portalAdsService,
   type PortalAdsCampaign,
 } from '@/modules/social/server/portal/portal-ads.service';
+import { orgTimeZone } from '@/shared/server/org-time-zone';
 
 /** Exported for its test. */
 export function CampaignTable({
@@ -102,7 +104,9 @@ export async function PortalAdsPanel({
   customerId: string;
 }) {
   const ads = await portalAdsService.summary({ organizationId, customerId });
+  const old = oldNumbersText('Google Ads', ads.google.readAt, await orgTimeZone(organizationId));
   const nf = new Intl.NumberFormat('en-IN');
+  const orDash = (value: number | null) => (value == null ? '—' : nf.format(value));
   const metaCurrency = ads.meta.accounts[0]?.currency ?? 'INR';
   const googleCurrency = ads.google.accounts[0]?.currency ?? metaCurrency;
   const metaMoney = new Intl.NumberFormat('en-IN', {
@@ -136,39 +140,42 @@ export async function PortalAdsPanel({
               <p className="text-foreground mb-3 text-sm font-medium">
                 Meta · {ads.meta.accounts.map((a) => a.name).join(', ')}
               </p>
+              {ads.meta.incomplete ? (
+                <div className="border-warning/40 bg-warning/10 text-warning mb-4 rounded-lg border p-3 text-sm">
+                  Not all Meta numbers for these dates are here yet. Please look again later.
+                </div>
+              ) : null}
               <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {ads.showSpend ? (
                   <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
                     <div className="text-muted-foreground mb-1 text-sm font-medium">Spent</div>
                     <div className="text-foreground text-3xl font-bold">
-                      {formatMoneyParts(ads.meta.spendParts)}
+                      {formatMoneyParts(ads.meta.spendParts) || '—'}
                     </div>
                   </div>
                 ) : null}
                 <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
                   <div className="text-muted-foreground mb-1 text-sm font-medium">Times shown</div>
                   <div className="text-foreground text-3xl font-bold">
-                    {nf.format(ads.meta.impressions)}
+                    {orDash(ads.meta.impressions)}
                   </div>
                 </div>
                 <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
                   <div className="text-muted-foreground mb-1 text-sm font-medium">Clicks</div>
                   <div className="text-foreground text-3xl font-bold">
-                    {nf.format(ads.meta.clicks)}
+                    {orDash(ads.meta.clicks)}
                   </div>
                 </div>
                 <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
                   <div className="text-muted-foreground mb-1 text-sm font-medium">Leads</div>
-                  <div className="text-foreground text-3xl font-bold">
-                    {nf.format(ads.meta.leads)}
-                  </div>
+                  <div className="text-foreground text-3xl font-bold">{orDash(ads.meta.leads)}</div>
                   {ads.meta.costPerLead != null ? (
                     <div className="text-muted-foreground mt-1 text-xs">
                       {metaMoney.format(ads.meta.costPerLead)} per lead
                     </div>
                   ) : null}
                 </div>
-                {ads.meta.purchases > 0 ? (
+                {ads.meta.purchases ? (
                   <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
                     <div className="text-muted-foreground mb-1 text-sm font-medium">Purchases</div>
                     <div className="text-foreground text-3xl font-bold">
@@ -182,8 +189,12 @@ export async function PortalAdsPanel({
                   </div>
                 ) : null}
               </div>
-              <h3 className="text-foreground mb-3 text-lg font-semibold">Top Meta campaigns</h3>
-              <CampaignTable rows={ads.meta.campaigns} showSpend={ads.showSpend} />
+              {ads.meta.impressions == null ? null : (
+                <>
+                  <h3 className="text-foreground mb-3 text-lg font-semibold">Top Meta campaigns</h3>
+                  <CampaignTable rows={ads.meta.campaigns} showSpend={ads.showSpend} />
+                </>
+              )}
             </section>
           ) : null}
 
@@ -192,9 +203,10 @@ export async function PortalAdsPanel({
               <p className="text-foreground mb-3 text-sm font-medium">
                 Google Ads · {ads.google.accounts.map((a) => a.name).join(', ')}
               </p>
+              {old ? <p className="text-foreground mb-4 text-sm">{old}</p> : null}
               {ads.google.error ? (
                 <div className="border-warning/40 bg-warning/10 text-warning mb-4 rounded-lg border p-3 text-sm">
-                  Google did not send its numbers just now. Open this page again in a few minutes.
+                  Not all Google Ads numbers for these dates are here yet. Please look again later.
                 </div>
               ) : null}
               <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -209,19 +221,19 @@ export async function PortalAdsPanel({
                 <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
                   <div className="text-muted-foreground mb-1 text-sm font-medium">Times shown</div>
                   <div className="text-foreground text-3xl font-bold">
-                    {ads.google.impressions == null ? '—' : nf.format(ads.google.impressions)}
+                    {orDash(ads.google.impressions)}
                   </div>
                 </div>
                 <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
                   <div className="text-muted-foreground mb-1 text-sm font-medium">Clicks</div>
                   <div className="text-foreground text-3xl font-bold">
-                    {ads.google.clicks == null ? '—' : nf.format(ads.google.clicks)}
+                    {orDash(ads.google.clicks)}
                   </div>
                 </div>
                 <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
                   <div className="text-muted-foreground mb-1 text-sm font-medium">Results</div>
                   <div className="text-foreground text-3xl font-bold">
-                    {ads.google.conversions == null ? '—' : nf.format(ads.google.conversions)}
+                    {orDash(ads.google.conversions)}
                   </div>
                 </div>
               </div>

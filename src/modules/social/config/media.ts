@@ -32,6 +32,12 @@ export function getMediaMaxSize(mimeType: MediaMimeType): number {
   return mimeType.startsWith('video/') ? MEDIA_MAX_VIDEO_SIZE : MEDIA_MAX_IMAGE_SIZE;
 }
 
+/** Small copies that the files route makes of a JPG, PNG or WebP, asked for with `?w=`. */
+export const MEDIA_COPY_WIDTHS = [360, 720, 1200] as const;
+
+/** The description of a picture for people who cannot see it. One text for every platform. */
+export const MEDIA_ALT_TEXT_MAX_LENGTH = 500;
+
 /** Files in one go into the media library. */
 export const MEDIA_FILES_AT_ONCE = 30;
 
