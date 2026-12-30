@@ -182,3 +182,35 @@ describe('choosing whose leads go', () => {
     expect(db.socialPodoCrmWhatsAppSync.update).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('what PodoCRM says about a lead it got', () => {
+  const push = async (data: Record<string, unknown>) => {
+    db.socialPodoCrmWhatsAppSync.findUnique.mockResolvedValue(link('all'));
+    fetchMock.mockResolvedValue(Response.json({ success: true, data }));
+    return podoCrmLeadSyncService.pushLead({ organizationId: 'org-a', lead: lead('c1') });
+  };
+
+  it('has nothing to add for a lead that is open there', async () => {
+    expect(await push({ lead_id: '31', lead_state: 'live' })).toEqual({
+      ok: true,
+      crmExternalId: '31',
+      crmNote: null,
+    });
+    expect((await push({ lead_id: '31' })).crmNote).toBeNull();
+  });
+
+  it('tells when the lead is in the Recycle Bin or gone there', async () => {
+    expect((await push({ lead_id: '31', lead_state: 'recycle_bin' })).crmNote).toMatch(/Recycle Bin/);
+    expect((await push({ lead_id: '31', lead_state: 'deleted' })).crmNote).toMatch(/deleted for good/);
+  });
+
+  it('passes on why PodoCRM refused a lead', async () => {
+    db.socialPodoCrmWhatsAppSync.findUnique.mockResolvedValue(link('all'));
+    fetchMock.mockResolvedValue(
+      Response.json({ success: false, message: 'No phone number.' }, { status: 422 })
+    );
+    await expect(
+      podoCrmLeadSyncService.pushLead({ organizationId: 'org-a', lead: lead('c1') })
+    ).rejects.toMatchObject({ status: 422, message: 'No phone number.' });
+  });
+});

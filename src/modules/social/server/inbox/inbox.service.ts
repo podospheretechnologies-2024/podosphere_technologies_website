@@ -1232,7 +1232,7 @@ export const inboxService = {
       },
     });
 
-    return mapLead(updated);
+    return { ...mapLead(updated), crmNote: pushed.crmNote };
   },
 
   async ingestPageWebhook(payload: {

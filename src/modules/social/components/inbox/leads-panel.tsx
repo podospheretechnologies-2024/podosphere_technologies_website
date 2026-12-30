@@ -122,6 +122,7 @@ function LeadsBoard() {
   const [asked, setAsked] = useState(NO_LEAD_FILTERS);
   const askedRef = useRef(asked);
   const [error, setError] = useState<string | null>(null);
+  const [crmNote, setCrmNote] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const whatsapp = useWhatsApp();
@@ -304,15 +305,19 @@ function LeadsBoard() {
   async function pushLead(leadId: string) {
     setBusyId(leadId);
     setError(null);
+    setCrmNote(null);
     try {
       const response = await fetch(`/api/social/leads/${leadId}/push`, { method: 'POST' });
-      const payload = (await response.json()) as Lead | { error?: string };
+      const payload = (await response.json()) as
+        | (Lead & { crmNote?: string | null })
+        | { error?: string };
       if (!response.ok) {
         throw new Error(
           'error' in payload ? (payload.error ?? 'Could not send to CRM') : 'Could not send to CRM'
         );
       }
-      const updated = payload as Lead;
+      const { crmNote: note, ...updated } = payload as Lead & { crmNote?: string | null };
+      setCrmNote(note ?? null);
       setLeads((prev) => prev.map((lead) => (lead.id === leadId ? { ...lead, ...updated } : lead)));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send to CRM');
@@ -327,6 +332,7 @@ function LeadsBoard() {
   return (
     <div className="space-y-3">
       {error && <p className="text-danger text-sm">{error}</p>}
+      {crmNote && <p className="text-warning text-sm">{crmNote}</p>}
       <LeadFilterBar
         filters={filters}
         onChange={setFilters}

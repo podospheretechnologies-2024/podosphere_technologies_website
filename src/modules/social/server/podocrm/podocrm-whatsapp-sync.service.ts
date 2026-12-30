@@ -13,7 +13,7 @@ import {
 import { whatsappChatRepository } from '../whatsapp/whatsapp-chat.repository';
 import { podoCrmWhatsAppSyncRepository } from './podocrm-whatsapp-sync.repository';
 
-const DEFAULT_PODOCRM_API_BASE = 'https://podocrm.podospheretechnologies.com/api';
+const DEFAULT_PODOCRM_API_BASE = 'https://rockitcrm.in/api';
 const LINK_TIMEOUT_MS = 15_000;
 const SIGNED_TIMEOUT_MS = 8_000;
 const HISTORY_TIMEOUT_MS = 30_000;
@@ -234,9 +234,13 @@ export const podoCrmWhatsAppSyncService = {
       data.company_id,
       data.companyId
     );
-    const baseUrl = (
-      pickString(data.podocrm_base_url, data.podocrmBaseUrl) || apiBase()
-    ).replace(/\/$/, '');
+    // The address that just answered. PodoCRM may still name an older one that is gone by now, and
+    // everything after the pairing would go there.
+    const baseUrl = apiBase();
+    const namedUrl = pickString(data.podocrm_base_url, data.podocrmBaseUrl)?.replace(/\/$/, '');
+    if (namedUrl && namedUrl !== baseUrl) {
+      console.warn(`[podocrm-sync] PodoCRM names ${namedUrl} as its address; keeping ${baseUrl}`);
+    }
 
     if (!syncSecret || !phoneNumberId || !companyId) {
       throw new HttpError(

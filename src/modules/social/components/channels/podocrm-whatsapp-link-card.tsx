@@ -209,6 +209,10 @@ export function PodoCrmWhatsAppLinkCard() {
           {!data.leadScope && (
             <p className="text-warning text-xs">No leads go to PodoCRM until you choose.</p>
           )}
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            Is the client&apos;s Facebook Page connected in PodoCRM (RockitCRM) too? Then its ad leads
+            already arrive there by themselves, and there is no need to choose that client here.
+          </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <Button
               type="button"

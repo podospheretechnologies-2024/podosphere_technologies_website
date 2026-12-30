@@ -112,7 +112,7 @@ beforeEach(() => {
   newLead.mockResolvedValue(null);
   notify.mockResolvedValue(null);
   mayAutoPush.mockResolvedValue(true);
-  pushLead.mockResolvedValue({ ok: true, crmExternalId: 'crm-1' });
+  pushLead.mockResolvedValue({ ok: true, crmExternalId: 'crm-1', crmNote: null });
 
   const find = ({ id, organizationId_source_externalId: key }: Where) =>
     leads.find((lead) => (key ? lead.externalId === key.externalId : lead.id === id));

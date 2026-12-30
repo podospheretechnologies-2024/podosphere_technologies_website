@@ -38,7 +38,15 @@ export interface PodoCrmLeadPushInput {
 export interface PodoCrmLeadPushResult {
   ok: true;
   crmExternalId: string | null;
+  /** Where the lead is there, when whoever sent it will not find it among the open leads. */
+  crmNote: string | null;
 }
+
+const CRM_NOTES: Record<string, string> = {
+  recycle_bin:
+    "PodoCRM has this lead in its Recycle Bin, so it was not added again. Restore it there if it's needed.",
+  deleted: 'This lead was deleted for good in PodoCRM, so it was not added again.',
+};
 
 async function signedPost(
   podocrmBaseUrl: string,
@@ -151,7 +159,7 @@ export const podoCrmLeadSyncService = {
 
     const payload = (await response.json().catch(() => ({}))) as {
       success?: boolean;
-      data?: { lead_id?: string; id?: string; crm_lead_id?: string };
+      data?: { lead_id?: string; id?: string; crm_lead_id?: string; lead_state?: string };
       error?: string;
       message?: string;
     };
@@ -170,7 +178,11 @@ export const podoCrmLeadSyncService = {
       `[podocrm-leads] push ok status=${response.status} lead=${lead.id} crm=${crmExternalId ?? 'n/a'}`
     );
 
-    return { ok: true, crmExternalId };
+    return {
+      ok: true,
+      crmExternalId,
+      crmNote: CRM_NOTES[payload.data?.lead_state ?? ''] ?? null,
+    };
   },
 
   /**
