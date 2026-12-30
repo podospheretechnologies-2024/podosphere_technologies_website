@@ -15,6 +15,7 @@ const TABLES = [
   'socialLead',
   'whatsAppConversation',
   'whatsAppMessage',
+  'whatsAppCall',
 ];
 const TOUCHES = new RegExp(
   `\\.(${TABLES.join('|')})\\s*\\.(find|count|groupBy|aggregate|update|delete|upsert)`
@@ -53,6 +54,11 @@ const UNFILTERED: Record<string, string> = {
   'website-chat/website-public.service.ts': NO_PERSON,
   'whatsapp/agency-whatsapp.service.ts': `chats per ad: ${NUMBERS}`,
   'whatsapp/cod-reply.service.ts': NO_PERSON,
+  'whatsapp/whatsapp-call.jobs.ts': NO_PERSON,
+  'whatsapp/whatsapp-call.missed.ts': NO_PERSON,
+  'whatsapp/whatsapp-call.state.ts':
+    'one call that whatsapp-call.service.ts has checked, or for Meta and the worker',
+  'whatsapp/whatsapp-call.webhook.ts': NO_PERSON,
   'whatsapp/whatsapp-growth.service.ts': 'who opted out and how many went out today, before a send',
   'whatsapp/whatsapp-webhook.service.ts': NO_PERSON,
 };

@@ -13,6 +13,7 @@ import { codReplyService, isButton } from './cod-reply.service';
 import { leadWhatsAppService } from './lead-whatsapp.service';
 import { isBroadcastOptOut, isCrmOptOut } from './opt-out';
 import { orderFlowRepository } from './order-flow.repository';
+import { whatsappCallWebhook, type CallWebhookValue } from './whatsapp-call.webhook';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 import { markWhatsAppOld, type WhatsAppSavedKind } from './whatsapp-saved';
 import { verifyMetaHubSignature } from './meta-webhook-signature';
@@ -147,9 +148,7 @@ async function shouldAcceptPhoneNumberId(
   if (!webhookPhoneNumberId) return true;
   if (envPhoneNumberId && webhookPhoneNumberId === envPhoneNumberId) return true;
   if (await resolveConnection(webhookPhoneNumberId)) return true;
-  console.warn(
-    `[whatsapp] ignoring webhook for unknown phone_number_id=${webhookPhoneNumberId}`
-  );
+  console.warn(`[whatsapp] ignoring webhook for unknown phone_number_id=${webhookPhoneNumberId}`);
   return false;
 }
 
@@ -363,6 +362,13 @@ export const whatsappWebhookService = {
           if (entry.id) await markWhatsAppOld(entry.id, ended);
           continue;
         }
+        if (change.field === 'calls') {
+          // Never sent again because of a call: that would bring the messages with it twice.
+          await whatsappCallWebhook.handle(change.value as CallWebhookValue).catch((error) => {
+            console.error('[wa-call] could not handle a call event', error);
+          });
+          continue;
+        }
         // With several apps on the WABA, apps that don't own the thread get inbound copies as 'standby'.
         // message_echoes = outbound copies when another app (e.g. PodoCRM) sent on the same number.
         if (
@@ -406,7 +412,9 @@ export const whatsappWebhookService = {
           }
           const waId = senderId(message);
           if (!waId) {
-            console.warn(`[whatsapp] message ${message.id} has no phone number or user id; not stored`);
+            console.warn(
+              `[whatsapp] message ${message.id} has no phone number or user id; not stored`
+            );
             continue;
           }
           const timestamp = new Date(Number(message.timestamp) * 1000);
@@ -439,9 +447,7 @@ export const whatsappWebhookService = {
             phoneNumberId: webhookPhoneNumberId,
             timestamp,
           });
-          const optsOut = crm
-            ? isCrmOptOut(body, isButton(message.type))
-            : isBroadcastOptOut(body);
+          const optsOut = crm ? isCrmOptOut(body, isButton(message.type)) : isBroadcastOptOut(body);
           if (optsOut) {
             await whatsappChatRepository.setOptedOut(conversation.id, timestamp);
           }
@@ -460,7 +466,10 @@ export const whatsappWebhookService = {
               sentAt: timestamp,
             })
             .catch((error: unknown) => {
-              console.error(`[order-flows] could not record a COD answer, message ${message.id}`, error);
+              console.error(
+                `[order-flows] could not record a COD answer, message ${message.id}`,
+                error
+              );
               codAnswerLost = true;
             });
           if (isNew) {

@@ -1,4 +1,5 @@
 import type { SavedInfo } from './ads';
+import type { WhatsAppCallItem } from './whatsapp-calls';
 
 export interface WhatsAppNumber {
   id: string;
@@ -106,6 +107,8 @@ export interface WhatsAppChatMessage {
 export interface WhatsAppConversationDetail {
   conversation: WhatsAppConversationItem;
   messages: WhatsAppChatMessage[];
+  /** Oldest first; left out where calls are not shown. */
+  calls?: WhatsAppCallItem[];
   /** The number that a reply goes out from, when it is known. */
   replyNumber?: string | null;
 }

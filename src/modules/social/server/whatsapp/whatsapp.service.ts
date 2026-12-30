@@ -24,6 +24,7 @@ import type {
   WhatsAppTemplate,
 } from '../../types/whatsapp';
 import type { SavedInfo } from '../../types/ads';
+import type { WhatsAppCallItem, WhatsAppCallStatus } from '../../types/whatsapp-calls';
 import { graphErrorText } from '../analytics/insight-rows';
 import { assertInboxAssignee } from '../inbox/inbox-members';
 import { readSaved, refreshSaved } from '../saved-answers/saved-answer';
@@ -102,7 +103,7 @@ interface TemplateCredentials extends WhatsAppSavedAccount {
   token: string;
 }
 
-interface Credentials extends TemplateCredentials {
+export interface Credentials extends TemplateCredentials {
   phoneNumberId: string;
   /** The client of the number: what it sends goes into that client's chat. */
   customerId: string | null;
@@ -154,6 +155,17 @@ async function resolveCredentials(
     where: connectionWhere(scope, phoneNumberId),
   });
   // Inbox / send stay locked until Embedded Signup — do not leak the agency env number.
+  return connection && connectionCredentials(connection);
+}
+
+/** What the app needs to act on one connected number; null when it is not connected any more. */
+export async function numberCredentials(
+  organizationId: string,
+  phoneNumberId: string
+): Promise<Credentials | null> {
+  const connection = await prisma.socialWhatsAppConnection.findFirst({
+    where: { organizationId, phoneNumberId },
+  });
   return connection && connectionCredentials(connection);
 }
 
@@ -266,9 +278,7 @@ function placeholdersOf(text: string): string[] {
   return [...new Set(names)];
 }
 
-function headerFormatOf(
-  components: GraphTemplateComponent[]
-): WhatsAppTemplate['headerFormat'] {
+function headerFormatOf(components: GraphTemplateComponent[]): WhatsAppTemplate['headerFormat'] {
   const header = components.find((component) => component.type === 'HEADER');
   if (!header?.format) return null;
   if (header.format === 'TEXT') return 'TEXT';
@@ -473,6 +483,19 @@ function toChatMessage(
   };
 }
 
+function toCallItem(
+  row: Awaited<ReturnType<typeof whatsappChatRepository.listCalls>>[number]
+): WhatsAppCallItem {
+  return {
+    id: row.id,
+    direction: row.direction === 'inbound' ? 'inbound' : 'outbound',
+    status: row.status as WhatsAppCallStatus,
+    startedAt: row.startedAt.toISOString(),
+    durationSec: row.durationSec,
+    answeredBy: row.answeredBy?.name ?? null,
+  };
+}
+
 /** The number whose chats PodoCRM brings to a client in this scope. */
 async function crmNumberFor(scope: ClientScope): Promise<WhatsAppOverview['crmNumber']> {
   const link = await prisma.socialPodoCrmWhatsAppSync.findUnique({
@@ -644,9 +667,12 @@ export const whatsappService = {
       conversationId,
       { forClient: isConcreteCustomerIds(scope.customerIds) ? conversation.customerId : null }
     );
+    // The client portal does not show calls.
+    const calls = options?.ownOnly ? [] : await whatsappChatRepository.listCalls(conversationId);
     return {
       conversation: toConversationItem({ ...conversation, unreadCount: 0 }),
       messages: messages.map(toChatMessage),
+      calls: calls.map(toCallItem),
       replyNumber: (await answeringNumber(scope, conversation))?.displayPhone ?? null,
     };
   },
@@ -826,11 +852,7 @@ export const whatsappService = {
   },
 
   /** Send from the agency number; the chat is not attached to any client's inbox. */
-  async sendFromAgency(
-    organizationId: string,
-    input: SendWhatsAppInput,
-    options?: SendOptions
-  ) {
+  async sendFromAgency(organizationId: string, input: SendWhatsAppInput, options?: SendOptions) {
     const creds = await agencyCredentials(organizationId);
     if (!creds) {
       throw new HttpError(422, 'The agency WhatsApp number is not set up');
@@ -964,11 +986,7 @@ async function dispatch(
   return { result, message: stored };
 }
 
-function templatePayload(
-  creds: Credentials,
-  templates: WhatsAppTemplate[],
-  input: TemplateInput
-) {
+function templatePayload(creds: Credentials, templates: WhatsAppTemplate[], input: TemplateInput) {
   const template = templates.find(
     (item) => item.name === input.templateName && item.language === input.language
   );
@@ -1024,9 +1042,7 @@ function templatePayload(
           type: 'document',
           document: {
             link: input.headerDocumentUrl,
-            ...(input.headerDocumentFilename
-              ? { filename: input.headerDocumentFilename }
-              : {}),
+            ...(input.headerDocumentFilename ? { filename: input.headerDocumentFilename } : {}),
           },
         },
       ],

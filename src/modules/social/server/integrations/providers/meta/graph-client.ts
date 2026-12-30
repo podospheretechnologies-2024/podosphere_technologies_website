@@ -51,14 +51,14 @@ export class GraphApiError extends Error {
    */
   get isAuthError() {
     if (this.code !== 190) return false;
-    return this.subcode === undefined || this.subcode === null || TOKEN_EXPIRY_SUBCODES.has(this.subcode);
+    return (
+      this.subcode === undefined || this.subcode === null || TOKEN_EXPIRY_SUBCODES.has(this.subcode)
+    );
   }
 
   /** App / user / page rate limit — safe for BullMQ exponential backoff. */
   get isRateLimitError() {
-    return (
-      this.code !== undefined && (RATE_LIMIT_CODES.has(this.code) || this.isAccountLimitError)
-    );
+    return this.code !== undefined && (RATE_LIMIT_CODES.has(this.code) || this.isAccountLimitError);
   }
 
   /** A rate limit of this one account: a sync over many can go on with the others. */
@@ -110,10 +110,12 @@ export async function graphCollectAll<T>(
   let nextUrl: string | undefined = firstPage.paging?.next;
 
   for (let page = 1; page < maxPages && nextUrl; page += 1) {
-    const result = await fetchJson<GraphList<T>>(withAppSecretProof(new URL(nextUrl), config, token));
+    const result = await fetchJson<GraphList<T>>(
+      withAppSecretProof(new URL(nextUrl), config, token)
+    );
     items.push(...(result.data ?? []));
     nextUrl = result.paging?.next;
-    if (!(result.data?.length)) break;
+    if (!result.data?.length) break;
   }
 
   return items;
@@ -139,7 +141,8 @@ export async function graphPost<T>(
   config: GraphConfig,
   path: string,
   token: string,
-  body: unknown
+  body: unknown,
+  signal?: AbortSignal
 ): Promise<T> {
   const url = new URL(`https://graph.facebook.com/${config.version}/${path.replace(/^\//, '')}`);
   if (config.appSecret) {
@@ -152,15 +155,12 @@ export async function graphPost<T>(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
+    signal,
   });
 }
 
 /** DELETE a Graph object (e.g. Facebook / Instagram comment). */
-export async function graphDelete<T>(
-  config: GraphConfig,
-  path: string,
-  token: string
-): Promise<T> {
+export async function graphDelete<T>(config: GraphConfig, path: string, token: string): Promise<T> {
   const url = buildGraphUrl(config, path, token, {});
   return fetchJson<T>(url, { method: 'DELETE' });
 }
@@ -254,7 +254,9 @@ async function fetchJson<T>(url: URL, init: RequestInit = {}): Promise<T> {
   if (!res.ok || body.error) {
     const e = body.error ?? {};
     if (e.code === 190) {
-      console.warn(`[graph] code 190 subcode ${e.error_subcode ?? 'none'}: ${String(e.message ?? '').slice(0, 160)}`);
+      console.warn(
+        `[graph] code 190 subcode ${e.error_subcode ?? 'none'}: ${String(e.message ?? '').slice(0, 160)}`
+      );
     }
     throw new GraphApiError(
       e.message ?? `Graph API request failed (${res.status})`,

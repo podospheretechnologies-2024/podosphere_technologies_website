@@ -17,6 +17,7 @@ import { startWeeklyPlanWorker } from '@/modules/social/server/ai/weekly-plan.wo
 import { startTrendWorker } from '@/modules/social/server/trends/trend.worker';
 import { startGrowthWorker } from '@/modules/social/server/growth/growth.worker';
 import { startOrderFlowWorker } from '@/modules/social/server/whatsapp/order-flow.worker';
+import { startWhatsAppCallWorker } from '@/modules/social/server/whatsapp/whatsapp-call.worker';
 import { startGoogleSheetsWorker } from '@/modules/social/server/google-sheets/google-sheets.worker';
 import { startPodoCrmPingWorker } from '@/modules/social/server/podocrm/podocrm-ping.worker';
 
@@ -37,6 +38,7 @@ async function main() {
     await startAiMediaWorker(), // AI voice and AI clips a team member asked for
     await startGrowthWorker(), // Growth Desk: Shopify sync, post tasks, daily insights
     await startOrderFlowWorker(), // WhatsApp order flows: due messages every 5 min
+    await startWhatsAppCallWorker(), // WhatsApp calls: ends what nobody is in any more, every 30 s
     await startGoogleSheetsWorker(), // Google Sheets sync every 15 min
     await startPodoCrmPingWorker(), // PodoCRM link keep-alive ping, daily
     await startInboxWorker(), // auto replies to Instagram and Facebook chats

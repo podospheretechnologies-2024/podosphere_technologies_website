@@ -54,6 +54,7 @@ vi.mock('./whatsapp-chat.repository', () => ({
     findConversationById: (...args: unknown[]) => findById(...args),
     lastInboundNumber: (...args: unknown[]) => lastNumber(...args),
     lastInboundAt: (...args: unknown[]) => lastAt(...args),
+    listCalls: vi.fn().mockResolvedValue([]),
     listMessages: async () => [],
     markRead: async () => undefined,
     setAssignee: (...args: unknown[]) => setAssignee(...args),
@@ -96,7 +97,11 @@ describe('free text on WhatsApp', () => {
 
   it("looks at the chat of the number's client only, and files the answer there", async () => {
     findConversation.mockResolvedValue({ lastInboundAt: new Date() });
-    await whatsappService.send(organizationScope('org-1'), { type: 'text', to: '919800000001', text: 'Hi' });
+    await whatsappService.send(organizationScope('org-1'), {
+      type: 'text',
+      to: '919800000001',
+      text: 'Hi',
+    });
     expect(findConversation).toHaveBeenCalledWith('org-1', '919800000001', 'client-1', undefined);
     expect(whatsappChatRepository.upsertConversation).toHaveBeenCalledWith(
       expect.objectContaining({ customerId: 'client-1' })
@@ -225,6 +230,8 @@ describe('who handles a WhatsApp chat', () => {
 
   it('cannot be set on a chat outside the scope', async () => {
     findById.mockResolvedValue(null);
-    await expect(whatsappService.assign(scope, 'chat-1', null)).rejects.toMatchObject({ status: 404 });
+    await expect(whatsappService.assign(scope, 'chat-1', null)).rejects.toMatchObject({
+      status: 404,
+    });
   });
 });

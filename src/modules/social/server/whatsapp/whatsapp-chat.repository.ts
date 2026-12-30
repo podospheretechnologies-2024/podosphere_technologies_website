@@ -158,7 +158,11 @@ async function otherClientsNumbers(
 }
 
 /** Puts a message on top of its chat. */
-function addToChat(existing: WhatsAppConversation, input: UpsertConversationInput, counts: boolean) {
+function addToChat(
+  existing: WhatsAppConversation,
+  input: UpsertConversationInput,
+  counts: boolean
+) {
   // PodoCRM can bring a message late: it must not look like the newest one.
   const late = Boolean(input.crmNumberId) && input.timestamp < existing.lastMessageAt;
   const lateInbound =
@@ -320,6 +324,14 @@ export const whatsappChatRepository = {
     });
   },
 
+  /** A call that nobody took. It is no message, so the 24-hour window stays as it is. */
+  async addMissedCall(conversationId: string) {
+    await prisma.whatsAppConversation.update({
+      where: { id: conversationId },
+      data: { lastPreview: 'Missed call', unreadCount: { increment: 1 } },
+    });
+  },
+
   async setOptedOut(conversationId: string, at: Date) {
     await prisma.whatsAppConversation.update({
       where: { id: conversationId },
@@ -370,6 +382,24 @@ export const whatsappChatRepository = {
       },
       orderBy: { timestamp: 'desc' },
       take: 500,
+    });
+    return newest.reverse();
+  },
+
+  /** The newest 100 calls of a chat, oldest first. Only for a chat that was opened through its scope. */
+  async listCalls(conversationId: string) {
+    const newest = await prisma.whatsAppCall.findMany({
+      where: { conversationId },
+      select: {
+        id: true,
+        direction: true,
+        status: true,
+        startedAt: true,
+        durationSec: true,
+        answeredBy: { select: { name: true } },
+      },
+      orderBy: { startedAt: 'desc' },
+      take: 100,
     });
     return newest.reverse();
   },

@@ -8,6 +8,8 @@ export const SOCIAL_NOTIFICATION_TYPES = [
   'new_lead',
   /** Only shown to the person who got the chat or lead. */
   'chat_assigned',
+  /** A WhatsApp call that nobody took. */
+  'missed_call',
   /** Mentions, reviews, live comments and ad notices from Meta's webhooks. */
   'meta_event',
   'plan_ready',
@@ -35,6 +37,7 @@ export const NOTIFICATION_TYPE_LABELS: Record<SocialNotificationType, string> = 
   budget_80: 'Budget at 80%',
   new_lead: 'New lead',
   chat_assigned: 'Given to you',
+  missed_call: 'Missed call',
   meta_event: 'Notice from Meta',
   plan_ready: 'Weekly plan ready',
   sheet_drafts: 'Drafts from content sheet',
