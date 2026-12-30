@@ -126,6 +126,17 @@ beforeEach(() => {
 });
 
 describe('one person who writes to several numbers', () => {
+  it('does not send in the chat that they have with the PodoCRM number', async () => {
+    chats = [chat('crm', 'client-a', { crmNumberId: 'crm-number', lastInboundAt: new Date() })];
+    await expect(repo.findSendChat(ORG, PERSON, 'client-a')).resolves.toBeNull();
+    await expect(repo.findSendChat(ORG, PERSON, 'client-a', 'crm-number')).resolves.toMatchObject({
+      id: 'crm',
+    });
+    await expect(repo.findClientChat(ORG, PERSON, 'client-a')).resolves.toMatchObject({
+      id: 'crm',
+    });
+  });
+
   it('gets a chat with each client, and one with the workspace itself', async () => {
     const [a, b, own] = [await wrote('client-a'), await wrote('client-b'), await wrote(null)];
     messages = [message('m1', own.id, 'agency')];

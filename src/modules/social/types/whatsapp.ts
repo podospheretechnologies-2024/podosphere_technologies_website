@@ -83,6 +83,7 @@ export interface WhatsAppConversationItem {
   viaCrm: boolean;
   /** Whose number the person wrote to; null for a number without a client. */
   clientId: string | null;
+  clientName: string | null;
   /** The team member who handles the chat. */
   assigneeId: string | null;
   assigneeName: string | null;
@@ -105,4 +106,6 @@ export interface WhatsAppChatMessage {
 export interface WhatsAppConversationDetail {
   conversation: WhatsAppConversationItem;
   messages: WhatsAppChatMessage[];
+  /** The number that a reply goes out from, when it is known. */
+  replyNumber?: string | null;
 }

@@ -16,14 +16,11 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const input = sendWhatsAppSchema.parse(body);
     const { conversationId } = whatsAppReplyToSchema.parse(body);
-    const from = conversationId ? await whatsappService.replyFrom(scope, conversationId) : { scope };
-    return Response.json(
-      await whatsappService.send(from.scope, input, {
-        senderName: user?.name ?? user?.email ?? null,
-        fromPhoneNumberId: from.fromPhoneNumberId,
-      }),
-      { status: 201 }
-    );
+    const options = { senderName: user?.name ?? user?.email ?? null };
+    const sent = conversationId
+      ? await whatsappService.reply(scope, conversationId, input, options)
+      : await whatsappService.send(scope, input, options);
+    return Response.json(sent, { status: 201 });
   } catch (error) {
     return errorResponse(error);
   }

@@ -177,15 +177,18 @@ function addToChat(existing: WhatsAppConversation, input: UpsertConversationInpu
   });
 }
 
-/** For the name of who handles a chat. */
-const withAssignee = { assignee: { select: { name: true } } } as const;
+/** For the names of who handles a chat, and of its client. */
+const withNames = {
+  assignee: { select: { name: true } },
+  customer: { select: { name: true } },
+} as const;
 
 export const whatsappChatRepository = {
   /** `ownOnly`: without the chats that PodoCRM brings. */
   listConversations(scope: ClientScope, { ownOnly }: { ownOnly?: boolean } = {}) {
     return prisma.whatsAppConversation.findMany({
       where: ownedWhere(scope, 'whatsapp', ownOnly ? { crmNumberId: '' } : {}),
-      include: withAssignee,
+      include: withNames,
       orderBy: { lastMessageAt: 'desc' },
       take: 200,
     });
@@ -211,21 +214,27 @@ export const whatsappChatRepository = {
   },
 
   /**
-   * The chat of a client with this person, also when PodoCRM brings it: first the one on the PodoCRM
-   * number that is given, then the client's own. Never another client's.
+   * The chat that a message from one of a client's numbers belongs to: the one on that PodoCRM
+   * number (`crmNumberId`), or else the client's own. Not one that the person has with another number.
    */
-  async findClientChat(
+  async findSendChat(
     organizationId: string,
     waId: string,
     customerId: string | null,
     crmNumberId = ''
   ) {
-    const own =
+    return (
       (crmNumberId
         ? await this.findConversation(organizationId, waId, customerId, crmNumberId)
         : null) ??
       (await this.findConversation(organizationId, waId, customerId)) ??
-      (customerId ? await findAdoptable(organizationId, waId, customerId) : null);
+      (customerId ? await findAdoptable(organizationId, waId, customerId) : null)
+    );
+  },
+
+  /** To read: the chat of a client with this person, also when PodoCRM brings it. */
+  async findClientChat(organizationId: string, waId: string, customerId: string | null) {
+    const own = await this.findSendChat(organizationId, waId, customerId);
     if (own || !customerId) return own;
     return prisma.whatsAppConversation.findFirst({
       where: { organizationId, waId, customerId },
@@ -285,7 +294,18 @@ export const whatsappChatRepository = {
     });
   },
 
-  /** For whoever writes first; a person who has the chat already keeps it. */
+  /** For whoever started a chat: it holds nothing but their message, and nobody has it. */
+  async takeStarted(messageId: string, assigneeId: string) {
+    await prisma.whatsAppConversation.updateMany({
+      where: {
+        assigneeId: null,
+        messages: { some: { id: messageId }, every: { id: messageId } },
+      },
+      data: { assigneeId, assignedAt: new Date() },
+    });
+  },
+
+  /** For whoever writes to their own lead; a person who has the chat already keeps it. */
   async takeUnassigned(id: string, assigneeId: string) {
     await prisma.whatsAppConversation.updateMany({
       where: { id, assigneeId: null },
@@ -323,7 +343,7 @@ export const whatsappChatRepository = {
   findConversationById(scope: ClientScope, id: string, { ownOnly }: { ownOnly?: boolean } = {}) {
     return prisma.whatsAppConversation.findFirst({
       where: ownedWhere(scope, 'whatsapp', { id, ...(ownOnly ? { crmNumberId: '' } : {}) }),
-      include: withAssignee,
+      include: withNames,
     });
   },
 
@@ -362,6 +382,20 @@ export const whatsappChatRepository = {
       select: { phoneNumberId: true },
     });
     return last?.phoneNumberId ?? null;
+  },
+
+  /** When this person last wrote to one of our numbers; messages without a recorded number count. */
+  async lastInboundAt(conversationId: string, phoneNumberId: string): Promise<Date | null> {
+    const last = await prisma.whatsAppMessage.findFirst({
+      where: {
+        conversationId,
+        direction: 'inbound',
+        OR: [{ phoneNumberId }, { phoneNumberId: null }],
+      },
+      orderBy: { timestamp: 'desc' },
+      select: { timestamp: true },
+    });
+    return last?.timestamp ?? null;
   },
 
   /** Most recent messages of one business number (for PodoCRM history backfill), oldest→newest. */

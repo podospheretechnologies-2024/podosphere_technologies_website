@@ -22,6 +22,7 @@ import { useOwnOnly } from '../../hooks/use-client-rights';
 import { useInboxMembers } from '../../hooks/use-inbox';
 import { WHATSAPP_API_ROUTE } from '../../hooks/use-whatsapp';
 import { assignableMembers } from '../../lib/inbox-access';
+import { firstChatId, repliesFrom } from '../../lib/whatsapp-chats';
 import {
   assignWhatsAppChat,
   replyThroughCrm,
@@ -230,12 +231,19 @@ function MessageBubble({
   );
 }
 
-export function WhatsAppInbox({
-  number,
-}: {
+interface InboxProps {
   number: Pick<WhatsAppNumber, 'displayPhoneNumber' | 'verifiedName'>;
-}) {
+}
+
+export function WhatsAppInbox({ number }: InboxProps) {
+  // A notification opens one chat right away, also while this page is open already.
+  const linkedId = useSearchParams().get('chat');
+  return <ChatDesk key={linkedId} number={number} linkedId={linkedId} />;
+}
+
+function ChatDesk({ number, linkedId }: InboxProps & { linkedId: string | null }) {
   const scopeKey = useClientScopeKey();
+  const allClients = scopeKey === 'all';
   const {
     data: conversations = [],
     error,
@@ -249,8 +257,6 @@ export function WhatsAppInbox({
     }
   );
   const { data: members = [] } = useInboxMembers();
-  // A notification opens one chat right away.
-  const linkedId = useSearchParams().get('chat');
   const [selectedId, setSelectedId] = useState<string | null>(linkedId);
   const [showChatOnMobile, setShowChatOnMobile] = useState(linkedId !== null);
   const [search, setSearch] = useState('');
@@ -282,10 +288,8 @@ export function WhatsAppInbox({
   }, [conversations, search, filter]);
 
   useEffect(() => {
-    if (!selectedId && filtered[0]) {
-      setSelectedId(filtered[0].id);
-    }
-  }, [filtered, selectedId]);
+    setSelectedId(firstChatId(filtered, selectedId, givenTo));
+  }, [filtered, selectedId, givenTo]);
 
   const detailKey = selectedId
     ? ([`${WHATSAPP_API_ROUTE}/conversations/${selectedId}`, scopeKey] as const)
@@ -352,6 +356,8 @@ export function WhatsAppInbox({
       if (!ownOnly.keepsSeeing(conversation.clientId, assigneeId)) {
         setGivenTo(conversation.assigneeName ?? 'someone else');
         setSelectedId(null);
+        // It was for the person of that chat, not for the next one that opens.
+        setDraft('');
         setShowChatOnMobile(false);
         await mutateList();
         return;
@@ -390,7 +396,9 @@ export function WhatsAppInbox({
               </span>
             </h2>
             <p className="text-muted-foreground text-xs">
-              {number.displayPhoneNumber} · {number.verifiedName}
+              {allClients
+                ? 'Chats of all clients'
+                : `${number.displayPhoneNumber} · ${number.verifiedName}`}
             </p>
           </div>
         </div>
@@ -498,6 +506,11 @@ export function WhatsAppInbox({
                           <span className="min-w-0 flex-1 truncate text-[15px] font-medium">
                             {item.contactName || whatsAppNumberLabel(item.waId)}
                           </span>
+                          {allClients && (
+                            <span className="text-muted-foreground max-w-28 shrink-0 truncate text-[11px]">
+                              {item.clientName ?? 'No client'}
+                            </span>
+                          )}
                           {item.adHeadline && (
                             <span
                               className="border-border text-muted-foreground max-w-28 shrink-0 truncate rounded border px-1 text-[10px]"
@@ -568,7 +581,10 @@ export function WhatsAppInbox({
               </span>
               <p className="text-foreground font-medium">Pick a chat to start replying</p>
               <p className="flex items-center gap-1 text-xs">
-                <Lock className="size-3" /> Messages go out from {number.displayPhoneNumber}
+                <Lock className="size-3" />
+                {allClients
+                  ? 'Messages go out from the number of that client'
+                  : `Messages go out from ${number.displayPhoneNumber}`}
               </p>
             </div>
           ) : detailLoading && !detail ? (
@@ -601,6 +617,7 @@ export function WhatsAppInbox({
                   </p>
                   <p className="text-muted-foreground truncate text-xs">
                     {whatsAppNumberLabel(detail.conversation.waId)}
+                    {allClients && ` · ${detail.conversation.clientName ?? 'No client'}`}
                   </p>
                 </div>
                 <AssigneeSelect
@@ -631,9 +648,7 @@ export function WhatsAppInbox({
               >
                 <p className="text-muted-foreground bg-surface/90 mx-auto mb-3 flex w-fit max-w-sm items-center gap-1.5 rounded-lg px-3 py-1.5 text-center text-[11px] shadow-sm">
                   <Lock className="size-3 shrink-0" />
-                  {viaCrm
-                    ? 'Replies here go out through PodoCRM, from its number'
-                    : `Replies here are sent from ${number.displayPhoneNumber}`}
+                  {repliesFrom(viaCrm, detail.replyNumber)}
                 </p>
                 {detail.messages.length === 0 && (
                   <p className="text-muted-foreground py-10 text-center text-sm">

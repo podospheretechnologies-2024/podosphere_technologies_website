@@ -427,7 +427,10 @@ function withinWindow(lastInboundAt: Date | null): boolean {
 }
 
 function toConversationItem(
-  row: WhatsAppConversation & { assignee?: { name: string } | null }
+  row: WhatsAppConversation & {
+    assignee?: { name: string } | null;
+    customer?: { name: string } | null;
+  }
 ): WhatsAppConversationItem {
   return {
     id: row.id,
@@ -441,6 +444,7 @@ function toConversationItem(
     adHeadline: row.adSourceId ? row.adHeadline || 'WhatsApp ad' : null,
     viaCrm: row.crmNumberId !== '',
     clientId: row.customerId,
+    clientName: row.customer?.name ?? null,
     assigneeId: row.assigneeId,
     assigneeName: row.assignee?.name ?? null,
   };
@@ -480,6 +484,34 @@ async function crmNumberFor(scope: ClientScope): Promise<WhatsAppOverview['crmNu
     displayPhoneNumber: link.chatNumberPhone ?? 'the PodoCRM number',
     verifiedName: link.chatNumberName ?? 'PodoCRM',
   };
+}
+
+/**
+ * Where an answer in a chat goes out from: the number that the person last wrote to, or another one
+ * of the same client. A chat without a client is on the workspace's own number, which has no
+ * `scope`. Null when there is none; another client's number is never used instead.
+ */
+async function answeringNumber(
+  scope: ClientScope,
+  chat: { id: string; customerId: string | null }
+): Promise<{ scope?: ClientScope; phoneNumberId?: string; displayPhone: string | null } | null> {
+  const number = await whatsappChatRepository.lastInboundNumber(chat.id);
+  const select = { phoneNumberId: true, displayPhone: true } as const;
+  const find = (within: ClientScope, phoneNumberId?: string) =>
+    prisma.socialWhatsAppConnection.findFirst({
+      where: connectionWhere(within, phoneNumberId),
+      select,
+    });
+  if (chat.customerId) {
+    const own: ClientScope = { ...scope, customerIds: [chat.customerId] };
+    const connection = (number && (await find(own, number))) || (await find(own));
+    return connection && { scope: own, ...connection };
+  }
+  const connection = number ? await find(scope, number) : null;
+  if (connection) return { scope, ...connection };
+  const agency = await resolveAgencyNumber(scope.organizationId);
+  if (!agency || (number && number !== agency.phoneNumberId)) return null;
+  return { displayPhone: agency.connection?.displayPhone ?? null };
 }
 
 async function recordOutbound(
@@ -615,6 +647,7 @@ export const whatsappService = {
     return {
       conversation: toConversationItem({ ...conversation, unreadCount: 0 }),
       messages: messages.map(toChatMessage),
+      replyNumber: (await answeringNumber(scope, conversation))?.displayPhone ?? null,
     };
   },
 
@@ -641,20 +674,27 @@ export const whatsappService = {
     return toConversationItem(saved);
   },
 
-  /**
-   * Where an answer in one chat goes out from: a number of that chat's client. With all clients shown
-   * it could otherwise be any client's number.
-   */
-  async replyFrom(
+  /** Sends an answer in one chat to its person, from the number that they wrote to. */
+  async reply(
     scope: ClientScope,
-    conversationId: string
-  ): Promise<{ scope: ClientScope; fromPhoneNumberId?: string }> {
+    conversationId: string,
+    input: SendWhatsAppInput,
+    options?: SendOptions
+  ): Promise<SendWhatsAppResult> {
     const chat = await whatsappChatRepository.findConversationById(scope, conversationId);
     if (!chat) throw new HttpError(404, 'Conversation not found');
-    if (chat.customerId) return { scope: { ...scope, customerIds: [chat.customerId] } };
-    const number = await whatsappChatRepository.lastInboundNumber(chat.id);
-    const connected = number && (await this.isConfiguredForScope(scope, number));
-    return connected ? { scope, fromPhoneNumberId: number } : { scope };
+    const from = await answeringNumber(scope, chat);
+    if (!from) {
+      throw new HttpError(422, 'The number that this person wrote to is no longer connected here.');
+    }
+    const answer = { ...input, to: chat.waId };
+    if (from.scope) {
+      return this.send(from.scope, answer, { ...options, fromPhoneNumberId: from.phoneNumberId });
+    }
+    if (answer.type === 'text' && !withinWindow(chat.lastInboundAt)) {
+      throw new WhatsAppWindowError();
+    }
+    return (await this.sendFromAgency(scope.organizationId, answer, options)).result;
   },
 
   /** Templates of the number connected for this scope; empty when nothing is connected. */
@@ -740,20 +780,25 @@ export const whatsappService = {
     if ((input.type === 'text' || ownOnly) && !isWhatsAppUserId(input.to)) {
       const crm = await crmChatLink(creds.phoneNumberId, scope.organizationId);
       const customerId = crm ? crm.customerId : creds.customerId;
-      const chat = await whatsappChatRepository.findClientChat(
-        scope.organizationId,
-        input.to,
-        customerId,
-        crm?.crmNumberId
-      );
-      await assertMayWrite(scope, { customerId, waId: input.to }, chat);
-      // Meta takes a late text and drops it afterwards, so it would look sent.
-      if (input.type === 'text' && !withinWindow(chat?.lastInboundAt ?? null)) {
-        throw new WhatsAppWindowError();
+      await assertMayWrite(scope, { customerId, waId: input.to });
+      if (input.type === 'text') {
+        const chat = await whatsappChatRepository.findSendChat(
+          scope.organizationId,
+          input.to,
+          customerId,
+          crm?.crmNumberId
+        );
+        // Meta takes a late text and drops it afterwards, so it would look sent. It counts the hours
+        // for each of our numbers by itself.
+        const open =
+          chat &&
+          withinWindow(chat.lastInboundAt) &&
+          withinWindow(await whatsappChatRepository.lastInboundAt(chat.id, creds.phoneNumberId));
+        if (!open) throw new WhatsAppWindowError();
       }
-      if (ownOnly && !chat) {
+      if (ownOnly) {
         const { result, message } = await dispatch(creds, scope, input, options);
-        await keepStartedChat(scope, customerId, message.conversationId);
+        await keepStartedChat(scope, customerId, message.id);
         return result;
       }
     }

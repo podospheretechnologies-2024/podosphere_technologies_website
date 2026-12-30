@@ -20,6 +20,7 @@ vi.mock('@/shared/lib/env', () => ({
 const findUniqueConnection = vi.fn();
 const findFirstConversation = vi.fn();
 const findFirstOrganization = vi.fn();
+const findFirstUser = vi.fn();
 const updateConversation = vi.fn();
 
 vi.mock('@/shared/lib/prisma', () => ({
@@ -31,6 +32,7 @@ vi.mock('@/shared/lib/prisma', () => ({
       findFirst: (...args: unknown[]) => findFirstConversation(...args),
       update: (...args: unknown[]) => updateConversation(...args),
     },
+    user: { findFirst: (...args: unknown[]) => findFirstUser(...args) },
     organization: {
       findFirst: (...args: unknown[]) => findFirstOrganization(...args),
     },
@@ -296,17 +298,21 @@ describe('whatsappWebhookService.ingest redelivery', () => {
     expect(leadWhatsAppService.onInbound).toHaveBeenCalledWith('org-1', '919999000011', 'client-1');
   });
 
-  it("files a message to the server's own number in the chat that used it", async () => {
+  it("files a message to the server's own number with no client, whoever they also write to", async () => {
     findUniqueConnection.mockResolvedValue(null);
     env.WHATSAPP_PHONE_NUMBER_ID = 'phone-of-client';
-    findFirstConversation.mockImplementation(async ({ where }: { where: { messages?: object } }) =>
-      where.messages
-        ? { organizationId: 'org-1', customerId: null }
-        : { organizationId: 'org-1', customerId: 'client-9' }
-    );
+    findFirstConversation.mockResolvedValue({ organizationId: 'org-9', customerId: 'client-9' });
     claimMessage.mockResolvedValue({ message: { id: 'msg-1' }, isNew: false });
-    await whatsappWebhookService.ingest(inboundPayload('price'));
-    expect(upsertConversation).toHaveBeenCalledWith(expect.objectContaining({ customerId: null }));
+    for (const [operator, organizationId] of [
+      [{ organizationId: 'org-1' }, 'org-1'],
+      [null, 'org-9'],
+    ] as const) {
+      findFirstUser.mockResolvedValue(operator);
+      await whatsappWebhookService.ingest(inboundPayload('price'));
+      expect(upsertConversation).toHaveBeenLastCalledWith(
+        expect.objectContaining({ organizationId, customerId: null })
+      );
+    }
     env.WHATSAPP_PHONE_NUMBER_ID = 'env-phone-number-id';
     findFirstConversation.mockResolvedValue(null);
   });

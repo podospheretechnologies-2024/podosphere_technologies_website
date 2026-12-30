@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+const agency = vi.fn();
+vi.mock('./agency-number', () => ({
+  resolveAgencyNumber: (...args: unknown[]) => agency(...args),
+}));
 vi.mock('../podocrm/crm-chat-link', () => ({ crmChatLink: async () => null }));
 vi.mock('@/shared/server/access', () => ({ getAccess: vi.fn() }));
 vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({ META_GRAPH_VERSION: 'v26.0' }) }));
@@ -8,17 +12,36 @@ vi.mock('@/shared/lib/crypto', () => ({ decrypt: () => 'token-1' }));
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
     socialWhatsAppConnection: {
-      findFirst: vi.fn().mockResolvedValue({
-        phoneNumberId: 'phone-1',
-        customerId: 'client-1',
-        wabaId: 'waba-1',
-        accessToken: 'encrypted',
-      }),
+      findFirst: async ({
+        where,
+      }: {
+        where: { phoneNumberId?: string; customerId?: object | null };
+      }) =>
+        connections.find(
+          ({ phoneNumberId, customerId }) =>
+            (!where.phoneNumberId || where.phoneNumberId === phoneNumberId) &&
+            (where.customerId === undefined ||
+              (where.customerId as { in: string[] } | null)?.in.includes(customerId))
+        ) ?? null,
     },
     user: { findFirst: (...args: unknown[]) => findUser(...args) },
   },
 }));
+const connect = (phoneNumberId: string, customerId: string, displayPhone: string) => ({
+  phoneNumberId,
+  customerId,
+  displayPhone,
+  wabaId: 'waba-1',
+  accessToken: 'encrypted',
+});
+const connections = [
+  connect('phone-1', 'client-1', '+91 1'),
+  connect('phone-1b', 'client-1', '+91 1b'),
+  connect('phone-2', 'client-2', '+91 2'),
+];
 const findUser = vi.fn();
+const lastNumber = vi.fn();
+const lastAt = vi.fn();
 vi.mock('../podocrm/podocrm-whatsapp-sync.service', () => ({
   podoCrmWhatsAppSyncService: { echoOutbound: vi.fn() },
 }));
@@ -27,9 +50,12 @@ const findById = vi.fn();
 const setAssignee = vi.fn();
 vi.mock('./whatsapp-chat.repository', () => ({
   whatsappChatRepository: {
-    findClientChat: (...args: unknown[]) => findConversation(...args),
+    findSendChat: (...args: unknown[]) => findConversation(...args),
     findConversationById: (...args: unknown[]) => findById(...args),
-    lastInboundNumber: async () => 'phone-1',
+    lastInboundNumber: (...args: unknown[]) => lastNumber(...args),
+    lastInboundAt: (...args: unknown[]) => lastAt(...args),
+    listMessages: async () => [],
+    markRead: async () => undefined,
     setAssignee: (...args: unknown[]) => setAssignee(...args),
     upsertConversation: vi.fn().mockResolvedValue({ id: 'chat-1' }),
     createMessage: vi.fn().mockResolvedValue({ id: 'message-1' }),
@@ -53,6 +79,7 @@ describe('free text on WhatsApp', () => {
   const fetchMock = vi.fn();
   beforeEach(() => {
     vi.clearAllMocks();
+    lastAt.mockResolvedValue(new Date());
     fetchMock.mockImplementation(async () => Response.json({ messages: [{ id: 'wamid-1' }] }));
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -76,19 +103,68 @@ describe('free text on WhatsApp', () => {
     );
   });
 
-  it("answers an open chat from its own client's number while all clients are shown", async () => {
+  it('is refused from a number that this person did not write to in 24 hours', async () => {
+    findConversation.mockResolvedValue({ id: 'chat-1', lastInboundAt: new Date() });
+    lastAt.mockResolvedValue(null);
+    await expect(sendText()).rejects.toMatchObject({ status: 422 });
+    expect(lastAt).toHaveBeenCalledWith('chat-1', 'phone-1');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe('as an answer in an open chat, with all clients shown', () => {
     const all = organizationScope('org-1');
-    findById.mockResolvedValueOnce({ id: 'chat-2', customerId: 'client-2' });
-    await expect(whatsappService.replyFrom(all, 'chat-2')).resolves.toEqual({
-      scope: organizationScope('org-1', 'client-2'),
+    const answer = () =>
+      whatsappService.reply(all, 'chat', { type: 'text', to: '910000000000', text: 'Hi' });
+    const open = (customerId: string | null) => {
+      const chat = {
+        id: 'chat',
+        customerId,
+        waId: '919800000001',
+        crmNumberId: '',
+        lastMessageAt: new Date(),
+        lastInboundAt: new Date(),
+      };
+      findById.mockResolvedValue(chat);
+      findConversation.mockResolvedValue(chat);
+    };
+    const sentFrom = () => String(fetchMock.mock.calls[0]?.[0]).match(/v26.0\/([^/]+)\//)?.[1];
+
+    it.each([
+      ['the number they wrote to', 'client-1', 'phone-1b', 'phone-1b', '+91 1b'],
+      ["the client's number when theirs is gone", 'client-2', 'old-number', 'phone-2', '+91 2'],
+    ])('goes out from %s, and the page says so', async (_name, client, last, from, shown) => {
+      open(client);
+      lastNumber.mockResolvedValue(last);
+      await answer();
+      expect(sentFrom()).toBe(from);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).to).toBe('919800000001');
+      await expect(whatsappService.getConversation(all, 'chat')).resolves.toMatchObject({
+        replyNumber: shown,
+      });
     });
-    findById.mockResolvedValueOnce({ id: 'chat-3', customerId: null });
-    await expect(whatsappService.replyFrom(all, 'chat-3')).resolves.toEqual({
-      scope: all,
-      fromPhoneNumberId: 'phone-1',
+
+    it("never goes out from a client's number in a chat without a client", async () => {
+      open(null);
+      lastNumber.mockResolvedValue('agency-number');
+      agency.mockResolvedValue(null);
+      await expect(answer()).rejects.toMatchObject({ status: 422 });
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      agency.mockResolvedValue({
+        phoneNumberId: 'agency-number',
+        connection: { ...connect('agency-number', '', '+91 0'), customerId: null },
+      });
+      await answer();
+      expect(sentFrom()).toBe('agency-number');
+      expect(whatsappChatRepository.upsertConversation).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId: null })
+      );
     });
-    findById.mockResolvedValueOnce(null);
-    await expect(whatsappService.replyFrom(all, 'chat-4')).rejects.toMatchObject({ status: 404 });
+
+    it('is refused for a chat outside the scope', async () => {
+      findById.mockResolvedValue(null);
+      await expect(answer()).rejects.toMatchObject({ status: 404 });
+    });
   });
 
   it.each([

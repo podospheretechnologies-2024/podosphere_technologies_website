@@ -162,8 +162,11 @@ function normalizeDeliveryStatus(status: string): string {
   return normalized;
 }
 
-// Prefer the Embedded Signup connection for this phone_number_id; otherwise route by existing
-// conversation with this contact, then fall back to the oldest organization.
+/**
+ * Whose number a message came to: that of its connection. The number in the server's settings has
+ * none. It belongs to whoever runs this server and to no client, also when the person has a chat with
+ * one of the clients.
+ */
 async function resolveOwner(
   waId: string,
   phoneNumberId: string | undefined | null
@@ -173,15 +176,15 @@ async function resolveOwner(
     return connection;
   }
 
-  // A person can have a chat with several clients: first the one that used this number.
+  if (phoneNumberId) {
+    const operator = await prisma.user.findFirst({
+      where: { isPlatformAdmin: true, deletedAt: null },
+      orderBy: { createdAt: 'asc' },
+      select: { organizationId: true },
+    });
+    if (operator) return { organizationId: operator.organizationId, customerId: null };
+  }
   const conversation =
-    (phoneNumberId
-      ? await prisma.whatsAppConversation.findFirst({
-          where: { waId, crmNumberId: '', messages: { some: { phoneNumberId } } },
-          orderBy: { lastMessageAt: 'desc' },
-          select: { organizationId: true, customerId: true },
-        })
-      : null) ??
     (await prisma.whatsAppConversation.findFirst({
       where: { waId, crmNumberId: '' },
       orderBy: { lastMessageAt: 'desc' },
@@ -193,7 +196,10 @@ async function resolveOwner(
       select: { organizationId: true, customerId: true },
     }));
   if (conversation) {
-    return { organizationId: conversation.organizationId, customerId: conversation.customerId };
+    return {
+      organizationId: conversation.organizationId,
+      customerId: phoneNumberId ? null : conversation.customerId,
+    };
   }
 
   const org = await prisma.organization.findFirst({
