@@ -1,0 +1,3 @@
+{
+  "/api/social/ads/google/accounts/[id]/exclude-term/route": "app/api/social/ads/google/accounts/[id]/exclude-term/route.js"
+}

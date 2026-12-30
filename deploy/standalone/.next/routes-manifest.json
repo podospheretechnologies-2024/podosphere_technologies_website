@@ -39,6 +39,32 @@
       "namedRegex": "^/api/portal/agent/threads/(?<nxtPid>[^/]+?)(?:/)?$"
     },
     {
+      "page": "/api/portal/chat/files/[messageId]/[index]",
+      "regex": "^/api/portal/chat/files/([^/]+?)/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPmessageId": "nxtPmessageId",
+        "nxtPindex": "nxtPindex"
+      },
+      "namedRegex": "^/api/portal/chat/files/(?<nxtPmessageId>[^/]+?)/(?<nxtPindex>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/portal/documents/[documentId]",
+      "regex": "^/api/portal/documents/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPdocumentId": "nxtPdocumentId"
+      },
+      "namedRegex": "^/api/portal/documents/(?<nxtPdocumentId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/portal/documents/[documentId]/versions/[versionId]/file",
+      "regex": "^/api/portal/documents/([^/]+?)/versions/([^/]+?)/file(?:/)?$",
+      "routeKeys": {
+        "nxtPdocumentId": "nxtPdocumentId",
+        "nxtPversionId": "nxtPversionId"
+      },
+      "namedRegex": "^/api/portal/documents/(?<nxtPdocumentId>[^/]+?)/versions/(?<nxtPversionId>[^/]+?)/file(?:/)?$"
+    },
+    {
       "page": "/api/portal/growth/blogs/[id]",
       "regex": "^/api/portal/growth/blogs/([^/]+?)(?:/)?$",
       "routeKeys": {
@@ -95,6 +121,30 @@
       "namedRegex": "^/api/portal/whatsapp/conversations/(?<nxtPid>[^/]+?)/reply(?:/)?$"
     },
     {
+      "page": "/api/public/website-chat/conversations/[id]",
+      "regex": "^/api/public/website\\-chat/conversations/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/public/website\\-chat/conversations/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/public/website-chat/conversations/[id]/end",
+      "regex": "^/api/public/website\\-chat/conversations/([^/]+?)/end(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/public/website\\-chat/conversations/(?<nxtPid>[^/]+?)/end(?:/)?$"
+    },
+    {
+      "page": "/api/public/website-chat/conversations/[id]/messages",
+      "regex": "^/api/public/website\\-chat/conversations/([^/]+?)/messages(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/public/website\\-chat/conversations/(?<nxtPid>[^/]+?)/messages(?:/)?$"
+    },
+    {
       "page": "/api/social/ads/accounts/[id]",
       "regex": "^/api/social/ads/accounts/([^/]+?)(?:/)?$",
       "routeKeys": {
@@ -111,12 +161,36 @@
       "namedRegex": "^/api/social/ads/accounts/(?<nxtPid>[^/]+?)/audiences(?:/)?$"
     },
     {
+      "page": "/api/social/ads/accounts/[id]/budget",
+      "regex": "^/api/social/ads/accounts/([^/]+?)/budget(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ads/accounts/(?<nxtPid>[^/]+?)/budget(?:/)?$"
+    },
+    {
       "page": "/api/social/ads/accounts/[id]/catalogs",
       "regex": "^/api/social/ads/accounts/([^/]+?)/catalogs(?:/)?$",
       "routeKeys": {
         "nxtPid": "nxtPid"
       },
       "namedRegex": "^/api/social/ads/accounts/(?<nxtPid>[^/]+?)/catalogs(?:/)?$"
+    },
+    {
+      "page": "/api/social/ads/accounts/[id]/change-log",
+      "regex": "^/api/social/ads/accounts/([^/]+?)/change\\-log(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ads/accounts/(?<nxtPid>[^/]+?)/change\\-log(?:/)?$"
+    },
+    {
+      "page": "/api/social/ads/accounts/[id]/duplicate",
+      "regex": "^/api/social/ads/accounts/([^/]+?)/duplicate(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ads/accounts/(?<nxtPid>[^/]+?)/duplicate(?:/)?$"
     },
     {
       "page": "/api/social/ads/accounts/[id]/entities/[entityId]",
@@ -126,6 +200,30 @@
         "nxtPentityId": "nxtPentityId"
       },
       "namedRegex": "^/api/social/ads/accounts/(?<nxtPid>[^/]+?)/entities/(?<nxtPentityId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/ads/accounts/[id]/lead-campaign",
+      "regex": "^/api/social/ads/accounts/([^/]+?)/lead\\-campaign(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ads/accounts/(?<nxtPid>[^/]+?)/lead\\-campaign(?:/)?$"
+    },
+    {
+      "page": "/api/social/ads/accounts/[id]/lead-forms",
+      "regex": "^/api/social/ads/accounts/([^/]+?)/lead\\-forms(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ads/accounts/(?<nxtPid>[^/]+?)/lead\\-forms(?:/)?$"
+    },
+    {
+      "page": "/api/social/ads/accounts/[id]/rename",
+      "regex": "^/api/social/ads/accounts/([^/]+?)/rename(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ads/accounts/(?<nxtPid>[^/]+?)/rename(?:/)?$"
     },
     {
       "page": "/api/social/ads/accounts/[id]/report",
@@ -160,6 +258,46 @@
       "namedRegex": "^/api/social/ads/google/accounts/(?<nxtPid>[^/]+?)(?:/)?$"
     },
     {
+      "page": "/api/social/ads/google/accounts/[id]/budget",
+      "regex": "^/api/social/ads/google/accounts/([^/]+?)/budget(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ads/google/accounts/(?<nxtPid>[^/]+?)/budget(?:/)?$"
+    },
+    {
+      "page": "/api/social/ads/google/accounts/[id]/change-log",
+      "regex": "^/api/social/ads/google/accounts/([^/]+?)/change\\-log(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ads/google/accounts/(?<nxtPid>[^/]+?)/change\\-log(?:/)?$"
+    },
+    {
+      "page": "/api/social/ads/google/accounts/[id]/exclude-term",
+      "regex": "^/api/social/ads/google/accounts/([^/]+?)/exclude\\-term(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ads/google/accounts/(?<nxtPid>[^/]+?)/exclude\\-term(?:/)?$"
+    },
+    {
+      "page": "/api/social/ads/google/accounts/[id]/report",
+      "regex": "^/api/social/ads/google/accounts/([^/]+?)/report(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ads/google/accounts/(?<nxtPid>[^/]+?)/report(?:/)?$"
+    },
+    {
+      "page": "/api/social/ads/google/accounts/[id]/status",
+      "regex": "^/api/social/ads/google/accounts/([^/]+?)/status(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ads/google/accounts/(?<nxtPid>[^/]+?)/status(?:/)?$"
+    },
+    {
       "page": "/api/social/ai/actions/[id]/approve",
       "regex": "^/api/social/ai/actions/([^/]+?)/approve(?:/)?$",
       "routeKeys": {
@@ -176,6 +314,62 @@
       "namedRegex": "^/api/social/ai/actions/(?<nxtPid>[^/]+?)/reject(?:/)?$"
     },
     {
+      "page": "/api/social/ai/campaign-themes/[id]",
+      "regex": "^/api/social/ai/campaign\\-themes/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ai/campaign\\-themes/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/consents/[id]",
+      "regex": "^/api/social/ai/media/consents/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ai/media/consents/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/consents/[id]/recording",
+      "regex": "^/api/social/ai/media/consents/([^/]+?)/recording(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ai/media/consents/(?<nxtPid>[^/]+?)/recording(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/voices/[id]/recording",
+      "regex": "^/api/social/ai/media/voices/([^/]+?)/recording(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ai/media/voices/(?<nxtPid>[^/]+?)/recording(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/voices/[id]/speech",
+      "regex": "^/api/social/ai/media/voices/([^/]+?)/speech(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ai/media/voices/(?<nxtPid>[^/]+?)/speech(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/[id]",
+      "regex": "^/api/social/ai/media/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ai/media/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/[id]/file",
+      "regex": "^/api/social/ai/media/([^/]+?)/file(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ai/media/(?<nxtPid>[^/]+?)/file(?:/)?$"
+    },
+    {
       "page": "/api/social/ai/threads/[id]",
       "regex": "^/api/social/ai/threads/([^/]+?)(?:/)?$",
       "routeKeys": {
@@ -190,6 +384,55 @@
         "nxtPid": "nxtPid"
       },
       "namedRegex": "^/api/social/ai/threads/(?<nxtPid>[^/]+?)/messages(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/writing-rules/[id]",
+      "regex": "^/api/social/ai/writing\\-rules/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ai/writing\\-rules/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/competitors/[id]",
+      "regex": "^/api/social/ai\\-team/competitors/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/ai\\-team/competitors/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/posts/[group]",
+      "regex": "^/api/social/ai\\-team/posts/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPgroup": "nxtPgroup"
+      },
+      "namedRegex": "^/api/social/ai\\-team/posts/(?<nxtPgroup>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/posts/[group]/slides/[n]",
+      "regex": "^/api/social/ai\\-team/posts/([^/]+?)/slides/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPgroup": "nxtPgroup",
+        "nxtPn": "nxtPn"
+      },
+      "namedRegex": "^/api/social/ai\\-team/posts/(?<nxtPgroup>[^/]+?)/slides/(?<nxtPn>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/posts/[group]/stop",
+      "regex": "^/api/social/ai\\-team/posts/([^/]+?)/stop(?:/)?$",
+      "routeKeys": {
+        "nxtPgroup": "nxtPgroup"
+      },
+      "namedRegex": "^/api/social/ai\\-team/posts/(?<nxtPgroup>[^/]+?)/stop(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/posts/[group]/use",
+      "regex": "^/api/social/ai\\-team/posts/([^/]+?)/use(?:/)?$",
+      "routeKeys": {
+        "nxtPgroup": "nxtPgroup"
+      },
+      "namedRegex": "^/api/social/ai\\-team/posts/(?<nxtPgroup>[^/]+?)/use(?:/)?$"
     },
     {
       "page": "/api/social/analytics/competitors/[id]/summary",
@@ -240,12 +483,97 @@
       "namedRegex": "^/api/social/bio\\-pages/(?<nxtPid>[^/]+?)(?:/)?$"
     },
     {
+      "page": "/api/social/client-chat/[clientId]",
+      "regex": "^/api/social/client\\-chat/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPclientId": "nxtPclientId"
+      },
+      "namedRegex": "^/api/social/client\\-chat/(?<nxtPclientId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/client-chat/[clientId]/files",
+      "regex": "^/api/social/client\\-chat/([^/]+?)/files(?:/)?$",
+      "routeKeys": {
+        "nxtPclientId": "nxtPclientId"
+      },
+      "namedRegex": "^/api/social/client\\-chat/(?<nxtPclientId>[^/]+?)/files(?:/)?$"
+    },
+    {
+      "page": "/api/social/client-chat/[clientId]/files/[messageId]/[index]",
+      "regex": "^/api/social/client\\-chat/([^/]+?)/files/([^/]+?)/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPclientId": "nxtPclientId",
+        "nxtPmessageId": "nxtPmessageId",
+        "nxtPindex": "nxtPindex"
+      },
+      "namedRegex": "^/api/social/client\\-chat/(?<nxtPclientId>[^/]+?)/files/(?<nxtPmessageId>[^/]+?)/(?<nxtPindex>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/client-chat/[clientId]/notes",
+      "regex": "^/api/social/client\\-chat/([^/]+?)/notes(?:/)?$",
+      "routeKeys": {
+        "nxtPclientId": "nxtPclientId"
+      },
+      "namedRegex": "^/api/social/client\\-chat/(?<nxtPclientId>[^/]+?)/notes(?:/)?$"
+    },
+    {
+      "page": "/api/social/client-chat/[clientId]/notes/files",
+      "regex": "^/api/social/client\\-chat/([^/]+?)/notes/files(?:/)?$",
+      "routeKeys": {
+        "nxtPclientId": "nxtPclientId"
+      },
+      "namedRegex": "^/api/social/client\\-chat/(?<nxtPclientId>[^/]+?)/notes/files(?:/)?$"
+    },
+    {
+      "page": "/api/social/client-chat/[clientId]/notes/files/[messageId]/[index]",
+      "regex": "^/api/social/client\\-chat/([^/]+?)/notes/files/([^/]+?)/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPclientId": "nxtPclientId",
+        "nxtPmessageId": "nxtPmessageId",
+        "nxtPindex": "nxtPindex"
+      },
+      "namedRegex": "^/api/social/client\\-chat/(?<nxtPclientId>[^/]+?)/notes/files/(?<nxtPmessageId>[^/]+?)/(?<nxtPindex>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/client-chat/[clientId]/notes/messages/[messageId]",
+      "regex": "^/api/social/client\\-chat/([^/]+?)/notes/messages/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPclientId": "nxtPclientId",
+        "nxtPmessageId": "nxtPmessageId"
+      },
+      "namedRegex": "^/api/social/client\\-chat/(?<nxtPclientId>[^/]+?)/notes/messages/(?<nxtPmessageId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/client-chat/[clientId]/notes/read",
+      "regex": "^/api/social/client\\-chat/([^/]+?)/notes/read(?:/)?$",
+      "routeKeys": {
+        "nxtPclientId": "nxtPclientId"
+      },
+      "namedRegex": "^/api/social/client\\-chat/(?<nxtPclientId>[^/]+?)/notes/read(?:/)?$"
+    },
+    {
+      "page": "/api/social/client-chat/[clientId]/read",
+      "regex": "^/api/social/client\\-chat/([^/]+?)/read(?:/)?$",
+      "routeKeys": {
+        "nxtPclientId": "nxtPclientId"
+      },
+      "namedRegex": "^/api/social/client\\-chat/(?<nxtPclientId>[^/]+?)/read(?:/)?$"
+    },
+    {
       "page": "/api/social/clients/[id]",
       "regex": "^/api/social/clients/([^/]+?)(?:/)?$",
       "routeKeys": {
         "nxtPid": "nxtPid"
       },
       "namedRegex": "^/api/social/clients/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/clients/[id]/approval-reminders",
+      "regex": "^/api/social/clients/([^/]+?)/approval\\-reminders(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/clients/(?<nxtPid>[^/]+?)/approval\\-reminders(?:/)?$"
     },
     {
       "page": "/api/social/clients/[id]/approvers",
@@ -272,6 +600,59 @@
         "nxtPapproverId": "nxtPapproverId"
       },
       "namedRegex": "^/api/social/clients/(?<nxtPid>[^/]+?)/approvers/(?<nxtPapproverId>[^/]+?)/password(?:/)?$"
+    },
+    {
+      "page": "/api/social/clients/[id]/client-approval",
+      "regex": "^/api/social/clients/([^/]+?)/client\\-approval(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/clients/(?<nxtPid>[^/]+?)/client\\-approval(?:/)?$"
+    },
+    {
+      "page": "/api/social/clients/[id]/documents",
+      "regex": "^/api/social/clients/([^/]+?)/documents(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/clients/(?<nxtPid>[^/]+?)/documents(?:/)?$"
+    },
+    {
+      "page": "/api/social/clients/[id]/documents/[documentId]",
+      "regex": "^/api/social/clients/([^/]+?)/documents/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid",
+        "nxtPdocumentId": "nxtPdocumentId"
+      },
+      "namedRegex": "^/api/social/clients/(?<nxtPid>[^/]+?)/documents/(?<nxtPdocumentId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/clients/[id]/documents/[documentId]/send",
+      "regex": "^/api/social/clients/([^/]+?)/documents/([^/]+?)/send(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid",
+        "nxtPdocumentId": "nxtPdocumentId"
+      },
+      "namedRegex": "^/api/social/clients/(?<nxtPid>[^/]+?)/documents/(?<nxtPdocumentId>[^/]+?)/send(?:/)?$"
+    },
+    {
+      "page": "/api/social/clients/[id]/documents/[documentId]/versions",
+      "regex": "^/api/social/clients/([^/]+?)/documents/([^/]+?)/versions(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid",
+        "nxtPdocumentId": "nxtPdocumentId"
+      },
+      "namedRegex": "^/api/social/clients/(?<nxtPid>[^/]+?)/documents/(?<nxtPdocumentId>[^/]+?)/versions(?:/)?$"
+    },
+    {
+      "page": "/api/social/clients/[id]/documents/[documentId]/versions/[versionId]/file",
+      "regex": "^/api/social/clients/([^/]+?)/documents/([^/]+?)/versions/([^/]+?)/file(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid",
+        "nxtPdocumentId": "nxtPdocumentId",
+        "nxtPversionId": "nxtPversionId"
+      },
+      "namedRegex": "^/api/social/clients/(?<nxtPid>[^/]+?)/documents/(?<nxtPdocumentId>[^/]+?)/versions/(?<nxtPversionId>[^/]+?)/file(?:/)?$"
     },
     {
       "page": "/api/social/clients/[id]/magic-link",
@@ -418,12 +799,124 @@
       "namedRegex": "^/api/social/growth/content/(?<nxtPpostId>[^/]+?)/boost(?:/)?$"
     },
     {
+      "page": "/api/social/growth/creators/codes/[id]",
+      "regex": "^/api/social/growth/creators/codes/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/creators/codes/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/creators/collabs/[id]",
+      "regex": "^/api/social/growth/creators/collabs/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/creators/collabs/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/creators/collabs/[id]/codes",
+      "regex": "^/api/social/growth/creators/collabs/([^/]+?)/codes(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/creators/collabs/(?<nxtPid>[^/]+?)/codes(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/creators/collabs/[id]/deliverables",
+      "regex": "^/api/social/growth/creators/collabs/([^/]+?)/deliverables(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/creators/collabs/(?<nxtPid>[^/]+?)/deliverables(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/creators/collabs/[id]/link",
+      "regex": "^/api/social/growth/creators/collabs/([^/]+?)/link(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/creators/collabs/(?<nxtPid>[^/]+?)/link(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/creators/deliverables/[id]",
+      "regex": "^/api/social/growth/creators/deliverables/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/creators/deliverables/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/creators/deliverables/[id]/draft",
+      "regex": "^/api/social/growth/creators/deliverables/([^/]+?)/draft(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/creators/deliverables/(?<nxtPid>[^/]+?)/draft(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/creators/[id]",
+      "regex": "^/api/social/growth/creators/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/creators/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/creators/[id]/export",
+      "regex": "^/api/social/growth/creators/([^/]+?)/export(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/creators/(?<nxtPid>[^/]+?)/export(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/period-reports/[id]",
+      "regex": "^/api/social/growth/period\\-reports/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/period\\-reports/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/period-reports/[id]/approve",
+      "regex": "^/api/social/growth/period\\-reports/([^/]+?)/approve(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/period\\-reports/(?<nxtPid>[^/]+?)/approve(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/post-sales/codes/[id]",
+      "regex": "^/api/social/growth/post\\-sales/codes/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/post\\-sales/codes/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
       "page": "/api/social/growth/reports/[id]",
       "regex": "^/api/social/growth/reports/([^/]+?)(?:/)?$",
       "routeKeys": {
         "nxtPid": "nxtPid"
       },
       "namedRegex": "^/api/social/growth/reports/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/reports/[id]/send",
+      "regex": "^/api/social/growth/reports/([^/]+?)/send(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/reports/(?<nxtPid>[^/]+?)/send(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/review-card/[id]",
+      "regex": "^/api/social/growth/review\\-card/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/growth/review\\-card/(?<nxtPid>[^/]+?)(?:/)?$"
     },
     {
       "page": "/api/social/growth/tasks/[id]",
@@ -450,6 +943,14 @@
       "namedRegex": "^/api/social/hashtag\\-groups/(?<nxtPid>[^/]+?)(?:/)?$"
     },
     {
+      "page": "/api/social/inbox/auto-replies/rules/[id]",
+      "regex": "^/api/social/inbox/auto\\-replies/rules/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/inbox/auto\\-replies/rules/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
       "page": "/api/social/inbox/[id]",
       "regex": "^/api/social/inbox/([^/]+?)(?:/)?$",
       "routeKeys": {
@@ -458,12 +959,36 @@
       "namedRegex": "^/api/social/inbox/(?<nxtPid>[^/]+?)(?:/)?$"
     },
     {
+      "page": "/api/social/inbox/[id]/ad-source",
+      "regex": "^/api/social/inbox/([^/]+?)/ad\\-source(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/inbox/(?<nxtPid>[^/]+?)/ad\\-source(?:/)?$"
+    },
+    {
+      "page": "/api/social/inbox/[id]/files",
+      "regex": "^/api/social/inbox/([^/]+?)/files(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/inbox/(?<nxtPid>[^/]+?)/files(?:/)?$"
+    },
+    {
       "page": "/api/social/inbox/[id]/hide",
       "regex": "^/api/social/inbox/([^/]+?)/hide(?:/)?$",
       "routeKeys": {
         "nxtPid": "nxtPid"
       },
       "namedRegex": "^/api/social/inbox/(?<nxtPid>[^/]+?)/hide(?:/)?$"
+    },
+    {
+      "page": "/api/social/inbox/[id]/notes",
+      "regex": "^/api/social/inbox/([^/]+?)/notes(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/inbox/(?<nxtPid>[^/]+?)/notes(?:/)?$"
     },
     {
       "page": "/api/social/inbox/[id]/remove",
@@ -490,6 +1015,14 @@
       "namedRegex": "^/api/social/inbox/(?<nxtPid>[^/]+?)/triage(?:/)?$"
     },
     {
+      "page": "/api/social/inbox/[id]/visitor",
+      "regex": "^/api/social/inbox/([^/]+?)/visitor(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/inbox/(?<nxtPid>[^/]+?)/visitor(?:/)?$"
+    },
+    {
       "page": "/api/social/integrations/callback/[provider]",
       "regex": "^/api/social/integrations/callback/([^/]+?)(?:/)?$",
       "routeKeys": {
@@ -512,6 +1045,30 @@
         "nxtPid": "nxtPid"
       },
       "namedRegex": "^/api/social/integrations/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/integrations/[id]/boards",
+      "regex": "^/api/social/integrations/([^/]+?)/boards(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/integrations/(?<nxtPid>[^/]+?)/boards(?:/)?$"
+    },
+    {
+      "page": "/api/social/integrations/[id]/instagram-audio",
+      "regex": "^/api/social/integrations/([^/]+?)/instagram\\-audio(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/integrations/(?<nxtPid>[^/]+?)/instagram\\-audio(?:/)?$"
+    },
+    {
+      "page": "/api/social/integrations/[id]/instagram-location",
+      "regex": "^/api/social/integrations/([^/]+?)/instagram\\-location(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/integrations/(?<nxtPid>[^/]+?)/instagram\\-location(?:/)?$"
     },
     {
       "page": "/api/social/leads/[id]",
@@ -610,6 +1167,30 @@
       "namedRegex": "^/api/social/posts/(?<nxtPgroup>[^/]+?)/approval(?:/)?$"
     },
     {
+      "page": "/api/social/posts/[group]/changes",
+      "regex": "^/api/social/posts/([^/]+?)/changes(?:/)?$",
+      "routeKeys": {
+        "nxtPgroup": "nxtPgroup"
+      },
+      "namedRegex": "^/api/social/posts/(?<nxtPgroup>[^/]+?)/changes(?:/)?$"
+    },
+    {
+      "page": "/api/social/posts/[group]/retry",
+      "regex": "^/api/social/posts/([^/]+?)/retry(?:/)?$",
+      "routeKeys": {
+        "nxtPgroup": "nxtPgroup"
+      },
+      "namedRegex": "^/api/social/posts/(?<nxtPgroup>[^/]+?)/retry(?:/)?$"
+    },
+    {
+      "page": "/api/social/reports/[id]/send",
+      "regex": "^/api/social/reports/([^/]+?)/send(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/reports/(?<nxtPid>[^/]+?)/send(?:/)?$"
+    },
+    {
       "page": "/api/social/saved-replies/[id]",
       "regex": "^/api/social/saved\\-replies/([^/]+?)(?:/)?$",
       "routeKeys": {
@@ -624,6 +1205,14 @@
         "nxtPid": "nxtPid"
       },
       "namedRegex": "^/api/social/sets/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/settings/data-deletion/[id]",
+      "regex": "^/api/social/settings/data\\-deletion/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/settings/data\\-deletion/(?<nxtPid>[^/]+?)(?:/)?$"
     },
     {
       "page": "/api/social/signatures/[id]",
@@ -642,6 +1231,73 @@
       "namedRegex": "^/api/social/tags/(?<nxtPid>[^/]+?)(?:/)?$"
     },
     {
+      "page": "/api/social/team-chat/[chatId]",
+      "regex": "^/api/social/team\\-chat/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPchatId": "nxtPchatId"
+      },
+      "namedRegex": "^/api/social/team\\-chat/(?<nxtPchatId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/team-chat/[chatId]/files",
+      "regex": "^/api/social/team\\-chat/([^/]+?)/files(?:/)?$",
+      "routeKeys": {
+        "nxtPchatId": "nxtPchatId"
+      },
+      "namedRegex": "^/api/social/team\\-chat/(?<nxtPchatId>[^/]+?)/files(?:/)?$"
+    },
+    {
+      "page": "/api/social/team-chat/[chatId]/files/[messageId]/[index]",
+      "regex": "^/api/social/team\\-chat/([^/]+?)/files/([^/]+?)/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPchatId": "nxtPchatId",
+        "nxtPmessageId": "nxtPmessageId",
+        "nxtPindex": "nxtPindex"
+      },
+      "namedRegex": "^/api/social/team\\-chat/(?<nxtPchatId>[^/]+?)/files/(?<nxtPmessageId>[^/]+?)/(?<nxtPindex>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/team-chat/[chatId]/messages/[messageId]",
+      "regex": "^/api/social/team\\-chat/([^/]+?)/messages/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPchatId": "nxtPchatId",
+        "nxtPmessageId": "nxtPmessageId"
+      },
+      "namedRegex": "^/api/social/team\\-chat/(?<nxtPchatId>[^/]+?)/messages/(?<nxtPmessageId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/team-chat/[chatId]/read",
+      "regex": "^/api/social/team\\-chat/([^/]+?)/read(?:/)?$",
+      "routeKeys": {
+        "nxtPchatId": "nxtPchatId"
+      },
+      "namedRegex": "^/api/social/team\\-chat/(?<nxtPchatId>[^/]+?)/read(?:/)?$"
+    },
+    {
+      "page": "/api/social/trends/accounts/[id]",
+      "regex": "^/api/social/trends/accounts/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/trends/accounts/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/trends/feeds/[id]",
+      "regex": "^/api/social/trends/feeds/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/trends/feeds/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/trends/[id]",
+      "regex": "^/api/social/trends/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/trends/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
       "page": "/api/social/webhooks/[id]",
       "regex": "^/api/social/webhooks/([^/]+?)(?:/)?$",
       "routeKeys": {
@@ -656,6 +1312,22 @@
         "nxtPid": "nxtPid"
       },
       "namedRegex": "^/api/social/webhooks/(?<nxtPid>[^/]+?)/test(?:/)?$"
+    },
+    {
+      "page": "/api/social/website-chat/[id]",
+      "regex": "^/api/social/website\\-chat/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/website\\-chat/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/social/website-chat/[id]/key",
+      "regex": "^/api/social/website\\-chat/([^/]+?)/key(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/social/website\\-chat/(?<nxtPid>[^/]+?)/key(?:/)?$"
     },
     {
       "page": "/api/social/whatsapp/auto-replies/[id]",
@@ -722,12 +1394,76 @@
       "namedRegex": "^/api/team/members/(?<nxtPid>[^/]+?)/clients(?:/)?$"
     },
     {
+      "page": "/api/v1/ops/clients/[customerId]",
+      "regex": "^/api/v1/ops/clients/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPcustomerId": "nxtPcustomerId"
+      },
+      "namedRegex": "^/api/v1/ops/clients/(?<nxtPcustomerId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/clients/[customerId]/link",
+      "regex": "^/api/v1/ops/clients/([^/]+?)/link(?:/)?$",
+      "routeKeys": {
+        "nxtPcustomerId": "nxtPcustomerId"
+      },
+      "namedRegex": "^/api/v1/ops/clients/(?<nxtPcustomerId>[^/]+?)/link(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/clients/[customerId]/metrics",
+      "regex": "^/api/v1/ops/clients/([^/]+?)/metrics(?:/)?$",
+      "routeKeys": {
+        "nxtPcustomerId": "nxtPcustomerId"
+      },
+      "namedRegex": "^/api/v1/ops/clients/(?<nxtPcustomerId>[^/]+?)/metrics(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/clients/[customerId]/posts",
+      "regex": "^/api/v1/ops/clients/([^/]+?)/posts(?:/)?$",
+      "routeKeys": {
+        "nxtPcustomerId": "nxtPcustomerId"
+      },
+      "namedRegex": "^/api/v1/ops/clients/(?<nxtPcustomerId>[^/]+?)/posts(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/clients/[customerId]/whatsapp/messages",
+      "regex": "^/api/v1/ops/clients/([^/]+?)/whatsapp/messages(?:/)?$",
+      "routeKeys": {
+        "nxtPcustomerId": "nxtPcustomerId"
+      },
+      "namedRegex": "^/api/v1/ops/clients/(?<nxtPcustomerId>[^/]+?)/whatsapp/messages(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/clients/[customerId]/whatsapp/thread",
+      "regex": "^/api/v1/ops/clients/([^/]+?)/whatsapp/thread(?:/)?$",
+      "routeKeys": {
+        "nxtPcustomerId": "nxtPcustomerId"
+      },
+      "namedRegex": "^/api/v1/ops/clients/(?<nxtPcustomerId>[^/]+?)/whatsapp/thread(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/portal-requests/[id]",
+      "regex": "^/api/v1/ops/portal\\-requests/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/v1/ops/portal\\-requests/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
       "page": "/b/[slug]",
       "regex": "^/b/([^/]+?)(?:/)?$",
       "routeKeys": {
         "nxtPslug": "nxtPslug"
       },
       "namedRegex": "^/b/(?<nxtPslug>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/bi/[id]",
+      "regex": "^/bi/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/bi/(?<nxtPid>[^/]+?)(?:/)?$"
     },
     {
       "page": "/bl/[id]",
@@ -784,6 +1520,14 @@
         "nxtPcode": "nxtPcode"
       },
       "namedRegex": "^/l/(?<nxtPcode>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/portal/content/documents/[documentId]",
+      "regex": "^/portal/content/documents/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPdocumentId": "nxtPdocumentId"
+      },
+      "namedRegex": "^/portal/content/documents/(?<nxtPdocumentId>[^/]+?)(?:/)?$"
     }
   ],
   "staticRoutes": [
@@ -836,6 +1580,12 @@
       "namedRegex": "^/api/approver/channels(?:/)?$"
     },
     {
+      "page": "/api/approver/posts/approve-many",
+      "regex": "^/api/approver/posts/approve\\-many(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/approver/posts/approve\\-many(?:/)?$"
+    },
+    {
       "page": "/api/approver/verify",
       "regex": "^/api/approver/verify(?:/)?$",
       "routeKeys": {},
@@ -870,6 +1620,12 @@
       "regex": "^/api/auth/register(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/auth/register(?:/)?$"
+    },
+    {
+      "page": "/api/auth/sso",
+      "regex": "^/api/auth/sso(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/auth/sso(?:/)?$"
     },
     {
       "page": "/api/caddy/ask",
@@ -944,10 +1700,52 @@
       "namedRegex": "^/api/portal/brand/media(?:/)?$"
     },
     {
+      "page": "/api/portal/channels/pages",
+      "regex": "^/api/portal/channels/pages(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/portal/channels/pages(?:/)?$"
+    },
+    {
+      "page": "/api/portal/chat",
+      "regex": "^/api/portal/chat(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/portal/chat(?:/)?$"
+    },
+    {
+      "page": "/api/portal/chat/files",
+      "regex": "^/api/portal/chat/files(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/portal/chat/files(?:/)?$"
+    },
+    {
+      "page": "/api/portal/chat/read",
+      "regex": "^/api/portal/chat/read(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/portal/chat/read(?:/)?$"
+    },
+    {
+      "page": "/api/portal/chat/unread",
+      "regex": "^/api/portal/chat/unread(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/portal/chat/unread(?:/)?$"
+    },
+    {
+      "page": "/api/portal/content",
+      "regex": "^/api/portal/content(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/portal/content(?:/)?$"
+    },
+    {
       "page": "/api/portal/content/request-post",
       "regex": "^/api/portal/content/request\\-post(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/portal/content/request\\-post(?:/)?$"
+    },
+    {
+      "page": "/api/portal/documents",
+      "regex": "^/api/portal/documents(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/portal/documents(?:/)?$"
     },
     {
       "page": "/api/portal/growth",
@@ -1076,6 +1874,18 @@
       "namedRegex": "^/api/portal/whatsapp/templates/send(?:/)?$"
     },
     {
+      "page": "/api/public/website-chat/conversations",
+      "regex": "^/api/public/website\\-chat/conversations(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/public/website\\-chat/conversations(?:/)?$"
+    },
+    {
+      "page": "/api/public/website-chat/status",
+      "regex": "^/api/public/website\\-chat/status(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/public/website\\-chat/status(?:/)?$"
+    },
+    {
       "page": "/api/social/ads/accounts",
       "regex": "^/api/social/ads/accounts(?:/)?$",
       "routeKeys": {},
@@ -1160,10 +1970,22 @@
       "namedRegex": "^/api/social/ai/brand\\-kit(?:/)?$"
     },
     {
+      "page": "/api/social/ai/brand-kit/research",
+      "regex": "^/api/social/ai/brand\\-kit/research(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/brand\\-kit/research(?:/)?$"
+    },
+    {
       "page": "/api/social/ai/branded-template",
       "regex": "^/api/social/ai/branded\\-template(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/social/ai/branded\\-template(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/campaign-themes",
+      "regex": "^/api/social/ai/campaign\\-themes(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/campaign\\-themes(?:/)?$"
     },
     {
       "page": "/api/social/ai/competitor",
@@ -1182,6 +2004,66 @@
       "regex": "^/api/social/ai/image(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/social/ai/image(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media",
+      "regex": "^/api/social/ai/media(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/media(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/clip",
+      "regex": "^/api/social/ai/media/clip(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/media/clip(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/consents",
+      "regex": "^/api/social/ai/media/consents(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/media/consents(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/limit",
+      "regex": "^/api/social/ai/media/limit(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/media/limit(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/save",
+      "regex": "^/api/social/ai/media/save(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/media/save(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/voice",
+      "regex": "^/api/social/ai/media/voice(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/media/voice(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/media/voices",
+      "regex": "^/api/social/ai/media/voices(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/media/voices(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/post-helper",
+      "regex": "^/api/social/ai/post\\-helper(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/post\\-helper(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/post-helper/ask",
+      "regex": "^/api/social/ai/post\\-helper/ask(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/post\\-helper/ask(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai/post-helper/work",
+      "regex": "^/api/social/ai/post\\-helper/work(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/post\\-helper/work(?:/)?$"
     },
     {
       "page": "/api/social/ai/posts",
@@ -1232,6 +2114,66 @@
       "namedRegex": "^/api/social/ai/weekly\\-plan(?:/)?$"
     },
     {
+      "page": "/api/social/ai/writing-rules",
+      "regex": "^/api/social/ai/writing\\-rules(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai/writing\\-rules(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team",
+      "regex": "^/api/social/ai\\-team(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai\\-team(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/competitors",
+      "regex": "^/api/social/ai\\-team/competitors(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai\\-team/competitors(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/make",
+      "regex": "^/api/social/ai\\-team/make(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai\\-team/make(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/message",
+      "regex": "^/api/social/ai\\-team/message(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai\\-team/message(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/prompts",
+      "regex": "^/api/social/ai\\-team/prompts(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai\\-team/prompts(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/research",
+      "regex": "^/api/social/ai\\-team/research(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai\\-team/research(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/review",
+      "regex": "^/api/social/ai\\-team/review(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai\\-team/review(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/switch",
+      "regex": "^/api/social/ai\\-team/switch(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai\\-team/switch(?:/)?$"
+    },
+    {
+      "page": "/api/social/ai-team/work",
+      "regex": "^/api/social/ai\\-team/work(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ai\\-team/work(?:/)?$"
+    },
+    {
       "page": "/api/social/analytics",
       "regex": "^/api/social/analytics(?:/)?$",
       "routeKeys": {},
@@ -1254,6 +2196,18 @@
       "regex": "^/api/social/analytics/competitors(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/social/analytics/competitors(?:/)?$"
+    },
+    {
+      "page": "/api/social/analytics/meta-access",
+      "regex": "^/api/social/analytics/meta\\-access(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/analytics/meta\\-access(?:/)?$"
+    },
+    {
+      "page": "/api/social/analytics/pinterest",
+      "regex": "^/api/social/analytics/pinterest(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/analytics/pinterest(?:/)?$"
     },
     {
       "page": "/api/social/analytics/sync",
@@ -1284,6 +2238,12 @@
       "regex": "^/api/social/bio\\-pages(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/social/bio\\-pages(?:/)?$"
+    },
+    {
+      "page": "/api/social/client-chat",
+      "regex": "^/api/social/client\\-chat(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/client\\-chat(?:/)?$"
     },
     {
       "page": "/api/social/client-scope",
@@ -1358,6 +2318,12 @@
       "namedRegex": "^/api/social/google\\-sheets/refresh(?:/)?$"
     },
     {
+      "page": "/api/social/growth/ad-advice",
+      "regex": "^/api/social/growth/ad\\-advice(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/ad\\-advice(?:/)?$"
+    },
+    {
       "page": "/api/social/growth/ad-plan",
       "regex": "^/api/social/growth/ad\\-plan(?:/)?$",
       "routeKeys": {},
@@ -1400,10 +2366,28 @@
       "namedRegex": "^/api/social/growth/content\\-sheet(?:/)?$"
     },
     {
+      "page": "/api/social/growth/content-sheet/drafts",
+      "regex": "^/api/social/growth/content\\-sheet/drafts(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/content\\-sheet/drafts(?:/)?$"
+    },
+    {
       "page": "/api/social/growth/content-sheet/options",
       "regex": "^/api/social/growth/content\\-sheet/options(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/social/growth/content\\-sheet/options(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/creators",
+      "regex": "^/api/social/growth/creators(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/creators(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/creators/search",
+      "regex": "^/api/social/growth/creators/search(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/creators/search(?:/)?$"
     },
     {
       "page": "/api/social/growth/ga4",
@@ -1448,10 +2432,94 @@
       "namedRegex": "^/api/social/growth/overview(?:/)?$"
     },
     {
+      "page": "/api/social/growth/period-reports",
+      "regex": "^/api/social/growth/period\\-reports(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/period\\-reports(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/post-sales",
+      "regex": "^/api/social/growth/post\\-sales(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/post\\-sales(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/post-sales/codes",
+      "regex": "^/api/social/growth/post\\-sales/codes(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/post\\-sales/codes(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/post-sales/links",
+      "regex": "^/api/social/growth/post\\-sales/links(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/post\\-sales/links(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/post-sales/refresh",
+      "regex": "^/api/social/growth/post\\-sales/refresh(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/post\\-sales/refresh(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/post-sales/settings",
+      "regex": "^/api/social/growth/post\\-sales/settings(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/post\\-sales/settings(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/product-post",
+      "regex": "^/api/social/growth/product\\-post(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/product\\-post(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/product-post/preview",
+      "regex": "^/api/social/growth/product\\-post/preview(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/product\\-post/preview(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/product-post/products",
+      "regex": "^/api/social/growth/product\\-post/products(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/product\\-post/products(?:/)?$"
+    },
+    {
       "page": "/api/social/growth/reports",
       "regex": "^/api/social/growth/reports(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/social/growth/reports(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/review-card",
+      "regex": "^/api/social/growth/review\\-card(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/review\\-card(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/review-card/inbox",
+      "regex": "^/api/social/growth/review\\-card/inbox(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/review\\-card/inbox(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/review-card/link",
+      "regex": "^/api/social/growth/review\\-card/link(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/review\\-card/link(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/review-card/preview",
+      "regex": "^/api/social/growth/review\\-card/preview(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/review\\-card/preview(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/review-card/qr",
+      "regex": "^/api/social/growth/review\\-card/qr(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/review\\-card/qr(?:/)?$"
     },
     {
       "page": "/api/social/growth/settings",
@@ -1464,6 +2532,18 @@
       "regex": "^/api/social/growth/shopify(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/social/growth/shopify(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/shopify/customers",
+      "regex": "^/api/social/growth/shopify/customers(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/shopify/customers(?:/)?$"
+    },
+    {
+      "page": "/api/social/growth/shopify/insights",
+      "regex": "^/api/social/growth/shopify/insights(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/growth/shopify/insights(?:/)?$"
     },
     {
       "page": "/api/social/growth/shopify/oauth/callback",
@@ -1544,10 +2624,52 @@
       "namedRegex": "^/api/social/inbox(?:/)?$"
     },
     {
+      "page": "/api/social/inbox/auto-replies",
+      "regex": "^/api/social/inbox/auto\\-replies(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/inbox/auto\\-replies(?:/)?$"
+    },
+    {
+      "page": "/api/social/inbox/auto-replies/rules",
+      "regex": "^/api/social/inbox/auto\\-replies/rules(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/inbox/auto\\-replies/rules(?:/)?$"
+    },
+    {
+      "page": "/api/social/inbox/auto-replies/test",
+      "regex": "^/api/social/inbox/auto\\-replies/test(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/inbox/auto\\-replies/test(?:/)?$"
+    },
+    {
+      "page": "/api/social/inbox/bulk",
+      "regex": "^/api/social/inbox/bulk(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/inbox/bulk(?:/)?$"
+    },
+    {
       "page": "/api/social/inbox/members",
       "regex": "^/api/social/inbox/members(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/social/inbox/members(?:/)?$"
+    },
+    {
+      "page": "/api/social/inbox/report",
+      "regex": "^/api/social/inbox/report(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/inbox/report(?:/)?$"
+    },
+    {
+      "page": "/api/social/inbox/summary",
+      "regex": "^/api/social/inbox/summary(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/inbox/summary(?:/)?$"
+    },
+    {
+      "page": "/api/social/insights",
+      "regex": "^/api/social/insights(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/insights(?:/)?$"
     },
     {
       "page": "/api/social/integrations",
@@ -1578,6 +2700,12 @@
       "regex": "^/api/social/media(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/social/media(?:/)?$"
+    },
+    {
+      "page": "/api/social/meta/events",
+      "regex": "^/api/social/meta/events(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/meta/events(?:/)?$"
     },
     {
       "page": "/api/social/meta/webhooks",
@@ -1616,6 +2744,18 @@
       "namedRegex": "^/api/social/ops/services(?:/)?$"
     },
     {
+      "page": "/api/social/ops-portal",
+      "regex": "^/api/social/ops\\-portal(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ops\\-portal(?:/)?$"
+    },
+    {
+      "page": "/api/social/ops-portal/rotate",
+      "regex": "^/api/social/ops\\-portal/rotate(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/ops\\-portal/rotate(?:/)?$"
+    },
+    {
       "page": "/api/social/overview",
       "regex": "^/api/social/overview(?:/)?$",
       "routeKeys": {},
@@ -1652,6 +2792,18 @@
       "namedRegex": "^/api/social/posts/csv/preview(?:/)?$"
     },
     {
+      "page": "/api/social/posts/grid",
+      "regex": "^/api/social/posts/grid(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/posts/grid(?:/)?$"
+    },
+    {
+      "page": "/api/social/posts/send-to-client",
+      "regex": "^/api/social/posts/send\\-to\\-client(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/posts/send\\-to\\-client(?:/)?$"
+    },
+    {
       "page": "/api/social/reports",
       "regex": "^/api/social/reports(?:/)?$",
       "routeKeys": {},
@@ -1676,6 +2828,12 @@
       "namedRegex": "^/api/social/settings/custom\\-domain(?:/)?$"
     },
     {
+      "page": "/api/social/settings/data-deletion",
+      "regex": "^/api/social/settings/data\\-deletion(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/settings/data\\-deletion(?:/)?$"
+    },
+    {
       "page": "/api/social/short-links",
       "regex": "^/api/social/short\\-links(?:/)?$",
       "routeKeys": {},
@@ -1694,10 +2852,76 @@
       "namedRegex": "^/api/social/tags(?:/)?$"
     },
     {
+      "page": "/api/social/team-chat",
+      "regex": "^/api/social/team\\-chat(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/team\\-chat(?:/)?$"
+    },
+    {
+      "page": "/api/social/team-chat/unread",
+      "regex": "^/api/social/team\\-chat/unread(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/team\\-chat/unread(?:/)?$"
+    },
+    {
+      "page": "/api/social/trends",
+      "regex": "^/api/social/trends(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/trends(?:/)?$"
+    },
+    {
+      "page": "/api/social/trends/accounts",
+      "regex": "^/api/social/trends/accounts(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/trends/accounts(?:/)?$"
+    },
+    {
+      "page": "/api/social/trends/drafts",
+      "regex": "^/api/social/trends/drafts(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/trends/drafts(?:/)?$"
+    },
+    {
+      "page": "/api/social/trends/feeds",
+      "regex": "^/api/social/trends/feeds(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/trends/feeds(?:/)?$"
+    },
+    {
+      "page": "/api/social/trends/ideas",
+      "regex": "^/api/social/trends/ideas(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/trends/ideas(?:/)?$"
+    },
+    {
+      "page": "/api/social/trends/reels",
+      "regex": "^/api/social/trends/reels(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/trends/reels(?:/)?$"
+    },
+    {
+      "page": "/api/social/trends/reels/version",
+      "regex": "^/api/social/trends/reels/version(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/trends/reels/version(?:/)?$"
+    },
+    {
+      "page": "/api/social/trends/youtube",
+      "regex": "^/api/social/trends/youtube(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/trends/youtube(?:/)?$"
+    },
+    {
       "page": "/api/social/webhooks",
       "regex": "^/api/social/webhooks(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/social/webhooks(?:/)?$"
+    },
+    {
+      "page": "/api/social/website-chat",
+      "regex": "^/api/social/website\\-chat(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/website\\-chat(?:/)?$"
     },
     {
       "page": "/api/social/whatsapp",
@@ -1722,6 +2946,12 @@
       "regex": "^/api/social/whatsapp/auto\\-replies(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/social/whatsapp/auto\\-replies(?:/)?$"
+    },
+    {
+      "page": "/api/social/whatsapp/auto-replies/switch",
+      "regex": "^/api/social/whatsapp/auto\\-replies/switch(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/social/whatsapp/auto\\-replies/switch(?:/)?$"
     },
     {
       "page": "/api/social/whatsapp/broadcasts",
@@ -1826,6 +3056,54 @@
       "namedRegex": "^/api/v1/leads(?:/)?$"
     },
     {
+      "page": "/api/v1/ops/clients",
+      "regex": "^/api/v1/ops/clients(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v1/ops/clients(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/desk",
+      "regex": "^/api/v1/ops/desk(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v1/ops/desk(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/ping",
+      "regex": "^/api/v1/ops/ping(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v1/ops/ping(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/portal-requests",
+      "regex": "^/api/v1/ops/portal\\-requests(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v1/ops/portal\\-requests(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/sso",
+      "regex": "^/api/v1/ops/sso(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v1/ops/sso(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/tasks",
+      "regex": "^/api/v1/ops/tasks(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v1/ops/tasks(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/test-webhook",
+      "regex": "^/api/v1/ops/test\\-webhook(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v1/ops/test\\-webhook(?:/)?$"
+    },
+    {
+      "page": "/api/v1/ops/whatsapp/templates",
+      "regex": "^/api/v1/ops/whatsapp/templates(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v1/ops/whatsapp/templates(?:/)?$"
+    },
+    {
       "page": "/api/v1/posts",
       "regex": "^/api/v1/posts(?:/)?$",
       "routeKeys": {},
@@ -1880,6 +3158,12 @@
       "namedRegex": "^/approver/portal(?:/)?$"
     },
     {
+      "page": "/approver/verify",
+      "regex": "^/approver/verify(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/approver/verify(?:/)?$"
+    },
+    {
       "page": "/client/set-password",
       "regex": "^/client/set\\-password(?:/)?$",
       "routeKeys": {},
@@ -1908,6 +3192,18 @@
       "regex": "^/dashboard/social/ai(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/dashboard/social/ai(?:/)?$"
+    },
+    {
+      "page": "/dashboard/social/ai/video",
+      "regex": "^/dashboard/social/ai/video(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/dashboard/social/ai/video(?:/)?$"
+    },
+    {
+      "page": "/dashboard/social/ai-team",
+      "regex": "^/dashboard/social/ai\\-team(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/dashboard/social/ai\\-team(?:/)?$"
     },
     {
       "page": "/dashboard/social/analytics",
@@ -1952,6 +3248,12 @@
       "namedRegex": "^/dashboard/social/channels(?:/)?$"
     },
     {
+      "page": "/dashboard/social/client-chat",
+      "regex": "^/dashboard/social/client\\-chat(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/dashboard/social/client\\-chat(?:/)?$"
+    },
+    {
       "page": "/dashboard/social/clients",
       "regex": "^/dashboard/social/clients(?:/)?$",
       "routeKeys": {},
@@ -1974,6 +3276,12 @@
       "regex": "^/dashboard/social/inbox(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/dashboard/social/inbox(?:/)?$"
+    },
+    {
+      "page": "/dashboard/social/insights",
+      "regex": "^/dashboard/social/insights(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/dashboard/social/insights(?:/)?$"
     },
     {
       "page": "/dashboard/social/leads",
@@ -2010,6 +3318,12 @@
       "regex": "^/dashboard/social/settings(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/dashboard/social/settings(?:/)?$"
+    },
+    {
+      "page": "/dashboard/social/trends",
+      "regex": "^/dashboard/social/trends(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/dashboard/social/trends(?:/)?$"
     },
     {
       "page": "/dashboard/social/whatsapp",
@@ -2094,6 +3408,12 @@
       "regex": "^/portal/channels(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/portal/channels(?:/)?$"
+    },
+    {
+      "page": "/portal/chat",
+      "regex": "^/portal/chat(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/portal/chat(?:/)?$"
     },
     {
       "page": "/portal/content",

@@ -1,0 +1,3 @@
+{
+  "/api/public/website-chat/conversations/[id]/end/route": "app/api/public/website-chat/conversations/[id]/end/route.js"
+}

@@ -1,0 +1,3 @@
+module.exports=[357133,a=>{"use strict";a.s(["ago",0,function(a){if(!a)return"never";let b=Math.max(0,Math.round((Date.now()-new Date(a).getTime())/6e4));if(b<1)return"just now";if(b<60)return`${b} min ago`;let c=Math.round(b/60);return c<48?`${c} h ago`:`${Math.round(c/24)} days ago`}])},634335,a=>{"use strict";var b=a.i(385195),c=a.i(824988);a.s(["Card",0,function({className:a,...d}){return(0,b.jsx)("div",{className:(0,c.cn)("border-border bg-surface rounded-xl border p-5",a),...d})}])}];
+
+//# sourceMappingURL=src_1b6mxrq._.js.map

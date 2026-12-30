@@ -1,0 +1,13 @@
+var R=require("../../../../../../chunks/[turbopack]_runtime.js")("server/app/api/social/inbox/[id]/visitor/route.js")
+R.c("server/chunks/[externals]__0vryr69._.js")
+R.c("server/chunks/[root-of-the-server]__1-egyy8._.js")
+R.c("server/chunks/06bi_zod_v4_1air0r0._.js")
+R.c("server/chunks/[root-of-the-server]__0ycu9_s._.js")
+R.c("server/chunks/_1tdrzt3._.js")
+R.c("server/chunks/_0th6mw-._.js")
+R.c("server/chunks/1vzb_next_dist_0o9jq0z._.js")
+R.c("server/chunks/[root-of-the-server]__1acs6ii._.js")
+R.c("server/chunks/_0wv-4-_._.js")
+R.c("server/chunks/_next-internal_server_app_api_social_inbox_[id]_visitor_route_actions_10gmjid.js")
+R.m(815248)
+module.exports=R.m(815248).exports

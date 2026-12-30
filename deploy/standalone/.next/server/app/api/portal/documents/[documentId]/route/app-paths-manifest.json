@@ -1,0 +1,3 @@
+{
+  "/api/portal/documents/[documentId]/route": "app/api/portal/documents/[documentId]/route.js"
+}

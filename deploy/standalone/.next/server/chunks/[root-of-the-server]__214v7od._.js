@@ -1,0 +1,3 @@
+module.exports=[874533,(e,r,o)=>{r.exports=e.x("node:child_process",()=>require("node:child_process"))},944252,e=>{"use strict";var r=e.i(874533),o=e.i(750227);e.s(["renderReportPdf",0,function(e){return new Promise((s,c)=>{let t=(0,r.fork)(o.default.join(process.cwd(),"src/modules/social/server/reports/report-pdf.child.ts"),{execArgv:process.execArgv.filter(e=>!e.startsWith("--conditions")),serialization:"advanced",timeout:6e4});t.once("message",e=>s(Buffer.from(e))),t.on("error",c),t.once("close",e=>c(Error(`The PDF process ended early (${e})`))),t.send(e)})}])}];
+
+//# sourceMappingURL=%5Broot-of-the-server%5D__214v7od._.js.map
