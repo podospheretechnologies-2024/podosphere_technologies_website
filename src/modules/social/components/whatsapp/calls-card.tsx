@@ -9,14 +9,21 @@ import { cn } from '@/shared/lib/cn';
 import { fetcher } from '@/shared/lib/fetcher';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
 import {
+  CALL_KEEP_DAYS,
+  CALL_LANGUAGES,
+  CALL_PURPOSE_MAX,
+  type CallLanguage,
+} from '../../config/whatsapp-calls';
+import {
   CALL_SETTINGS_ROUTE,
   checkCallNumber,
   saveCallSettings,
   switchCallingAtMeta,
+  type CallSettingsChange,
 } from '../../lib/calls/calls.client';
 import { errorText } from '../../lib/inbox.client';
 import type { CallCheck, CallCheckLine, CallNumberItem } from '../../types/whatsapp-calls';
-import { ErrorLine } from '../inbox/inbox-fields';
+import { ErrorLine, Field, Select } from '../inbox/inbox-fields';
 import { useWorkspaceRole } from '../shell/workspace-role-context';
 
 /** WhatsApp → Calls: for owners and admins, one client at a time. */
@@ -78,11 +85,13 @@ function NumberCalls({
     }
   }
 
-  const save = (enabled: boolean) =>
+  const save = (change: CallSettingsChange) =>
     run('save', async () => {
-      await onSaved(await saveCallSettings(clientId, number.id, enabled));
+      await onSaved(await saveCallSettings(clientId, number.id, change));
       // It said something about the switch as it was.
-      if (check) setCheck(await checkCallNumber(clientId, number.id));
+      if (check && change.enabled !== undefined) {
+        setCheck(await checkCallNumber(clientId, number.id));
+      }
     });
 
   function switchMeta(on: boolean) {
@@ -103,23 +112,21 @@ function NumberCalls({
         </p>
       ) : (
         <>
-          <label className="flex items-start gap-3 text-sm">
-            <input
-              type="checkbox"
-              role="switch"
-              checked={number.enabled}
+          <Switch
+            label="Take calls here"
+            hint="Pages of the team that are open now ring after a reload. Switching this off does not hide the call button that customers see: turn calling off at Meta too."
+            checked={number.enabled}
+            disabled={busy !== null}
+            onChange={(enabled) => void save({ enabled })}
+          />
+          {number.enabled && (
+            <CallOptions
+              key={number.settings.purpose}
+              settings={number.settings}
               disabled={busy !== null}
-              onChange={(event) => void save(event.target.checked)}
-              className="accent-primary mt-0.5 size-4 shrink-0"
+              onChange={(change) => void save(change)}
             />
-            <span>
-              <span className="font-medium">Take calls here</span>
-              <span className="text-muted-foreground block text-xs">
-                Pages of the team that are open now ring after a reload. Switching this off does not
-                hide the call button that customers see: turn calling off at Meta too.
-              </span>
-            </span>
-          </label>
+          )}
           {check && <CheckList lines={check.lines} />}
           {error && <ErrorLine>{error}</ErrorLine>}
           <div className="flex flex-wrap items-center gap-2">
@@ -156,6 +163,154 @@ function NumberCalls({
             </p>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+function Switch({
+  label,
+  hint,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="flex items-start gap-3 text-sm">
+      <input
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+        className="accent-primary mt-0.5 size-4 shrink-0"
+      />
+      <span>
+        <span className="font-medium">{label}</span>
+        <span className="text-muted-foreground block text-xs">{hint}</span>
+      </span>
+    </label>
+  );
+}
+
+/** Calls out, and what is kept of a call. All of it is off until an admin switches it on. */
+export function CallOptions({
+  settings,
+  disabled,
+  onChange,
+}: {
+  settings: CallNumberItem['settings'];
+  disabled: boolean;
+  onChange: (change: CallSettingsChange) => void;
+}) {
+  const [purpose, setPurpose] = useState(settings.purpose);
+  const keeps = settings.record || settings.transcribe;
+  const newPurpose = purpose.trim();
+  return (
+    <div className="space-y-4">
+      <Switch
+        label="Team may start calls"
+        hint="Meta charges you for each minute, in steps of 6 seconds. The customer has to allow it first; the team can ask from the chat."
+        checked={settings.outbound}
+        disabled={disabled}
+        onChange={(outbound) => onChange({ outbound })}
+      />
+      <Switch
+        label="Record calls"
+        hint="Meta tells both sides at the start of the call, and whoever does not want it can hang up. Record only when you have a reason for it and may do so by law."
+        checked={settings.record}
+        disabled={disabled}
+        onChange={(record) => onChange({ record })}
+      />
+      <Switch
+        label="Write down what was said"
+        hint="Meta makes the text, also in Hindi, and tells both sides first. It can have mistakes."
+        checked={settings.transcribe}
+        disabled={disabled}
+        onChange={(transcribe) => onChange({ transcribe })}
+      />
+      <Switch
+        label="Sum up calls with AI"
+        hint={
+          settings.transcribe
+            ? 'The text of the call goes to the AI service of this client, and counts for its monthly limit. Your customers should know that.'
+            : 'Switch on “Write down what was said” first.'
+        }
+        checked={settings.summarize && settings.transcribe}
+        disabled={disabled || !settings.transcribe}
+        onChange={(summarize) => onChange({ summarize })}
+      />
+      {keeps && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            className="sm:col-span-2"
+            label="Why you keep calls"
+            hint="Meta reads this out to both sides, in the language below. Write it in that language."
+          >
+            <span className="flex gap-2">
+              <input
+                value={purpose}
+                maxLength={CALL_PURPOSE_MAX}
+                disabled={disabled}
+                onChange={(event) => setPurpose(event.target.value)}
+                className="border-border bg-surface text-foreground focus:border-primary h-10 w-full min-w-0 rounded-lg border px-3 text-sm disabled:opacity-60"
+              />
+              <Button
+                variant="secondary"
+                disabled={disabled || newPurpose.length < 3 || newPurpose === settings.purpose}
+                onClick={() => onChange({ purpose: newPurpose })}
+              >
+                Save
+              </Button>
+            </span>
+          </Field>
+          <Field label="Language of the announcement">
+            <Select
+              value={settings.language}
+              disabled={disabled}
+              onChange={(event) => onChange({ language: event.target.value as CallLanguage })}
+            >
+              {Object.entries(CALL_LANGUAGES).map(([code, name]) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field
+            label="Keep recordings and texts for"
+            hint="Then they are removed. The short summary stays in the chat."
+          >
+            <Select
+              value={settings.keepDays}
+              disabled={disabled}
+              onChange={(event) => onChange({ keepDays: Number(event.target.value) })}
+            >
+              {[
+                ...new Set([
+                  CALL_KEEP_DAYS.min,
+                  30,
+                  90,
+                  180,
+                  CALL_KEEP_DAYS.max,
+                  settings.keepDays,
+                ]),
+              ]
+                .sort((a, b) => a - b)
+                .map((days) => (
+                  <option key={days} value={days}>
+                    {days} days
+                  </option>
+                ))}
+            </Select>
+          </Field>
+        </div>
       )}
     </div>
   );

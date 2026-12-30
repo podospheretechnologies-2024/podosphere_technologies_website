@@ -1,7 +1,10 @@
 import { apiFetch } from '@/shared/lib/fetcher';
 import type {
+  CallBeat,
   CallCheck,
   CallNumberItem,
+  CallPermissionAnswer,
+  CallTranscript,
   ClaimedCall,
   RingingCall,
   WhatsAppCallItem,
@@ -21,8 +24,19 @@ export const callsApi = {
   claim: (id: string) => post<ClaimedCall>(id, 'claim'),
   answer: (id: string, sdp: string) =>
     sendJson<{ status: WhatsAppCallStatus }>(`${CALLS_ROUTE}/${id}/answer`, 'POST', { sdp }),
+  start: (conversationId: string, sdp: string) =>
+    sendJson<{ id: string }>(CALLS_ROUTE, 'POST', { conversationId, sdp }),
+  permission: (conversationId: string) =>
+    apiFetch<CallPermissionAnswer>(
+      `${CALLS_ROUTE}/permission?${new URLSearchParams({ conversationId })}`
+    ),
+  askPermission: (conversationId: string) =>
+    sendJson<void>(`${CALLS_ROUTE}/permission`, 'POST', { conversationId }),
+  transcript: (id: string) => apiFetch<CallTranscript>(`${CALLS_ROUTE}/${id}/transcript`),
+  deleteFiles: (id: string) =>
+    apiFetch<void>(`${CALLS_ROUTE}/${id}/recording`, { method: 'DELETE' }),
   release: (id: string) => post<void>(id, 'release'),
-  beat: (id: string) => post<{ status: WhatsAppCallStatus }>(id, 'beat'),
+  beat: (id: string) => post<CallBeat>(id, 'beat'),
   end: (id: string) => post<void>(id, 'end'),
   decline: (id: string, all = false) =>
     sendJson<void>(`${CALLS_ROUTE}/${id}/decline`, 'POST', { all }),
@@ -30,11 +44,15 @@ export const callsApi = {
   endOnClose: (id: string) => navigator.sendBeacon(`${CALLS_ROUTE}/${id}/end`),
 };
 
-export const saveCallSettings = (clientId: string, numberId: string, enabled: boolean) =>
+export const recordingUrl = (id: string) => `${CALLS_ROUTE}/${id}/recording`;
+
+export type CallSettingsChange = Partial<CallNumberItem['settings']> & { enabled?: boolean };
+
+export const saveCallSettings = (clientId: string, numberId: string, change: CallSettingsChange) =>
   sendJson<CallNumberItem[]>(
     CALL_SETTINGS_ROUTE,
     'PUT',
-    { numberId, enabled },
+    { numberId, ...change },
     forClient(clientId)
   );
 
@@ -64,7 +82,7 @@ export function callLine({ direction, status, durationSec }: WhatsAppCallItem): 
     case 'missed':
       return inbound ? 'Missed call' : 'No answer';
     case 'declined':
-      return 'Declined call';
+      return inbound ? 'Declined call' : 'They declined the call';
     case 'failed':
       return 'Call did not connect';
   }

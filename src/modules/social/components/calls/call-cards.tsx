@@ -84,7 +84,9 @@ export function LiveCallCard({
       ? callLength(Math.max(0, Math.floor((now - call.talkingSince) / 1000)))
       : over
         ? 'Call ended'
-        : 'Connecting…';
+        : call.phase === 'ringing'
+          ? 'Ringing…'
+          : 'Connecting…';
   return (
     <section aria-label={`Call with ${call.name}`} className={cardClass}>
       <div className="flex items-center gap-3">

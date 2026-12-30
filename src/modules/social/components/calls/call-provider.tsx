@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LiveCall, type LiveCallState } from '../../lib/calls/call-client';
+import { LiveCall, type CallWith, type LiveCallState } from '../../lib/calls/call-client';
+import { takeCallRequests } from '../../lib/calls/call-request';
 import { callsApi } from '../../lib/calls/calls.client';
 import { watchRings } from '../../lib/calls/ring-poll';
 import { ringUntil } from '../../lib/calls/ring-sound';
@@ -10,7 +11,7 @@ import { LiveCallCard, RingCard } from './call-cards';
 
 const NOTE_MS = 8_000;
 
-/** Calls to the clients' WhatsApp numbers, on every page of the workspace. */
+/** Calls to and from the clients' WhatsApp numbers, on every page of the workspace. */
 export function CallCenter() {
   const [rings, setRings] = useState<RingingCall[]>([]);
   /** Answered or declined here; the next answer of the server may still have them. */
@@ -45,16 +46,30 @@ export function CallCenter() {
 
   const hide = useCallback((id: string) => setDone((current) => new Set(current).add(id)), []);
 
-  function answer(ring: RingingCall) {
-    if (busy) return;
-    const call = new LiveCall(ring, (state) => {
+  const newCall = useCallback((person: CallWith, onTalk?: () => void) => {
+    const call = new LiveCall(person, (state) => {
       if (callRef.current !== call) return;
       setLive(state);
-      // The next list may be from before it was answered.
-      if (state.phase === 'talking') hide(ring.id);
+      if (state.phase === 'talking') onTalk?.();
     });
     callRef.current = call;
-    void call.answer();
+    return call;
+  }, []);
+
+  useEffect(
+    () =>
+      takeCallRequests(({ conversationId, ...person }) => {
+        if (busy) return 'End your call first.';
+        void newCall(person).start(conversationId);
+        return null;
+      }),
+    [busy, newCall]
+  );
+
+  function answer(ring: RingingCall) {
+    if (busy) return;
+    // The next list may be from before it was answered.
+    void newCall(ring, () => hide(ring.id)).answer(ring.id);
   }
 
   function decline(ring: RingingCall, all: boolean) {

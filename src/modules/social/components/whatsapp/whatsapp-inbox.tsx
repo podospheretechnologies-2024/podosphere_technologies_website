@@ -8,8 +8,6 @@ import {
   Clock,
   Lock,
   MessageCircle,
-  Phone,
-  PhoneMissed,
   Search,
   SendHorizontal,
 } from 'lucide-react';
@@ -24,20 +22,21 @@ import { useOwnOnly } from '../../hooks/use-client-rights';
 import { useInboxMembers } from '../../hooks/use-inbox';
 import { WHATSAPP_API_ROUTE } from '../../hooks/use-whatsapp';
 import { assignableMembers } from '../../lib/inbox-access';
-import { callLine, withCalls } from '../../lib/calls/calls.client';
+import { withCalls } from '../../lib/calls/calls.client';
 import { firstChatId, repliesFrom } from '../../lib/whatsapp-chats';
 import {
   assignWhatsAppChat,
   replyThroughCrm,
   sendWhatsAppMessage,
 } from '../../lib/whatsapp.client';
-import type { WhatsAppCallItem } from '../../types/whatsapp-calls';
 import type {
   WhatsAppChatMessage,
   WhatsAppConversationDetail,
   WhatsAppConversationItem,
   WhatsAppNumber,
 } from '../../types/whatsapp';
+import { CallBubble } from '../calls/call-bubble';
+import { CallButton } from '../calls/call-button';
 import { AssigneeSelect } from '../inbox/assignee-select';
 import { OwnOnlyLine } from '../inbox/own-only-line';
 
@@ -229,30 +228,6 @@ function MessageBubble({
         <span className="absolute right-2 bottom-1 flex items-center gap-1 text-[10px] tabular-nums opacity-70">
           {formatTime(message.timestamp)}
           {outbound && <StatusTicks status={message.status} />}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function CallBubble({ call }: { call: WhatsAppCallItem }) {
-  const missed = call.status === 'missed' || call.status === 'failed';
-  const Icon = missed ? PhoneMissed : Phone;
-  return (
-    <div
-      className={cn('mt-2 flex', call.direction === 'outbound' ? 'justify-end' : 'justify-start')}
-    >
-      <div className="bg-wa-bubble-in text-foreground flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm shadow-[0_1px_0.5px_rgb(0_0_0/0.13)]">
-        <Icon
-          className={cn('size-4 shrink-0', missed ? 'text-danger' : 'text-wa-accent')}
-          aria-hidden
-        />
-        <span>
-          <span className="block font-medium">{callLine(call)}</span>
-          <span className="text-muted-foreground block text-[11px] tabular-nums">
-            {formatTime(call.startedAt)}
-            {call.answeredBy && ` · ${call.answeredBy}`}
-          </span>
         </span>
       </div>
     </div>
@@ -649,6 +624,18 @@ function ChatDesk({ number, linkedId }: InboxProps & { linkedId: string | null }
                     {allClients && ` · ${detail.conversation.clientName ?? 'No client'}`}
                   </p>
                 </div>
+                {detail.canCall && (
+                  <CallButton
+                    key={detail.conversation.id}
+                    conversationId={detail.conversation.id}
+                    name={
+                      detail.conversation.contactName ||
+                      whatsAppNumberLabel(detail.conversation.waId)
+                    }
+                    clientName={detail.conversation.clientName}
+                    onAsked={() => void mutateDetail()}
+                  />
+                )}
                 <AssigneeSelect
                   aria-label="Handled by"
                   className="h-8 max-w-36 px-2 text-xs"
@@ -664,7 +651,7 @@ function ChatDesk({ number, linkedId }: InboxProps & { linkedId: string | null }
                     'flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold',
                     remaining ? 'bg-wa-accent/15 text-wa-accent' : 'bg-amber-500/15 text-amber-600'
                   )}
-                  title="WhatsApp only allows free-form replies within 24h of the customer's last message"
+                  title="WhatsApp only allows free-form replies within 24h of the customer's last message or call"
                 >
                   <Clock className="size-3" />
                   {remaining ?? 'Window closed'}
@@ -701,7 +688,7 @@ function ChatDesk({ number, linkedId }: InboxProps & { linkedId: string | null }
                         </div>
                       )}
                       {message.call ? (
-                        <CallBubble call={message.call} />
+                        <CallBubble call={message.call} onDeleted={() => void mutateDetail()} />
                       ) : (
                         <div className={startsRun ? undefined : 'mt-0.5'}>
                           <MessageBubble message={message} startsRun={startsRun} />
