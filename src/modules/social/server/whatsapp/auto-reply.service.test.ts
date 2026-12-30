@@ -22,6 +22,7 @@ vi.mock('./whatsapp.service', () => ({
 vi.mock('./whatsapp-chat.repository', () => ({
   whatsappChatRepository: {
     findConversation: (...args: unknown[]) => findConversation(...args),
+    hasOptedOut: async () => false,
     listSentBy: (...args: unknown[]) => listSentBy(...args),
   },
 }));

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+vi.mock('../podocrm/crm-chat-link', () => ({ crmChatLink: async () => null }));
 vi.mock('@/shared/server/access', () => ({ getAccess: vi.fn() }));
 vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({ META_GRAPH_VERSION: 'v26.0' }) }));
 vi.mock('@/shared/lib/crypto', () => ({ decrypt: () => 'token-1' }));

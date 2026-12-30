@@ -41,6 +41,8 @@ export interface WhatsAppOverview {
   templatesAvailable: boolean;
   /** How old the number and the templates are; null when nothing is connected. */
   saved: SavedInfo | null;
+  /** The number whose chats PodoCRM brings to this client's inbox, if any. */
+  crmNumber: Pick<WhatsAppNumber, 'displayPhoneNumber' | 'verifiedName'> | null;
 }
 
 export type SendWhatsAppInput =
@@ -77,6 +79,8 @@ export interface WhatsAppConversationItem {
   withinWindow: boolean;
   /** Headline of the click-to-WhatsApp ad that started the chat, when there was one. */
   adHeadline: string | null;
+  /** The chat comes from PodoCRM, and replies go out through it. */
+  viaCrm: boolean;
 }
 
 export interface WhatsAppChatMessage {

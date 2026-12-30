@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+vi.mock('../podocrm/crm-chat-link', () => ({ crmChatLink: async () => null }));
 vi.mock('@/shared/server/access', () => ({ getAccess: vi.fn() }));
 const { env, table, rows, later, db } = await vi.hoisted(async () => {
   const { fakeSavedAnswers } = await import('../saved-answers/saved-answer.fake');
@@ -72,6 +73,7 @@ vi.mock('@/shared/lib/prisma', () => ({
       update: ({ where, data }: { where: { provider_accountId_kind_key: object }; data: object }) =>
         table.updateMany({ where: { ...where.provider_accountId_kind_key }, data }),
     },
+    socialPodoCrmWhatsAppSync: { findUnique: async () => null },
     socialWhatsAppConnection: {
       findFirst: db.find,
       delete: db.remove,

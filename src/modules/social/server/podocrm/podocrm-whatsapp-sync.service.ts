@@ -1,5 +1,5 @@
 import 'server-only';
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { decrypt, encrypt } from '@/shared/lib/crypto';
 import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
@@ -10,12 +10,13 @@ import {
   type PodoCrmWhatsAppLinkResult,
   type PodoCrmWhatsAppSyncStatus,
 } from '../../types/podocrm-whatsapp-sync';
+import { outboundSenderLabel } from '../whatsapp/outbound-message';
 import { whatsappChatRepository } from '../whatsapp/whatsapp-chat.repository';
+import { pickString, readSignedRequest, signedPost } from './podocrm-signed';
 import { podoCrmWhatsAppSyncRepository } from './podocrm-whatsapp-sync.repository';
 
 const DEFAULT_PODOCRM_API_BASE = 'https://rockitcrm.in/api';
 const LINK_TIMEOUT_MS = 15_000;
-const SIGNED_TIMEOUT_MS = 8_000;
 const HISTORY_TIMEOUT_MS = 30_000;
 const HISTORY_BATCH_LIMIT = 400;
 
@@ -32,6 +33,18 @@ interface LinkApiData {
   podocrmBaseUrl?: string;
 }
 
+interface PartnerEcho {
+  phone_number_id?: string;
+  wamid?: string;
+  to?: string;
+  type?: string;
+  text?: string | null;
+  template?: { name?: string; language?: string | null } | null;
+  sent_at?: string;
+  /** A name, or who wrote it and in which of the two apps. */
+  sender?: string | { product?: string; user_name?: string | null } | null;
+}
+
 interface LinkApiResponse {
   success?: boolean;
   data?: LinkApiData;
@@ -41,15 +54,6 @@ interface LinkApiResponse {
 }
 
 const DEFAULT_PARTNER_BASE_URL = 'https://social.podospheretechnologies.com/api';
-
-function pickString(...values: unknown[]): string | undefined {
-  for (const value of values) {
-    if (typeof value === 'string' && value.trim()) {
-      return value.trim();
-    }
-  }
-  return undefined;
-}
 
 function redactLinkLog(payload: unknown): string {
   try {
@@ -90,7 +94,7 @@ function partnerBaseUrl(): string {
   return DEFAULT_PARTNER_BASE_URL;
 }
 
-function toStatus(
+export function toStatus(
   row: Awaited<ReturnType<typeof podoCrmWhatsAppSyncRepository.findByOrganization>>
 ): PodoCrmWhatsAppSyncStatus {
   if (!row) {
@@ -102,6 +106,8 @@ function toStatus(
       linkedAt: null,
       lastPingAt: null,
       leadScope: null,
+      chatClientId: null,
+      chatNumberPhone: null,
     };
   }
   return {
@@ -112,63 +118,9 @@ function toStatus(
     linkedAt: row.linkedAt.toISOString(),
     lastPingAt: row.lastPingAt?.toISOString() ?? null,
     leadScope: row.leadScope,
+    chatClientId: row.chatCustomerId,
+    chatNumberPhone: row.chatNumberPhone,
   };
-}
-
-function buildSignature(syncSecret: string, rawBody: string): string {
-  const t = Math.floor(Date.now() / 1000).toString();
-  const v1 = createHmac('sha256', syncSecret).update(`${t}.${rawBody}`).digest('hex');
-  return `t=${t},v1=${v1}`;
-}
-
-function parseSignatureHeader(header: string | null): { t: string; v1: string } | null {
-  if (!header) return null;
-  const parts = Object.fromEntries(
-    header.split(',').map((part) => {
-      const [key, ...rest] = part.trim().split('=');
-      return [key, rest.join('=')];
-    })
-  );
-  if (!parts.t || !parts.v1) return null;
-  return { t: parts.t, v1: parts.v1 };
-}
-
-function assertValidSignature(syncSecret: string, rawBody: string, header: string | null): void {
-  const parsed = parseSignatureHeader(header);
-  if (!parsed) {
-    throw new HttpError(401, 'Missing X-Podo-Signature');
-  }
-  const age = Math.abs(Math.floor(Date.now() / 1000) - Number(parsed.t));
-  if (!Number.isFinite(age) || age > 300) {
-    throw new HttpError(401, 'Stale X-Podo-Signature');
-  }
-  const expected = createHmac('sha256', syncSecret).update(`${parsed.t}.${rawBody}`).digest('hex');
-  const a = Buffer.from(expected, 'utf8');
-  const b = Buffer.from(parsed.v1, 'utf8');
-  if (a.length !== b.length || !timingSafeEqual(a, b)) {
-    throw new HttpError(401, 'Invalid X-Podo-Signature');
-  }
-}
-
-async function signedPost(
-  podocrmBaseUrl: string,
-  path: string,
-  syncSecretPlain: string,
-  body: Record<string, unknown>,
-  timeoutMs = SIGNED_TIMEOUT_MS
-): Promise<Response> {
-  const base = podocrmBaseUrl.replace(/\/$/, '');
-  const url = path.startsWith('http') ? path : `${base}${path.startsWith('/') ? '' : '/'}${path}`;
-  const rawBody = JSON.stringify(body);
-  return fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Podo-Signature': buildSignature(syncSecretPlain, rawBody),
-    },
-    body: rawBody,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
 }
 
 export const podoCrmWhatsAppSyncService = {
@@ -331,82 +283,51 @@ export const podoCrmWhatsAppSyncService = {
     rawBody: string,
     signatureHeader: string | null
   ): Promise<{ stored: boolean }> {
-    let body: {
-      phone_number_id?: string;
-      wamid?: string;
-      to?: string;
-      type?: string;
-      text?: string;
-      template?: { name?: string; language?: string | null };
-      sent_at?: string;
-      sender?: string | null;
-    };
-    try {
-      body = JSON.parse(rawBody) as typeof body;
-    } catch {
-      throw new HttpError(400, 'Invalid JSON body');
-    }
-
-    const phoneNumberId = pickString(body.phone_number_id);
+    const { body, link } = await readSignedRequest<PartnerEcho>(rawBody, signatureHeader);
     const wamid = pickString(body.wamid);
     const to = pickString(body.to)?.replace(/\D/g, '');
-    if (!phoneNumberId || !wamid || !to) {
-      throw new HttpError(400, 'phone_number_id, wamid, and to are required');
+    if (!wamid || !to) throw new HttpError(400, 'wamid and to are required');
+
+    const { organizationId, phoneNumberId, chatCustomerId } = link;
+    // Our own reply that went out through PodoCRM, or a repeated request.
+    if (chatCustomerId && (await whatsappChatRepository.findMessageByWamid(wamid))) {
+      return { stored: true };
     }
+    const type = pickString(body.type) ?? 'text';
+    const text =
+      type === 'template'
+        ? `Template: ${body.template?.name ?? 'unknown'}`
+        : (pickString(body.text) ?? (type === 'text' ? '' : `[${type}]`));
+    if (!text) throw new HttpError(400, 'Message text is empty');
 
-    const links = await podoCrmWhatsAppSyncRepository.findByPhoneNumberId(phoneNumberId);
-    if (links.length === 0) {
-      throw new HttpError(404, 'No linked PodoCRM sync for this phone_number_id');
-    }
-
-    let matched = false;
-    for (const row of links) {
-      try {
-        assertValidSignature(decrypt(row.syncSecret), rawBody, signatureHeader);
-        matched = true;
-
-        const text =
-          body.type === 'template'
-            ? `Template: ${body.template?.name ?? 'unknown'}`
-            : (body.text ?? '').trim();
-        if (!text) {
-          throw new HttpError(400, 'Message text is empty');
-        }
-
-        const timestamp = body.sent_at ? new Date(body.sent_at) : new Date();
-        const conversation = await whatsappChatRepository.upsertConversation({
-          organizationId: row.organizationId,
-          waId: to,
-          preview: text,
-          timestamp: Number.isNaN(timestamp.getTime()) ? new Date() : timestamp,
-          inbound: false,
-        });
-        await whatsappChatRepository.createMessage({
-          organizationId: row.organizationId,
-          conversationId: conversation.id,
-          wamid,
-          direction: 'outbound',
-          type: body.type === 'template' ? 'template' : 'text',
-          body: text,
-          status: 'sent',
-          source: 'podocrm',
-          senderLabel: pickString(body.sender) || 'PodoCRM',
-          phoneNumberId,
-          timestamp: Number.isNaN(timestamp.getTime()) ? new Date() : timestamp,
-        });
-        return { stored: true };
-      } catch (error) {
-        if (error instanceof HttpError && error.status === 401) {
-          continue;
-        }
-        throw error;
-      }
-    }
-
-    if (!matched) {
-      throw new HttpError(401, 'Invalid X-Podo-Signature');
-    }
-    return { stored: false };
+    const sentAt = new Date(body.sent_at ?? Date.now());
+    const timestamp = Number.isNaN(sentAt.getTime()) ? new Date() : sentAt;
+    const { sender } = body;
+    const name = typeof sender === 'string' ? sender : sender?.user_name;
+    const fromHere = typeof sender === 'object' && sender?.product === 'podo_social';
+    const conversation = await whatsappChatRepository.upsertConversation({
+      organizationId,
+      customerId: chatCustomerId,
+      waId: to,
+      preview: text,
+      timestamp,
+      inbound: false,
+      crmNumberId: chatCustomerId ? phoneNumberId : undefined,
+    });
+    await whatsappChatRepository.createMessage({
+      organizationId,
+      conversationId: conversation.id,
+      wamid,
+      direction: 'outbound',
+      type,
+      body: text,
+      status: 'sent',
+      source: fromHere ? 'podosocial' : 'podocrm',
+      senderLabel: fromHere ? outboundSenderLabel(name) : pickString(name) || 'PodoCRM',
+      phoneNumberId,
+      timestamp,
+    });
+    return { stored: true };
   },
 
   /**
@@ -574,7 +495,7 @@ export const podoCrmWhatsAppSyncService = {
         to: input.to,
         type: input.type,
         sent_at: new Date().toISOString(),
-        sender: input.sender ?? null,
+        sender: { product: 'podo_social', user_name: input.sender ?? null },
       };
       if (input.type === 'text') {
         body.text = input.text ?? '';
@@ -617,6 +538,7 @@ export const podoCrmWhatsAppSyncService = {
           status: input.status,
           recipient_id: input.recipientId ?? null,
           timestamp: input.timestamp ?? null,
+          at: input.timestamp ? new Date(Number(input.timestamp) * 1000).toISOString() : null,
         });
         if (!response.ok) {
           console.error(`[podocrm-sync] status failed status=${response.status}`);

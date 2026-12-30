@@ -18,7 +18,7 @@ import { fetcher } from '@/shared/lib/fetcher';
 import { isWhatsAppUserId, whatsAppNumberLabel } from '../../config/whatsapp';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
 import { WHATSAPP_API_ROUTE } from '../../hooks/use-whatsapp';
-import { sendWhatsAppMessage } from '../../lib/whatsapp.client';
+import { replyThroughCrm, sendWhatsAppMessage } from '../../lib/whatsapp.client';
 import type {
   WhatsAppChatMessage,
   WhatsAppConversationDetail,
@@ -220,7 +220,11 @@ function MessageBubble({
   );
 }
 
-export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
+export function WhatsAppInbox({
+  number,
+}: {
+  number: Pick<WhatsAppNumber, 'displayPhoneNumber' | 'verifiedName'>;
+}) {
   const scopeKey = useClientScopeKey();
   const {
     data: conversations = [],
@@ -301,11 +305,15 @@ export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
     setSending(true);
     setSendError(null);
     try {
-      await sendWhatsAppMessage({
-        type: 'text',
-        to: detail.conversation.waId,
-        text: draft.trim(),
-      });
+      if (viaCrm) {
+        await replyThroughCrm(detail.conversation.id, draft.trim());
+      } else {
+        await sendWhatsAppMessage({
+          type: 'text',
+          to: detail.conversation.waId,
+          text: draft.trim(),
+        });
+      }
       setDraft('');
       requestAnimationFrame(resizeComposer);
       await Promise.all([mutateDetail(), mutateList()]);
@@ -317,6 +325,7 @@ export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
   }
 
   const numberHidden = Boolean(detail && isWhatsAppUserId(detail.conversation.waId));
+  const viaCrm = detail?.conversation.viaCrm ?? false;
   const remaining = detail ? windowRemaining(detail.conversation.lastInboundAt) : null;
 
   return (
@@ -557,7 +566,9 @@ export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
               >
                 <p className="text-muted-foreground bg-surface/90 mx-auto mb-3 flex w-fit max-w-sm items-center gap-1.5 rounded-lg px-3 py-1.5 text-center text-[11px] shadow-sm">
                   <Lock className="size-3 shrink-0" />
-                  Replies here are sent from {number.displayPhoneNumber}
+                  {viaCrm
+                    ? 'Replies here go out through PodoCRM, from its number'
+                    : `Replies here are sent from ${number.displayPhoneNumber}`}
                 </p>
                 {detail.messages.length === 0 && (
                   <p className="text-muted-foreground py-10 text-center text-sm">
@@ -597,8 +608,9 @@ export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
                 )}
                 {!remaining && !numberHidden && (
                   <p className="mb-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-600">
-                    The 24h window is closed, so a free-form reply will likely fail. Send an
-                    approved template from Compose below instead.
+                    {viaCrm
+                      ? 'The 24h window is closed. Send an approved template from PodoCRM instead.'
+                      : 'The 24h window is closed, so a free-form reply will likely fail. Send an approved template from Compose below instead.'}
                   </p>
                 )}
                 {sendError && (
@@ -640,7 +652,7 @@ export function WhatsAppInbox({ number }: { number: WhatsAppNumber }) {
                   />
                   <button
                     type="submit"
-                    disabled={sending || numberHidden || !draft.trim()}
+                    disabled={sending || numberHidden || !draft.trim() || (viaCrm && !remaining)}
                     title="Send (Enter)"
                     className="bg-wa-accent text-wa-accent-foreground flex size-[42px] shrink-0 items-center justify-center rounded-full shadow-sm transition hover:brightness-110 disabled:opacity-40"
                   >

@@ -394,7 +394,9 @@ export const portalWhatsAppService = {
   async listConversations(
     session: Pick<PortalSession, 'organizationId' | 'customerId'>
   ): Promise<{ conversations: PortalWhatsAppConversationRow[] }> {
-    const rows = await whatsappService.listConversations(portalScope(session));
+    const rows = await whatsappService.listConversations(portalScope(session), {
+      ownOnly: true,
+    });
     return {
       conversations: rows.map((row) =>
         mapConversation({
@@ -415,7 +417,9 @@ export const portalWhatsAppService = {
     session: Pick<PortalSession, 'organizationId' | 'customerId'>,
     conversationId: string
   ): Promise<PortalWhatsAppConversationDetail> {
-    const detail = await whatsappService.getConversation(portalScope(session), conversationId);
+    const detail = await whatsappService.getConversation(portalScope(session), conversationId, {
+      ownOnly: true,
+    });
     return {
       conversation: mapConversation({
         id: detail.conversation.id,

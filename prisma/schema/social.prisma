@@ -1287,6 +1287,9 @@ model WhatsAppConversation {
   customerId     String?
   /// WhatsApp id of the contact (usually E.164 without +).
   waId           String
+  /// Business number of a chat that PodoCRM brings and answers; empty for every other chat. Part of
+  /// the key, so that this chat never mixes with the same person's chat on another client's number.
+  crmNumberId    String    @default("") @map("crm_number_id") @db.VarChar(64)
   contactName    String?
   lastMessageAt  DateTime
   lastInboundAt  DateTime?
@@ -1305,7 +1308,7 @@ model WhatsAppConversation {
   customer     SocialCustomer?   @relation(fields: [customerId], references: [id])
   messages     WhatsAppMessage[]
 
-  @@unique([organizationId, waId])
+  @@unique([organizationId, waId, crmNumberId])
   @@index([organizationId, lastMessageAt])
   @@index([organizationId, customerId])
   @@map("whatsapp_conversations")
@@ -1396,6 +1399,11 @@ model SocialPodoCrmWhatsAppSync {
   leadScope        String?   @map("lead_scope")
   /// Leads from before the choice never go out by themselves.
   leadScopeSetAt   DateTime? @map("lead_scope_set_at")
+  /// The client whose inbox shows the chats of the linked number. Empty: PodoCRM sends none.
+  chatCustomerId   String?   @map("chat_customer_id")
+  /// How PodoCRM names that number, for the chat page.
+  chatNumberPhone  String?   @map("chat_number_phone") @db.VarChar(32)
+  chatNumberName   String?   @map("chat_number_name") @db.VarChar(255)
   linkedAt         DateTime  @default(now())
   lastPingAt       DateTime?
   createdAt        DateTime  @default(now())

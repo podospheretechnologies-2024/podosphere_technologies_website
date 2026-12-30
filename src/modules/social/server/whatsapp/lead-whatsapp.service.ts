@@ -118,11 +118,13 @@ function errorText(error: unknown): string {
 
 /** Sends one template to the lead's own number. Throws when it cannot be sent. */
 async function sendToLead(lead: SocialLead, waId: string, name: string, language: string) {
-  const conversation = await whatsappChatRepository.findConversation(lead.organizationId, waId);
-  if (conversation?.optedOutAt) {
+  if (await whatsappChatRepository.hasOptedOut(lead.organizationId, waId)) {
     throw new HttpError(422, 'This person asked to stop receiving messages');
   }
   const scope = senderScope(lead);
+  if (await whatsappService.crmAnswersFor(scope)) {
+    throw new HttpError(422, 'PodoCRM writes to the leads of this number, so nothing is sent from here');
+  }
   const template = (await whatsappService.templates(scope, { sending: { name, language } })).find(
     (item) => item.name === name && item.language === language
   );
@@ -469,7 +471,7 @@ export const leadWhatsAppService = {
     const lead = await prisma.socialLead.findFirst({ where: { id: leadId, ...scopeWhere(scope) } });
     if (!lead) throw new HttpError(404, 'Lead not found');
     const waId = lead.waId ?? toWaId(lead.phone);
-    const detail = waId ? await whatsappService.conversationByWaId(lead.organizationId, waId) : null;
+    const detail = waId ? await whatsappService.conversationByWaId(lead.organizationId, waId, lead.customerId) : null;
     return { waId, conversation: detail?.conversation ?? null, messages: detail?.messages ?? [] };
   },
 };

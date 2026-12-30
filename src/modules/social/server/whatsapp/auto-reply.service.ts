@@ -187,7 +187,7 @@ export const autoReplyService = {
         input.organizationId,
         input.waId
       );
-      if (existing?.optedOutAt) {
+      if (await whatsappChatRepository.hasOptedOut(input.organizationId, input.waId)) {
         return { matched: false };
       }
 

@@ -32,6 +32,13 @@ export function setPodoCrmLeadScope(leadScope: string) {
   });
 }
 
+export function setPodoCrmChatClient(chatClientId: string | null) {
+  return apiFetch<PodoCrmWhatsAppSyncStatus>(PODOCRM_WHATSAPP_SYNC_ROUTE, {
+    method: 'PATCH',
+    body: JSON.stringify({ chatClientId }),
+  });
+}
+
 export function unlinkPodoCrmWhatsApp() {
   return apiFetch<void>(PODOCRM_WHATSAPP_SYNC_ROUTE, { method: 'DELETE' });
 }

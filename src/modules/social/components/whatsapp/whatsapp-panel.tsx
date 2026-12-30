@@ -58,7 +58,7 @@ export function WhatsAppPanel() {
   );
   if (problem && !data) return problem;
   if (!data?.configured || !data.number) {
-    return null;
+    return data?.crmNumber ? <WhatsAppInbox number={data.crmNumber} /> : null;
   }
 
   return (

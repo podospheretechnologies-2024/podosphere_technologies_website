@@ -9,6 +9,7 @@ const findDue = vi.fn();
 const updateLead = vi.fn();
 const send = vi.fn();
 const retryFailedPushes = vi.fn();
+const crmAnswersFor = vi.fn(async () => false);
 
 vi.mock('@/shared/lib/prisma', () => ({
   prisma: {
@@ -32,12 +33,13 @@ vi.mock('../podocrm/podocrm-lead-sync.service', () => ({
   podoCrmLeadSyncService: { retryFailedPushes: () => retryFailedPushes() },
 }));
 vi.mock('./whatsapp-chat.repository', () => ({
-  whatsappChatRepository: { findConversation: async () => null },
+  whatsappChatRepository: { findConversation: async () => null, hasOptedOut: async () => false },
 }));
 vi.mock('./whatsapp.service', () => ({
   whatsappService: {
     templates: async () => [{ name: 'welcome', language: 'en', variables: [] }],
     send: (...args: unknown[]) => send(...args),
+    crmAnswersFor: () => crmAnswersFor(),
   },
 }));
 

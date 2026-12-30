@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+vi.mock('../podocrm/crm-chat-link', () => ({
+  crmChatLink: (...args: unknown[]) => crmChatLink(...args),
+}));
+const crmChatLink = vi.fn();
+const findMessageByWamid = vi.fn();
 
 const env: Record<string, string | undefined> = {
   WHATSAPP_PHONE_NUMBER_ID: 'env-phone-number-id',
@@ -43,6 +48,8 @@ vi.mock('./whatsapp-chat.repository', () => ({
     upsertConversation: (...args: unknown[]) => upsertConversation(...args),
     createMessage: (...args: unknown[]) => createMessage(...args),
     claimMessage: (...args: unknown[]) => claimMessage(...args),
+    findMessageByWamid: (...args: unknown[]) => findMessageByWamid(...args),
+    setOptedOut: vi.fn(),
     updateMessageStatus: (...args: unknown[]) => updateMessageStatus(...args),
   },
 }));
@@ -79,7 +86,7 @@ vi.mock('./meta-webhook-signature', () => ({
 }));
 
 import { leadWhatsAppService } from './lead-whatsapp.service';
-import { whatsappWebhookService } from './whatsapp-webhook.service';
+import { webhookPartFor, whatsappWebhookService } from './whatsapp-webhook.service';
 
 function inboundPayload(body: string) {
   return {
@@ -408,5 +415,64 @@ describe('whatsappWebhookService.assertSignature without META_APP_SECRET', () =>
     env.NODE_ENV = 'development';
     expect(() => whatsappWebhookService.assertSignature('{}', null)).not.toThrow();
     error.mockRestore();
+  });
+});
+
+describe('a number whose chats PodoCRM brings', () => {
+  it('stores the message for the chosen client, and leaves answers and leads to PodoCRM', async () => {
+    vi.clearAllMocks();
+    findUniqueConnection.mockResolvedValue({ organizationId: 'org-1', customerId: 'other-client' });
+    crmChatLink.mockResolvedValue({
+      organizationId: 'org-1',
+      customerId: 'client-a',
+      crmNumberId: 'env-phone-number-id',
+    });
+    findMessageByWamid.mockResolvedValue(null);
+    upsertConversation.mockResolvedValue({ id: 'chat-1', adSourceId: null });
+    claimMessage.mockResolvedValue({ message: { id: 'm-1' }, isNew: true });
+    const payload = inboundPayload('Price?');
+    Object.assign(payload.entry[0].changes[0].value.messages[0], { referral: { source_id: 'ad-1' } });
+    await whatsappWebhookService.ingest(payload as never);
+    expect(upsertConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ customerId: 'client-a', crmNumberId: 'env-phone-number-id' })
+    );
+    expect(maybeReply).toHaveBeenCalledWith(expect.objectContaining({ skip: true }));
+    expect(leadWhatsAppService.onAdChat).not.toHaveBeenCalled();
+
+    // PodoCRM was faster: the chat does not count it as unread a second time.
+    findMessageByWamid.mockResolvedValue({ conversationId: 'chat-1' });
+    claimMessage.mockResolvedValue({ message: { id: 'm-1' }, isNew: false });
+    await whatsappWebhookService.ingest(payload as never);
+    expect(upsertConversation).toHaveBeenCalledOnce();
+    crmChatLink.mockReset();
+  });
+});
+
+describe('the part of a webhook that PodoCRM gets', () => {
+  const change = (number: string | null, field = 'messages') => ({
+    field,
+    value: number ? { metadata: { phone_number_id: number } } : {},
+  });
+  const payload = (...entry: { id: string; changes: ReturnType<typeof change>[] }[]) => ({
+    object: 'whatsapp_business_account',
+    entry,
+  });
+  const part = (body: ReturnType<typeof payload>) =>
+    webhookPartFor(body, 'paired', new Set(['waba-1']));
+
+  it('is only what belongs to the paired number', () => {
+    expect(part(payload({ id: 'waba-1', changes: [change('paired')] }))?.whole).toBe(true);
+    expect(part(payload({ id: 'waba-1', changes: [change('other')] }))).toBeNull();
+    expect(part(payload({ id: 'waba-2', changes: [change(null, 'account_update')] }))).toBeNull();
+    const mixed = part(
+      payload(
+        { id: 'waba-1', changes: [change('other'), change('paired'), change(null, 'account_update')] },
+        { id: 'waba-2', changes: [change('other')] }
+      )
+    );
+    expect(mixed?.whole).toBe(false);
+    expect(mixed?.payload.entry).toEqual([
+      { id: 'waba-1', changes: [change('paired'), change(null, 'account_update')] },
+    ]);
   });
 });

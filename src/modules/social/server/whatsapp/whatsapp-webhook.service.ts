@@ -1,28 +1,22 @@
 import 'server-only';
+import { createHmac } from 'node:crypto';
 import { getServerEnv } from '@/shared/lib/env';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
 import { isWhatsAppUserId } from '../../config/whatsapp';
 import { portalEvents } from '../ops-portal/portal-events.service';
+import { crmChatLink } from '../podocrm/crm-chat-link';
 import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
 import { autoReplyService } from './auto-reply.service';
 import { codReplyService, isButton } from './cod-reply.service';
 import { leadWhatsAppService } from './lead-whatsapp.service';
+import { isBroadcastOptOut } from './opt-out';
 import { orderFlowRepository } from './order-flow.repository';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 import { markWhatsAppOld, type WhatsAppSavedKind } from './whatsapp-saved';
 import { verifyMetaHubSignature } from './meta-webhook-signature';
 
-const DEFAULT_PODOCRM_WHATSAPP_WEBHOOK_URL =
-  'https://podocrm.podospheretechnologies.com/api/whatsapp/webhook';
 const PODOCRM_FORWARD_TIMEOUT_MS = 8_000;
-
-const OPT_OUT_KEYWORDS = new Set(['STOP', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT']);
-
-function isBroadcastOptOut(body: string): boolean {
-  const token = body.trim().toUpperCase().replace(/[.!]+$/, '');
-  return OPT_OUT_KEYWORDS.has(token);
-}
 
 /** Changes of the account, which come without a phone number id: what of our saved answers they end. */
 const SAVED_ENDED_BY: Record<string, WhatsAppSavedKind[]> = {
@@ -180,11 +174,12 @@ async function resolveOwner(
 
   const conversation =
     (await prisma.whatsAppConversation.findFirst({
-      where: { waId },
+      where: { waId, crmNumberId: '' },
       orderBy: { lastMessageAt: 'desc' },
       select: { organizationId: true, customerId: true },
     })) ??
     (await prisma.whatsAppConversation.findFirst({
+      where: { crmNumberId: '' },
       orderBy: { lastMessageAt: 'desc' },
       select: { organizationId: true, customerId: true },
     }));
@@ -203,27 +198,49 @@ async function resolveOwner(
   return { organizationId: org.id, customerId: null };
 }
 
-/** Resolve PodoCRM forward target, or null when forwarding is disabled. */
-function podoCrmForwardTarget(): string | null {
+/** By default in production only; elsewhere when asked for, or when an address is set. */
+function forwardsToPodoCrm(): boolean {
   const env = getServerEnv();
-  if (env.PODOCRM_WHATSAPP_FORWARD === 'false') {
-    return null;
-  }
+  if (env.PODOCRM_WHATSAPP_FORWARD === 'false') return false;
+  return (
+    env.PODOCRM_WHATSAPP_FORWARD === 'true' ||
+    env.NODE_ENV === 'production' ||
+    Boolean(env.PODOCRM_WHATSAPP_WEBHOOK_URL)
+  );
+}
 
-  const url = env.PODOCRM_WHATSAPP_WEBHOOK_URL ?? DEFAULT_PODOCRM_WHATSAPP_WEBHOOK_URL;
+type WebhookChange = NonNullable<NonNullable<WebhookPayload['entry']>[number]['changes']>[number];
 
-  if (env.PODOCRM_WHATSAPP_FORWARD === 'true') {
-    return url;
-  }
+/**
+ * The part of a webhook that is about one number: its own changes, and those of its account that name
+ * no number. Null when there is none. The workspace holds other clients' numbers too, and those
+ * chats are not PodoCRM's to see.
+ */
+export function webhookPartFor(
+  payload: WebhookPayload,
+  phoneNumberId: string,
+  wabaIds: ReadonlySet<string>
+): { payload: WebhookPayload; whole: boolean } | null {
+  let whole = true;
+  const belongs = (entryId: string, change: WebhookChange) => {
+    const number = change.value?.metadata?.phone_number_id;
+    const own = number ? number === phoneNumberId : wabaIds.has(entryId);
+    if (!own) whole = false;
+    return own;
+  };
+  const entry = (payload.entry ?? [])
+    .map((item) => ({
+      ...item,
+      changes: (item.changes ?? []).filter((change) => belongs(item.id, change)),
+    }))
+    .filter((item) => item.changes.length > 0);
+  return entry.length ? { payload: { ...payload, entry }, whole } : null;
+}
 
-  // Default: forward in production; in other envs only when URL is explicitly set.
-  if (env.NODE_ENV === 'production') {
-    return url;
-  }
-  if (env.PODOCRM_WHATSAPP_WEBHOOK_URL) {
-    return url;
-  }
-  return null;
+/** Meta's signature for a body that we cut down ourselves. */
+function metaSignature(body: string): string | null {
+  const secret = getServerEnv().META_APP_SECRET;
+  return secret ? `sha256=${createHmac('sha256', secret).update(body).digest('hex')}` : null;
 }
 
 export const whatsappWebhookService = {
@@ -252,21 +269,46 @@ export const whatsappWebhookService = {
   },
 
   /**
-   * Route B: forward the exact Meta webhook body + signature to PodoCRM.
-   * Fire-and-forget safe — never throws to the caller.
+   * Route B: hands PodoCRM what Meta sent about the paired number: the exact body and signature, or
+   * its own part of it signed again. Fire-and-forget safe — never throws to the caller.
    */
   async forwardToPodoCrm(rawBody: string, signatureHeader: string | null): Promise<void> {
-    const url = podoCrmForwardTarget();
-    if (!url) {
-      return;
+    if (!forwardsToPodoCrm()) return;
+    try {
+      const payload = JSON.parse(rawBody) as WebhookPayload;
+      if (payload.object !== 'whatsapp_business_account') return;
+      for (const link of await prisma.socialPodoCrmWhatsAppSync.findMany({
+        select: { phoneNumberId: true, podocrmBaseUrl: true },
+      })) {
+        const accounts = await prisma.socialWhatsAppConnection.findMany({
+          where: { phoneNumberId: link.phoneNumberId },
+          select: { wabaId: true },
+        });
+        const part = webhookPartFor(
+          payload,
+          link.phoneNumberId,
+          new Set(accounts.map(({ wabaId }) => wabaId))
+        );
+        if (!part) continue;
+        const body = part.whole ? rawBody : JSON.stringify(part.payload);
+        const url =
+          getServerEnv().PODOCRM_WHATSAPP_WEBHOOK_URL ??
+          `${link.podocrmBaseUrl.replace(/\/$/, '')}/whatsapp/webhook`;
+        await this.postToPodoCrm(url, body, part.whole ? signatureHeader : metaSignature(body));
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'unknown error';
+      console.error(`[whatsapp] forwarded webhook to PodoCRM error=${message}`);
     }
+  },
 
+  async postToPodoCrm(url: string, rawBody: string, signature: string | null): Promise<void> {
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
       };
-      if (signatureHeader) {
-        headers['X-Hub-Signature-256'] = signatureHeader;
+      if (signature) {
+        headers['X-Hub-Signature-256'] = signature;
       }
 
       const response = await fetch(url, {
@@ -339,6 +381,8 @@ export const whatsappWebhookService = {
         const names = contactNames(value.contacts);
 
         const webhookPhoneNumberId = value.metadata?.phone_number_id ?? null;
+        // PodoCRM shows this number's chats here, answers by itself and brings the same messages too.
+        const crm = await crmChatLink(webhookPhoneNumberId);
 
         for (const message of value.messages ?? []) {
           const body = messageBody(message);
@@ -351,17 +395,22 @@ export const whatsappWebhookService = {
             continue;
           }
           const timestamp = new Date(Number(message.timestamp) * 1000);
-          const { organizationId, customerId } = await resolveOwner(waId, webhookPhoneNumberId);
+          const { organizationId, customerId } =
+            crm ?? (await resolveOwner(waId, webhookPhoneNumberId));
 
-          const conversation = await whatsappChatRepository.upsertConversation({
-            organizationId,
-            customerId,
-            waId,
-            contactName: names.get(waId) ?? null,
-            preview: body,
-            timestamp,
-            inbound: true,
-          });
+          const known = crm && (await whatsappChatRepository.findMessageByWamid(message.id));
+          const conversation = known
+            ? { id: known.conversationId, adSourceId: null }
+            : await whatsappChatRepository.upsertConversation({
+                organizationId,
+                customerId,
+                waId,
+                contactName: names.get(waId) ?? null,
+                preview: body,
+                timestamp,
+                inbound: true,
+                crmNumberId: crm?.crmNumberId,
+              });
           // Answers and notifications below run once: only for the delivery that stored it.
           const { message: saved, isNew } = await whatsappChatRepository.claimMessage({
             organizationId,
@@ -376,10 +425,7 @@ export const whatsappWebhookService = {
             timestamp,
           });
           if (isBroadcastOptOut(body)) {
-            await prisma.whatsAppConversation.update({
-              where: { id: conversation.id },
-              data: { optedOutAt: timestamp },
-            });
+            await whatsappChatRepository.setOptedOut(conversation.id, timestamp);
           }
           // Before the automatic answer, which would become the last message they got from us. Also for
           // a repeated delivery: the first one may have stopped halfway.
@@ -408,7 +454,7 @@ export const whatsappWebhookService = {
               phoneNumberId: webhookPhoneNumberId,
               sentAt: timestamp,
               // Sending needs a phone number.
-              skip: isBroadcastOptOut(body) || isWhatsAppUserId(waId),
+              skip: Boolean(crm) || isBroadcastOptOut(body) || isWhatsAppUserId(waId),
             });
             void portalEvents.whatsappReceived({
               organizationId,
@@ -429,13 +475,16 @@ export const whatsappWebhookService = {
                   adSourceUrl: referral.source_url?.slice(0, 1024) ?? null,
                 },
               });
-              await leadWhatsAppService.onAdChat({
-                organizationId,
-                customerId,
-                waId,
-                contactName: names.get(waId) ?? null,
-                referral: { ...referral },
-              });
+              // On such a number PodoCRM keeps the lead.
+              if (!crm) {
+                await leadWhatsAppService.onAdChat({
+                  organizationId,
+                  customerId,
+                  waId,
+                  contactName: names.get(waId) ?? null,
+                  referral: { ...referral },
+                });
+              }
             }
           }
           stored += 1;
@@ -449,10 +498,10 @@ export const whatsappWebhookService = {
             continue;
           }
           const timestamp = new Date(Number(echo.timestamp) * 1000);
-          const { organizationId, customerId } = await resolveOwner(
-            recipientWaId,
-            webhookPhoneNumberId
-          );
+          // PodoCRM tells us itself what was sent, with the name of who wrote it.
+          if (crm && (await whatsappChatRepository.findMessageByWamid(echo.id))) continue;
+          const { organizationId, customerId } =
+            crm ?? (await resolveOwner(recipientWaId, webhookPhoneNumberId));
           const conversation = await whatsappChatRepository.upsertConversation({
             organizationId,
             customerId,
@@ -461,6 +510,7 @@ export const whatsappWebhookService = {
             preview: body,
             timestamp,
             inbound: false,
+            crmNumberId: crm?.crmNumberId,
           });
           // If Social already stored this wamid, keep podosocial; otherwise label as CRM/external.
           await whatsappChatRepository.createMessage({

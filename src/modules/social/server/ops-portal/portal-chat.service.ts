@@ -2,6 +2,7 @@ import 'server-only';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import { HttpError } from '@/shared/server/http-error';
+import { crmChatLink } from '../podocrm/crm-chat-link';
 import { agencyPhoneNumberId } from '../whatsapp/agency-number';
 import { toWaId } from '../whatsapp/wa-id';
 import { whatsappService, WhatsAppWindowError } from '../whatsapp/whatsapp.service';
@@ -47,13 +48,16 @@ async function loadClient(organizationId: string, customerId: string) {
  * messages known to have used the agency number may be shown from it, and it is not messaged.
  */
 async function findConversation(organizationId: string, customerId: string, waId: string | null) {
+  // The agency number itself can be the one whose chats PodoCRM brings; its chats then carry its id.
+  const crm = waId && (await crmChatLink(await agencyPhoneNumberId(organizationId), organizationId));
   const conversation = waId
     ? await prisma.whatsAppConversation.findFirst({
-        where: { organizationId, waId },
+        where: { organizationId, waId, crmNumberId: crm ? crm.crmNumberId : '' },
         select: { id: true, customerId: true },
       })
     : null;
-  const foreign = Boolean(conversation?.customerId && conversation.customerId !== customerId);
+  const foreign =
+    !crm && Boolean(conversation?.customerId && conversation.customerId !== customerId);
   return { conversation, foreign };
 }
 

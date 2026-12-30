@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+vi.mock('../podocrm/crm-chat-link', () => ({ crmChatLink: async () => null }));
 vi.mock('@/shared/lib/env', () => ({ getServerEnv: () => ({}) }));
 vi.mock('./ops-portal.audit', () => ({ opsAudit: vi.fn() }));
 

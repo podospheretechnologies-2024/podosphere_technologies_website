@@ -1,5 +1,7 @@
 import type { NextRequest } from 'next/server';
+import { podoCrmChatsService } from '@/modules/social/server/podocrm/podocrm-chats.service';
 import {
+  podoCrmChatClientSchema,
   podoCrmLeadScopeSchema,
   podoCrmWhatsAppLinkSchema,
 } from '@/modules/social/server/podocrm/podocrm-whatsapp-sync.schema';
@@ -39,7 +41,12 @@ export async function PATCH(request: NextRequest) {
   try {
     const organization = await getCurrentOrganization();
     await requireRole('ADMIN');
-    const { leadScope } = podoCrmLeadScopeSchema.parse(await request.json().catch(() => ({})));
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    if ('chatClientId' in body) {
+      const { chatClientId } = podoCrmChatClientSchema.parse(body);
+      return Response.json(await podoCrmChatsService.setChatClient(organization.id, chatClientId));
+    }
+    const { leadScope } = podoCrmLeadScopeSchema.parse(body);
     return Response.json(await podoCrmWhatsAppSyncService.setLeadScope(organization.id, leadScope));
   } catch (error) {
     return errorResponse(error);
@@ -50,6 +57,7 @@ export async function DELETE() {
   try {
     const organization = await getCurrentOrganization();
     await requireRole('ADMIN');
+    await podoCrmChatsService.switchOff(organization.id);
     await podoCrmWhatsAppSyncService.unlink(organization.id);
     return new Response(null, { status: 204 });
   } catch (error) {

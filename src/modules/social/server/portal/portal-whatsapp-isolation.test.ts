@@ -270,7 +270,7 @@ describe('portal WhatsApp tenant isolation', () => {
       customerId: CLIENT_A,
     });
 
-    expect(whatsappService.listConversations).toHaveBeenCalledWith(scopeA);
+    expect(whatsappService.listConversations).toHaveBeenCalledWith(scopeA, { ownOnly: true });
     expect(result.conversations[0]).toMatchObject({
       id: 'c1',
       contactPhone: '919111',
@@ -314,7 +314,7 @@ describe('portal WhatsApp tenant isolation', () => {
       'c1'
     );
 
-    expect(whatsappService.getConversation).toHaveBeenCalledWith(scopeA, 'c1');
+    expect(whatsappService.getConversation).toHaveBeenCalledWith(scopeA, 'c1', { ownOnly: true });
     expect(detail.messages[0]).toEqual({
       id: 'm1',
       direction: 'inbound',

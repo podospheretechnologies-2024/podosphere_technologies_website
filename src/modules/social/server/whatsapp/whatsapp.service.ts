@@ -4,6 +4,7 @@ import { decrypt } from '@/shared/lib/crypto';
 import { prisma } from '@/shared/lib/prisma';
 import { getServerEnv } from '@/shared/lib/env';
 import {
+  customerIdAllowed,
   organizationScope,
   singleAssignedCustomerId,
   scopeWhere,
@@ -47,6 +48,7 @@ import {
   whatsAppRef,
   type WhatsAppSavedAccount,
 } from './whatsapp-saved';
+import { crmChatLink } from '../podocrm/crm-chat-link';
 import { podoCrmWhatsAppSyncService } from '../podocrm/podocrm-whatsapp-sync.service';
 import {
   GraphApiError,
@@ -430,6 +432,7 @@ function toConversationItem(
     unreadCount: row.unreadCount,
     withinWindow: withinWindow(row.lastInboundAt),
     adHeadline: row.adSourceId ? row.adHeadline || 'WhatsApp ad' : null,
+    viaCrm: row.crmNumberId !== '',
   };
 }
 
@@ -456,6 +459,19 @@ function toChatMessage(
   };
 }
 
+/** The number whose chats PodoCRM brings to a client in this scope. */
+async function crmNumberFor(scope: ClientScope): Promise<WhatsAppOverview['crmNumber']> {
+  const link = await prisma.socialPodoCrmWhatsAppSync.findUnique({
+    where: { organizationId: scope.organizationId },
+    select: { chatCustomerId: true, chatNumberPhone: true, chatNumberName: true },
+  });
+  if (!link?.chatCustomerId || !customerIdAllowed(scope, link.chatCustomerId)) return null;
+  return {
+    displayPhoneNumber: link.chatNumberPhone ?? 'the PodoCRM number',
+    verifiedName: link.chatNumberName ?? 'PodoCRM',
+  };
+}
+
 /** Single selected client → that id; 'all' → null (agency-shared). */
 function customerIdForWrite(scope: ClientScope): string | null {
   return singleAssignedCustomerId(scope);
@@ -473,13 +489,15 @@ async function recordOutbound(
 ) {
   const contactId = waId ?? to;
   const timestamp = new Date();
+  const crm = await crmChatLink(phoneNumberId, scope.organizationId);
   const conversation = await whatsappChatRepository.upsertConversation({
     organizationId: scope.organizationId,
-    customerId: customerIdForWrite(scope),
+    customerId: crm ? crm.customerId : customerIdForWrite(scope),
     waId: contactId,
     preview: body,
     timestamp,
     inbound: false,
+    crmNumberId: crm?.crmNumberId,
   });
   return whatsappChatRepository.createMessage({
     organizationId: scope.organizationId,
@@ -515,7 +533,7 @@ export const whatsappService = {
     scope: ClientScope,
     { fresh }: { fresh?: boolean } = {}
   ): Promise<WhatsAppOverview> {
-    const creds = await resolveCredentials(scope);
+    const [creds, crmNumber] = await Promise.all([resolveCredentials(scope), crmNumberFor(scope)]);
     if (!creds) {
       return {
         configured: false,
@@ -523,6 +541,7 @@ export const whatsappService = {
         templates: [],
         templatesAvailable: false,
         saved: null,
+        crmNumber,
       };
     }
     const [number, list] = await Promise.all([
@@ -535,19 +554,50 @@ export const whatsappService = {
       templates: list.templates,
       templatesAvailable: Boolean(creds.wabaId),
       saved: list.saved ? bothSaved(number.saved, list.saved) : number.saved,
+      crmNumber,
     };
   },
 
-  async listConversations(scope: ClientScope): Promise<WhatsAppConversationItem[]> {
-    const rows = await whatsappChatRepository.listConversations(scope);
+  /** True when this scope has chats to show: from a connected number, or from PodoCRM. */
+  async hasInbox(scope: ClientScope): Promise<boolean> {
+    return (
+      this.isConfigured() ||
+      (await this.isConfiguredForScope(scope)) ||
+      Boolean(await crmNumberFor(scope))
+    );
+  },
+
+  /**
+   * True when PodoCRM shows the chats of this scope's number here. It answers and follows up there,
+   * so nothing automatic goes out from here.
+   */
+  async crmAnswersFor(scope: ClientScope): Promise<boolean> {
+    const connection = await prisma.socialWhatsAppConnection.findFirst({
+      where: connectionWhere(scope),
+      select: { phoneNumberId: true },
+    });
+    return Boolean(await crmChatLink(connection?.phoneNumberId, scope.organizationId));
+  },
+
+  /** `ownOnly` leaves out the chats that PodoCRM brings, e.g. for the client portal. */
+  async listConversations(
+    scope: ClientScope,
+    options?: { ownOnly?: boolean }
+  ): Promise<WhatsAppConversationItem[]> {
+    const rows = await whatsappChatRepository.listConversations(scope, options);
     return rows.map(toConversationItem);
   },
 
   async getConversation(
     scope: ClientScope,
-    conversationId: string
+    conversationId: string,
+    options?: { ownOnly?: boolean }
   ): Promise<WhatsAppConversationDetail> {
-    const conversation = await whatsappChatRepository.findConversationById(scope, conversationId);
+    const conversation = await whatsappChatRepository.findConversationById(
+      scope,
+      conversationId,
+      options
+    );
     if (!conversation) {
       throw new HttpError(404, 'Conversation not found');
     }
@@ -613,9 +663,14 @@ export const whatsappService = {
   /** Chat with one contact, without marking it read. Null when there is no chat yet. */
   async conversationByWaId(
     organizationId: string,
-    waId: string
+    waId: string,
+    customerId: string | null
   ): Promise<WhatsAppConversationDetail | null> {
-    const conversation = await whatsappChatRepository.findConversation(organizationId, waId);
+    const conversation = await whatsappChatRepository.findClientChat(
+      organizationId,
+      waId,
+      customerId
+    );
     if (!conversation) return null;
     const messages = await whatsappChatRepository.listMessages(organizationId, conversation.id);
     return {
@@ -636,7 +691,12 @@ export const whatsappService = {
     }
     if (input.type === 'text' && !isWhatsAppUserId(input.to)) {
       // Meta takes a late text and drops it afterwards, so it would look sent.
-      const chat = await whatsappChatRepository.findConversation(scope.organizationId, input.to);
+      const crm = await crmChatLink(creds.phoneNumberId, scope.organizationId);
+      const chat = await whatsappChatRepository.findConversation(
+        scope.organizationId,
+        input.to,
+        crm?.crmNumberId
+      );
       if (!withinWindow(chat?.lastInboundAt ?? null)) throw new WhatsAppWindowError();
     }
     return (await dispatch(creds, scope, input, options)).result;

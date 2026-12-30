@@ -48,6 +48,10 @@ export const podoCrmWhatsAppSyncRepository = {
         podocrmBaseUrl: input.podocrmBaseUrl,
         linkedAt: new Date(),
         lastPingAt: null,
+        // PodoCRM starts a new pairing with its chats off, and it can be for another number.
+        chatCustomerId: null,
+        chatNumberPhone: null,
+        chatNumberName: null,
       },
     });
   },
@@ -64,6 +68,17 @@ export const podoCrmWhatsAppSyncRepository = {
       where: { organizationId },
       data: { leadScope, leadScopeSetAt: new Date() },
     });
+  },
+
+  setChatClient(
+    organizationId: string,
+    data: {
+      chatCustomerId: string | null;
+      chatNumberPhone?: string | null;
+      chatNumberName?: string | null;
+    }
+  ) {
+    return prisma.socialPodoCrmWhatsAppSync.update({ where: { organizationId }, data });
   },
 
   delete(organizationId: string) {

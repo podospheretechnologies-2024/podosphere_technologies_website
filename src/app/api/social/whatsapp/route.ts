@@ -8,15 +8,6 @@ export async function GET(request: NextRequest) {
   try {
     const scope = await getClientScope('inbox');
     const fresh = request.nextUrl.searchParams.get('fresh') === '1';
-    if (!(await whatsappService.isConfiguredForScope(scope))) {
-      return Response.json({
-        configured: false,
-        number: null,
-        templates: [],
-        templatesAvailable: false,
-        saved: null,
-      });
-    }
     return Response.json(await whatsappService.overview(scope, { fresh }));
   } catch (error) {
     return errorResponse(error);

@@ -9,6 +9,7 @@ import { useClientScope } from '../../hooks/use-client-scope';
 import { usePodoCrmWhatsAppSync } from '../../hooks/use-podocrm-whatsapp-sync';
 import {
   linkPodoCrmWhatsApp,
+  setPodoCrmChatClient,
   setPodoCrmLeadScope,
   syncPodoCrmWhatsAppHistory,
   unlinkPodoCrmWhatsApp,
@@ -39,7 +40,7 @@ export function PodoCrmWhatsAppLinkCard() {
   const { data, error, isLoading, mutate } = usePodoCrmWhatsAppSync();
   const { clients } = useClientScope();
   const [code, setCode] = useState('');
-  const [busy, setBusy] = useState<'link' | 'unlink' | 'history' | 'scope' | null>(null);
+  const [busy, setBusy] = useState<'link' | 'unlink' | 'history' | 'scope' | 'chats' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -102,6 +103,33 @@ export function PodoCrmWhatsAppLinkCard() {
       setNotice('Saved. New leads go to PodoCRM from now on; older ones stay here.');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not save whose leads go');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function chooseChats(clientId: string) {
+    const name = clients.find((client) => client.id === clientId)?.name;
+    if (
+      clientId &&
+      !window.confirm(
+        `Show the WhatsApp chats of the linked number to everyone who may open ${name}'s inbox?`
+      )
+    ) {
+      return;
+    }
+    setActionError(null);
+    setNotice(null);
+    setBusy('chats');
+    try {
+      await mutate(await setPodoCrmChatClient(clientId || null), { revalidate: false });
+      setNotice(
+        clientId
+          ? `Saved. New messages show in ${name}'s inbox from now on, and replies go out through PodoCRM.`
+          : 'Saved. Chats of the linked number no longer come here.'
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not save whose inbox it is');
     } finally {
       setBusy(null);
     }
@@ -212,6 +240,34 @@ export function PodoCrmWhatsAppLinkCard() {
           <p className="text-muted-foreground text-xs leading-relaxed">
             Is the client&apos;s Facebook Page connected in PodoCRM (RockitCRM) too? Then its ad leads
             already arrive there by themselves, and there is no need to choose that client here.
+          </p>
+          <label className="block pt-1">
+            <span className="text-muted-foreground mb-1 block text-xs font-medium">
+              Whose inbox shows the WhatsApp chats of this number
+              {data.chatNumberPhone ? ` (${data.chatNumberPhone})` : ''}
+            </span>
+            <select
+              value={data.chatClientId ?? ''}
+              disabled={busy !== null}
+              onChange={(event) => void chooseChats(event.target.value)}
+              className="border-border bg-surface h-10 w-full rounded-xl border px-3 text-sm outline-none sm:max-w-xs"
+            >
+              <option value="">Off: chats stay in PodoCRM only</option>
+              {clients.map((client) => (
+                <option key={client.id} value={client.id}>
+                  {client.name}
+                </option>
+              ))}
+              {data.chatClientId && !clients.some((client) => client.id === data.chatClientId) ? (
+                <option value={data.chatClientId} disabled>
+                  A client you can no longer see
+                </option>
+              ) : null}
+            </select>
+          </label>
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            While this is on, PodoCRM answers automatically on this number and keeps its leads. Auto
+            replies and lead messages from here stay off for it.
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <Button

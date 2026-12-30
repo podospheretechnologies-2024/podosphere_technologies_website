@@ -14,3 +14,15 @@ export function sendWhatsAppMessage(input: SendWhatsAppInput): Promise<SendWhats
     body: JSON.stringify(input),
   });
 }
+
+/** Answers a chat that comes from PodoCRM (`viaCrm`). */
+export function replyThroughCrm(conversationId: string, text: string) {
+  return apiFetch<{ messageId: string }>(
+    `${WHATSAPP_API_ROUTE}/conversations/${conversationId}/reply`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    }
+  );
+}

@@ -418,8 +418,8 @@ WHATSAPP_PHONE_NUMBER_ID=
 WHATSAPP_WABA_ID=
 
 # PodoCRM WhatsApp sync
-PODOCRM_WHATSAPP_WEBHOOK_URL=https://podocrm.podospheretechnologies.com/api/whatsapp/webhook
-PODOCRM_API_BASE_URL=https://podocrm.podospheretechnologies.com/api
+PODOCRM_WHATSAPP_WEBHOOK_URL=https://rockitcrm.in/api/whatsapp/webhook
+PODOCRM_API_BASE_URL=https://rockitcrm.in/api
 # PODOCRM_WHATSAPP_FORWARD=false
 
 # OAuth providers
