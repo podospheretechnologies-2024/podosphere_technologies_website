@@ -15,12 +15,13 @@ export async function alertAboutChat(
     isComment = false,
   }: { assigneeId?: string | null; isNew?: boolean; isComment?: boolean }
 ): Promise<void> {
-  const settings = input.customerId && !isComment
-    ? await prisma.socialChatAssignSettings.findUnique({
-        where: { customerId: input.customerId },
-        select: { ownOnly: true, autoAssign: true, membersSeeUnassigned: true },
-      })
-    : null;
+  const settings =
+    input.customerId && !isComment
+      ? await prisma.socialChatAssignSettings.findUnique({
+          where: { customerId: input.customerId },
+          select: { ownOnly: true, autoAssign: true, membersSeeUnassigned: true },
+        })
+      : null;
   const forAll =
     isComment ||
     !settings?.ownOnly ||

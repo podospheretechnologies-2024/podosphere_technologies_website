@@ -214,7 +214,9 @@ async function ingestFromWebhook(
   // None of these hold up the answer to Meta.
   if (isNew) {
     void assignNew({ kind: 'lead', id: lead.id, customerId: lead.customerId });
-    void alertNewLead(organizationId, lead.customerId, SOURCE, lead.id).catch((error) => console.error('[leads] new_lead notify failed', error));
+    void alertNewLead(organizationId, lead.customerId, SOURCE, lead.id).catch((error) =>
+      console.error('[leads] new_lead notify failed', error)
+    );
     // Welcome template and team alert on WhatsApp.
     void leadWhatsAppService.onNewLead(lead.id);
     void portalEvents.leadCreated(organizationId, lead.id, pageId);
