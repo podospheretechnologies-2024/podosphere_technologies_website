@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { getServerEnv } from '@/shared/lib/env';
 import { resolveLocalFilePath } from './local.storage';
+import { smallCopy } from './small-copy';
 
 const CONTENT_TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
@@ -50,12 +51,16 @@ function parseRange(header: string, size: number): { start: number; end: number 
 // Stored files never change (every upload gets a new key), so they can be cached forever.
 export async function createLocalFileResponse(
   key: string,
-  rangeHeader: string | null
+  rangeHeader: string | null,
+  /** Send a copy that is this wide at most, when the file is a picture that can be made smaller. */
+  width?: number
 ): Promise<Response> {
-  const filePath = resolveLocalFilePath(getServerEnv().UPLOAD_DIRECTORY, key);
-  if (!filePath) {
+  const directory = getServerEnv().UPLOAD_DIRECTORY;
+  const original = resolveLocalFilePath(directory, key);
+  if (!original) {
     return notFound();
   }
+  const filePath = (width && (await smallCopy(directory, key, width))) || original;
 
   const fileStat = await stat(filePath).catch(() => null);
   if (!fileStat?.isFile()) {

@@ -16,6 +16,7 @@ const summary: PortalWhatsAppSummary = {
   broadcastNeedsApproval: true,
   orderFlows: null,
   timeZone: 'Asia/Kolkata',
+  updatedAt: null,
 };
 
 it('says what did not load, and what to do without a number', () => {

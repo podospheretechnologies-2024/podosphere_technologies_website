@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { composerChanged, mayCloseComposer, type ComposerContent } from './composer-changes';
 
 const item = (content: string) => ({ key: Math.random().toString(), content, media: [], delay: 0 });
+const picture = (alt: string | null) => ({ id: 'a', url: '/a', type: 'image' as const, alt });
 const post = (extra: Partial<ComposerContent> = {}): ComposerContent => ({
   selectedIds: ['ig', 'fb'],
   items: [item('')],
@@ -23,10 +24,18 @@ describe('composerChanged', () => {
     ['a second post', { items: [item(''), item('')] }],
     ['the first comment', { firstComment: '#winter' }],
     ['a channel option', { options: { ig: { title: 'Winter' } as never } }],
+    ['an alt text', { items: [{ ...item(''), media: [picture('A vase')] }] }],
     ['the channels', { selectedIds: ['ig'] }],
     ['the date', { date: '2027-01-09T10:30' }],
   ])('is true after a change of %s', (_, change) => {
     expect(composerChanged(post(), post(change), null)).toBe(true);
+  });
+
+  it('is about the alt text itself, not only about the picture', () => {
+    const having = (alt: string | null) =>
+      post({ items: [{ ...item(''), media: [picture(alt)] }] });
+    expect(composerChanged(having('A vase'), having('A lamp'), null)).toBe(true);
+    expect(composerChanged(having(null), having(' '), null)).toBe(false);
   });
 
   it('does not count text the app filled in, until someone edits it', () => {

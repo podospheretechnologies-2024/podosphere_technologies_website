@@ -3,6 +3,21 @@ import type { MoneyPart } from '../../lib/money-parts';
 
 type PdfRenderer = typeof import('@react-pdf/renderer');
 
+/** The same numbers for the month before; null = not saved then. */
+export interface PreviousMonth {
+  /** "November 2026" */
+  label: string;
+  publishedPosts: number | null;
+  leads: number | null;
+  inboxThreads: number | null;
+  socialReach: number | null;
+  socialImpressions: number | null;
+  adSpend: MoneyPart[] | null;
+  adImpressions: number | null;
+  adClicks: number | null;
+  adLeads: number | null;
+}
+
 export interface MonthlyReportPdfData {
   clientName: string;
   organizationName: string;
@@ -23,6 +38,8 @@ export interface MonthlyReportPdfData {
     adClicks: number;
     adLeads: number;
   };
+  /** Null when nothing was saved for the month before. */
+  previous: PreviousMonth | null;
 }
 
 const styles = {
@@ -76,6 +93,16 @@ const styles = {
     fontSize: 16,
     fontFamily: 'Helvetica-Bold',
   },
+  comparedWith: {
+    fontSize: 9,
+    color: '#666666',
+    marginBottom: 8,
+  },
+  metricBefore: {
+    fontSize: 9,
+    color: '#666666',
+    marginTop: 3,
+  },
   body: {
     marginTop: 8,
     lineHeight: 1.5,
@@ -98,8 +125,30 @@ function formatNumber(value: number): string {
 export function formatMoney(parts: MoneyPart[]): string {
   if (!parts.length) return 'Rs 0';
   return parts
-    .map(({ currency, amount }) => `${currency === 'INR' ? 'Rs' : currency} ${formatNumber(amount)}`)
+    .map(
+      ({ currency, amount }) => `${currency === 'INR' ? 'Rs' : currency} ${formatNumber(amount)}`
+    )
     .join(' + ');
+}
+
+/** ", +20%"; empty when there is nothing to compare with. "-" because the font has no minus sign. */
+function change(now: number, before: number): string {
+  if (before <= 0) return '';
+  const percent = Math.round((now / before - 1) * 100);
+  return `, ${percent > 0 ? '+' : ''}${percent}%`;
+}
+
+/** "Month before: 120, +20%"; null when the number was not saved then. */
+export function beforeText(now: number, before: number | null | undefined): string | null {
+  if (before === null || before === undefined) return null;
+  return `Month before: ${formatNumber(before)}${change(now, before)}`;
+}
+
+/** A percentage only when both months have one amount in the same currency. */
+export function beforeMoneyText(now: MoneyPart[], before: MoneyPart[] | null | undefined) {
+  if (!before?.length) return null;
+  const same = now.length === 1 && before.length === 1 && now[0].currency === before[0].currency;
+  return `Month before: ${formatMoney(before)}${same ? change(now[0].amount, before[0].amount) : ''}`;
 }
 
 function MonthlyClientReportDocument({
@@ -109,7 +158,42 @@ function MonthlyClientReportDocument({
   data: MonthlyReportPdfData;
   pdf: PdfRenderer;
 }) {
-  const { metrics } = data;
+  const { metrics, previous } = data;
+  const card = (
+    label: string,
+    key:
+      | 'publishedPosts'
+      | 'leads'
+      | 'inboxThreads'
+      | 'socialReach'
+      | 'socialImpressions'
+      | 'adImpressions'
+  ) => [label, formatNumber(metrics[key]), beforeText(metrics[key], previous?.[key])] as const;
+  const clicks = previous?.adClicks ?? null;
+  const cards = [
+    card('Published posts', 'publishedPosts'),
+    card('Leads', 'leads'),
+    card('Chats and comments', 'inboxThreads'),
+    card('People reached', 'socialReach'),
+    card('Times shown', 'socialImpressions'),
+    ...(metrics.adSpend
+      ? [
+          [
+            'Ad spend',
+            formatMoney(metrics.adSpend),
+            beforeMoneyText(metrics.adSpend, previous?.adSpend),
+          ] as const,
+        ]
+      : []),
+    card('Ads: times shown', 'adImpressions'),
+    [
+      'Ads: clicks / leads',
+      `${formatNumber(metrics.adClicks)} / ${formatNumber(metrics.adLeads)}`,
+      clicks === null
+        ? null
+        : `Month before: ${formatNumber(clicks)} / ${formatNumber(previous?.adLeads ?? 0)}`,
+    ],
+  ] as const;
   return (
     <Document title={data.title} author="Podosphere">
       <Page size="A4" style={styles.page}>
@@ -120,43 +204,15 @@ function MonthlyClientReportDocument({
         </Text>
 
         <Text style={styles.sectionTitle}>Period snapshot</Text>
+        {previous && <Text style={styles.comparedWith}>Compared with {previous.label}</Text>}
         <View style={styles.grid}>
-          <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Published posts</Text>
-            <Text style={styles.metricValue}>{formatNumber(metrics.publishedPosts)}</Text>
-          </View>
-          <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Leads</Text>
-            <Text style={styles.metricValue}>{formatNumber(metrics.leads)}</Text>
-          </View>
-          <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Chats and comments</Text>
-            <Text style={styles.metricValue}>{formatNumber(metrics.inboxThreads)}</Text>
-          </View>
-          <View style={styles.metric}>
-            <Text style={styles.metricLabel}>People reached</Text>
-            <Text style={styles.metricValue}>{formatNumber(metrics.socialReach)}</Text>
-          </View>
-          <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Times shown</Text>
-            <Text style={styles.metricValue}>{formatNumber(metrics.socialImpressions)}</Text>
-          </View>
-          {metrics.adSpend ? (
-            <View style={styles.metric}>
-              <Text style={styles.metricLabel}>Ad spend</Text>
-              <Text style={styles.metricValue}>{formatMoney(metrics.adSpend)}</Text>
+          {cards.map(([label, value, before]) => (
+            <View key={label} style={styles.metric}>
+              <Text style={styles.metricLabel}>{label}</Text>
+              <Text style={styles.metricValue}>{value}</Text>
+              {before && <Text style={styles.metricBefore}>{before}</Text>}
             </View>
-          ) : null}
-          <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Ads: times shown</Text>
-            <Text style={styles.metricValue}>{formatNumber(metrics.adImpressions)}</Text>
-          </View>
-          <View style={styles.metric}>
-            <Text style={styles.metricLabel}>Ads: clicks / leads</Text>
-            <Text style={styles.metricValue}>
-              {formatNumber(metrics.adClicks)} / {formatNumber(metrics.adLeads)}
-            </Text>
-          </View>
+          ))}
         </View>
 
         <Text style={styles.sectionTitle}>Summary</Text>

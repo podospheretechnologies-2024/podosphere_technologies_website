@@ -1,3 +1,4 @@
+import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
@@ -44,7 +45,8 @@ describe('agency WhatsApp settings for a member with the inbox right on one clie
   });
 
   it('lists only the clients and numbers of that right', async () => {
-    expect((await GET()).status).toBe(200);
+    const request = new NextRequest('http://localhost/x');
+    expect((await GET(request)).status).toBe(200);
     expect(db.socialCustomer.findMany.mock.calls[0][0].where.id).toEqual({ in: ['client-a'] });
     expect((await getNumbers()).status).toBe(200);
     expect(db.socialWhatsAppConnection.findMany.mock.calls[0][0].where).toEqual({

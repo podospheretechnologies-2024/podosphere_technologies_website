@@ -1,15 +1,19 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { Button } from '@/shared/components/ui/button';
 import { Card } from '@/shared/components/ui/card';
 import { apiFetch, fetcher } from '@/shared/lib/fetcher';
 import { useClientScopeKey } from '../../hooks/use-client-scope';
 import { useWhatsApp } from '../../hooks/use-whatsapp';
+import { keepTyped, keepTypedRows } from '../../lib/keep-typed';
+import { refreshInterval } from '../../lib/saved-info';
+import type { SavedInfo } from '../../types/ads';
 import type { WhatsAppTemplate } from '../../types/whatsapp';
 import type { WhatsAppAgencyNotify, WhatsAppClientNotify } from '../../types/whatsapp-agency';
 import { sendableTemplates, templateKey } from './lead-flow-card';
+import { SavedLine } from './saved-line';
 
 const ROUTE = '/api/social/whatsapp/agency-notify';
 const fieldClass = 'border-border bg-background h-10 w-full rounded-lg border px-3 text-sm';
@@ -19,6 +23,7 @@ type Payload = {
   clients: WhatsAppClientNotify[];
   /** Templates of the agency's own number, which sends these messages. */
   templates: WhatsAppTemplate[];
+  saved: SavedInfo | null;
 };
 
 function TemplateSelect({
@@ -67,18 +72,32 @@ export function AgencyNotifyCard() {
   const { data: wa } = useWhatsApp();
   const { data, mutate, isLoading } = useSWR<Payload>(
     scopeKey ? `${ROUTE}?${scopeKey}` : null,
-    fetcher
+    fetcher,
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      refreshInterval: (latest) => refreshInterval(latest?.saved ?? undefined),
+    }
   );
   const [agency, setAgency] = useState<WhatsAppAgencyNotify | null>(null);
   const [clients, setClients] = useState<WhatsAppClientNotify[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  // The data is read again by itself, so what is being typed always stays.
+  const filledWith = useRef<Pick<Payload, 'agency' | 'clients'> | null>(null);
   useEffect(() => {
     if (!data) return;
-    setAgency(data.agency);
-    setClients(data.clients);
+    const before = filledWith.current;
+    filledWith.current = data;
+    setAgency((form) => keepTyped(form, before?.agency ?? null, data.agency));
+    setClients((rows) => keepTypedRows(rows, before?.clients ?? [], data.clients));
   }, [data]);
+
+  async function refreshTemplates() {
+    const { templates, saved } = await apiFetch<Payload>(`${ROUTE}?fresh=1`);
+    await mutate((current) => current && { ...current, templates, saved }, { revalidate: false });
+  }
 
   // Document-header templates are allowed here (monthly report PDF).
   const agencyTemplates = data?.templates ?? [];
@@ -178,9 +197,12 @@ export function AgencyNotifyCard() {
           }
         />
       </div>
-      <Button type="button" onClick={() => void saveAgency()} disabled={saving}>
-        Save templates
-      </Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" onClick={() => void saveAgency()} disabled={saving}>
+          Save templates
+        </Button>
+        <SavedLine saved={data?.saved} onRefresh={refreshTemplates} />
+      </div>
 
       <div className="border-border space-y-3 border-t pt-4">
         <h3 className="text-sm font-medium">Per client</h3>

@@ -21,7 +21,15 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ id: str
     const date = adsOverviewQuerySchema.parse(params);
     const extras = adsReportExtrasSchema.parse(params);
     return Response.json(
-      await adsService.report(scope, accountId, date, extras.level, extras.breakdown, extras.compare)
+      await adsService.report(
+        scope,
+        accountId,
+        date,
+        extras.level,
+        extras.breakdown,
+        extras.compare,
+        { fresh: request.nextUrl.searchParams.get('fresh') === '1' }
+      )
     );
   } catch (error) {
     return errorResponse(error);

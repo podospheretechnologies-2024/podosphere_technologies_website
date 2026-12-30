@@ -40,6 +40,23 @@ describe('AudiencePanel', () => {
   };
   const shop = { id: 'ig', name: 'Shop', providerIdentifier: 'instagram' };
 
+  it('says that a first check runs, and looks again until it is done', () => {
+    const access = {
+      tokenValid: true,
+      missing: [],
+      lastInsightError: '(#10) No permission',
+      lastInsightSuccessAt: null,
+      reason: 'checking',
+    };
+    const html = instagram({ ...shop, demographics: null, access });
+    expect(html).toContain('Meta is being asked which permissions this account has.');
+    expect(html).not.toMatch(/missing|No permission|Reconnect/i);
+    const { refreshInterval } = swr.mock.calls[0]![2];
+    expect(refreshInterval({ integrations: [{ ...shop, access }] })).toBe(5000);
+    expect(refreshInterval({ integrations: [{ ...shop, access: null }] })).toBe(0);
+    expect(refreshInterval(undefined)).toBe(0);
+  });
+
   it('tells what to do when the insights permission is missing', () => {
     const html = instagram({
       ...shop,

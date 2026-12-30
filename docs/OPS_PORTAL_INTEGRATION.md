@@ -107,5 +107,5 @@ at most 20 answers, `null` for what is not known.
 - **A chat filed under a different client** (the contact also writes to that client's number) shows
   only messages known to have used the agency number, reports the window as closed and cannot be
   messaged (422), because the reply would appear in that client's inbox.
-- Google Ads results are not stored by Podo Social, so metrics do not include them.
+- Google Ads results are not in the metrics yet.
 - Ad spend is in each ad account's own currency and is added up as is.

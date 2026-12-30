@@ -150,7 +150,7 @@ export function PerformanceTab({ data }: { data: Overview }) {
       {(data.hasGoogleAds || data.googleError) && (
         <Panel title="Google Ads campaigns">
           <p className="text-muted-foreground text-xs">
-            {data.range.label} · live from Google Ads for this client. Conversions use the account&apos;s conversion actions.
+            {data.range.label} · from Google Ads for this client. Conversions use the account&apos;s conversion actions.
           </p>
           <ErrorLine error={data.googleError} />
           {!data.googleError && !googleRows.length && <Empty>No Google campaigns with spend match this filter for these dates.</Empty>}

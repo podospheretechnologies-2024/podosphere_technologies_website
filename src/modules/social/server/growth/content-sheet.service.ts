@@ -204,10 +204,11 @@ export async function readClientSheet(
   gc: GrowthClient,
   settings: SheetSettings,
   link: SheetLink,
-  options: { refresh?: boolean } = {}
+  options: { refresh?: boolean; automatic?: boolean } = {}
 ) {
   const sheet = await googleSheetsService.clientSpreadsheet(gc.organizationId, link.spreadsheetId, {
     force: options.refresh,
+    liveWhenOld: options.automatic,
   });
   const own = { tab: link.tab, brand: settings.contentSheetBrand || null };
   const found = clientRows(sheet.rows, own, await otherClaims(gc, link.spreadsheetId));

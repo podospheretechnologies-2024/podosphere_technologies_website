@@ -40,13 +40,18 @@ vi.mock('@/modules/social/server/google-ads/google-ads-write.service', () => ({
 vi.mock('@/modules/social/server/google-ads/google-ads-report.service', () => ({
   googleAdsReport: vi.fn(async () => ({ rows: [], note: null })),
 }));
+vi.mock('@/modules/social/server/google-ads/google-ads.service', () => ({
+  googleAdsService: { overview: vi.fn(async () => ({})) },
+}));
 
 import { googleAdsReport } from '@/modules/social/server/google-ads/google-ads-report.service';
 import { googleAdsWriteService } from '@/modules/social/server/google-ads/google-ads-write.service';
+import { googleAdsService } from '@/modules/social/server/google-ads/google-ads.service';
 import { POST as budget } from './budget/route';
 import { GET as changeLog } from './change-log/route';
 import { POST as excludeTerm } from './exclude-term/route';
 import { GET as report } from './report/route';
+import { GET as overview } from './route';
 import { POST as status } from './status/route';
 
 const ID = '1234567890';
@@ -145,6 +150,20 @@ describe('reading', () => {
       organizationId: 'org-a',
       customerIds: ['client-a'],
     });
+  });
+
+  it('asks Google only for Refresh', async () => {
+    const dates = 'since=2026-12-01&until=2026-12-03';
+    const get = (query: string) => overview(new NextRequest(`${base}?${dates}${query}`), ctx);
+    await get('');
+    await get('&fresh=1');
+    await read('keywords');
+    await read('keywords&fresh=1');
+    const fresh = [
+      ...vi.mocked(googleAdsService.overview).mock.calls.map((call) => call[3]),
+      ...vi.mocked(googleAdsReport).mock.calls.map((call) => call[4]),
+    ];
+    expect(fresh).toEqual([{ fresh: false }, { fresh: true }, { fresh: false }, { fresh: true }]);
   });
 
   it('refuses a table that does not exist', async () => {

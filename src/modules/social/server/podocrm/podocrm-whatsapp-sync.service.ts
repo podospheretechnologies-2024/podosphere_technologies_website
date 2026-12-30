@@ -406,7 +406,8 @@ export const podoCrmWhatsAppSyncService = {
   },
 
   /**
-   * Push existing Social WhatsApp messages into PodoCRM so old chats appear there.
+   * Push existing Social WhatsApp messages of the paired number into PodoCRM so old chats appear
+   * there. Never those of another number, nor old ones saved without their number.
    * Prefers batch `/sync/whatsapp/history`; falls back to per-message echo for outbound.
    */
   async syncHistory(organizationId: string): Promise<PodoCrmWhatsAppHistorySyncResult> {
@@ -417,6 +418,7 @@ export const podoCrmWhatsAppSyncService = {
 
     const messages = await whatsappChatRepository.listRecentWithConversation(
       organizationId,
+      row.phoneNumberId,
       HISTORY_BATCH_LIMIT
     );
     if (messages.length === 0) {
@@ -538,10 +540,15 @@ export const podoCrmWhatsAppSyncService = {
     };
   },
 
-  /** Fire-and-forget echo of outbound Social replies into PodoCRM. */
+  /**
+   * Fire-and-forget echo of outbound Social replies into PodoCRM. Only for messages sent from the
+   * paired number: the workspace can hold other clients' numbers, whose chats PodoCRM must not get.
+   */
   async echoOutbound(
     organizationId: string,
     input: {
+      /** The number the message was sent from. */
+      phoneNumberId: string;
       wamid: string;
       to: string;
       type: 'text' | 'template';
@@ -552,7 +559,7 @@ export const podoCrmWhatsAppSyncService = {
     }
   ): Promise<void> {
     const row = await podoCrmWhatsAppSyncRepository.findByOrganization(organizationId);
-    if (!row) return;
+    if (!row || row.phoneNumberId !== input.phoneNumberId) return;
 
     try {
       const secret = decrypt(row.syncSecret);
@@ -585,7 +592,7 @@ export const podoCrmWhatsAppSyncService = {
     }
   },
 
-  /** Fire-and-forget delivery status relay to PodoCRM. */
+  /** Fire-and-forget delivery status relay to the PodoCRM link of this very number, if any. */
   async relayStatus(input: {
     phoneNumberId?: string | null;
     wamid: string;
@@ -593,17 +600,8 @@ export const podoCrmWhatsAppSyncService = {
     recipientId?: string | null;
     timestamp?: string | null;
   }): Promise<void> {
-    const links = input.phoneNumberId
-      ? await podoCrmWhatsAppSyncRepository.findByPhoneNumberId(input.phoneNumberId)
-      : [];
-    if (links.length === 0) {
-      // Fall back: any linked org (single-tenant deploys).
-      const envPhone = getServerEnv().WHATSAPP_PHONE_NUMBER_ID;
-      if (!envPhone) return;
-      const fallback = await podoCrmWhatsAppSyncRepository.findByPhoneNumberId(envPhone);
-      if (fallback.length === 0) return;
-      links.push(...fallback);
-    }
+    if (!input.phoneNumberId) return;
+    const links = await podoCrmWhatsAppSyncRepository.findByPhoneNumberId(input.phoneNumberId);
 
     for (const row of links) {
       try {

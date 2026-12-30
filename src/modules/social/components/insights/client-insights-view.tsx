@@ -9,7 +9,7 @@ import { count, money, pct, times, useGrowth, type Overview } from '../growth/gr
 import { Empty, ErrorLine } from '../growth/growth-ui';
 import { MoreNumbers, SourceSection, StatGrid, savedFromText } from './source-section';
 
-/** Google Ads numbers are not stored, so they are read live, and only when an account is linked. */
+/** Saved Google Ads numbers of the first linked account; asked for only when one is linked. */
 function GoogleAdsNumbers({
   range,
   currency,
@@ -30,7 +30,7 @@ function GoogleAdsNumbers({
         {
           label: 'Spend',
           value: money(data.totals.googleSpend, currency ?? 'INR'),
-          note: accounts > 1 ? 'First linked account only' : 'Read live',
+          note: accounts > 1 ? 'First linked account only' : null,
         },
         { label: 'Conversions', value: count(data.totals.googleConversions) },
       ]}

@@ -138,7 +138,7 @@ export function trendIdeasInput(input: {
 const CLAIMS =
   /\bguarante\w*|\b(?:clinically|scientifically|medically) proven\b|\b(?:doctor|dermatologist)s?[ -]recommended\b|\baward[ -]winning\b|(?<!\w)#1\b|\bno\. ?1\b|\bnumber one\b|\bbest in (?:india|the world|the city)\b|\bcures?\b|\b100 ?(?:%|percent)|\b(?:trending|viral) (?:on|in|par|pe) (?:instagram|insta|ig|reels)\b|\b(?:this|the|latest|newest|top|hottest|biggest) (?:instagram|insta|reels?) trends?\b/gi;
 
-function unknownClaims(text: string, known: string): boolean {
+export function unknownClaims(text: string, known: string): boolean {
   const source = known.toLowerCase();
   return (text.match(CLAIMS) ?? []).some((claim) => !source.includes(claim.toLowerCase()));
 }
@@ -168,7 +168,7 @@ function plainName(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 }
 
-function namesOther(text: string, names: readonly string[]): boolean {
+export function namesOther(text: string, names: readonly string[]): boolean {
   const plain = plainName(text);
   return names.some((name) => {
     const other = plainName(name);

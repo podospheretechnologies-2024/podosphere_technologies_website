@@ -6,6 +6,7 @@ import type {
   SocialPostState,
 } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
+import { HttpError } from '@/shared/server/http-error';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { customerIdFilter, scopeWhere } from '@/shared/server/client-scope';
 import type { ChannelOptions } from '../../config/channel-options';
@@ -36,6 +37,12 @@ export interface CreateThreadData {
   values: { content: string; media: PostMedia[]; delay: number }[];
   /** Cleaned options of the channel, stored in the settings of the root post. */
   options?: ChannelOptions;
+}
+
+/** One row of a post as somebody saw it. */
+export interface PostVersion {
+  id: string;
+  updatedAt: Date;
 }
 
 export interface CreateGroupData {
@@ -297,12 +304,21 @@ export const postRepository = {
 
   // Edits replace every row of the group in one transaction; the old rows are
   // soft deleted so nothing half-updated can ever be published.
-  replaceGroup(data: CreateGroupData): Promise<void> {
+  /** With `seen`, the rows are replaced only when they are still the ones that were read then. */
+  replaceGroup(data: CreateGroupData, seen?: readonly PostVersion[]): Promise<void> {
     return prisma.$transaction(async (tx) => {
-      await tx.socialPost.updateMany({
-        where: { organizationId: data.organizationId, group: data.group, deletedAt: null },
+      const replaced = await tx.socialPost.updateMany({
+        where: {
+          organizationId: data.organizationId,
+          group: data.group,
+          deletedAt: null,
+          ...(seen ? { OR: seen.map(({ id, updatedAt }) => ({ id, updatedAt })) } : {}),
+        },
         data: { deletedAt: new Date() },
       });
+      if (seen && replaced.count !== seen.length) {
+        throw new HttpError(409, 'Somebody changed this post meanwhile. Open it again.');
+      }
       await createThreads(tx, data);
     });
   },

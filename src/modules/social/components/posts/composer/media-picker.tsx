@@ -1,34 +1,28 @@
 'use client';
 
 import { Upload } from 'lucide-react';
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
 import { Modal } from '@/shared/components/ui/modal';
 import { cn } from '@/shared/lib/cn';
 import {
   DEFAULT_MEDIA_FORMAT,
-  MEDIA_ALLOWED_MIME_TYPES,
   MEDIA_FORMAT_OPTIONS,
+  POST_FILE_INPUT_TYPES,
   type MediaFormat,
 } from '../../../config/media';
 import { POST_MAX_MEDIA } from '../../../config/posts';
+import { useFileDrop } from '../../../hooks/use-file-drop';
 import { useMediaLibrary } from '../../../hooks/use-media-library';
-import { useMediaUpload } from '../../../hooks/use-media-upload';
 import { toPostMedia } from '../../../lib/post-media';
 import type { MediaItem } from '../../../types/media';
 import type { PostMedia } from '../../../types/post';
+import { DropOverlay } from '../../upload/drop-overlay';
 import { MediaThumb } from './media-thumb';
+import { MediaTray, type MediaTrayProps } from './media-tray';
 
 const SEARCH_DEBOUNCE_MS = 300;
-
-/**
- * MOV and PDF can be picked too, only to be told what to do with them. HEIC is left out on purpose:
- * without it an iPhone turns its photos into JPG by itself.
- */
-const FILE_INPUT_TYPES = [...MEDIA_ALLOWED_MIME_TYPES, 'video/quicktime', 'application/pdf'].join(
-  ','
-);
 
 interface MediaPickerProps {
   open: boolean;
@@ -37,6 +31,8 @@ interface MediaPickerProps {
   clientId?: string | null;
   /** One picture for something else than the files of the post, e.g. "the YouTube thumbnail". */
   onePictureFor?: string;
+  /** Where PDFs can go instead, as a post cannot have them. */
+  onPdfs?: (files: File[]) => void;
   onClose: () => void;
   onInsert: (media: PostMedia[]) => void;
 }
@@ -46,6 +42,7 @@ export function MediaPicker({
   alreadySelected,
   clientId,
   onePictureFor,
+  onPdfs,
   onClose,
   onInsert,
 }: MediaPickerProps) {
@@ -66,6 +63,14 @@ export function MediaPicker({
           alreadySelected={alreadySelected}
           clientId={clientId}
           onePictureFor={onePictureFor}
+          onPdfs={
+            onPdfs &&
+            ((files, nothingElse) => {
+              // Pictures that were picked or uploaded with the PDFs wait here for "Add to post".
+              if (nothingElse) onClose();
+              onPdfs(files);
+            })
+          }
           onClose={onClose}
           onInsert={(media) => {
             onInsert(media);
@@ -83,25 +88,26 @@ function MediaPickerBody({
   alreadySelected,
   clientId,
   onePictureFor,
+  onPdfs,
   onClose,
   onInsert,
-}: Omit<MediaPickerProps, 'open'>) {
+}: Omit<MediaPickerProps, 'open' | 'onPdfs'> & Pick<MediaTrayProps, 'onPdfs'>) {
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<MediaItem[]>([]);
   const [format, setFormat] = useState<MediaFormat>(DEFAULT_MEDIA_FORMAT);
-  const [errors, setErrors] = useState<string[]>([]);
-  const [dragging, setDragging] = useState(false);
+  /** Files from this computer, in the tray on top of this window. */
+  const [files, setFiles] = useState<File[] | null>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const { data, error, isLoading } = useMediaLibrary(page, search);
-  const { uploadFiles, progress } = useMediaUpload();
 
   const attachedIds = new Set(alreadySelected.map((item) => item.id));
   const max = onePictureFor ? 1 : POST_MAX_MEDIA;
-  const limit = onePictureFor ? 'Pick one picture' : `A post can have ${POST_MAX_MEDIA} files`;
   const remaining = max - alreadySelected.length;
   const pages = data?.pages ?? 0;
+  const hasWrongKind = Boolean(onePictureFor) && selected.some(({ type }) => type === 'video');
   const isCarousel = alreadySelected.length + selected.length > 1;
   const noVideo = selected.length > 0 && selected[0].type !== 'video';
   const chosenFormat = isCarousel || (format === 'reel' && noVideo) ? DEFAULT_MEDIA_FORMAT : format;
@@ -124,89 +130,40 @@ function MediaPickerBody({
     );
   }
 
-  async function upload(files: File[]) {
-    if (files.length === 0 || progress) return;
-    const room = remaining - selected.length;
-    if (room <= 0) {
-      setErrors([`${limit}. Take one out first.`]);
-      return;
-    }
-    // More files than fit are not uploaded at all, so nobody wonders where they went.
-    const skipped = files.slice(room).map((file) => file.name);
-    setErrors([]);
-    const result = await uploadFiles(files.slice(0, room), DEFAULT_MEDIA_FORMAT, clientId);
-    setErrors([
-      ...result.errors,
-      ...(skipped.length > 0 ? [`${limit}. Not uploaded: ${skipped.join(', ')}`] : []),
-    ]);
-    if (result.uploaded.length > 0) {
-      setSelected((current) => [...current, ...result.uploaded].slice(0, remaining));
-      setSearchInput('');
-      setSearch('');
-      setPage(1);
-    }
-  }
-
-  function onDrop(event: DragEvent) {
-    event.preventDefault();
-    setDragging(false);
-    void upload(Array.from(event.dataTransfer.files));
-  }
+  const room = remaining - selected.length;
+  const dropping = useFileDrop({
+    area: areaRef,
+    enabled: !files && room > 0,
+    onFiles: setFiles,
+  });
 
   return (
-    <div
-      onDragOver={(event) => {
-        event.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
-      }}
-      onDrop={onDrop}
-    >
-      <div
-        className={cn(
-          'mb-4 flex flex-wrap items-center gap-3 rounded-xl border-2 border-dashed p-4 transition',
-          dragging ? 'border-primary bg-primary/10' : 'border-border'
-        )}
-      >
+    <div ref={areaRef}>
+      <div className="border-border mb-4 flex flex-wrap items-center gap-3 rounded-xl border-2 border-dashed p-4">
         <input
           ref={inputRef}
           type="file"
           multiple={!onePictureFor}
-          accept={FILE_INPUT_TYPES}
+          accept={POST_FILE_INPUT_TYPES}
           className="hidden"
           aria-hidden
           tabIndex={-1}
           onChange={(event) => {
-            const files = Array.from(event.target.files ?? []);
+            const picked = Array.from(event.target.files ?? []);
             event.target.value = '';
-            void upload(files);
+            if (picked.length > 0) setFiles(picked);
           }}
         />
-        <Button onClick={() => inputRef.current?.click()} disabled={progress !== null}>
+        <Button onClick={() => inputRef.current?.click()} disabled={room <= 0}>
           <Upload className="size-4" />
-          {progress ? `Uploading ${progress.current} of ${progress.total}…` : 'Upload files'}
+          Upload files
         </Button>
-        <p className="text-muted-foreground min-w-0 flex-1 basis-48 text-sm" aria-live="polite">
-          {progress
-            ? 'Keep this window open until the upload is done.'
-            : 'Or drop them here. JPG or PNG up to 10 MB, MP4 up to 1 GB.'}
+        <p className="text-muted-foreground min-w-0 flex-1 basis-48 text-sm">
+          {room > 0
+            ? 'Or drop or paste them here. JPG or PNG up to 10 MB, MP4 up to 1 GB.'
+            : 'This is all that fits. Take one out to upload another.'}
         </p>
       </div>
-
-      {errors.length > 0 && (
-        <ul
-          role="alert"
-          className="border-danger/40 bg-danger/10 text-danger mb-4 list-inside list-disc space-y-1 rounded-lg border p-3 text-sm"
-        >
-          {errors.map((message, index) => (
-            <li key={`${index}-${message}`} className="break-words">
-              {message}
-            </li>
-          ))}
-        </ul>
-      )}
 
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div className={cn(onePictureFor && 'hidden')}>
@@ -330,14 +287,16 @@ function MediaPickerBody({
 
       <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
         <p className="text-muted-foreground mr-auto text-sm" aria-live="polite">
-          {alreadySelected.length + selected.length} of {max} {max === 1 ? 'file' : 'files'}
+          {hasWrongKind
+            ? 'Choose a picture, not a video.'
+            : `${alreadySelected.length + selected.length} of ${max} ${max === 1 ? 'file' : 'files'}`}
         </p>
         <Button variant="secondary" onClick={onClose}>
           Cancel
         </Button>
         <Button
           onClick={() => onInsert(selected.map((item) => toPostMedia(item, chosenFormat)))}
-          disabled={selected.length === 0 || progress !== null}
+          disabled={selected.length === 0 || hasWrongKind}
         >
           {onePictureFor
             ? 'Use this picture'
@@ -346,6 +305,30 @@ function MediaPickerBody({
               : 'Add to post'}
         </Button>
       </div>
+
+      <DropOverlay shown={dropping} />
+      {files && (
+        <MediaTray
+          files={files}
+          max={room}
+          clientId={clientId}
+          onlyPictures={Boolean(onePictureFor)}
+          sendLabel={(count) =>
+            onePictureFor
+              ? 'Use this picture'
+              : count + selected.length > 1
+                ? `Add ${count + selected.length} files to the post`
+                : 'Add to post'
+          }
+          onPdfs={
+            onPdfs && ((pdfs, nothingElse) => onPdfs(pdfs, nothingElse && selected.length === 0))
+          }
+          onSend={(uploaded) =>
+            onInsert([...selected, ...uploaded].map((item) => toPostMedia(item, chosenFormat)))
+          }
+          onClose={() => setFiles(null)}
+        />
+      )}
     </div>
   );
 }

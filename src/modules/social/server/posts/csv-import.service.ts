@@ -599,6 +599,7 @@ export const csvImportService = {
           type: uploaded.type,
           format: uploaded.format,
           alt: uploaded.alt,
+          ownAlt: true,
           mimeType: uploaded.mimeType,
           width: uploaded.width,
           height: uploaded.height,

@@ -46,6 +46,11 @@ vi.mock('../../../hooks/use-client-rights', () => ({
   usePostRights: () => ({ canDraft: true, canPublish: true, canApprove: true }),
 }));
 
+vi.mock('../../../hooks/use-client-scope', async (load) => ({
+  ...(await load<object>()),
+  useClientScope: () => ({ clients: [{ id: 'c', name: 'Client' }], scopeKey: 'c' }),
+}));
+
 import { PostComposer } from './post-composer';
 
 const composer = (props: { group: string | null; copyFrom?: string }) =>

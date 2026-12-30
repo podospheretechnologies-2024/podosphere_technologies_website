@@ -20,10 +20,20 @@ export interface AiMediaJobItem {
 
 export interface AiConsentItem {
   id: string;
+  kind: 'photo' | 'voice';
   personName: string;
   purpose: string;
   status: 'waiting' | 'approved' | 'withdrawn';
+  hasRecording: boolean;
+  /** Voice: what the person has to say in the recording. */
+  spokenCode: string | null;
   createdAt: string;
+}
+
+/** A voice whose owner still has to read out `sentence`. */
+export interface VoiceToRecord {
+  id: string;
+  sentence: string;
 }
 
 export interface AiMediaOverview {

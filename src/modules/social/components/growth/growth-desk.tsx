@@ -24,6 +24,7 @@ import { TodayTab, ReviewTab } from './growth-tasks';
 import { PerformanceTab } from './growth-performance';
 import { CampaignPlanTab } from './growth-campaign-plan';
 import { ContentTab } from './growth-content';
+import { CreatorsTab } from './growth-creators';
 import { BlogsTab } from './growth-blogs';
 import { ImagesTab } from './growth-images';
 import { WebsiteTab } from './growth-website';
@@ -31,6 +32,8 @@ import { IdeasTab, IdeaBoxTab } from './growth-ideas';
 import { ChangeLogTab } from './growth-changelog';
 import { ReportsTab } from './growth-reports';
 import { SettingsTab } from './growth-settings';
+import { ProductPostsTab } from './product-post/product-posts-tab';
+import { ReviewsTab } from './review-card/reviews-tab';
 
 const PRESETS = [
   { id: '7d', label: 'Last 7 days' },
@@ -281,13 +284,14 @@ function ClientDesk({
             : null,
           data.hasGoogleAds
             ? data.googleError
-              ? 'Google could not be read'
+              ? 'Google numbers are missing'
               : `Google ${money(data.totals.googleSpend, data.googleCurrency ?? currency)}`
             : null,
         ]
           .filter(Boolean)
           .join(' · ');
   const t = data.totals;
+  const googleMissing = data.hasGoogleAds && Boolean(data.googleError);
   const target = data.settings.targetRoas;
   const leadObjective = data.campaigns.some((c) =>
     (c.objective ?? '').toUpperCase().includes('LEAD')
@@ -442,7 +446,7 @@ function ClientDesk({
               <div className="text-xs text-white/75">
                 {t.roas != null
                   ? usingShopifyRoas
-                    ? `Shopify sales ÷ ad spend (Meta${data.hasGoogleAds ? ' + Google' : ''})${t.roasFrom ? `, counted from ${dayLabel(t.roasFrom)}, the first day with both` : ''}.${t.metaRoas != null ? ` Meta-reported: ${times(t.metaRoas)}.` : ''}`
+                    ? `Shopify sales ÷ ad spend (Meta${data.hasGoogleAds && !googleMissing ? ' + Google' : ''})${t.roasFrom ? `, counted from ${dayLabel(t.roasFrom)}, the first day with both` : ''}.${t.metaRoas != null ? ` Meta-reported: ${times(t.metaRoas)}.` : ''}`
                     : `Meta purchase value ÷ Meta spend.${t.metaSpend != null ? ` Spend ${money(t.metaSpend, adCurrency)}.` : ''}`
                   : !data.hasAds
                     ? 'Assign a Meta or Google ad account on the Ads page — Growth works for every website client.'
@@ -454,6 +458,12 @@ function ClientDesk({
                         : 'No ad spend for these dates yet. Open Performance after the next ads sync.'}
               </div>
             </>
+          )}
+          {ads && googleMissing && (
+            <p className="mt-2 text-xs font-semibold">
+              Google Ads numbers are missing, so ad spend is too low
+              {websiteMode ? '' : ' and ROAS can look too high'}. See Performance.
+            </p>
           )}
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -614,9 +624,12 @@ function ClientDesk({
       {tab === 'performance' && <PerformanceTab data={data} />}
       {tab === 'campaigns' && <CampaignPlanTab onChange={() => void mutate()} />}
       {tab === 'content' && <ContentTab canReview={data.canReview} />}
+      {tab === 'creators' && <CreatorsTab />}
       {tab === 'blogs' && (
         <BlogsTab onChange={() => void mutate()} storeConnected={data.store.connected} />
       )}
+      {tab === 'products' && <ProductPostsTab />}
+      {tab === 'reviews' && <ReviewsTab />}
       {tab === 'images' && <ImagesTab brand={data.client.name} />}
       {tab === 'website' && <WebsiteTab query={query} websiteMode={websiteMode} />}
       {tab === 'ideas' && <IdeasTab />}
