@@ -57,6 +57,10 @@ import {
   getOrderFlowQueue,
   ORDER_FLOW_QUEUE_NAME,
 } from '@/modules/social/server/whatsapp/order-flow.queue';
+import {
+  getWhatsAppCallQueue,
+  WHATSAPP_CALL_QUEUE_NAME,
+} from '@/modules/social/server/whatsapp/whatsapp-call.queue';
 import { prisma } from '@/shared/lib/prisma';
 import { getRedis } from '@/shared/lib/redis';
 
@@ -138,6 +142,7 @@ async function getQueueDepths(): Promise<Record<string, JobCounts>> {
     [AI_TEAM_QUEUE_NAME, getAiTeamQueue()],
     [GROWTH_QUEUE_NAME, getGrowthQueue()],
     [ORDER_FLOW_QUEUE_NAME, getOrderFlowQueue()],
+    [WHATSAPP_CALL_QUEUE_NAME, getWhatsAppCallQueue()],
     [GOOGLE_ADS_QUEUE_NAME, getGoogleAdsQueue()],
     [GOOGLE_SHEETS_QUEUE_NAME, getGoogleSheetsQueue()],
     [PODOCRM_PING_QUEUE_NAME, getPodoCrmPingQueue()],

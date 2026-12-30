@@ -183,16 +183,14 @@ export const whatsappCallService = {
     return { status: call.status as WhatsAppCallStatus };
   },
 
-  /** Hang up, or the page was closed. Owners and admins may end any call. */
+  /**
+   * Hang up, or the page was closed. Only for the person on the line: a late request from someone who
+   * lost the call to a colleague must not end it for them.
+   */
   async end(id: string): Promise<void> {
-    const own = await ownCall(id);
-    if (own.call && (await callState.release(id, own.userId))) return;
-    let { call } = own;
-    if (!call) {
-      const { role } = await getAccess();
-      if (role === 'MEMBER') throw new HttpError(404, 'Call not found');
-      call = await openCall(id);
-    }
+    const { call, userId } = await ownCall(id);
+    if (!call) throw new HttpError(404, 'Call not found');
+    if (await callState.release(id, userId)) return;
     if (await callState.hangUp(call)) await tellMeta(call, 'terminate');
   },
 };
