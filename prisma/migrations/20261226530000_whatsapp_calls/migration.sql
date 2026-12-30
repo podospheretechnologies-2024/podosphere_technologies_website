@@ -10,6 +10,8 @@ ALTER TABLE `social_whatsapp_connections` ADD COLUMN `calls_enabled` BOOLEAN NOT
     ADD COLUMN `calls_transcribe` BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN `calls_webhook_at` DATETIME(3) NULL;
 
+ALTER TABLE `whatsapp_conversations` ADD COLUMN `last_call_at` DATETIME(3) NULL;
+
 CREATE TABLE `whatsapp_calls` (
     `id` VARCHAR(191) NOT NULL,
     `organizationId` VARCHAR(191) NOT NULL,

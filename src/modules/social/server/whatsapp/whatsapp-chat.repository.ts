@@ -3,6 +3,7 @@ import type { WhatsAppConversation } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { ownedWhere } from '@/shared/server/own-scope';
+import { latest } from './whatsapp-window';
 
 export type WhatsAppMessageSource = 'customer' | 'podosocial' | 'podocrm' | 'unknown';
 
@@ -324,7 +325,23 @@ export const whatsappChatRepository = {
     });
   },
 
-  /** A call that nobody took. It is no message, so the 24-hour window stays as it is. */
+  /** They called, or took our call: Meta opens its 24-hour window from then on. */
+  async opensWindow(conversationId: string, at: Date) {
+    await prisma.whatsAppConversation.updateMany({
+      where: { id: conversationId, OR: [{ lastCallAt: null }, { lastCallAt: { lt: at } }] },
+      data: { lastCallAt: at },
+    });
+  },
+
+  /** Puts a call of ours on top of its chat. */
+  async addOutgoingCall(conversationId: string, at: Date) {
+    await prisma.whatsAppConversation.update({
+      where: { id: conversationId },
+      data: { lastPreview: 'Outgoing call', lastMessageAt: at },
+    });
+  },
+
+  /** A call that nobody took. */
   async addMissedCall(conversationId: string) {
     await prisma.whatsAppConversation.update({
       where: { id: conversationId },
@@ -397,6 +414,12 @@ export const whatsappChatRepository = {
         startedAt: true,
         durationSec: true,
         answeredBy: { select: { name: true } },
+        startedBy: { select: { name: true } },
+        recordingAsked: true,
+        recordingState: true,
+        transcriptAsked: true,
+        transcriptState: true,
+        summary: true,
       },
       orderBy: { startedAt: 'desc' },
       take: 100,
@@ -404,28 +427,54 @@ export const whatsappChatRepository = {
     return newest.reverse();
   },
 
-  /** The number this person last wrote to in a chat. */
+  /** The number this person last wrote to, or called, in a chat. */
   async lastInboundNumber(conversationId: string): Promise<string | null> {
-    const last = await prisma.whatsAppMessage.findFirst({
-      where: { conversationId, direction: 'inbound', phoneNumberId: { not: null } },
-      orderBy: { timestamp: 'desc' },
-      select: { phoneNumberId: true },
-    });
-    return last?.phoneNumberId ?? null;
+    const [message, call] = await Promise.all([
+      prisma.whatsAppMessage.findFirst({
+        where: { conversationId, direction: 'inbound', phoneNumberId: { not: null } },
+        orderBy: { timestamp: 'desc' },
+        select: { phoneNumberId: true, timestamp: true },
+      }),
+      prisma.whatsAppCall.findFirst({
+        where: { conversationId, direction: 'inbound' },
+        orderBy: { startedAt: 'desc' },
+        select: { phoneNumberId: true, startedAt: true },
+      }),
+    ]);
+    if (call && (!message || call.startedAt > message.timestamp)) return call.phoneNumberId;
+    return message?.phoneNumberId ?? null;
   },
 
-  /** When this person last wrote to one of our numbers; messages without a recorded number count. */
+  /**
+   * When this person last opened the 24-hour window of one of our numbers: they wrote to it, called
+   * it, or took a call from it. Messages without a recorded number count.
+   */
   async lastInboundAt(conversationId: string, phoneNumberId: string): Promise<Date | null> {
-    const last = await prisma.whatsAppMessage.findFirst({
-      where: {
-        conversationId,
-        direction: 'inbound',
-        OR: [{ phoneNumberId }, { phoneNumberId: null }],
-      },
-      orderBy: { timestamp: 'desc' },
-      select: { timestamp: true },
-    });
-    return last?.timestamp ?? null;
+    const [message, theirCall, ourCall] = await Promise.all([
+      prisma.whatsAppMessage.findFirst({
+        where: {
+          conversationId,
+          direction: 'inbound',
+          OR: [{ phoneNumberId }, { phoneNumberId: null }],
+        },
+        orderBy: { timestamp: 'desc' },
+        select: { timestamp: true },
+      }),
+      prisma.whatsAppCall.findFirst({
+        where: { conversationId, phoneNumberId, direction: 'inbound' },
+        orderBy: { startedAt: 'desc' },
+        select: { startedAt: true },
+      }),
+      prisma.whatsAppCall.findFirst({
+        where: { conversationId, phoneNumberId, direction: 'outbound', answeredAt: { not: null } },
+        orderBy: { startedAt: 'desc' },
+        select: { answeredAt: true },
+      }),
+    ]);
+    return [theirCall?.startedAt, ourCall?.answeredAt].reduce<Date | null>(
+      (last, at) => latest(last, at ?? null),
+      message?.timestamp ?? null
+    );
   },
 
   /** Most recent messages of one business number (for PodoCRM history backfill), oldest→newest. */

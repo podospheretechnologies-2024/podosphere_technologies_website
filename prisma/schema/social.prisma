@@ -1307,6 +1307,8 @@ model WhatsAppConversation {
   contactName    String?
   lastMessageAt  DateTime
   lastInboundAt  DateTime?
+  /// When a call last opened the 24-hour window: they called, or took a call of ours.
+  lastCallAt     DateTime? @map("last_call_at")
   lastPreview    String?   @db.VarChar(500)
   unreadCount    Int       @default(0)
   /// Set when the contact texts STOP / UNSUBSCRIBE (broadcast opt-out).
@@ -1359,7 +1361,8 @@ model WhatsAppMessage {
   @@map("whatsapp_messages")
 }
 
-/// A WhatsApp call on one of the clients' numbers. Not a message: messages open the 24-hour window.
+/// A WhatsApp call on one of the clients' numbers. Not a message: those are answered automatically
+/// and go to the portal and to PodoCRM.
 /// Every change of `status` is in whatsapp-call.state.ts.
 model WhatsAppCall {
   id             String  @id @default(cuid())
