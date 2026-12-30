@@ -143,7 +143,12 @@ describe('emails to the team behind the posts', () => {
   });
 
   it('stays with owners and admins for other alerts, and without a client', async () => {
-    await notificationService.newLead('org-a', 'client-a', 'Meta');
+    await notificationService.create({
+      organizationId: 'org-a',
+      customerId: 'client-a',
+      type: 'new_lead',
+      content: 'New lead from Meta.',
+    });
     await notificationService.postFailed('org-a', { ...failed, customerId: null });
     expect(db.socialClientMember!.findMany).not.toHaveBeenCalled();
     expect(mail.mock.calls.map(([sent]) => sent.to)).toEqual([

@@ -32,7 +32,11 @@ vi.mock('../whatsapp/whatsapp-chat.repository', () => ({
     addUnread: vi.fn(),
   },
 }));
-vi.mock('../whatsapp/cod-reply.service', () => ({ codReplyService: { record: vi.fn(async () => undefined) } }));
+const freeLostAfterMove = vi.hoisted(() => vi.fn());
+vi.mock('../assign/assign-release', () => ({ freeLostAfterMove }));
+vi.mock('../whatsapp/cod-reply.service', () => ({
+  codReplyService: { record: vi.fn(async () => undefined) },
+}));
 vi.mock('../whatsapp/lead-whatsapp.service', () => ({
   leadWhatsAppService: { onInbound: vi.fn() },
 }));
@@ -154,7 +158,9 @@ describe('a customer message from PodoCRM', () => {
 
   it('shows a file without text as its kind, and STOP stops the automatic messages', async () => {
     await inbound({ type: 'document', text: '' });
-    expect(chatRepo.claimMessage).toHaveBeenCalledWith(expect.objectContaining({ body: '[document]' }));
+    expect(chatRepo.claimMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ body: '[document]' })
+    );
     await inbound({ text: 'Cancel' });
     await inbound({ text: 'Stop', pressed_button: true });
     expect(chatRepo.setOptedOut).not.toHaveBeenCalled();
@@ -246,6 +252,9 @@ describe('whose inbox it is', () => {
       chatNumberPhone: '+91 90000 00000',
     });
     expect(chatRepo.moveCrmChats).toHaveBeenCalledWith('org-1', 'paired', 'client-a');
+    expect(freeLostAfterMove.mock.calls.map(([, ...args]) => args)).toEqual([
+      ['org-1', 'client-a'],
+    ]);
   });
 
   it('can be switched off while PodoCRM is away', async () => {

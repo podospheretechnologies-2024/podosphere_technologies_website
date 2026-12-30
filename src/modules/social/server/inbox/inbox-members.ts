@@ -17,11 +17,14 @@ type AccessRow = {
   clientMemberships: { customerId: string; permissions: unknown }[];
 };
 
-/** The clients whose inbox this person may open, like `can('inbox', …)` in the access context. */
-function inboxClients({ role, clientMemberships }: AccessRow): InboxAccess['inboxClients'] {
+/** The clients whose inbox (or leads) this person may open, like `can()` in the access context. */
+function inboxClients(
+  { role, clientMemberships }: AccessRow,
+  right: 'inbox' | 'leads' = 'inbox'
+): InboxAccess['inboxClients'] {
   if (role === 'OWNER' || role === 'ADMIN') return 'all';
   return clientMemberships.flatMap(({ customerId, permissions }) =>
-    Array.isArray(permissions) && permissions.includes('inbox') ? [customerId] : []
+    Array.isArray(permissions) && permissions.includes(right) ? [customerId] : []
   );
 }
 
@@ -77,4 +80,35 @@ export async function assertInboxAssignee(
     400,
     `${user.name} may not open this client’s inbox. Pick someone else, or ask an admin to give them the “Inbox” right.`
   );
+}
+
+/** The same for leads. */
+export async function assertLeadAssignee(
+  organizationId: string,
+  userId: string,
+  customerIds: readonly (string | null)[]
+): Promise<void> {
+  const user = await findAccess(organizationId, userId);
+  if (!user) throw new HttpError(400, 'Assignee is not a member of this organization');
+  const access = { inboxClients: inboxClients(user, 'leads') };
+  if (customerIds.every((id) => mayOpenClientInbox(access, id))) return;
+  throw new HttpError(
+    400,
+    `${user.name} may not open this client’s leads. Pick someone else, or ask an admin to give them the “Leads” right.`
+  );
+}
+
+/** Who can be given this client's leads, for the board. */
+export async function listLeadMembers(
+  organizationId: string,
+  customerId: string
+): Promise<{ id: string; name: string }[]> {
+  const users = await prisma.user.findMany({
+    where: { organizationId, deletedAt: null },
+    select: accessSelect,
+    orderBy: { name: 'asc' },
+  });
+  return users
+    .filter((user) => mayOpenClientInbox({ inboxClients: inboxClients(user, 'leads') }, customerId))
+    .map(({ id, name }) => ({ id, name }));
 }

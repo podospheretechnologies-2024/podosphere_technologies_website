@@ -2,12 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/shared/lib/prisma', () => ({ prisma: { socialLead: { groupBy: vi.fn() } } }));
+vi.mock('../inbox/inbox-members', () => ({
+  listLeadMembers: vi.fn(async () => [{ id: 'user-1', name: 'Asha' }]),
+}));
 vi.mock('../inbox/inbox.service', () => ({ inboxService: { listLeads: vi.fn() } }));
 
 import { prisma } from '@/shared/lib/prisma';
 import { leadBoardQuerySchema } from '../inbox/inbox.schema';
 import { inboxService } from '../inbox/inbox.service';
 import { leadBoardService } from './lead-board.service';
+import { listLeadMembers } from '../inbox/inbox-members';
 import { leadWhere } from './lead-filter';
 
 const groupBy = vi.mocked(prisma.socialLead.groupBy) as unknown as ReturnType<typeof vi.fn>;
@@ -33,8 +37,13 @@ describe('leads board', () => {
       more: true,
       counts: { new: 109, won: 171 },
       sources: ['facebook', 'website'],
+      team: [{ id: 'user-1', name: 'Asha' }],
     });
-    expect(groupBy.mock.calls.map(([args]) => args.where)).toEqual([inScope, inScope]);
+    expect(listLeadMembers).toHaveBeenCalledWith('org-a', 'client-a');
+    expect(groupBy.mock.calls.map(([args]) => args.where)).toEqual([
+      { AND: [inScope] },
+      { AND: [inScope] },
+    ]);
   });
 
   it('counts and lists with the same filters, and goes on after the last lead', async () => {
@@ -59,16 +68,20 @@ describe('leads board', () => {
 
   it('a search keeps the scope and the form filter', () => {
     expect(leadWhere(scope, { formId: 'f1', search: '98765 43210' })).toEqual({
-      ...inScope,
-      OR: [{ formId: 'f1' }, { formId: null, payload: { path: '$.form_id', equals: 'f1' } }],
       AND: [
+        inScope,
         {
-          OR: [
-            { name: { contains: '98765 43210' } },
-            { email: { contains: '98765 43210' } },
-            { phone: { contains: '98765 43210' } },
-            { phone: { contains: '9876543210' } },
-            { waId: { contains: '9876543210' } },
+          OR: [{ formId: 'f1' }, { formId: null, payload: { path: '$.form_id', equals: 'f1' } }],
+          AND: [
+            {
+              OR: [
+                { name: { contains: '98765 43210' } },
+                { email: { contains: '98765 43210' } },
+                { phone: { contains: '98765 43210' } },
+                { phone: { contains: '9876543210' } },
+                { waId: { contains: '9876543210' } },
+              ],
+            },
           ],
         },
       ],

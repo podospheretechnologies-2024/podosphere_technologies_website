@@ -15,7 +15,7 @@ import {
 import type { InboxAutoRuleItem, InboxAutoSettings, InboxAutoTestResult } from '../../types/inbox';
 import { brandKitService } from '../ai/brand-kit.service';
 import { askClaude } from '../ai/claude.client';
-import { notificationService } from '../notifications/notification.service';
+import { alertAboutChat } from '../notifications/chat-alert';
 import { AUTO_REPLY_WINDOW_MS, autoReplyAllowed } from '../whatsapp/auto-reply.limit';
 import { aiAnswerProblem } from './inbox-auto.guard';
 import { decideAutoReply, type InboxAutoEvent } from './inbox-auto.match';
@@ -169,15 +169,21 @@ async function takeOver(thread: ThreadRow, settings: InboxAutoSettings): Promise
       data: { assigneeId, assignedAt: new Date() },
     });
   }
-  await notificationService
-    .create({
+  const now = await prisma.socialInboxThread.findUnique({
+    where: { id: thread.id },
+    select: { assigneeId: true },
+  });
+  await alertAboutChat(
+    {
       organizationId: thread.organizationId,
+      customerId: thread.customerId,
       type: 'alert',
       content: `${thread.contactName?.trim() || 'Someone'} on ${thread.platform} needs a person in the inbox.`,
-      link: `/dashboard/social/inbox?thread=${thread.id}&client=${thread.customerId}`,
+      link: `/dashboard/social/inbox?thread=${thread.id}`,
       email: false,
-    })
-    .catch((error) => console.error('[inbox] hand-over notice failed', error));
+    },
+    { assigneeId: now?.assigneeId, isComment: thread.kind === 'comment' }
+  ).catch((error) => console.error('[inbox] hand-over notice failed', error));
 }
 
 /** Messages sent right after each other open a chat together. */

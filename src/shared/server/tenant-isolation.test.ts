@@ -67,21 +67,22 @@ describe('list queries are limited to the scope', () => {
 
   it('inbox threads', async () => {
     await inboxService.listThreads(memberOfA);
-    expect(whereOf(prisma.socialInboxThread.findMany)).toEqual({ organizationId: 'org-1', customerId: { in: ['client-a'] } });
+    expect(whereOf(prisma.socialInboxThread.findMany)).toEqual({ AND: [{ organizationId: 'org-1', customerId: { in: ['client-a'] } }] });
   });
 
   it('a single inbox thread cannot be fetched by id across clients', async () => {
     await inboxService.getThread(memberOfA, 'thread-of-client-b');
     expect(whereOf(prisma.socialInboxThread.findFirst)).toEqual({
-      id: 'thread-of-client-b',
-      organizationId: 'org-1',
-      customerId: { in: ['client-a'] },
+      AND: [
+        { organizationId: 'org-1', customerId: { in: ['client-a'] } },
+        { id: 'thread-of-client-b' },
+      ],
     });
   });
 
   it('leads', async () => {
     await inboxService.listLeads(memberOfA);
-    expect(whereOf(prisma.socialLead.findMany)).toEqual({ organizationId: 'org-1', customerId: { in: ['client-a'] } });
+    expect(whereOf(prisma.socialLead.findMany)).toEqual({ AND: [{ organizationId: 'org-1', customerId: { in: ['client-a'] } }] });
   });
 
   it('reports', async () => {
@@ -123,12 +124,12 @@ describe('list queries are limited to the scope', () => {
 
   it('a member with no clients matches nothing', async () => {
     await inboxService.listLeads(noClients);
-    expect(whereOf(prisma.socialLead.findMany)).toEqual({ organizationId: 'org-1', customerId: { in: [] } });
+    expect(whereOf(prisma.socialLead.findMany)).toEqual({ AND: [{ organizationId: 'org-1', customerId: { in: [] } }] });
   });
 
   it('OWNER/ADMIN with "all" is limited to the organization only', async () => {
     await inboxService.listThreads(owner);
-    expect(whereOf(prisma.socialInboxThread.findMany)).toEqual({ organizationId: 'org-1' });
+    expect(whereOf(prisma.socialInboxThread.findMany)).toEqual({ AND: [{ organizationId: 'org-1' }] });
   });
 
   it('media list and findById', async () => {
@@ -157,15 +158,11 @@ describe('list queries are limited to the scope', () => {
 
   it('whatsapp conversations and connection', async () => {
     await whatsappChatRepository.listConversations(memberOfA);
-    expect(whereOf(prisma.whatsAppConversation.findMany)).toEqual({
-      organizationId: 'org-1',
-      customerId: { in: ['client-a'] },
-    });
+    const inScope = { organizationId: 'org-1', customerId: { in: ['client-a'] } };
+    expect(whereOf(prisma.whatsAppConversation.findMany)).toEqual({ AND: [inScope] });
     await whatsappChatRepository.findConversationById(memberOfA, 'wa-of-client-b');
     expect(whereOf(prisma.whatsAppConversation.findFirst)).toEqual({
-      id: 'wa-of-client-b',
-      organizationId: 'org-1',
-      customerId: { in: ['client-a'] },
+      AND: [inScope, { id: 'wa-of-client-b' }],
     });
     await whatsappOnboardingService.connection(memberOfA);
     expect(whereOf(prisma.socialWhatsAppConnection.findFirst)).toEqual({

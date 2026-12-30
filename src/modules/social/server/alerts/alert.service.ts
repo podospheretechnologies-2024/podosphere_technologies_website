@@ -6,6 +6,7 @@ import { fromMetaMinorUnits } from '../../config/ads';
 import { socialSections } from '../../config/navigation';
 import { WEBSITE_PLATFORM } from '../../config/website-chat';
 import { formatDayTime, providerLabel } from '../../lib/portal-calendar';
+import { alertAboutChat } from '../notifications/chat-alert';
 import { notificationService } from '../notifications/notification.service';
 import { aboutClient } from '../notifications/post-reference';
 
@@ -117,6 +118,8 @@ export const alertService = {
         contactName: true,
         platform: true,
         slaDueAt: true,
+        assigneeId: true,
+        kind: true,
       },
       orderBy: { slaDueAt: 'asc' },
       take: SLA_SWEEP_BATCH,
@@ -145,17 +148,22 @@ export const alertService = {
       const timeZone = resolveTimeZone(timeZones.get(thread.organizationId));
       const due = thread.slaDueAt ? ` It was due ${formatDayTime(timeZone, thread.slaDueAt)}.` : '';
       try {
-        await notificationService.slaBreached(
-          thread.organizationId,
-          // Also emailed, and it outlives the chat: a website visitor is never named in it.
-          thread.platform === WEBSITE_PLATFORM
-            ? 'A website visitor has waited too long for an answer.'
-            : aboutClient(
-                clientNames.get(thread.customerId ?? ''),
-                `the reply to ${who} on ${providerLabel(thread.platform)} is late.${due}`
-              ),
-          `${socialSections.inbox.href}?thread=${thread.id}`,
-          thread.customerId
+        await alertAboutChat(
+          {
+            organizationId: thread.organizationId,
+            customerId: thread.customerId,
+            type: 'sla_breached',
+            // Also emailed, and it outlives the chat: a website visitor is never named in it.
+            content:
+              thread.platform === WEBSITE_PLATFORM
+                ? 'A website visitor has waited too long for an answer.'
+                : aboutClient(
+                    clientNames.get(thread.customerId ?? ''),
+                    `the reply to ${who} on ${providerLabel(thread.platform)} is late.${due}`
+                  ),
+            link: `${socialSections.inbox.href}?thread=${thread.id}`,
+          },
+          { assigneeId: thread.assigneeId, isComment: thread.kind === 'comment' }
         );
         await prisma.socialInboxThread.update({
           where: { id: thread.id },

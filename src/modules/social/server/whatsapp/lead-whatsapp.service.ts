@@ -2,18 +2,20 @@ import 'server-only';
 import { z } from 'zod';
 import type { SocialLead, SocialWhatsAppLeadFlow } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
-import { singleAssignedCustomerId, organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import { singleAssignedCustomerId, organizationScope, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { ownedWhere } from '@/shared/server/own-scope';
 import { isWhatsAppUserId } from '../../config/whatsapp';
 import type { WhatsAppTemplate } from '../../types/whatsapp';
 import type { WhatsAppLeadFlow } from '../../types/whatsapp-lead-flow';
 import { assignNew } from '../assign/assign-engine';
 import { computeLeadScore, scoreReasonsToJson } from '../inbox/lead-score';
-import { notificationService } from '../notifications/notification.service';
+import { alertNewLead } from '../notifications/chat-alert';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { podoCrmLeadSyncService } from '../podocrm/podocrm-lead-sync.service';
 import { isTemporarySendError, nextWelcomeRetryAt } from './send-retry';
 import { toWaId } from './wa-id';
+import { assertLeadChatOpen, keepLeadChat } from './own-chat';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 import { whatsappService } from './whatsapp.service';
 
@@ -438,9 +440,7 @@ export const leadWhatsAppService = {
       });
       // The same person as the chat, whose owner gets the alert.
       void assignNew({ kind: 'lead', id: lead.id, customerId: lead.customerId, quiet: true });
-      void notificationService
-        .newLead(input.organizationId, input.customerId, 'a WhatsApp ad', lead.id)
-        .catch((error) => console.error('[lead-flow] new_lead notify failed', error));
+      void alertNewLead(input.organizationId, input.customerId, 'a WhatsApp ad', lead.id).catch((error) => console.error('[lead-flow] new_lead notify failed', error));
       void portalEvents.leadCreated(input.organizationId, lead.id);
       await alertTeam(lead, await flowFor(lead.organizationId, lead.customerId));
     } catch (error) {
@@ -451,7 +451,7 @@ export const leadWhatsAppService = {
   /** Manual send from the Leads page. Reports each lead that could not be messaged. */
   async sendTemplate(scope: ClientScope, body: z.infer<typeof sendLeadTemplateSchema>) {
     const leads = await prisma.socialLead.findMany({
-      where: { id: { in: body.leadIds }, ...scopeWhere(scope) },
+      where: ownedWhere(scope, 'lead', { id: { in: body.leadIds } }),
     });
     if (leads.length === 0) throw new HttpError(404, 'No matching leads found');
 
@@ -465,7 +465,10 @@ export const leadWhatsAppService = {
         continue;
       }
       try {
+        const person = { customerId: lead.customerId, waId };
+        await assertLeadChatOpen(scope, person);
         await sendToLead(lead, waId, body.templateName, body.language);
+        await keepLeadChat(scope, person);
         await prisma.socialLead.update({
           where: { id: lead.id },
           data: {
@@ -487,9 +490,12 @@ export const leadWhatsAppService = {
 
   /** The WhatsApp chat with one lead, for the Leads page. */
   async chat(scope: ClientScope, leadId: string) {
-    const lead = await prisma.socialLead.findFirst({ where: { id: leadId, ...scopeWhere(scope) } });
+    const lead = await prisma.socialLead.findFirst({
+      where: ownedWhere(scope, 'lead', { id: leadId }),
+    });
     if (!lead) throw new HttpError(404, 'Lead not found');
     const waId = lead.waId ?? toWaId(lead.phone);
+    if (waId) await assertLeadChatOpen(scope, { customerId: lead.customerId, waId });
     const detail = waId ? await whatsappService.conversationByWaId(lead.organizationId, waId, lead.customerId) : null;
     return { waId, conversation: detail?.conversation ?? null, messages: detail?.messages ?? [] };
   },

@@ -268,9 +268,7 @@ describe('inboxService.updateThread', () => {
       labels: ['VIP', 'vip ', 'Order'],
     });
     expect(threadFindFirst.mock.calls[0][0].where).toEqual({
-      id: 'thread-1',
-      organizationId: 'org-1',
-      customerId: { in: ['client-1'] },
+      AND: [{ organizationId: 'org-1', customerId: { in: ['client-1'] } }, { id: 'thread-1' }],
     });
     expect(threadUpdate.mock.calls[0][0].data).toEqual({
       status: 'closed',

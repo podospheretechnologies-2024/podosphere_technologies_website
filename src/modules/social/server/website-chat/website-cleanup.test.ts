@@ -5,10 +5,11 @@ const db = vi.hoisted(() => ({
   socialInboxThread: { findMany: vi.fn(), deleteMany: vi.fn(), update: vi.fn() },
   socialCustomer: { findMany: vi.fn() },
   organization: { findMany: vi.fn() },
+  socialChatAssignSettings: { findUnique: vi.fn(async () => null) },
 }));
 vi.mock('@/shared/lib/prisma', () => ({ prisma: db }));
 vi.mock('../notifications/notification.service', () => ({
-  notificationService: { slaBreached: vi.fn() },
+  notificationService: { create: vi.fn() },
 }));
 
 import { alertService } from '../alerts/alert.service';
@@ -56,7 +57,7 @@ describe('the overdue alert', () => {
     db.organization.findMany.mockResolvedValue([{ id: 'org-1', timeZone: 'Asia/Kolkata' }]);
     db.socialInboxThread.findMany.mockResolvedValue([thread, { ...thread, platform: 'website' }]);
     await alertService.evaluateSlaBreaches();
-    const texts = vi.mocked(notificationService.slaBreached).mock.calls.map((call) => call[1]);
+    const texts = vi.mocked(notificationService.create).mock.calls.map(([alert]) => alert.content);
     expect(texts[0]).toBe(
       'Example Client: the reply to Asha on Instagram is late. It was due Sun 27 Dec, 1:10 pm.'
     );

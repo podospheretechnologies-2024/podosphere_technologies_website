@@ -34,9 +34,10 @@ describe('bulk actions', () => {
       skipped: 1,
     });
     const where = {
-      id: { in: ['a', 'other-client'] },
-      organizationId: 'org-1',
-      customerId: { in: ['client-1'] },
+      AND: [
+        { organizationId: 'org-1', customerId: { in: ['client-1'] } },
+        { id: { in: ['a', 'other-client'] } },
+      ],
     };
     expect(db.socialInboxThread.count).toHaveBeenCalledWith({ where });
     expect(db.socialInboxThread.updateMany).toHaveBeenCalledWith({

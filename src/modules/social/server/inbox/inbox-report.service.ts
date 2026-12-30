@@ -2,7 +2,8 @@ import 'server-only';
 import { z } from 'zod';
 import { resolveTimeZone } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
-import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import type { ClientScope } from '@/shared/server/client-scope';
+import { ownedWhere } from '@/shared/server/own-scope';
 import type { InboxReport } from '../../types/inbox-tools';
 import { buildInboxReport, reportDays } from './inbox-report';
 import { DEFAULT_INBOX_SLA_HOURS } from './inbox.schema';
@@ -29,7 +30,7 @@ export async function inboxReport(
 
   // Newest first, so that a very busy inbox loses its oldest days and not today.
   const messages = await prisma.socialInboxMessage.findMany({
-    where: { createdAt: { gte: from, lte: now }, thread: scopeWhere(scope) },
+    where: { createdAt: { gte: from, lte: now }, thread: ownedWhere(scope, 'thread') },
     orderBy: { createdAt: 'desc' },
     take: MESSAGES_MAX + 1,
     select: {

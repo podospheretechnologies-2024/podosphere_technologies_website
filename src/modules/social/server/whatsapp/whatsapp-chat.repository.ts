@@ -1,7 +1,8 @@
 import 'server-only';
 import type { WhatsAppConversation } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
-import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import type { ClientScope } from '@/shared/server/client-scope';
+import { ownedWhere } from '@/shared/server/own-scope';
 
 export type WhatsAppMessageSource = 'customer' | 'podosocial' | 'podocrm' | 'unknown';
 
@@ -183,7 +184,7 @@ export const whatsappChatRepository = {
   /** `ownOnly`: without the chats that PodoCRM brings. */
   listConversations(scope: ClientScope, { ownOnly }: { ownOnly?: boolean } = {}) {
     return prisma.whatsAppConversation.findMany({
-      where: { ...scopeWhere(scope), ...(ownOnly ? { crmNumberId: '' } : {}) },
+      where: ownedWhere(scope, 'whatsapp', ownOnly ? { crmNumberId: '' } : {}),
       include: withAssignee,
       orderBy: { lastMessageAt: 'desc' },
       take: 200,
@@ -279,8 +280,16 @@ export const whatsappChatRepository = {
 
   setAssignee(scope: ClientScope, id: string, assigneeId: string | null) {
     return prisma.whatsAppConversation.updateMany({
-      where: { id, ...scopeWhere(scope) },
+      where: ownedWhere(scope, 'whatsapp', { id }),
       data: { assigneeId, assignedAt: assigneeId ? new Date() : null },
+    });
+  },
+
+  /** For whoever writes first; a person who has the chat already keeps it. */
+  async takeUnassigned(id: string, assigneeId: string) {
+    await prisma.whatsAppConversation.updateMany({
+      where: { id, assigneeId: null },
+      data: { assigneeId, assignedAt: new Date() },
     });
   },
 
@@ -313,7 +322,7 @@ export const whatsappChatRepository = {
 
   findConversationById(scope: ClientScope, id: string, { ownOnly }: { ownOnly?: boolean } = {}) {
     return prisma.whatsAppConversation.findFirst({
-      where: { id, ...scopeWhere(scope), ...(ownOnly ? { crmNumberId: '' } : {}) },
+      where: ownedWhere(scope, 'whatsapp', { id, ...(ownOnly ? { crmNumberId: '' } : {}) }),
       include: withAssignee,
     });
   },
@@ -458,7 +467,7 @@ export const whatsappChatRepository = {
 
   markRead(scope: ClientScope, conversationId: string) {
     return prisma.whatsAppConversation.updateMany({
-      where: { id: conversationId, ...scopeWhere(scope) },
+      where: ownedWhere(scope, 'whatsapp', { id: conversationId }),
       data: { unreadCount: 0 },
     });
   },

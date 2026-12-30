@@ -25,7 +25,7 @@ vi.mock('@/shared/lib/prisma', () => ({
   },
 }));
 vi.mock('../notifications/notification.service', () => ({
-  notificationService: { newLead: vi.fn().mockResolvedValue(undefined) },
+  notificationService: { create: vi.fn().mockResolvedValue(undefined) },
 }));
 vi.mock('../podocrm/podocrm-lead-sync.service', () => ({ podoCrmLeadSyncService: {} }));
 vi.mock('../podocrm/podocrm-whatsapp-sync.service', () => ({ podoCrmWhatsAppSyncService: {} }));

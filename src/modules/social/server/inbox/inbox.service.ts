@@ -2,8 +2,9 @@ import 'server-only';
 import { dmText, type DmMessage } from './dm-text';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
-import { organizationScope, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import { organizationScope, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { assertMayGive, hidesUnassigned, ownedWhere } from '@/shared/server/own-scope';
 import { askClaude, isClaudeConfigured } from '../ai/claude.client';
 import { integrationService } from '../integrations/integration.service';
 import { graphDelete, graphGet, graphPost } from '../integrations/providers/meta/graph-client';
@@ -45,7 +46,7 @@ import { foundTextIn, showsSearch } from './found-text';
 import { channelFor, type SentMessage } from './inbox-channels';
 import { inboxFileService } from './inbox-files.service';
 import { callGraph, graphConfig, resolveChannel } from './meta-channel';
-import { assertInboxAssignee, listInboxMembers } from './inbox-members';
+import { assertInboxAssignee, assertLeadAssignee, listInboxMembers } from './inbox-members';
 import { commentNeedsReply } from './inbox-sla';
 import { leadAnswers, leadConsents, leadFormName, leadOrigin } from './lead-answers';
 import {
@@ -219,7 +220,7 @@ const THREAD_INCLUDE = {
 
 async function loadThreadInScope(scope: ClientScope, id: string) {
   const thread = await prisma.socialInboxThread.findFirst({
-    where: { id, ...scopeWhere(scope) },
+    where: ownedWhere(scope, 'thread', { id }),
     include: {
       ...THREAD_INCLUDE,
       messages: { orderBy: { createdAt: 'asc' } },
@@ -575,26 +576,31 @@ export const inboxService = {
     const search = options?.search?.trim() ?? '';
     const searchMessages = search.length >= SEARCH_MESSAGES_FROM;
     const rows = await prisma.socialInboxThread.findMany({
-      where: {
-        ...scopeWhere(scope),
-        ...(options?.assigneeId !== undefined ? { assigneeId: options.assigneeId } : {}),
-        ...(options?.aiLabel ? { aiLabel: options.aiLabel } : {}),
-        ...(options?.aiPriority ? { aiPriority: options.aiPriority } : {}),
-        ...(options?.before ? { lastMessageAt: { lt: options.before } } : {}),
-        ...(options?.platform ? { platform: options.platform } : {}),
-        ...(options?.kind ? { kind: options.kind } : {}),
-        ...(options?.label ? { labels: { some: { label: options.label } } } : {}),
-        ...(search
-          ? {
-              OR: [
-                { contactName: { contains: search } },
-                { lastPreview: { contains: search } },
-                ...(searchMessages ? [{ messages: { some: { body: { contains: search } } } }] : []),
-              ],
-            }
-          : {}),
-        ...(options?.view ? viewWhere(options.view, options.userId) : {}),
-      },
+      where: ownedWhere(
+        scope,
+        'thread',
+        {
+          ...(options?.assigneeId !== undefined ? { assigneeId: options.assigneeId } : {}),
+          ...(options?.aiLabel ? { aiLabel: options.aiLabel } : {}),
+          ...(options?.aiPriority ? { aiPriority: options.aiPriority } : {}),
+          ...(options?.before ? { lastMessageAt: { lt: options.before } } : {}),
+          ...(options?.platform ? { platform: options.platform } : {}),
+          ...(options?.kind ? { kind: options.kind } : {}),
+          ...(options?.label ? { labels: { some: { label: options.label } } } : {}),
+          ...(search
+            ? {
+                OR: [
+                  { contactName: { contains: search } },
+                  { lastPreview: { contains: search } },
+                  ...(searchMessages
+                    ? [{ messages: { some: { body: { contains: search } } } }]
+                    : []),
+                ],
+              }
+            : {}),
+        },
+        options?.view ? viewWhere(options.view, options.userId) : {}
+      ),
       orderBy: { lastMessageAt: 'desc' },
       take: Math.min(Math.max(options?.limit ?? 50, 1), 100),
       include: THREAD_INCLUDE,
@@ -609,7 +615,7 @@ export const inboxService = {
 
   async getThread(scope: ClientScope, id: string): Promise<InboxThreadDetail | null> {
     const thread = await prisma.socialInboxThread.findFirst({
-      where: { id, ...scopeWhere(scope) },
+      where: ownedWhere(scope, 'thread', { id }),
       include: {
         ...THREAD_INCLUDE,
         messages: { orderBy: { createdAt: 'asc' } },
@@ -644,13 +650,15 @@ export const inboxService = {
     }
   ) {
     const existing = await prisma.socialInboxThread.findFirst({
-      where: { id, ...scopeWhere(scope) },
-      select: { id: true, customerId: true },
+      where: ownedWhere(scope, 'thread', { id }),
+      select: { id: true, customerId: true, kind: true },
     });
     if (!existing) throw new HttpError(404, 'Thread not found');
 
     if (input.assigneeId) {
       await assertInboxAssignee(scope.organizationId, input.assigneeId, [existing.customerId]);
+    } else if (input.assigneeId === null && existing.kind !== 'comment') {
+      assertMayGive(scope, [existing.customerId], null);
     }
 
     const labels = input.labels ? uniqueLabels(input.labels) : null;
@@ -686,7 +694,7 @@ export const inboxService = {
     author: { id: string; name: string }
   ): Promise<InboxNoteItem> {
     const thread = await prisma.socialInboxThread.findFirst({
-      where: { id: threadId, ...scopeWhere(scope) },
+      where: ownedWhere(scope, 'thread', { id: threadId }),
       select: { id: true },
     });
     if (!thread) throw new HttpError(404, 'Thread not found');
@@ -698,16 +706,17 @@ export const inboxService = {
   },
 
   async summary(scope: ClientScope, userId: string): Promise<InboxSummary> {
-    const where = scopeWhere(scope);
     const count = (view: InboxView) =>
-      prisma.socialInboxThread.count({ where: { ...where, ...viewWhere(view, userId) } });
+      prisma.socialInboxThread.count({
+        where: ownedWhere(scope, 'thread', viewWhere(view, userId)),
+      });
     const [open, unread, waiting, mine, labels] = await Promise.all([
       count('open'),
       count('unread'),
       count('waiting'),
       count('mine'),
       prisma.socialInboxThreadLabel.findMany({
-        where: { thread: where },
+        where: { thread: ownedWhere(scope, 'thread') },
         distinct: ['label'],
         select: { label: true },
         orderBy: { label: 'asc' },
@@ -724,7 +733,7 @@ export const inboxService = {
     upload: ChatUpload
   ): Promise<InboxUploadedFile> {
     const thread = await prisma.socialInboxThread.findFirst({
-      where: { id: threadId, ...scopeWhere(scope) },
+      where: ownedWhere(scope, 'thread', { id: threadId }),
       select: { id: true, organizationId: true, platform: true },
     });
     if (!thread) throw new HttpError(404, 'Thread not found');
@@ -841,6 +850,10 @@ export const inboxService = {
         ...(autoReplyOn ? { autoPausedAt: new Date() } : {}),
         ...(thread.kind ? {} : { kind }),
         ...(thread.channelInternalId ? {} : { channelInternalId }),
+        // A direct message to someone who only commented makes it a chat, which needs its person.
+        ...(kind === 'dm' && !thread.assigneeId && hidesUnassigned(scope, thread.customerId)
+          ? { assigneeId: scope.viewer?.userId, assignedAt: new Date() }
+          : {}),
       },
       include: THREAD_INCLUDE,
     });
@@ -1055,20 +1068,15 @@ export const inboxService = {
   },
 
   async assignLeads(scope: ClientScope, leadIds: string[], assigneeId: string | null) {
-    if (assigneeId) {
-      const member = await prisma.user.findFirst({
-        where: { id: assigneeId, organizationId: scope.organizationId, deletedAt: null },
-        select: { id: true },
-      });
-      if (!member) throw new HttpError(400, 'Assignee is not a member of this organization');
-    }
-
     const leads = await prisma.socialLead.findMany({
-      where: { id: { in: leadIds }, ...scopeWhere(scope) },
-      select: { id: true },
+      where: ownedWhere(scope, 'lead', { id: { in: leadIds } }),
+      select: { id: true, customerId: true },
     });
     const validIds = leads.map((l) => l.id);
     if (validIds.length === 0) throw new HttpError(404, 'No matching leads found');
+    const customerIds = [...new Set(leads.map((lead) => lead.customerId))];
+    if (assigneeId) await assertLeadAssignee(scope.organizationId, assigneeId, customerIds);
+    else assertMayGive(scope, customerIds, null);
 
     await prisma.socialLead.updateMany({
       where: { id: { in: validIds } },
@@ -1087,7 +1095,7 @@ export const inboxService = {
       throw new HttpError(400, 'Invalid lead stage');
     }
     const existing = await prisma.socialLead.findFirst({
-      where: { id, ...scopeWhere(scope) },
+      where: ownedWhere(scope, 'lead', { id }),
     });
     if (!existing) throw new HttpError(404, 'Lead not found');
 
@@ -1149,7 +1157,7 @@ export const inboxService = {
 
   async scoreLead(scope: ClientScope, id: string, options?: { pushToCrm?: boolean }) {
     const existing = await prisma.socialLead.findFirst({
-      where: { id, ...scopeWhere(scope) },
+      where: ownedWhere(scope, 'lead', { id }),
     });
     if (!existing) throw new HttpError(404, 'Lead not found');
 
@@ -1179,7 +1187,7 @@ export const inboxService = {
 
   async pushLeadToCrm(scope: ClientScope, id: string) {
     const existing = await prisma.socialLead.findFirst({
-      where: { id, ...scopeWhere(scope) },
+      where: ownedWhere(scope, 'lead', { id }),
     });
     if (!existing) throw new HttpError(404, 'Lead not found');
 

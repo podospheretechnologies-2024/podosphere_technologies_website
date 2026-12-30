@@ -150,21 +150,21 @@ it('AI triage never gets the words of a website visitor', async () => {
 
 describe('search', () => {
   const row = (id: string, over = {}) => ({ ...thread, id, labels: [], ...over });
-  const whereOf = () => db.socialInboxThread.findMany.mock.calls[0][0].where;
+  const partsOf = () => db.socialInboxThread.findMany.mock.calls[0][0].where.AND;
 
   it('looks into messages from 3 letters on, always inside the scope', async () => {
     db.socialInboxThread.findMany.mockResolvedValue([]);
     await inboxService.listThreads(scope, { search: 'bl' });
-    expect(whereOf().OR).toHaveLength(2);
+    expect(partsOf()[1].OR).toHaveLength(2);
     expect(db.socialInboxMessage.findMany).not.toHaveBeenCalled();
     db.socialInboxThread.findMany.mockClear();
 
     await inboxService.listThreads(scope, { search: 'blue' });
-    expect(whereOf()).toMatchObject({
+    expect(partsOf()[0]).toEqual({
       organizationId: 'org-1',
       customerId: { in: ['client-1'] },
     });
-    expect(whereOf().OR).toContainEqual({ messages: { some: { body: { contains: 'blue' } } } });
+    expect(partsOf()[1].OR).toContainEqual({ messages: { some: { body: { contains: 'blue' } } } });
   });
 
   it('shows the newest older message that matched, cut around the words', async () => {

@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { updatePortalApproverSchema } from '@/modules/social/server/portal/portal-auth.schema';
 import { portalAuthService } from '@/modules/social/server/portal/portal-auth.service';
-import { requireClient } from '@/shared/server/access';
+import { requirePortalLoginRight } from '@/shared/server/client-scope';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
 
@@ -12,7 +12,7 @@ export async function PATCH(
 ) {
   try {
     const { id, approverId } = await props.params;
-    const ctx = await requireClient(id, 'approve');
+    const ctx = await requirePortalLoginRight(id);
     const body = updatePortalApproverSchema.parse(await request.json());
     if (
       body.disabled === undefined &&

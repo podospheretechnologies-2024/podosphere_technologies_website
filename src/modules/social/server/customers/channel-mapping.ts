@@ -1,5 +1,6 @@
 import 'server-only';
 import { Prisma } from '@/generated/prisma/client';
+import { freeLostAfterMove } from '../assign/assign-release';
 
 /**
  * Rule R6 (PODO_ADMIN_AUDIT_FIX_PLAN.md 0.1): a channel's rows follow the channel when it is mapped,
@@ -95,6 +96,7 @@ export async function moveChannelRows(
     `;
   }
 
+  await freeLostAfterMove(tx, organizationId, to);
   return { posts: posts.count, threads: threads.count, leads };
 }
 

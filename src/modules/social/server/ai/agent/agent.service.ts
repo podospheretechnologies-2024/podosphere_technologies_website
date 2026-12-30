@@ -4,6 +4,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { getAccess } from '@/shared/server/access';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { isRestrictedAnywhere } from '@/shared/server/own-scope';
 import { inboxService } from '../../inbox/inbox.service';
 import { postService } from '../../posts/post.service';
 import { customerIdFromScope } from '../claude.client';
@@ -74,9 +75,19 @@ function extractText(content: unknown): string {
     .trim();
 }
 
+/**
+ * The answers can hold names and phone numbers of leads, so someone who sees only their own leads
+ * opens only their own talks with the AI.
+ */
+const ownTalks = (scope: ClientScope) =>
+  isRestrictedAnywhere(scope) ? { userId: scope.viewer!.userId } : {};
+
+const ownActions = (scope: ClientScope) =>
+  isRestrictedAnywhere(scope) ? { thread: ownTalks(scope) } : {};
+
 async function loadThreadOrThrow(scope: ClientScope, threadId: string) {
   const thread = await prisma.socialAiThread.findFirst({
-    where: { id: threadId, ...scopeWhere(scope) },
+    where: { id: threadId, ...scopeWhere(scope), ...ownTalks(scope) },
     include: {
       messages: { orderBy: { createdAt: 'asc' } },
       actions: { orderBy: { createdAt: 'desc' } },
@@ -165,7 +176,7 @@ export const agentService = {
 
   async approveAction(scope: ClientScope, actionId: string, reviewedById?: string | null) {
     const action = await prisma.socialAiAction.findFirst({
-      where: { id: actionId, ...scopeWhere(scope), status: 'pending' },
+      where: { id: actionId, ...scopeWhere(scope), status: 'pending', ...ownActions(scope) },
     });
     if (!action) throw new HttpError(404, 'Pending action not found');
 
@@ -247,7 +258,7 @@ export const agentService = {
 
   async rejectAction(scope: ClientScope, actionId: string, reviewedById?: string | null) {
     const action = await prisma.socialAiAction.findFirst({
-      where: { id: actionId, ...scopeWhere(scope), status: 'pending' },
+      where: { id: actionId, ...scopeWhere(scope), status: 'pending', ...ownActions(scope) },
     });
     if (!action) throw new HttpError(404, 'Pending action not found');
 

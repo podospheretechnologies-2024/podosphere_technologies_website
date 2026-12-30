@@ -15,6 +15,11 @@ const db = vi.hoisted(() => ({
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/shared/server/audit.service', () => ({ logAudit: vi.fn() }));
+vi.mock('@/shared/server/own-scope', () => ({
+  // The real one joins with AND; here the parts have no key in common.
+  ownedWhere: ({ organizationId }: Row, _kind: string, ...filters: Row[]) =>
+    Object.assign({ organizationId }, ...filters),
+}));
 vi.mock('@/shared/server/client-scope', () => ({
   organizationScope: (organizationId: string) => ({ organizationId, customerIds: 'all' }),
   singleAssignedCustomerId: ({ customerIds }: { customerIds: string | string[] }) =>

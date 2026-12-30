@@ -48,6 +48,8 @@ export interface AccessContext {
   impersonatedBy: string | null;
   /** 'all' for OWNER/ADMIN; otherwise the customer ids this member can see. */
   clientIds: 'all' | string[];
+  /** The clients where this MEMBER sees only their own chats and leads. Not set for OWNER/ADMIN. */
+  ownOnly?: Map<string, { seeUnassigned: boolean }>;
   can(permission: ClientPermission, customerId: string | null): boolean;
 }
 
@@ -74,16 +76,32 @@ export async function getAccess(): Promise<AccessContext> {
 
   const memberPerms = new Map<string, string[]>();
   let clientIds: 'all' | string[] = 'all';
+  let ownOnly: AccessContext['ownOnly'];
 
   if (user.role === 'MEMBER') {
     const memberships = await prisma.socialClientMember.findMany({
       where: { userId: user.id },
+      include: {
+        customer: {
+          select: {
+            chatAssignSettings: { select: { ownOnly: true, membersSeeUnassigned: true } },
+          },
+        },
+      },
     });
     clientIds = memberships.map((m) => m.customerId);
     for (const m of memberships) {
       const perms = Array.isArray(m.permissions) ? m.permissions : [];
       memberPerms.set(m.customerId, perms as string[]);
     }
+    ownOnly = new Map(
+      memberships.flatMap(({ customerId, customer }) => {
+        const settings = customer?.chatAssignSettings;
+        return settings?.ownOnly
+          ? [[customerId, { seeUnassigned: settings.membersSeeUnassigned }] as const]
+          : [];
+      })
+    );
   }
 
   return {
@@ -93,6 +111,7 @@ export async function getAccess(): Promise<AccessContext> {
     isPlatformAdmin: user.isPlatformAdmin,
     impersonatedBy,
     clientIds,
+    ownOnly,
     can(permission: ClientPermission, customerId: string | null): boolean {
       if (user.role === 'OWNER' || user.role === 'ADMIN') return true;
       if (!customerId) return false;

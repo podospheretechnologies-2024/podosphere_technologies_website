@@ -127,9 +127,7 @@ describe('inboxService.uploadFile', () => {
   it('sends nothing, and only finds a chat inside the scope', async () => {
     await upload(await picture('jpeg'), 'a.jpg');
     expect(db.thread.mock.calls[0][0].where).toEqual({
-      id: 'thread-1',
-      organizationId: 'org-1',
-      customerId: { in: ['client-1'] },
+      AND: [{ organizationId: 'org-1', customerId: { in: ['client-1'] } }, { id: 'thread-1' }],
     });
     expect(fetchMock).not.toHaveBeenCalled();
 

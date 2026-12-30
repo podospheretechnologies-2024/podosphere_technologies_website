@@ -1,3 +1,4 @@
+import { releaseMember } from '@/modules/social/server/assign/assign-release';
 import { requireRole } from '@/shared/server/access';
 import { invitationService } from '@/modules/auth/server/invitation.service';
 import { setMemberClientsSchema } from '@/modules/auth/server/invitation.schema';
@@ -11,6 +12,7 @@ export async function PUT(request: Request, props: { params: Promise<{ id: strin
     const ctx = await requireRole('ADMIN');
     const body = setMemberClientsSchema.parse(await request.json());
     const clients = await invitationService.setMemberClients(ctx.organization.id, id, body);
+    await releaseMember(ctx.organization.id, id);
     await logAudit({
       action: 'team.member_clients_set',
       targetType: 'user',

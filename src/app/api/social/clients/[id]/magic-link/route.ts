@@ -1,5 +1,5 @@
 import { prisma } from '@/shared/lib/prisma';
-import { requireClient } from '@/shared/server/access';
+import { requirePortalLoginRight } from '@/shared/server/client-scope';
 import { approvalService } from '@/modules/social/server/approvals/approval.service';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
@@ -10,7 +10,7 @@ export async function POST(req: Request, props: { params: Promise<{ id: string }
     const { id } = await props.params;
     // Requires 'approve' on this specific client — previously any logged-in user could generate
     // a portal link for any client in the organization (PODO_SOCIAL_CLIENT_PLAN.md, problem C7).
-    const ctx = await requireClient(id, 'approve');
+    const ctx = await requirePortalLoginRight(id);
 
     const customer = await prisma.socialCustomer.findFirst({
       where: { id, organizationId: ctx.organization.id },

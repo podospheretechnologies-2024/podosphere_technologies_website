@@ -448,16 +448,6 @@ export const notificationService = {
     });
   },
 
-  slaBreached(organizationId: string, content: string, link: string, customerId: string | null) {
-    return this.create({
-      organizationId,
-      type: 'sla_breached',
-      content,
-      link,
-      customerId,
-    });
-  },
-
   budget80(organizationId: string, content: string, link?: string) {
     return this.create({
       organizationId,
@@ -513,16 +503,6 @@ export const notificationService = {
       content,
       link: ADS_LINK,
       email: false,
-    });
-  },
-
-  newLead(organizationId: string, customerId: string | null, source: string, leadId?: string) {
-    return this.create({
-      organizationId,
-      type: 'new_lead',
-      content: `New lead from ${source}.`,
-      link: leadId ? `/dashboard/social/leads?lead=${leadId}` : '/dashboard/social/leads',
-      customerId,
     });
   },
 

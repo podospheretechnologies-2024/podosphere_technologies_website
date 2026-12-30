@@ -4,7 +4,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { assignNew } from '../assign/assign-engine';
 import { computeLeadScore, scoreReasonsToJson } from '../inbox/lead-score';
 import { metaTime } from '../inbox/store-inbound';
-import { notificationService } from '../notifications/notification.service';
+import { alertNewLead } from '../notifications/chat-alert';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { podoCrmLeadSyncService } from '../podocrm/podocrm-lead-sync.service';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
@@ -16,6 +16,8 @@ import { errorText, getLeadFields, readLeadData, type GraphLead } from './lead-g
 const SOURCE = 'facebook';
 /** A lead older than this is history: nobody is messaged or told about it any more. */
 const NEW_LEAD_MS = 24 * 60 * 60 * 1000;
+/** A lead that reached us late is still given to someone this long after the person sent the form. */
+const GIVE_LEAD_MS = 48 * 60 * 60 * 1000;
 const READ_LIMIT_MS = 8_000;
 
 interface LeadBase {
@@ -109,6 +111,12 @@ function leadFields(
 const isDuplicate = (error: unknown) => (error as { code?: unknown } | null)?.code === 'P2002';
 const isFresh = (createdAt: Date) => Date.now() - createdAt.getTime() < NEW_LEAD_MS;
 
+/** For a lead whose webhook came late or never. */
+function giveLateLead(lead: SocialLead): void {
+  if (Date.now() - lead.createdAt.getTime() >= GIVE_LEAD_MS) return;
+  void assignNew({ kind: 'lead', id: lead.id, customerId: lead.customerId });
+}
+
 /** When the person sent the form: the first time Meta gives that makes sense, else now. */
 function sentAt(...times: unknown[]): Date {
   for (const time of times) {
@@ -187,7 +195,10 @@ async function ingestFromWebhook(
     });
   }
 
-  if (!isFresh(lead.createdAt)) return { leadId: lead.id, created };
+  if (!isFresh(lead.createdAt)) {
+    if (created) giveLateLead(lead);
+    return { leadId: lead.id, created };
+  }
   let isNew = created;
   if (lead.catchUpAt) {
     // The catch-up was first, and told nobody. Whoever clears the mark does it now, once.
@@ -203,9 +214,7 @@ async function ingestFromWebhook(
   // None of these hold up the answer to Meta.
   if (isNew) {
     void assignNew({ kind: 'lead', id: lead.id, customerId: lead.customerId });
-    void notificationService
-      .newLead(organizationId, lead.customerId, SOURCE, lead.id)
-      .catch((error) => console.error('[leads] new_lead notify failed', error));
+    void alertNewLead(organizationId, lead.customerId, SOURCE, lead.id).catch((error) => console.error('[leads] new_lead notify failed', error));
     // Welcome template and team alert on WhatsApp.
     void leadWhatsAppService.onNewLead(lead.id);
     void portalEvents.leadCreated(organizationId, lead.id, pageId);
@@ -258,8 +267,8 @@ async function fillGaps(
 }
 
 /**
- * Only saves the lead. Nobody is told, and nothing goes to WhatsApp, the portal or PodoCRM: the
- * person filled the form some time ago. `catchUpAt` keeps the CRM retry away from it too.
+ * Saves the lead, and gives a recent one to someone in the team where that is switched on. Nothing
+ * goes to WhatsApp, the portal or PodoCRM: the person filled the form some time ago. `catchUpAt` keeps the CRM retry away from it too.
  */
 async function ingestFromCatchUp(input: CatchUpInput): Promise<IngestedLead> {
   const { organizationId, customerId, leadgenId, createdAt } = input;
@@ -289,6 +298,7 @@ async function ingestFromCatchUp(input: CatchUpInput): Promise<IngestedLead> {
         catchUpAt: new Date(),
       },
     });
+    giveLateLead(lead);
     return { leadId: lead.id, created: true };
   } catch (error) {
     // The webhook came in at this very moment.

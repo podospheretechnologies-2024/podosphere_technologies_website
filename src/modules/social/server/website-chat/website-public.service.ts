@@ -9,7 +9,7 @@ import { WEBSITE_CHAT_BOT_NAME, WEBSITE_PLATFORM } from '../../config/website-ch
 import { extractBearerToken } from '../api-clients/api-key';
 import { inboxAutoRepository, toAutoSettings } from '../inbox/inbox-auto.repository';
 import { storeInbound } from '../inbox/store-inbound';
-import { notificationService } from '../notifications/notification.service';
+import { alertAboutChat } from '../notifications/chat-alert';
 import type { SendMessageBody, StartConversationBody } from './website-chat.schema';
 import { openingHours } from './website-hours';
 import { newVisitorToken, visitorTokenHash, websiteKeyHash } from './website-key';
@@ -220,15 +220,18 @@ export const websitePublicService = {
     }
     await quietly(
       'notify the team',
-      notificationService.create({
-        organizationId: channel.organizationId,
-        customerId: channel.customerId,
-        type: 'website_chat',
-        // Nothing of the visitor in here: notifications stay when a chat is deleted.
-        content: 'A website visitor is waiting for an answer.',
-        link: `${socialSections.inbox.href}?thread=${threadId}`,
-        email: false,
-      })
+      alertAboutChat(
+        {
+          organizationId: channel.organizationId,
+          customerId: channel.customerId,
+          type: 'website_chat',
+          // Nothing of the visitor in here: notifications stay when a chat is deleted.
+          content: 'A website visitor is waiting for an answer.',
+          link: `${socialSections.inbox.href}?thread=${threadId}`,
+          email: false,
+        },
+        { isNew: true }
+      )
     );
     const message = toAnswer(body.message.id, await firstStored(threadId, body.message.id));
     return { conversationId: id, visitorToken: token, message, open, hoursText };

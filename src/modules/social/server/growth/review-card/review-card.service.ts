@@ -4,6 +4,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { logAudit } from '@/shared/server/audit.service';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { ownedWhere } from '@/shared/server/own-scope';
 import {
   PINTEREST_ALT_TEXT_MAX_LENGTH,
   PINTEREST_TITLE_MAX_LENGTH,
@@ -65,12 +66,15 @@ const PRAISE = 60;
 /** What the triage in the inbox calls it. People can also give a chat a label of their own. */
 const PRAISE_LABEL = 'praise';
 
-/** Messages of the client's customers that can still be read on the platform. */
-const customerMessages = ({ organizationId, customerId }: GrowthClient) =>
+/** Messages of the client's customers that this person may see and the platform still shows. */
+const customerMessages = (
+  { scope, customerId }: GrowthClient,
+  thread: Prisma.SocialInboxThreadWhereInput = {}
+) =>
   ({
     direction: 'inbound',
     hiddenAt: null,
-    thread: { organizationId, customerId, closedAt: null, hiddenAt: null },
+    thread: ownedWhere(scope, 'thread', { customerId, closedAt: null, hiddenAt: null }, thread),
   }) satisfies Prisma.SocialInboxMessageWhereInput;
 
 const sourceOf = (platform: string): ReviewSource =>
@@ -417,15 +421,10 @@ export const reviewCardService = {
 
   /** Comments and messages from chats that are labelled as praise, the newest first. */
   async praise(gc: GrowthClient): Promise<PraiseItem[]> {
-    const where = customerMessages(gc);
     const rows = await prisma.socialInboxMessage.findMany({
-      where: {
-        ...where,
-        thread: {
-          ...where.thread,
-          OR: [{ aiLabel: PRAISE_LABEL }, { labels: { some: { label: PRAISE_LABEL } } }],
-        },
-      },
+      where: customerMessages(gc, {
+        OR: [{ aiLabel: PRAISE_LABEL }, { labels: { some: { label: PRAISE_LABEL } } }],
+      }),
       orderBy: { createdAt: 'desc' },
       take: PRAISE,
       select: {

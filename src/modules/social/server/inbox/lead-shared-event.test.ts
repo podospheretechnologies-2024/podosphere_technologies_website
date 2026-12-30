@@ -20,7 +20,7 @@ vi.mock('../integrations/providers/meta/graph-client', () => ({
   graphDelete: vi.fn(),
 }));
 vi.mock('../notifications/notification.service', () => ({
-  notificationService: { newLead: async () => null },
+  notificationService: { create: async () => null },
 }));
 vi.mock('../whatsapp/lead-whatsapp.service', () => ({
   leadWhatsAppService: { onNewLead: vi.fn() },
@@ -87,11 +87,14 @@ describe('a form lead', () => {
     const [lead] = await inboxService.listLeads(scope, { formId: 'f1' });
     expect(lead).toMatchObject({ formId: 'f1', formName: 'Diwali offer', recovered: false });
     expect(db.socialLead.findMany.mock.calls[0]![0].where).toEqual({
-      organizationId: 'org-a',
-      customerId: { in: ['c1'] },
-      OR: [
-        { formId: 'f1' },
-        { formId: null, payload: { path: '$.form_id', equals: 'f1' } },
+      AND: [
+        { organizationId: 'org-a', customerId: { in: ['c1'] } },
+        {
+          OR: [
+            { formId: 'f1' },
+            { formId: null, payload: { path: '$.form_id', equals: 'f1' } },
+          ],
+        },
       ],
     });
     expect(db.socialLeadForm.findMany.mock.calls[0]![0].where).toMatchObject({

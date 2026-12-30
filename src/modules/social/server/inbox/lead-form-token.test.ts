@@ -24,7 +24,7 @@ vi.mock('../integrations/providers/meta/graph-client', () => ({
   graphDelete: vi.fn(),
 }));
 vi.mock('../notifications/notification.service', () => ({
-  notificationService: { newLead: async () => null },
+  notificationService: { create: async () => null },
 }));
 vi.mock('../whatsapp/lead-whatsapp.service', () => ({
   leadWhatsAppService: { onNewLead: vi.fn() },

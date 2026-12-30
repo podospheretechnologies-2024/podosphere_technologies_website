@@ -2,7 +2,8 @@ import 'server-only';
 import { z } from 'zod';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
-import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import type { ClientScope } from '@/shared/server/client-scope';
+import { assertMayGive, ownedWhere } from '@/shared/server/own-scope';
 import { INBOX_LABEL_MAX, INBOX_LABELS_PER_THREAD } from '../../config/inbox';
 import {
   INBOX_BULK_ACTIONS,
@@ -67,24 +68,22 @@ export async function updateInboxThreads(
   { ids, action, assigneeId = null, label = '' }: InboxBulkInput
 ): Promise<InboxBulkResult> {
   const wanted = [...new Set(ids)];
-  const where = { id: { in: wanted }, ...scopeWhere(scope) };
+  const where = ownedWhere(scope, 'thread', { id: { in: wanted } });
 
   if (action === 'label') {
     const updated = await addLabel(where, label);
     return { updated, skipped: wanted.length - updated };
   }
 
-  if (action === 'assign' && assigneeId) {
+  if (action === 'assign') {
     const clients = await prisma.socialInboxThread.findMany({
       where,
       distinct: ['customerId'],
       select: { customerId: true },
     });
-    await assertInboxAssignee(
-      scope.organizationId,
-      assigneeId,
-      clients.map((thread) => thread.customerId)
-    );
+    const customerIds = clients.map((thread) => thread.customerId);
+    if (assigneeId) await assertInboxAssignee(scope.organizationId, assigneeId, customerIds);
+    else assertMayGive(scope, customerIds, null);
   }
   // Counted first: the database may not count chats that already were as asked.
   const updated = await prisma.socialInboxThread.count({ where });

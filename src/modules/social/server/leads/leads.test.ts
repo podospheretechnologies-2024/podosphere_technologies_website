@@ -33,9 +33,11 @@ const newLead = vi.fn();
 const notify = vi.fn();
 vi.mock('../notifications/notification.service', () => ({
   notificationService: {
-    newLead: (...args: unknown[]) => newLead(...args),
     create: (...args: unknown[]) => notify(...args),
   },
+}));
+vi.mock('../notifications/chat-alert', () => ({
+  alertNewLead: (...args: unknown[]) => newLead(...args),
 }));
 const onNewLead = vi.fn();
 vi.mock('../whatsapp/lead-whatsapp.service', () => ({

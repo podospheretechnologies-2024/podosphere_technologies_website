@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { portalApproverPasswordActionSchema } from '@/modules/social/server/portal/portal-auth.schema';
 import { portalAuthService } from '@/modules/social/server/portal/portal-auth.service';
-import { requireClient } from '@/shared/server/access';
+import { requirePortalLoginRight } from '@/shared/server/client-scope';
 import { errorResponse } from '@/shared/server/http-error';
 import { logAudit } from '@/shared/server/audit.service';
 
@@ -13,7 +13,7 @@ import { logAudit } from '@/shared/server/audit.service';
 export async function POST(request: NextRequest, props: { params: Promise<{ id: string; approverId: string }> }) {
   try {
     const { id, approverId } = await props.params;
-    const ctx = await requireClient(id, 'approve');
+    const ctx = await requirePortalLoginRight(id);
     const body = portalApproverPasswordActionSchema.parse(await request.json());
 
     if (body.action === 'generate') {

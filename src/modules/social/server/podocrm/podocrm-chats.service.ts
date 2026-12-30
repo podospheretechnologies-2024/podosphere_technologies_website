@@ -7,6 +7,7 @@ import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
 import type { PodoCrmWhatsAppSyncStatus } from '../../types/podocrm-whatsapp-sync';
 import { assignNew } from '../assign/assign-engine';
+import { freeLostAfterMove } from '../assign/assign-release';
 import { portalEvents } from '../ops-portal/portal-events.service';
 import { codReplyService } from '../whatsapp/cod-reply.service';
 import { leadWhatsAppService } from '../whatsapp/lead-whatsapp.service';
@@ -136,6 +137,7 @@ export const podoCrmChatsService = {
     });
     await whatsappChatRepository.adoptCrmChats(organizationId, link.phoneNumberId, customerId);
     await whatsappChatRepository.moveCrmChats(organizationId, link.phoneNumberId, customerId);
+    await freeLostAfterMove(prisma, organizationId, customerId);
     return toStatus(saved);
   },
 

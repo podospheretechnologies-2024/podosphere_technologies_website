@@ -4,6 +4,7 @@ import { zonedDayRange } from '@/shared/lib/metric-window';
 import { prisma } from '@/shared/lib/prisma';
 import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { ownedWhere } from '@/shared/server/own-scope';
 import { orgTimeZone } from '@/shared/server/org-time-zone';
 import { previousAdsRange } from '../../config/ads';
 import {
@@ -597,11 +598,10 @@ async function leadsFor(
   if (ads.size === 0) return [];
   const zone = await orgTimeZone(scope.organizationId);
   const leads = await prisma.socialLead.findMany({
-    where: {
-      ...scopeWhere(scope),
+    where: ownedWhere(scope, 'lead', {
       source: 'facebook',
       createdAt: zonedDayRange(range.since, range.until, zone),
-    },
+    }),
     select: {
       externalId: true,
       createdAt: true,

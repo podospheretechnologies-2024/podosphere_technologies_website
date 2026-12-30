@@ -78,6 +78,7 @@ const { tables, counters, prisma } = vi.hoisted(() => {
       socialInboxMessage: table('messages'),
       socialInboxNote: table('notes'),
       socialNotification: table('notifications'),
+      socialChatAssignSettings: { findUnique: async () => null },
       socialInboxAutoSettings: { findFirst: vi.fn(async () => null) },
     },
   };

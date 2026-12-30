@@ -1,8 +1,11 @@
 import 'server-only';
 import type { Prisma } from '@/generated/prisma/client';
-import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import type { ClientScope } from '@/shared/server/client-scope';
+import { ownedWhere } from '@/shared/server/own-scope';
 
 export interface LeadFilter {
+  /** One lead, for a link from an alert. */
+  id?: string;
   stage?: string;
   source?: string;
   /** Part of a name, email or phone number. */
@@ -26,14 +29,14 @@ export function leadSearchWhere(search: string): Prisma.SocialLeadWhereInput {
   };
 }
 
-/** The leads of a scope that match every given part of the filter. */
+/** The leads that this person may see and that match every given part of the filter. */
 export function leadWhere(
   scope: ClientScope,
   filter: LeadFilter = {}
 ): Prisma.SocialLeadWhereInput {
-  const { stage, source, search, assigneeId, formId } = filter;
-  return {
-    ...scopeWhere(scope),
+  const { id, stage, source, search, assigneeId, formId } = filter;
+  return ownedWhere(scope, 'lead', {
+    ...(id ? { id } : {}),
     ...(stage ? { stage } : {}),
     ...(source ? { source } : {}),
     ...(assigneeId !== undefined ? { assigneeId } : {}),
@@ -42,5 +45,5 @@ export function leadWhere(
       ? { OR: [{ formId }, { formId: null, payload: { path: '$.form_id', equals: formId } }] }
       : {}),
     ...(search ? { AND: [leadSearchWhere(search)] } : {}),
-  };
+  });
 }

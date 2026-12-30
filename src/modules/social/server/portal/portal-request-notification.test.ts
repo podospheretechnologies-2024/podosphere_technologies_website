@@ -134,12 +134,13 @@ describe('who sees a client request or chat notification', () => {
       message: 'No image',
       underLivePost: false,
     });
-    await notificationService.slaBreached(
-      'org-a',
-      'Late',
-      '/dashboard/social/inbox?thread=t1',
-      'client-b'
-    );
+    await notificationService.create({
+      organizationId: 'org-a',
+      customerId: 'client-b',
+      type: 'sla_breached',
+      content: 'Late',
+      link: '/dashboard/social/inbox?thread=t1',
+    });
     await notificationService.clientApprovedMany('org-a', {
       customerId: 'client-b',
       customerName: 'B',

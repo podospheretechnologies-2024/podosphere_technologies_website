@@ -9,4 +9,6 @@ export interface ClientRights {
   publish: boolean;
   approve: boolean;
   adsView: boolean;
+  /** Set when they see only their own chats and leads here. */
+  ownOnly?: { userId: string; seeUnassigned: boolean };
 }

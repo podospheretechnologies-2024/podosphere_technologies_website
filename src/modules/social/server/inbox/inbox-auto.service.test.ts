@@ -41,7 +41,9 @@ vi.mock('@/shared/lib/prisma', () => ({
       findFirst: (...a: unknown[]) => db.message(...a),
       create: (...a: unknown[]) => db.messageCreate(...a),
     },
+    socialChatAssignSettings: { findUnique: async () => null },
     socialInboxThread: {
+      findUnique: async () => ({ assigneeId: null }),
       findFirst: (...a: unknown[]) => db.thread(...a),
       update: (...a: unknown[]) => db.threadUpdate(...a),
       updateMany: (...a: unknown[]) => db.threadUpdateMany(...a),

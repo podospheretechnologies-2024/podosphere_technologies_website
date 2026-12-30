@@ -11,6 +11,7 @@ import {
   type ClientScope,
 } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { assertMayGive, isRestrictedAnywhere } from '@/shared/server/own-scope';
 import { isWhatsAppUserId } from '../../config/whatsapp';
 import type {
   SendWhatsAppInput,
@@ -28,6 +29,7 @@ import { assertInboxAssignee } from '../inbox/inbox-members';
 import { readSaved, refreshSaved } from '../saved-answers/saved-answer';
 import { resolveAgencyNumber } from './agency-number';
 import { outboundPreview, outboundSenderLabel } from './outbound-message';
+import { assertMayWrite, keepStartedChat } from './own-chat';
 import {
   isTemplateRefused,
   isTemporaryGraphFailure,
@@ -626,9 +628,15 @@ export const whatsappService = {
     if (!chat) throw new HttpError(404, 'Conversation not found');
     if (assigneeId) {
       await assertInboxAssignee(scope.organizationId, assigneeId, [chat.customerId]);
+    } else {
+      assertMayGive(scope, [chat.customerId], null);
     }
     await whatsappChatRepository.setAssignee(scope, conversationId, assigneeId);
-    const saved = await whatsappChatRepository.findConversationById(scope, conversationId);
+    // Someone who sees only their own just gave it away: they still get the answer.
+    const saved = await whatsappChatRepository.findConversationById(
+      { ...scope, viewer: undefined },
+      conversationId
+    );
     if (!saved) throw new HttpError(404, 'Conversation not found');
     return toConversationItem(saved);
   },
@@ -728,16 +736,26 @@ export const whatsappService = {
     if (!creds) {
       throw new HttpError(400, 'Connect WhatsApp first before sending messages.');
     }
-    if (input.type === 'text' && !isWhatsAppUserId(input.to)) {
-      // Meta takes a late text and drops it afterwards, so it would look sent.
+    const ownOnly = isRestrictedAnywhere(scope);
+    if ((input.type === 'text' || ownOnly) && !isWhatsAppUserId(input.to)) {
       const crm = await crmChatLink(creds.phoneNumberId, scope.organizationId);
+      const customerId = crm ? crm.customerId : creds.customerId;
       const chat = await whatsappChatRepository.findClientChat(
         scope.organizationId,
         input.to,
-        crm ? crm.customerId : creds.customerId,
+        customerId,
         crm?.crmNumberId
       );
-      if (!withinWindow(chat?.lastInboundAt ?? null)) throw new WhatsAppWindowError();
+      await assertMayWrite(scope, { customerId, waId: input.to }, chat);
+      // Meta takes a late text and drops it afterwards, so it would look sent.
+      if (input.type === 'text' && !withinWindow(chat?.lastInboundAt ?? null)) {
+        throw new WhatsAppWindowError();
+      }
+      if (ownOnly && !chat) {
+        const { result, message } = await dispatch(creds, scope, input, options);
+        await keepStartedChat(scope, customerId, message.conversationId);
+        return result;
+      }
     }
     return (await dispatch(creds, scope, input, options)).result;
   },

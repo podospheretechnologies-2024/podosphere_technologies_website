@@ -1,7 +1,7 @@
 import 'server-only';
 import { cookies, headers } from 'next/headers';
 import { UNASSIGNED_CLIENT_SCOPE, type ClientRights } from '@/shared/config/client-scope';
-import { getAccess, type AccessContext, type PermissionNeed } from './access';
+import { getAccess, requireClient, type AccessContext, type PermissionNeed } from './access';
 import { HttpError } from './http-error';
 
 export { UNASSIGNED_CLIENT_SCOPE };
@@ -20,6 +20,17 @@ export interface ClientScope {
    * `'unassigned'` = rows with `customerId = null` (OWNER/ADMIN only).
    */
   customerIds: 'all' | 'unassigned' | string[];
+  /**
+   * Set for a member of a client where members see only their own chats and leads (own-scope.ts).
+   * Missing means no such limit: owners and admins, the client portal, API keys, webhooks, workers.
+   */
+  viewer?: ScopeViewer;
+}
+
+export interface ScopeViewer {
+  userId: string;
+  /** The clients where this person sees only their own. */
+  restricted: { customerId: string; seeUnassigned: boolean }[];
 }
 
 export function isUnassignedClientId(id: string | null | undefined): boolean {
@@ -67,11 +78,26 @@ export function canViewAds(ctx: AccessContext, scope: ClientScope): boolean {
 
 /** What the signed-in user may do on one client, for the screens. The API checks it again. */
 export function clientRights(ctx: AccessContext, customerId: string): ClientRights {
+  const own = ctx.ownOnly?.get(customerId);
   return {
+    ...(own ? { ownOnly: { userId: ctx.user.id, ...own } } : {}),
     draft: ctx.can('draft', customerId),
     publish: ctx.can('publish', customerId),
     approve: ctx.can('approve', customerId),
     adsView: ctx.can('ads_view', customerId),
+  };
+}
+
+/** With what the member may see of the chats and leads of these clients. */
+function memberScope(ctx: AccessContext, customerIds: string[]): ClientScope {
+  const restricted = customerIds.flatMap((customerId) => {
+    const own = ctx.ownOnly?.get(customerId);
+    return own ? [{ customerId, seeUnassigned: own.seeUnassigned }] : [];
+  });
+  return {
+    organizationId: ctx.organization.id,
+    customerIds,
+    ...(restricted.length > 0 ? { viewer: { userId: ctx.user.id, restricted } } : {}),
   };
 }
 
@@ -111,13 +137,13 @@ export function scopeFromAccess(
         }
         throw new HttpError(404, 'Not found');
       }
-      return { organizationId, customerIds: [selectedClientId] };
+      return memberScope(ctx, [selectedClientId]);
     }
     // Without this a member would act on workspace-level rows (customerId null).
     if (ids.length === 0 && permission !== 'view') {
       throw new HttpError(403, 'You do not have permission to perform this action');
     }
-    return { organizationId, customerIds: ids[0] ? [ids[0]] : [] };
+    return memberScope(ctx, ids[0] ? [ids[0]] : []);
   }
 
   if (selectedClientId) {
@@ -162,6 +188,21 @@ export async function resolveSelectedClientId(): Promise<string | null> {
   const cookieStore = await cookies();
   const fromCookie = cookieStore.get(CLIENT_SCOPE_COOKIE)?.value?.trim();
   return fromCookie && fromCookie.length > 0 ? fromCookie : null;
+}
+
+/**
+ * For making or using a login to a client's portal, which shows all of the client's chats and leads.
+ * Someone who sees only their own here would get around that with it.
+ */
+export async function requirePortalLoginRight(customerId: string): Promise<AccessContext> {
+  const ctx = await requireClient(customerId, 'approve');
+  if (ctx.ownOnly?.has(customerId)) {
+    throw new HttpError(
+      403,
+      'The client portal shows all chats and leads of this client, and you see only your own. Ask an owner or admin.'
+    );
+  }
+  return ctx;
 }
 
 /** Request-time helper for route handlers. Workers and webhooks build a ClientScope from job data instead. */

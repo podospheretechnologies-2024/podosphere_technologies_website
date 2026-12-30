@@ -1,7 +1,8 @@
 import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
-import { scopeWhere, type ClientScope } from '@/shared/server/client-scope';
+import type { ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { ownedWhere } from '@/shared/server/own-scope';
 import type { ChatAdSource } from '../../types/meta-events';
 import { asJson, asText, isJson } from './meta-event.parse';
 
@@ -24,7 +25,7 @@ export async function findChatAdSource(
   threadId: string
 ): Promise<ChatAdSource | null> {
   const thread = await prisma.socialInboxThread.findFirst({
-    where: { id: threadId, ...scopeWhere(scope) },
+    where: ownedWhere(scope, 'thread', { id: threadId }),
     select: { id: true, platform: true, externalId: true, channelInternalId: true },
   });
   if (!thread) throw new HttpError(404, 'Thread not found');

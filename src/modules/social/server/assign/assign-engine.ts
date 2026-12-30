@@ -52,7 +52,7 @@ async function pickMember(
   { kind, id }: AssignRequest,
   customerId: string
 ): Promise<Pick | null> {
-  const twins = await findTwinOwners(tx, row, { kind, id });
+  const twins = await findTwinOwners(tx, row, { id });
   const mayTwin = await mayOpen(tx, row, customerId, kind, twins);
   const twin = twins.find((userId) => mayTwin.has(userId));
   if (twin) return { memberId: twin };

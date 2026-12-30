@@ -1,5 +1,5 @@
 import { prisma } from '@/shared/lib/prisma';
-import { requireClient } from '@/shared/server/access';
+import { requirePortalLoginRight } from '@/shared/server/client-scope';
 import { approvalService } from '@/modules/social/server/approvals/approval.service';
 import { setPortalSessionCookie } from '@/shared/server/portal-session';
 import { errorResponse, HttpError } from '@/shared/server/http-error';
@@ -13,7 +13,7 @@ import { logAudit } from '@/shared/server/audit.service';
 export async function POST(req: Request, props: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await props.params;
-    const ctx = await requireClient(id, 'approve');
+    const ctx = await requirePortalLoginRight(id);
 
     const customer = await prisma.socialCustomer.findFirst({
       where: { id, organizationId: ctx.organization.id },

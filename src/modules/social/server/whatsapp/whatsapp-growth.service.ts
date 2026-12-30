@@ -4,6 +4,7 @@ import { decrypt, encrypt } from '@/shared/lib/crypto';
 import { getServerEnv } from '@/shared/lib/env';
 import { singleAssignedCustomerId, scopeWhere, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { assertSeesAll } from '@/shared/server/own-scope';
 import { whatsappBroadcastRatePaise } from '../../config/billing';
 import {
   parsePortalTabsConfig,
@@ -643,6 +644,7 @@ export const broadcastService = {
   },
 
   async estimate(scope: ClientScope, phones: string[]) {
+    assertSeesAll(scope, 'a broadcast');
     await planService.assertFeature(scope.organizationId, 'broadcasts');
     const normalized = normalizePhones(phones);
     const { sendable, optedOut } = await filterSendablePhones(scope.organizationId, normalized);
@@ -741,6 +743,7 @@ export const broadcastService = {
       consentAcknowledged: boolean;
     }
   ) {
+    assertSeesAll(scope, 'a broadcast');
     await planService.assertFeature(scope.organizationId, 'broadcasts');
     if (!input.consentAcknowledged) {
       throw new HttpError(400, 'Confirm that recipients have consented to WhatsApp marketing messages');
@@ -798,6 +801,7 @@ export const broadcastService = {
 
   /** Agency approves a client-prepared broadcast and sends via the client's number. */
   async approve(scope: ClientScope, broadcastId: string) {
+    assertSeesAll(scope, 'a broadcast');
     await planService.assertFeature(scope.organizationId, 'broadcasts');
     const broadcast = await prisma.whatsAppBroadcast.findFirst({
       where: { id: broadcastId, ...scopeWhere(scope), status: 'pending_approval' },
@@ -899,6 +903,7 @@ export const broadcastService = {
 
   /** Agency rejects a client-prepared broadcast (no Meta send). */
   async reject(scope: ClientScope, broadcastId: string) {
+    assertSeesAll(scope, 'a broadcast');
     const updated = await prisma.whatsAppBroadcast.updateMany({
       where: { id: broadcastId, ...scopeWhere(scope), status: 'pending_approval' },
       data: { status: 'cancelled' },

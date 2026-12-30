@@ -181,7 +181,7 @@ describe('inboxReport', () => {
     const result = await inboxReport(scope, 7, now);
     expect(db.socialInboxMessage.findMany.mock.calls[0][0].where).toEqual({
       createdAt: { gte: new Date('2026-12-19T18:30:00Z'), lte: now },
-      thread: { organizationId: 'org-1', customerId: { in: ['client-1'] } },
+      thread: { AND: [{ organizationId: 'org-1', customerId: { in: ['client-1'] } }] },
     });
     expect(result).toMatchObject({ days: 7, targetHours: 4, partial: false });
     expect(result.total.medianMinutes).toBe(25);

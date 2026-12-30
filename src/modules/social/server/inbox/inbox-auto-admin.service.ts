@@ -2,6 +2,7 @@ import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { ownWhere } from '@/shared/server/own-scope';
 import { INBOX_AUTO_RULES_MAX, type InboxPlatform } from '../../config/inbox';
 import type {
   InboxAutoOverview,
@@ -60,7 +61,7 @@ export const inboxAutoAdminService = {
       inboxAutoRepository.findSettings(organizationId, customerId),
       inboxAutoRepository.listRules(organizationId, customerId),
       listAutoChannels(organizationId, customerId),
-      inboxAutoRepository.listLogs(organizationId, customerId),
+      inboxAutoRepository.listLogs(organizationId, customerId, ownWhere(scope, 'thread')),
     ]);
     const limitedTo = rules.flatMap((rule) => rule.postExternalId ?? []);
     return {

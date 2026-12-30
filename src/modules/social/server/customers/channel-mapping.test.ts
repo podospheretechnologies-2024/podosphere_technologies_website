@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+const freeLostAfterMove = vi.hoisted(() => vi.fn());
+vi.mock('../assign/assign-release', () => ({ freeLostAfterMove }));
 
 import { moveChannelRows } from './channel-mapping';
 
@@ -16,6 +18,7 @@ describe('moving a channel to another client', () => {
     };
     const counts = await moveChannelRows(tx as never, 'org-a', channel, 'client-a', 'client-b');
     expect(counts.posts).toBe(2);
+    expect(freeLostAfterMove).toHaveBeenCalledWith(tx, 'org-a', 'client-b');
     expect(updateMany.mock.calls.map(([call]) => call)).toEqual([
       {
         where: {

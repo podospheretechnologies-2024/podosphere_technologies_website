@@ -395,10 +395,8 @@ describe('who may see them', () => {
   it('answers 404 for a chat of another workspace', async () => {
     db.socialInboxThread.findFirst.mockResolvedValue(null);
     await expect(findChatAdSource(scope, 'theirs')).rejects.toMatchObject({ status: 404 });
-    expect(db.socialInboxThread.findFirst.mock.calls[0]![0].where).toMatchObject({
-      id: 'theirs',
-      organizationId: 'org-a',
-      customerId: { in: ['c1'] },
+    expect(db.socialInboxThread.findFirst.mock.calls[0]![0].where).toEqual({
+      AND: [{ organizationId: 'org-a', customerId: { in: ['c1'] } }, { id: 'theirs' }],
     });
     expect(db.socialMetaEvent.findMany).not.toHaveBeenCalled();
   });

@@ -2,6 +2,7 @@ import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { singleAssignedCustomerId, type ClientScope } from '@/shared/server/client-scope';
 import { HttpError } from '@/shared/server/http-error';
+import { assertSeesAll } from '@/shared/server/own-scope';
 import {
   ORDER_FLOW_BY_KEY,
   ORDER_FLOW_DEFINITIONS,
@@ -369,6 +370,7 @@ export const orderFlowService = {
     filters: ListOrderFlowActivityInput
   ): Promise<OrderFlowActivityResponse> {
     requireSingleClient(scope);
+    assertSeesAll(scope, 'the list of order messages');
     const { items, total } = await orderFlowRepository.listActivity(scope, {
       flowKey: filters.flowKey,
       status: filters.status,

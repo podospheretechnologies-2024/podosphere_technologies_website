@@ -89,6 +89,7 @@ export const triageResultSchema = z.object({
 
 /** Query of the leads board. `before` and `beforeId` name the last lead that is already shown. */
 export const leadBoardQuerySchema = z.object({
+  id: z.string().max(64).optional(),
   stage: z.enum(LEAD_STAGES).optional(),
   source: z.string().trim().max(64).optional(),
   search: z.string().trim().max(120).optional(),

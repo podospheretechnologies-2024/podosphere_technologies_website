@@ -161,8 +161,8 @@ export function loadSubject(db: Db, kind: AssignKind, id: string): Promise<Subje
 /** Who already handles this person for this client, the newest first: on WhatsApp or as a lead. */
 export async function findTwinOwners(
   db: Db,
-  { organizationId, customerId, waId }: SubjectRow,
-  self: { kind: AssignKind; id: string }
+  { organizationId, customerId, waId }: Pick<SubjectRow, 'organizationId' | 'customerId' | 'waId'>,
+  self?: { id: string }
 ): Promise<string[]> {
   if (!waId || !customerId) return [];
   const [chats, leads] = await Promise.all([
@@ -186,7 +186,7 @@ export async function findTwinOwners(
     }),
   ]);
   return [...chats, ...leads]
-    .filter(({ id }) => id !== self.id)
+    .filter(({ id }) => id !== self?.id)
     .sort((a, b) => (b.assignedAt?.getTime() ?? 0) - (a.assignedAt?.getTime() ?? 0))
     .flatMap(({ assigneeId }) => assigneeId ?? []);
 }

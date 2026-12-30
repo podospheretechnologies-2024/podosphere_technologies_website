@@ -134,9 +134,15 @@ export const inboxAutoRepository = {
     });
   },
 
-  listLogs(organizationId: string, customerId: string, take = 30) {
+  /** `thread`: only the logs of these chats, for someone who does not see them all. */
+  listLogs(
+    organizationId: string,
+    customerId: string,
+    thread: Prisma.SocialInboxThreadWhereInput = {},
+    take = 30
+  ) {
     return prisma.socialInboxAutoLog.findMany({
-      where: { organizationId, customerId },
+      where: { organizationId, customerId, thread },
       orderBy: { createdAt: 'desc' },
       take,
       include: {
