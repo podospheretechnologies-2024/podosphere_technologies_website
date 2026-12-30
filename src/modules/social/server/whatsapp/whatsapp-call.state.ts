@@ -35,15 +35,27 @@ export interface NewCall {
   startedAt: Date;
 }
 
+/** A call that a team member starts. Meta's id comes later. */
+export type NewOutboundCall = Omit<NewCall, 'metaCallId' | 'startedAt'> & { startedById: string };
+
+/** What Meta was asked to keep of a call, and why it was not when it refused. */
+export interface AskedCapture {
+  recordingAsked: boolean;
+  transcriptAsked: boolean;
+  error: string | null;
+}
+
 export interface CallEnd {
   at: Date;
   /** Meta says how long people talked only when somebody answered. */
   durationSec: number | null;
   error?: string | null;
+  /** What it was when nobody answered; `missed` when left out. */
+  otherwise?: 'missed' | 'failed';
 }
 
 /** What became of the call, or null when it was over already. */
-export type CallOutcome = 'ended' | 'missed' | null;
+export type CallOutcome = 'ended' | 'missed' | 'failed' | null;
 
 const seconds = (from: Date | null, to: Date) =>
   from ? Math.max(0, Math.round((to.getTime() - from.getTime()) / 1000)) : null;
@@ -108,11 +120,60 @@ export const callState = {
   },
 
   /** Meta took their answer. */
-  answered(id: string, userId: string): Promise<boolean> {
+  answered(id: string, userId: string, asked: AskedCapture): Promise<boolean> {
     const now = new Date();
     return step(
       { id, status: 'connecting', answeredById: userId },
-      { status: 'answered', answeredAt: now, heartbeatAt: now }
+      { status: 'answered', answeredAt: now, heartbeatAt: now, ...asked }
+    );
+  },
+
+  /** We call someone. The row is there before Meta knows of it, so no event can miss it. */
+  async start(call: NewOutboundCall): Promise<string> {
+    const now = new Date();
+    const { id } = await prisma.whatsAppCall.create({
+      data: { ...call, direction: 'outbound', status: 'ringing', startedAt: now, heartbeatAt: now },
+      select: { id: true },
+    });
+    return id;
+  },
+
+  /** Meta's id of a call we make, from its answer or from its first event. */
+  async named(id: string, metaCallId: string): Promise<void> {
+    await prisma.whatsAppCall.updateMany({ where: { id, metaCallId: null }, data: { metaCallId } });
+  },
+
+  /** How Meta connects a call we make. False when it is over, or was known already. */
+  async reachable(id: string, remoteSdp: string): Promise<boolean> {
+    const { count } = await prisma.whatsAppCall.updateMany({
+      where: {
+        id,
+        direction: 'outbound',
+        status: { in: ['ringing', 'answered'] },
+        remoteSdp: null,
+      },
+      data: { remoteSdp },
+    });
+    return count > 0;
+  },
+
+  /** They took our call. */
+  picked(id: string, at: Date): Promise<boolean> {
+    return step(
+      { id, status: 'ringing', direction: 'outbound' },
+      { status: 'answered', answeredAt: at }
+    );
+  },
+
+  /** Our call is over before they took it: they did not want it, we hung up, or it never started. */
+  giveUp(
+    id: string,
+    status: 'declined' | 'missed' | 'failed',
+    error: string | null = null
+  ): Promise<boolean> {
+    return step(
+      { id, status: 'ringing', direction: 'outbound' },
+      { status, endedAt: new Date(), ...(error ? { error: error.slice(0, 191) } : {}), ...OVER }
     );
   },
 
@@ -171,7 +232,7 @@ export const callState = {
         }
       );
     if (await talked()) return 'ended';
-    const status = end.durationSec === null ? 'missed' : 'ended';
+    const status = end.durationSec === null ? (end.otherwise ?? 'missed') : 'ended';
     if (
       await step(
         { id: call.id, status: { in: ['ringing', 'connecting'] } },
@@ -179,7 +240,9 @@ export const callState = {
           status,
           durationSec: end.durationSec,
           // Whoever pressed Answer did not get to talk.
-          ...(status === 'missed' ? { answeredById: null } : {}),
+          ...(end.durationSec === null
+            ? { answeredById: null }
+            : { answeredAt: new Date(end.at.getTime() - end.durationSec * 1000) }),
           ...over,
         }
       )

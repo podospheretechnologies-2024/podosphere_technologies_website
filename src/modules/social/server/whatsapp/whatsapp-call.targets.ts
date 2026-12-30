@@ -1,6 +1,7 @@
 import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
 import { CALL_ADMINS_AFTER_MS } from '../../config/whatsapp-calls';
+import { isHere } from './whatsapp-call.presence';
 
 export interface RingTarget {
   userId: string;
@@ -9,7 +10,7 @@ export interface RingTarget {
 
 /**
  * Whose screens a call rings on. The person of the chat first, and owners and admins when they do
- * not take it. A chat that nobody has rings for everyone who may see it.
+ * not take it, or at once when that person has no page open. A chat that nobody has rings for everyone who may see it.
  */
 export async function ringTargets(
   {
@@ -51,11 +52,12 @@ export async function ringTargets(
   const ring = (userIds: string[], ringAt = now) => userIds.map((userId) => ({ userId, ringAt }));
 
   if (assigneeId && [...admins, ...members].includes(assigneeId)) {
+    const wait = (await isHere(assigneeId)) ? CALL_ADMINS_AFTER_MS : 0;
     return [
       ...ring([assigneeId]),
       ...ring(
         admins.filter((id) => id !== assigneeId),
-        new Date(now.getTime() + CALL_ADMINS_AFTER_MS)
+        new Date(now.getTime() + wait)
       ),
     ];
   }

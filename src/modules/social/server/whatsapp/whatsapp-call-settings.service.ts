@@ -3,7 +3,7 @@ import { prisma } from '@/shared/lib/prisma';
 import { listableClientIds } from '@/shared/server/client-scope';
 import type { AccessContext } from '@/shared/server/access';
 import { HttpError } from '@/shared/server/http-error';
-import { CALL_DAILY_LIMIT, dailyLimitOf } from '../../config/whatsapp-calls';
+import { CALL_DAILY_LIMIT, dailyLimitOf, type CallLanguage } from '../../config/whatsapp-calls';
 import type { CallCheck, CallCheckLine, CallNumberItem } from '../../types/whatsapp-calls';
 import type { AutoOwner } from '../inbox/inbox-auto-admin.service';
 import {
@@ -14,6 +14,7 @@ import {
   type CallSettings,
   type NumberFacts,
 } from './whatsapp-call.graph';
+import type { SaveCallSettings } from './whatsapp-call.schema';
 import { numberCredentials } from './whatsapp.service';
 
 const VIA_CRM =
@@ -152,18 +153,36 @@ export const whatsappCallSettingsService = {
       displayPhone: number.displayPhone,
       businessName: number.businessName,
       enabled: number.callsEnabled,
+      settings: {
+        outbound: number.callsOutbound,
+        record: number.callsRecord,
+        transcribe: number.callsTranscribe,
+        summarize: number.callsSummarize,
+        purpose: number.callsRecordPurpose,
+        language: number.callsLanguage as CallLanguage,
+        keepDays: number.callsKeepDays,
+      },
       viaCrm: linked.some(({ phoneNumberId }) => phoneNumberId === number.phoneNumberId),
       lastCallEventAt: number.callsWebhookAt?.toISOString() ?? null,
     }));
   },
 
-  /** Our own switch. Meta's is another one: see `switchAtMeta`. */
-  async setEnabled(owner: AutoOwner, id: string, enabled: boolean): Promise<void> {
+  /** Our own switches; what is left out stays. Meta's is another one: see `switchAtMeta`. */
+  async save(owner: AutoOwner, id: string, change: SaveCallSettings): Promise<void> {
     const { number, viaCrm } = await requireNumber(owner, id);
-    if (enabled && viaCrm) throw new HttpError(422, VIA_CRM);
+    if (change.enabled && viaCrm) throw new HttpError(422, VIA_CRM);
     await prisma.socialWhatsAppConnection.update({
       where: { id: number.id },
-      data: { callsEnabled: enabled },
+      data: {
+        callsEnabled: change.enabled,
+        callsOutbound: change.outbound,
+        callsRecord: change.record,
+        callsTranscribe: change.transcribe,
+        callsSummarize: change.summarize,
+        callsRecordPurpose: change.purpose,
+        callsLanguage: change.language,
+        callsKeepDays: change.keepDays,
+      },
     });
   },
 

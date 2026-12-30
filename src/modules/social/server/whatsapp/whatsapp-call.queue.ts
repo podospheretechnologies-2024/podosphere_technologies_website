@@ -6,6 +6,10 @@ export const WHATSAPP_CALL_QUEUE_NAME = 'social-whatsapp-calls-queue';
 export const WHATSAPP_CALL_JOB = {
   /** End calls that nobody is in any more (scheduler). */
   sweep: 'calls.sweep',
+  /** Copy recordings and transcripts from Meta (scheduler). */
+  fetch: 'calls.fetch',
+  /** Remove old ones (scheduler). */
+  cleanUp: 'calls.clean-up',
 } as const;
 
 let queue: Queue | undefined;

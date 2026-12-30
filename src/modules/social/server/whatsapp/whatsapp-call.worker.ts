@@ -1,7 +1,8 @@
 import 'server-only';
 import { Worker, type Job } from 'bullmq';
 import { createQueueConnection } from '@/shared/lib/queue';
-import { sweepCalls } from './whatsapp-call.jobs';
+import { fetchCallFiles } from './whatsapp-call.fetch';
+import { cleanUpCallFiles, sweepCalls } from './whatsapp-call.jobs';
 import {
   closeWhatsAppCallQueue,
   getWhatsAppCallQueue,
@@ -9,25 +10,36 @@ import {
   WHATSAPP_CALL_QUEUE_NAME,
 } from './whatsapp-call.queue';
 
-const SWEEP_EVERY_MS = 30 * 1000;
+const EVERY_MS = {
+  [WHATSAPP_CALL_JOB.sweep]: 30 * 1000,
+  [WHATSAPP_CALL_JOB.fetch]: 60 * 1000,
+  [WHATSAPP_CALL_JOB.cleanUp]: 24 * 60 * 60 * 1000,
+};
+
+const WORK: Record<string, () => Promise<Record<string, number>>> = {
+  [WHATSAPP_CALL_JOB.sweep]: () => sweepCalls(),
+  [WHATSAPP_CALL_JOB.fetch]: () => fetchCallFiles(),
+  [WHATSAPP_CALL_JOB.cleanUp]: () => cleanUpCallFiles(),
+};
 
 async function processJob(job: Job): Promise<unknown> {
-  if (job.name !== WHATSAPP_CALL_JOB.sweep) throw new Error(`Unknown job "${job.name}"`);
-  const result = await sweepCalls();
-  if (result.released + result.missed + result.ended > 0) {
-    console.log(`[wa-call-worker] ${JSON.stringify(result)}`);
+  const work = WORK[job.name];
+  if (!work) throw new Error(`Unknown job "${job.name}"`);
+  const result = await work();
+  if (Object.values(result).some((count) => count > 0)) {
+    console.log(`[wa-call-worker] ${job.name} ${JSON.stringify(result)}`);
   }
   return result;
 }
 
 export async function startWhatsAppCallWorker(): Promise<{ close(): Promise<void> }> {
-  await getWhatsAppCallQueue().upsertJobScheduler(
-    WHATSAPP_CALL_JOB.sweep,
-    { every: SWEEP_EVERY_MS },
-    { name: WHATSAPP_CALL_JOB.sweep }
-  );
+  for (const [name, every] of Object.entries(EVERY_MS)) {
+    await getWhatsAppCallQueue().upsertJobScheduler(name, { every }, { name });
+  }
   const worker = new Worker(WHATSAPP_CALL_QUEUE_NAME, processJob, {
     connection: createQueueConnection(),
+    // A long download must not hold up the end of a call.
+    concurrency: 3,
   });
   worker.on('failed', (job, error) =>
     console.error(`[wa-call-worker] ${job?.name} failed: ${error.message}`)

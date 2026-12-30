@@ -50,7 +50,13 @@ interface WebhookMessage {
   text?: { body?: string };
   image?: { caption?: string };
   button?: { text?: string };
-  interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
+  interactive?: {
+    type?: string;
+    button_reply?: { title?: string };
+    list_reply?: { title?: string };
+    /** Their answer to "may we call you", or a yes that Meta gives because they called us. */
+    call_permission_reply?: { response?: string; response_source?: string };
+  };
   /** Present on the first message of a chat started from a click-to-WhatsApp ad. */
   referral?: {
     source_url?: string;
@@ -104,7 +110,11 @@ function contactNames(contacts: WebhookContact[] | undefined): Map<string, strin
   return names;
 }
 
+const callAnswer = (message: WebhookMessage) => message.interactive?.call_permission_reply;
+
 function messageBody(message: WebhookMessage): string {
+  const mayCall = callAnswer(message);
+  if (mayCall) return mayCall.response === 'accept' ? 'Allowed calls' : 'Did not allow calls';
   if (message.type === 'text') {
     return message.text?.body?.trim() || '';
   }
@@ -406,6 +416,9 @@ export const whatsappWebhookService = {
         const crm = await crmChatLink(webhookPhoneNumberId);
 
         for (const message of value.messages ?? []) {
+          const mayCall = callAnswer(message);
+          // Nobody wrote or pressed anything: Meta says it because they called.
+          if (mayCall?.response_source === 'automatic') continue;
           const body = messageBody(message);
           if (!body) {
             continue;
@@ -453,25 +466,27 @@ export const whatsappWebhookService = {
           }
           // Before the automatic answer, which would become the last message they got from us. Also for
           // a repeated delivery: the first one may have stopped halfway.
-          await codReplyService
-            .record({
-              organizationId,
-              conversationId: conversation.id,
-              waId,
-              wamid: message.id,
-              body,
-              pressedButton: isButton(message.type),
-              quotedWamid: message.context?.id ?? null,
-              phoneNumberId: webhookPhoneNumberId,
-              sentAt: timestamp,
-            })
-            .catch((error: unknown) => {
-              console.error(
-                `[order-flows] could not record a COD answer, message ${message.id}`,
-                error
-              );
-              codAnswerLost = true;
-            });
+          if (!mayCall) {
+            await codReplyService
+              .record({
+                organizationId,
+                conversationId: conversation.id,
+                waId,
+                wamid: message.id,
+                body,
+                pressedButton: isButton(message.type),
+                quotedWamid: message.context?.id ?? null,
+                phoneNumberId: webhookPhoneNumberId,
+                sentAt: timestamp,
+              })
+              .catch((error: unknown) => {
+                console.error(
+                  `[order-flows] could not record a COD answer, message ${message.id}`,
+                  error
+                );
+                codAnswerLost = true;
+              });
+          }
           if (isNew) {
             if (crm) await whatsappChatRepository.addUnread(conversation.id);
             await autoReplyService.maybeReply({
@@ -482,7 +497,7 @@ export const whatsappWebhookService = {
               phoneNumberId: webhookPhoneNumberId,
               sentAt: timestamp,
               // Sending needs a phone number.
-              skip: Boolean(crm) || optsOut || isWhatsAppUserId(waId),
+              skip: Boolean(crm) || optsOut || Boolean(mayCall) || isWhatsAppUserId(waId),
             });
             void portalEvents.whatsappReceived({
               organizationId,
@@ -514,7 +529,7 @@ export const whatsappWebhookService = {
                 });
               }
             }
-            if (!optsOut) {
+            if (!optsOut && !mayCall) {
               void assignNew({ kind: 'whatsapp', id: conversation.id, customerId });
             }
           }

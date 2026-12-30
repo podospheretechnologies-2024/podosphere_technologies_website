@@ -14,9 +14,33 @@ const TIMEOUT_MS = 8_000;
 
 export type CallNumber = Pick<Credentials, 'graph' | 'token' | 'phoneNumberId'>;
 
+interface CaptureRequest {
+  status: 'ENABLED';
+  /** Meta reads it out to both sides before it starts. */
+  purpose: string;
+  announcement_language: string;
+}
+
+/** What Meta records or writes down. Part of the start of a call; it can't be switched on later. */
+export interface CallCapture {
+  recording?: CaptureRequest;
+  transcription?: CaptureRequest;
+}
+
 export type CallAction =
-  | { action: 'accept'; call_id: string; session: { sdp_type: 'answer'; sdp: string } }
+  | ({
+      action: 'accept';
+      call_id: string;
+      session: { sdp_type: 'answer'; sdp: string };
+    } & CallCapture)
   | { action: 'reject' | 'terminate'; call_id: string };
+
+export interface CallPermission {
+  /** Meta would connect a call now. */
+  canCall: boolean;
+  /** They may be asked now: Meta allows one question a day and two a week. */
+  canAsk: boolean;
+}
 
 export interface CallSettings {
   status?: string;
@@ -60,6 +84,7 @@ const REASONS: Record<number, string> = {
   100: 'Meta could not use the audio connection of this browser. Try again, or use Chrome.',
   190: 'The connection to WhatsApp has expired. Connect the number again.',
   200: 'Meta has not given this app the right to handle calls yet.',
+  138006: 'They have not allowed calls from this number yet. Ask them first.',
   138007: 'The audio connection came too late.',
   138021: 'No audio reached Meta from this computer.',
   138038: 'Another app is set to take the calls of this number in Meta Business Suite.',
@@ -83,6 +108,84 @@ export async function callAction(number: CallNumber, body: CallAction): Promise<
       signal
     )
   );
+}
+
+/** Starts a call. Meta's id for it; how the call connects comes with a webhook. */
+export async function startCall(
+  number: CallNumber,
+  {
+    to,
+    sdp,
+    reference,
+    capture,
+  }: { to: string; sdp: string; reference: string; capture: CallCapture }
+): Promise<string> {
+  const { calls } = await ask('connect', (signal) =>
+    graphPost<{ calls?: { id?: string }[] }>(
+      number.graph,
+      `${number.phoneNumberId}/calls`,
+      number.token,
+      {
+        messaging_product: 'whatsapp',
+        action: 'connect',
+        to,
+        session: { sdp_type: 'offer', sdp },
+        // Comes back with the events, which can be faster than this answer.
+        biz_opaque_callback_data: reference,
+        ...capture,
+      },
+      signal
+    )
+  );
+  const id = calls?.[0]?.id;
+  if (!id) throw new Error('Meta gave no id for the call');
+  return id;
+}
+
+interface GraphCallPermission {
+  permission?: { status?: string };
+  actions?: { action_name?: string; can_perform_action?: boolean }[];
+}
+
+/** Whether this person lets the number call them. Asks Meta, which counts the limits. */
+export async function callPermission(number: CallNumber, waId: string): Promise<CallPermission> {
+  const { permission, actions } = await ask('read permission', (signal) =>
+    graphGet<GraphCallPermission>(
+      number.graph,
+      `${number.phoneNumberId}/call_permissions`,
+      number.token,
+      { user_wa_id: waId },
+      signal
+    )
+  );
+  const may = (name: string) =>
+    actions?.find(({ action_name }) => action_name === name)?.can_perform_action;
+  const allowed = permission?.status === 'temporary' || permission?.status === 'permanent';
+  return {
+    canCall: may('start_call') ?? allowed,
+    canAsk: may('send_call_permission_request') ?? !allowed,
+  };
+}
+
+export interface CallMedia {
+  url: string;
+  mimeType: string | null;
+  sha256: string | null;
+}
+
+/** A fresh address of a recording or a transcript; the one in the webhook lives five minutes. */
+export async function callMedia(number: CallNumber, mediaId: string): Promise<CallMedia> {
+  const { url, mime_type, sha256 } = await ask('find media', (signal) =>
+    graphGet<{ url?: string; mime_type?: string; sha256?: string }>(
+      number.graph,
+      mediaId,
+      number.token,
+      {},
+      signal
+    )
+  );
+  if (!url) throw new Error('Meta gave no address for the file');
+  return { url, mimeType: mime_type ?? null, sha256: sha256 ?? null };
 }
 
 export async function readCallSettings(number: CallNumber): Promise<CallSettings> {

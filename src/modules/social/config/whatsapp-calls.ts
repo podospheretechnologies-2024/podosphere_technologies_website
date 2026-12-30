@@ -21,3 +21,23 @@ export function dailyLimitOf(tier: string | null | undefined): number | null {
   const match = /^TIER_(\d+)(K?)$/.exec(tier ?? '');
   return match ? Number(match[1]) * (match[2] ? 1000 : 1) : null;
 }
+
+/** The browser in a call that still rings at the other side asks this often. */
+export const CALL_RINGING_BEAT_MS = 1_000;
+
+/** Languages of Meta's announcement that a call is recorded. */
+export const CALL_LANGUAGES = { hi: 'Hindi', en: 'English' } as const;
+export type CallLanguage = keyof typeof CALL_LANGUAGES;
+
+/** What a person reads when they are asked whether the number may call them. */
+export const CALL_QUESTION: Record<CallLanguage, string> = {
+  hi: 'हम आपको यहीं WhatsApp पर कॉल करना चाहते हैं। क्या हम कॉल कर सकते हैं?',
+  en: 'We would like to call you here on WhatsApp. May we?',
+};
+
+export const CALL_PURPOSE_MAX = 250;
+export const CALL_KEEP_DAYS = { min: 7, max: 365, default: 90 } as const;
+
+/** Meta deletes a recording and a transcript after this time. */
+export const CALL_FILES_AT_META_MS = 7 * 24 * 60 * 60 * 1000;
+export const CALL_RECORDING_MAX_BYTES = 100 * 1024 * 1024;

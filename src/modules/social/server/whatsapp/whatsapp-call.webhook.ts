@@ -4,9 +4,11 @@ import { CALL_RINGS_MAX_MS } from '../../config/whatsapp-calls';
 import { assignNew } from '../assign/assign-engine';
 import { noteMissedCall } from './whatsapp-call.missed';
 import { callState, type CallEnd, type NewCall } from './whatsapp-call.state';
+import { tellMeta } from './whatsapp-call.over';
 import { ringTargets } from './whatsapp-call.targets';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 
+const ID_WAIT_MS = 500;
 /** The caller hears it ring meanwhile, so the team's rules get only this long to pick someone. */
 const ASSIGN_WAIT_MS = 1_000;
 const STAMP_EVERY_MS = 60 * 60 * 1000;
@@ -25,13 +27,28 @@ interface WebhookCall {
   start_time?: string;
   end_time?: string;
   duration?: number | string;
+  /** COMPLETED | FAILED; Meta's own example has it as a list. */
+  status?: string | string[];
   errors?: { code?: number; title?: string; message?: string }[];
+  /** What we gave Meta with a call we started: the id of its row. */
+  biz_opaque_callback_data?: string;
+}
+
+interface CallStatusEvent {
+  /** Of the call. */
+  id?: string;
+  type?: string;
+  /** RINGING | ACCEPTED | REJECTED */
+  status?: string;
+  timestamp?: string;
+  biz_opaque_callback_data?: string;
 }
 
 export interface CallWebhookValue {
   metadata?: { phone_number_id?: string };
   contacts?: { profile?: { name?: string; username?: string }; wa_id?: string; user_id?: string }[];
   calls?: WebhookCall[];
+  statuses?: CallStatusEvent[];
   errors?: WebhookCall['errors'];
 }
 
@@ -94,8 +111,146 @@ async function assigneeOf(conversationId: string, customerId: string | null) {
 const findCall = (metaCallId: string) =>
   prisma.whatsAppCall.findUnique({
     where: { metaCallId },
-    select: { id: true, conversationId: true, answeredAt: true },
+    select: { id: true, conversationId: true, answeredAt: true, direction: true },
   });
+
+/**
+ * A call we started. Its first event can come before we know Meta's id, so it is also found by the
+ * id that we gave along.
+ */
+async function findOurs(
+  line: Line,
+  { id, biz_opaque_callback_data: ours }: { id: string; biz_opaque_callback_data?: string }
+) {
+  const where = { phoneNumberId: line.phoneNumberId, direction: 'outbound' };
+  const select = {
+    id: true,
+    organizationId: true,
+    phoneNumberId: true,
+    conversationId: true,
+    status: true,
+    answeredAt: true,
+  } as const;
+  const find = async () =>
+    (await prisma.whatsAppCall.findFirst({ where: { ...where, metaCallId: id }, select })) ??
+    (ours
+      ? await prisma.whatsAppCall.findFirst({
+          where: { ...where, id: ours, metaCallId: null },
+          select,
+        })
+      : null);
+  const known = await find();
+  if (known) {
+    await callState.named(known.id, id);
+    return { ...known, metaCallId: id };
+  }
+  if (ours) return null;
+  // Without our id in the event, Meta's answer with its id may still be on the way.
+  await new Promise((resolve) => setTimeout(resolve, ID_WAIT_MS));
+  const later = await find();
+  return later && { ...later, metaCallId: id };
+}
+
+const LIVE = ['ringing', 'connecting', 'answered'];
+
+/** Meta says how the browser reaches the person we call. */
+async function onOurConnect(line: Line, event: WebhookCall & { id: string }) {
+  const call = await findOurs(line, event);
+  const sdp = event.session?.sdp;
+  if (!call || !sdp) {
+    console.warn(`[wa-call] start of our call ${event.id} without ${call ? 'a session' : 'a row'}`);
+    return;
+  }
+  if (await callState.reachable(call.id, sdp)) return;
+  // Given up here before Meta started it.
+  if (!LIVE.includes(call.status)) await tellMeta(call, 'terminate');
+}
+
+async function onOurEnd(line: Line, event: WebhookCall & { id: string }, end: CallEnd) {
+  const call = await findOurs(line, event);
+  if (!call) {
+    console.warn(`[wa-call] end of our call ${event.id} without a row`);
+    return;
+  }
+  const failed = [event.status].flat().at(-1) === 'FAILED';
+  await callState.finish(call, { ...end, otherwise: failed ? 'failed' : 'missed' });
+  if (end.durationSec !== null) {
+    await whatsappChatRepository.opensWindow(
+      call.conversationId,
+      new Date(end.at.getTime() - end.durationSec * 1000)
+    );
+  }
+}
+
+/** They took our call, or did not want it. */
+async function onStatus(line: Line, event: CallStatusEvent & { id: string }) {
+  const { status } = event;
+  if (status !== 'ACCEPTED' && status !== 'REJECTED') return;
+  const call = await findOurs(line, event);
+  if (!call) return;
+  if (status === 'REJECTED') {
+    await callState.giveUp(call.id, 'declined');
+    return;
+  }
+  const at = dateOf(event.timestamp) ?? new Date();
+  if (await callState.picked(call.id, at)) {
+    await whatsappChatRepository.opensWindow(call.conversationId, at);
+  }
+}
+
+type Json = Record<string, unknown> | undefined;
+
+/** Meta's pages do not agree on where the id of the file is, so every place they name is tried. */
+function mediaId(event: Json, names: string[]): string | null {
+  const child = (node: Json, name: string) => {
+    const value = node?.[name];
+    return typeof value === 'object' && value !== null ? (value as Json) : undefined;
+  };
+  const places = [event, ...names.map((name) => child(event, name))];
+  for (const place of places) {
+    for (const file of [child(place, 'audio'), child(place, 'document')]) {
+      if (typeof file?.id === 'string') return file.id;
+    }
+  }
+  return null;
+}
+
+const FILE_EVENTS: Record<string, { kind: 'recording' | 'transcript'; names: string[] }> = {
+  call_recording_available: { kind: 'recording', names: ['call_recording', 'recording'] },
+  call_transcription_available: {
+    kind: 'transcript',
+    names: ['call_transcript', 'call_transcription', 'transcript', 'transcription'],
+  },
+};
+
+/** A recording or a transcript is ready at Meta. The job fetches it. */
+async function onFile(
+  line: Line,
+  call: WebhookCall & { id: string },
+  { kind, names }: (typeof FILE_EVENTS)[string]
+) {
+  const id = mediaId(call as unknown as Json, names);
+  if (!id) {
+    console.warn(
+      `[wa-call] ${call.event} without a file; it has: ${Object.keys(call).sort().join(', ')}`
+    );
+    return;
+  }
+  const where = { metaCallId: call.id, phoneNumberId: line.phoneNumberId };
+  const next = { nextFetchAt: new Date(), fetchTries: 0 };
+  // Only what we asked for, and only once: the event can come again.
+  const { count } =
+    kind === 'recording'
+      ? await prisma.whatsAppCall.updateMany({
+          where: { ...where, recordingAsked: true, recordingState: null },
+          data: { recordingState: 'pending', recordingMediaId: id, ...next },
+        })
+      : await prisma.whatsAppCall.updateMany({
+          where: { ...where, transcriptAsked: true, transcriptState: null },
+          data: { transcriptState: 'pending', transcriptMediaId: id, ...next },
+        });
+  if (count === 0) console.warn(`[wa-call] ${call.event} for a call that did not wait for it`);
+}
 
 async function onConnect(line: Line, value: CallWebhookValue, call: WebhookCall & { id: string }) {
   const waId = call.from || call.from_user_id;
@@ -110,6 +265,7 @@ async function onConnect(line: Line, value: CallWebhookValue, call: WebhookCall 
   if (await findCall(call.id)) return;
 
   const chat = await chatOf(line, value, waId, 'Incoming call', startedAt);
+  await whatsappChatRepository.opensWindow(chat.id, startedAt);
   const assigneeId = await assigneeOf(chat.id, line.customerId);
   await callState.ring(
     { ...line, conversationId: chat.id, metaCallId: call.id, startedAt, remoteSdp },
@@ -142,12 +298,14 @@ async function onTerminate(
         )
       : null,
   };
+  if (call.direction === 'BUSINESS_INITIATED') return await onOurEnd(line, call, end);
   if (await finish(call.id, end)) return;
 
   const waId = call.from || call.from_user_id;
   if (!waId || !storeUnknown) return;
   const missed = end.durationSec === null;
   const chat = await chatOf(line, value, waId, missed ? 'Missed call' : 'Incoming call', at);
+  await whatsappChatRepository.opensWindow(chat.id, dateOf(call.start_time) ?? at);
   const stored: NewCall = {
     ...line,
     conversationId: chat.id,
@@ -192,14 +350,26 @@ export const whatsappCallWebhook = {
     const { organizationId, customerId, callsEnabled } = number;
     const line: Line = { organizationId, customerId, phoneNumberId };
     for (const call of value.calls ?? []) {
-      if (!call.id || call.direction === 'BUSINESS_INITIATED') continue;
+      if (!call.id) continue;
       const known = { ...call, id: call.id };
       try {
         // Switched off: only a call that was there before still ends.
-        if (call.event === 'terminate') await onTerminate(line, value, known, callsEnabled);
-        else if (call.event === 'connect' && callsEnabled) await onConnect(line, value, known);
+        const file = FILE_EVENTS[call.event ?? ''];
+        if (file) await onFile(line, known, file);
+        else if (call.event === 'terminate') await onTerminate(line, value, known, callsEnabled);
+        else if (call.event !== 'connect') continue;
+        else if (call.direction === 'BUSINESS_INITIATED') await onOurConnect(line, known);
+        else if (callsEnabled) await onConnect(line, value, known);
       } catch (error) {
         console.error(`[wa-call] could not handle ${call.event} of call ${call.id}`, error);
+      }
+    }
+    for (const status of value.statuses ?? []) {
+      if (!status.id) continue;
+      try {
+        await onStatus(line, { ...status, id: status.id });
+      } catch (error) {
+        console.error(`[wa-call] could not handle ${status.status} of call ${status.id}`, error);
       }
     }
   },

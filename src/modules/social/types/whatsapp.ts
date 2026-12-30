@@ -111,4 +111,6 @@ export interface WhatsAppConversationDetail {
   calls?: WhatsAppCallItem[];
   /** The number that a reply goes out from, when it is known. */
   replyNumber?: string | null;
+  /** The team may call this person from here. */
+  canCall?: boolean;
 }

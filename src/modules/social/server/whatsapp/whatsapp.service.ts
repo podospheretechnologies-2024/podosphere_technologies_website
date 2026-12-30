@@ -24,7 +24,11 @@ import type {
   WhatsAppTemplate,
 } from '../../types/whatsapp';
 import type { SavedInfo } from '../../types/ads';
-import type { WhatsAppCallItem, WhatsAppCallStatus } from '../../types/whatsapp-calls';
+import type {
+  CallFileState,
+  WhatsAppCallItem,
+  WhatsAppCallStatus,
+} from '../../types/whatsapp-calls';
 import { graphErrorText } from '../analytics/insight-rows';
 import { assertInboxAssignee } from '../inbox/inbox-members';
 import { readSaved, refreshSaved } from '../saved-answers/saved-answer';
@@ -38,7 +42,10 @@ import {
   isUnknownGraphAnswer,
   UNCONFIRMED_SEND,
 } from './send-retry';
+import { callSummarySchema } from './whatsapp-call.schema';
+import { numberToCallFrom } from './whatsapp-call.number';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
+import { windowStart } from './whatsapp-window';
 import {
   allowRefresh,
   bothSaved,
@@ -442,15 +449,16 @@ function toConversationItem(
     customer?: { name: string } | null;
   }
 ): WhatsAppConversationItem {
+  const windowFrom = windowStart(row);
   return {
     id: row.id,
     waId: row.waId,
     contactName: row.contactName,
     lastMessageAt: row.lastMessageAt.toISOString(),
-    lastInboundAt: row.lastInboundAt?.toISOString() ?? null,
+    lastInboundAt: windowFrom?.toISOString() ?? null,
     lastPreview: row.lastPreview,
     unreadCount: row.unreadCount,
-    withinWindow: withinWindow(row.lastInboundAt),
+    withinWindow: withinWindow(windowFrom),
     adHeadline: row.adSourceId ? row.adHeadline || 'WhatsApp ad' : null,
     viaCrm: row.crmNumberId !== '',
     clientId: row.customerId,
@@ -483,6 +491,12 @@ function toChatMessage(
   };
 }
 
+/** `pending` also between the end of the call and the event that the file is there. */
+function fileState(asked: boolean, state: string | null): CallFileState | null {
+  if (!asked) return null;
+  return (state as CallFileState | null) ?? 'pending';
+}
+
 function toCallItem(
   row: Awaited<ReturnType<typeof whatsappChatRepository.listCalls>>[number]
 ): WhatsAppCallItem {
@@ -492,7 +506,10 @@ function toCallItem(
     status: row.status as WhatsAppCallStatus,
     startedAt: row.startedAt.toISOString(),
     durationSec: row.durationSec,
-    answeredBy: row.answeredBy?.name ?? null,
+    person: (row.direction === 'inbound' ? row.answeredBy : row.startedBy)?.name ?? null,
+    recording: fileState(row.recordingAsked, row.recordingState),
+    transcript: fileState(row.transcriptAsked, row.transcriptState),
+    summary: callSummarySchema.safeParse(row.summary).data ?? null,
   };
 }
 
@@ -544,7 +561,7 @@ async function recordOutbound(
   messageId: string,
   waId: string | null,
   senderLabel: string,
-  type: 'text' | 'template' = 'text'
+  type: 'text' | 'template' | 'interactive' = 'text'
 ) {
   const { organizationId, phoneNumberId } = creds;
   const contactId = waId ?? to;
@@ -674,6 +691,7 @@ export const whatsappService = {
       messages: messages.map(toChatMessage),
       calls: calls.map(toCallItem),
       replyNumber: (await answeringNumber(scope, conversation))?.displayPhone ?? null,
+      canCall: !options?.ownOnly && Boolean(await numberToCallFrom(conversation)),
     };
   },
 
@@ -818,7 +836,7 @@ export const whatsappService = {
         // for each of our numbers by itself.
         const open =
           chat &&
-          withinWindow(chat.lastInboundAt) &&
+          withinWindow(windowStart(chat)) &&
           withinWindow(await whatsappChatRepository.lastInboundAt(chat.id, creds.phoneNumberId));
         if (!open) throw new WhatsAppWindowError();
       }
@@ -829,6 +847,43 @@ export const whatsappService = {
       }
     }
     return (await dispatch(creds, scope, input, options)).result;
+  },
+
+  /** Asks someone in a chat whether the number may call them. Only within the 24-hour window. */
+  async askToCall(
+    creds: Credentials,
+    chat: Pick<WhatsAppConversation, 'id' | 'waId' | 'lastInboundAt' | 'lastCallAt'>,
+    text: string,
+    senderName: string | null
+  ): Promise<void> {
+    const open =
+      withinWindow(windowStart(chat)) &&
+      withinWindow(await whatsappChatRepository.lastInboundAt(chat.id, creds.phoneNumberId));
+    if (!open) {
+      throw new HttpError(
+        422,
+        'This person has not written or called in the last 24 hours, so they can’t be asked now.'
+      );
+    }
+    const response = await call(() =>
+      postMessage(creds, chat.waId, {
+        type: 'interactive',
+        interactive: {
+          type: 'call_permission_request',
+          action: { name: 'call_permission_request' },
+          body: { text },
+        },
+      })
+    );
+    await recordOutbound(
+      creds,
+      chat.waId,
+      `Asked to call: ${text}`,
+      response.messages[0]?.id ?? '',
+      response.contacts?.[0]?.wa_id ?? null,
+      outboundSenderLabel(senderName),
+      'interactive'
+    );
   },
 
   async agencyConfigured(organizationId: string): Promise<boolean> {
