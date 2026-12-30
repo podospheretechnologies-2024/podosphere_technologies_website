@@ -7,6 +7,8 @@ export const CALL_ADMINS_AFTER_MS = 15_000;
 export const CALL_RINGS_MAX_MS = 90_000;
 /** From pressing Answer to having a microphone; after that others may take the call. */
 export const CALL_CONNECT_MAX_MS = 15_000;
+/** The same once Meta was asked to connect it, which can take two tries. */
+export const CALL_ACCEPT_MAX_MS = 30_000;
 /** The browser in a call says this often that it is still there. */
 export const CALL_BEAT_MS = 5_000;
 /** Without a word from the browser for this long, the call is ended. */
@@ -34,6 +36,23 @@ export const CALL_QUESTION: Record<CallLanguage, string> = {
   hi: 'हम आपको यहीं WhatsApp पर कॉल करना चाहते हैं। क्या हम कॉल कर सकते हैं?',
   en: 'We would like to call you here on WhatsApp. May we?',
 };
+
+/** Why calls are kept, until an admin writes it in their own words. Meta wants the language to fit. */
+export const CALL_PURPOSE: Record<CallLanguage, string> = {
+  hi: 'सेवा की गुणवत्ता और आगे की बातचीत',
+  en: 'quality and follow-up',
+};
+export const callPurpose = (own: string, language: string): string =>
+  own || CALL_PURPOSE[language as CallLanguage] || CALL_PURPOSE.en;
+
+/** What a chat shows as its last line after a call. */
+export const CALL_PREVIEW = {
+  incoming: 'Incoming call',
+  outgoing: 'Outgoing call',
+  missed: 'Missed call',
+} as const;
+export const isCallPreview = (preview: string | null): boolean =>
+  (Object.values(CALL_PREVIEW) as (string | null)[]).includes(preview);
 
 export const CALL_PURPOSE_MAX = 250;
 export const CALL_KEEP_DAYS = { min: 7, max: 365, default: 90 } as const;

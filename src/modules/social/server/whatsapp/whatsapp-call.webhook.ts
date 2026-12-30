@@ -1,7 +1,9 @@
 import 'server-only';
 import { prisma } from '@/shared/lib/prisma';
-import { CALL_RINGS_MAX_MS } from '../../config/whatsapp-calls';
+import { CALL_PREVIEW, CALL_RINGS_MAX_MS } from '../../config/whatsapp-calls';
 import { assignNew } from '../assign/assign-engine';
+import { holdSdp, takeSdp } from './whatsapp-call.held';
+import { callTag } from './whatsapp-call.log';
 import { noteMissedCall } from './whatsapp-call.missed';
 import { callState, type CallEnd, type NewCall } from './whatsapp-call.state';
 import { tellMeta } from './whatsapp-call.over';
@@ -30,7 +32,7 @@ interface WebhookCall {
   /** COMPLETED | FAILED; Meta's own example has it as a list. */
   status?: string | string[];
   errors?: { code?: number; title?: string; message?: string }[];
-  /** What we gave Meta with a call we started: the id of its row. */
+  /** What we gave Meta with a call we started: the id of its row. Not in its `connect`. */
   biz_opaque_callback_data?: string;
 }
 
@@ -56,6 +58,7 @@ interface Line {
   organizationId: string;
   customerId: string | null;
   phoneNumberId: string;
+  keepDays: number;
 }
 
 function dateOf(unixSeconds: string | undefined): Date | null {
@@ -120,7 +123,8 @@ const findCall = (metaCallId: string) =>
  */
 async function findOurs(
   line: Line,
-  { id, biz_opaque_callback_data: ours }: { id: string; biz_opaque_callback_data?: string }
+  { id, biz_opaque_callback_data: ours }: { id: string; biz_opaque_callback_data?: string },
+  { wait = true } = {}
 ) {
   const where = { phoneNumberId: line.phoneNumberId, direction: 'outbound' };
   const select = {
@@ -144,7 +148,7 @@ async function findOurs(
     await callState.named(known.id, id);
     return { ...known, metaCallId: id };
   }
-  if (ours) return null;
+  if (ours || !wait) return null;
   // Without our id in the event, Meta's answer with its id may still be on the way.
   await new Promise((resolve) => setTimeout(resolve, ID_WAIT_MS));
   const later = await find();
@@ -152,14 +156,23 @@ async function findOurs(
 }
 
 const LIVE = ['ringing', 'connecting', 'answered'];
+/** How a call of ours ends here when Meta was perhaps not told. */
+const GIVEN_UP = ['failed', 'missed'];
 
 /** Meta says how the browser reaches the person we call. */
 async function onOurConnect(line: Line, event: WebhookCall & { id: string }) {
-  const call = await findOurs(line, event);
   const sdp = event.session?.sdp;
-  if (!call || !sdp) {
-    console.warn(`[wa-call] start of our call ${event.id} without ${call ? 'a session' : 'a row'}`);
+  if (!sdp) {
+    console.warn(`[wa-call] start of our call ${callTag(event.id)} without a session`);
     return;
+  }
+  let call = await findOurs(line, event);
+  if (!call) {
+    // Meta does not send it again, so it waits for its row; `start` looks here too.
+    await holdSdp(event.id, sdp);
+    call = await findOurs(line, event, { wait: false });
+    if (!call) return;
+    await takeSdp(event.id);
   }
   if (await callState.reachable(call.id, sdp)) return;
   // Given up here before Meta started it.
@@ -169,7 +182,7 @@ async function onOurConnect(line: Line, event: WebhookCall & { id: string }) {
 async function onOurEnd(line: Line, event: WebhookCall & { id: string }, end: CallEnd) {
   const call = await findOurs(line, event);
   if (!call) {
-    console.warn(`[wa-call] end of our call ${event.id} without a row`);
+    console.warn(`[wa-call] end of our call ${callTag(event.id)} without a row`);
     return;
   }
   const failed = [event.status].flat().at(-1) === 'FAILED';
@@ -185,9 +198,15 @@ async function onOurEnd(line: Line, event: WebhookCall & { id: string }, end: Ca
 /** They took our call, or did not want it. */
 async function onStatus(line: Line, event: CallStatusEvent & { id: string }) {
   const { status } = event;
-  if (status !== 'ACCEPTED' && status !== 'REJECTED') return;
+  if (status !== 'RINGING' && status !== 'ACCEPTED' && status !== 'REJECTED') return;
   const call = await findOurs(line, event);
   if (!call) return;
+  if (status !== 'REJECTED' && GIVEN_UP.includes(call.status)) {
+    // Meta started it although its answer never reached us. They must not talk to nobody.
+    await tellMeta(call, 'terminate');
+    return;
+  }
+  if (status === 'RINGING') return;
   if (status === 'REJECTED') {
     await callState.giveUp(call.id, 'declined');
     return;
@@ -264,7 +283,7 @@ async function onConnect(line: Line, value: CallWebhookValue, call: WebhookCall 
   if (Date.now() - startedAt.getTime() > CALL_RINGS_MAX_MS) return;
   if (await findCall(call.id)) return;
 
-  const chat = await chatOf(line, value, waId, 'Incoming call', startedAt);
+  const chat = await chatOf(line, value, waId, CALL_PREVIEW.incoming, startedAt);
   await whatsappChatRepository.opensWindow(chat.id, startedAt);
   const assigneeId = await assigneeOf(chat.id, line.customerId);
   await callState.ring(
@@ -304,7 +323,8 @@ async function onTerminate(
   const waId = call.from || call.from_user_id;
   if (!waId || !storeUnknown) return;
   const missed = end.durationSec === null;
-  const chat = await chatOf(line, value, waId, missed ? 'Missed call' : 'Incoming call', at);
+  const preview = missed ? CALL_PREVIEW.missed : CALL_PREVIEW.incoming;
+  const chat = await chatOf(line, value, waId, preview, at);
   await whatsappChatRepository.opensWindow(chat.id, dateOf(call.start_time) ?? at);
   const stored: NewCall = {
     ...line,
@@ -328,7 +348,13 @@ export const whatsappCallWebhook = {
     const [number, crm] = await Promise.all([
       prisma.socialWhatsAppConnection.findUnique({
         where: { phoneNumberId },
-        select: { id: true, organizationId: true, customerId: true, callsEnabled: true },
+        select: {
+          id: true,
+          organizationId: true,
+          customerId: true,
+          callsEnabled: true,
+          callsKeepDays: true,
+        },
       }),
       prisma.socialPodoCrmWhatsAppSync.findFirst({
         where: { phoneNumberId },
@@ -347,8 +373,8 @@ export const whatsappCallWebhook = {
       data: { callsWebhookAt: new Date() },
     });
 
-    const { organizationId, customerId, callsEnabled } = number;
-    const line: Line = { organizationId, customerId, phoneNumberId };
+    const { organizationId, customerId, callsEnabled, callsKeepDays: keepDays } = number;
+    const line: Line = { organizationId, customerId, phoneNumberId, keepDays };
     for (const call of value.calls ?? []) {
       if (!call.id) continue;
       const known = { ...call, id: call.id };
@@ -361,7 +387,10 @@ export const whatsappCallWebhook = {
         else if (call.direction === 'BUSINESS_INITIATED') await onOurConnect(line, known);
         else if (callsEnabled) await onConnect(line, value, known);
       } catch (error) {
-        console.error(`[wa-call] could not handle ${call.event} of call ${call.id}`, error);
+        console.error(
+          `[wa-call] could not handle ${call.event} of call ${callTag(call.id)}`,
+          error
+        );
       }
     }
     for (const status of value.statuses ?? []) {
@@ -369,7 +398,10 @@ export const whatsappCallWebhook = {
       try {
         await onStatus(line, { ...status, id: status.id });
       } catch (error) {
-        console.error(`[wa-call] could not handle ${status.status} of call ${status.id}`, error);
+        console.error(
+          `[wa-call] could not handle ${status.status} of call ${callTag(status.id)}`,
+          error
+        );
       }
     }
   },

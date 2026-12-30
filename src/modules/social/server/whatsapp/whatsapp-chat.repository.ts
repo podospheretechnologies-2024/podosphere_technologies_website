@@ -3,6 +3,7 @@ import type { WhatsAppConversation } from '@/generated/prisma/client';
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
 import { ownedWhere } from '@/shared/server/own-scope';
+import { CALL_PREVIEW } from '../../config/whatsapp-calls';
 import { latest } from './whatsapp-window';
 
 export type WhatsAppMessageSource = 'customer' | 'podosocial' | 'podocrm' | 'unknown';
@@ -333,11 +334,20 @@ export const whatsappChatRepository = {
     });
   },
 
+  /** Calls are no messages, so this is what was written last. */
+  lastMessage(conversationId: string) {
+    return prisma.whatsAppMessage.findFirst({
+      where: { conversationId },
+      orderBy: { timestamp: 'desc' },
+      select: { body: true, timestamp: true },
+    });
+  },
+
   /** Puts a call of ours on top of its chat. */
   async addOutgoingCall(conversationId: string, at: Date) {
     await prisma.whatsAppConversation.update({
       where: { id: conversationId },
-      data: { lastPreview: 'Outgoing call', lastMessageAt: at },
+      data: { lastPreview: CALL_PREVIEW.outgoing, lastMessageAt: at },
     });
   },
 
@@ -345,7 +355,11 @@ export const whatsappChatRepository = {
   async addMissedCall(conversationId: string) {
     await prisma.whatsAppConversation.update({
       where: { id: conversationId },
-      data: { lastPreview: 'Missed call', unreadCount: { increment: 1 } },
+      data: {
+        lastPreview: CALL_PREVIEW.missed,
+        unreadCount: { increment: 1 },
+        unreadCalls: { increment: 1 },
+      },
     });
   },
 
@@ -581,7 +595,7 @@ export const whatsappChatRepository = {
   markRead(scope: ClientScope, conversationId: string) {
     return prisma.whatsAppConversation.updateMany({
       where: ownedWhere(scope, 'whatsapp', { id: conversationId }),
-      data: { unreadCount: 0 },
+      data: { unreadCount: 0, unreadCalls: 0 },
     });
   },
 

@@ -29,6 +29,7 @@ import {
 import { numberToCallFrom } from './whatsapp-call.number';
 import { tellMeta } from './whatsapp-call.over';
 import { markHere } from './whatsapp-call.presence';
+import { takeSdp } from './whatsapp-call.held';
 import { callState } from './whatsapp-call.state';
 import { whatsappChatRepository } from './whatsapp-chat.repository';
 import { numberCredentials, whatsappService } from './whatsapp.service';
@@ -180,7 +181,7 @@ export const whatsappCallService = {
   /** Their browser is ready, so Meta connects it. */
   async answer(id: string, sdp: string): Promise<{ status: WhatsAppCallStatus }> {
     const { call, userId } = await ringingFor(id);
-    if (!(await callState.keep(id, userId))) throw await tooLate(id, userId);
+    if (!(await callState.asking(id, userId))) throw await tooLate(id, userId);
     let accepted;
     try {
       const [creds, number] = await Promise.all([
@@ -200,7 +201,7 @@ export const whatsappCallService = {
       );
     } catch (error) {
       if (error instanceof HttpError || isClearNo(error)) {
-        await callState.release(id, userId);
+        await callState.refused(id, userId);
         throw error instanceof HttpError ? error : new HttpError(502, callErrorText(error));
       }
       // Meta may have connected the caller to nobody.
@@ -281,6 +282,7 @@ export const whatsappCallService = {
       conversationId,
       phoneNumberId: number.phoneNumberId,
       startedById: user.id,
+      keepDays: number.callsKeepDays,
     });
     let started;
     try {
@@ -289,12 +291,15 @@ export const whatsappCallService = {
       );
     } catch (error) {
       const text = callErrorText(error);
-      // Its first event ends the call at Meta when Meta did start it after all.
+      // Its first event with our id ends the call at Meta when Meta did start it after all.
       await callState.giveUp(id, 'failed', text);
       throw new HttpError(502, text);
     }
     const { result: metaCallId, asked, note } = started;
     await callState.named(id, metaCallId);
+    // Meta can say how it connects before we know its id.
+    const early = await takeSdp(metaCallId);
+    if (early) await callState.reachable(id, early);
     await prisma.whatsAppCall.updateMany({ where: { id }, data: { ...asked, error: note } });
     await whatsappChatRepository.addOutgoingCall(conversationId, new Date());
     const now = await prisma.whatsAppCall.findUnique({ where: { id }, select: { status: true } });
@@ -328,7 +333,11 @@ export const whatsappCallService = {
     const { call, userId } = await ownCall(id);
     if (!call) throw new HttpError(404, 'Call not found');
     if (await callState.release(id, userId)) return;
-    if ((await callState.giveUp(id, 'missed')) || (await callState.hangUp(call))) {
+    if (
+      (await callState.fail(id, userId, 'The page was closed while the call connected')) ||
+      (await callState.giveUp(id, 'missed')) ||
+      (await callState.hangUp(call))
+    ) {
       await tellMeta(call, 'terminate');
     }
   },

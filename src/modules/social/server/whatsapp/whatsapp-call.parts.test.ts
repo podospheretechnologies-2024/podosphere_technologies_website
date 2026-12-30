@@ -5,12 +5,13 @@ vi.mock('@/shared/lib/prisma', () => ({ prisma: {} }));
 vi.mock('./whatsapp.service', () => ({}));
 vi.mock('../storage/storage.factory', () => ({}));
 vi.mock('../ai/claude.client', () => ({}));
-const redis = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }));
+const redis = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn(), getdel: vi.fn() }));
 vi.mock('@/shared/lib/redis', () => ({ redis }));
 
 import { GraphApiError } from '../integrations/providers/meta/graph-client';
 import { captureFor, withCapture } from './whatsapp-call.capture';
 import { isMetaMediaUrl } from './whatsapp-call.fetch';
+import { holdSdp, takeSdp } from './whatsapp-call.held';
 import { isHere, markHere } from './whatsapp-call.presence';
 import { readTranscript } from './whatsapp-call.transcript';
 
@@ -27,6 +28,13 @@ describe('what is kept of a call', () => {
     const wanted = { status: 'ENABLED', purpose: 'to help you', announcement_language: 'hi' };
     expect(captureFor({ ...settings, callsRecord: true })).toEqual({ recording: wanted });
     expect(captureFor({ ...settings, callsTranscribe: true })).toEqual({ transcription: wanted });
+  });
+
+  it('says why in the language of the announcement', () => {
+    const say = (callsLanguage: string) =>
+      captureFor({ ...settings, callsRecord: true, callsRecordPurpose: '', callsLanguage });
+    expect(say('hi').recording?.purpose).toMatch(/[\u0900-\u097f]/);
+    expect(say('en').recording?.purpose).toBe('quality and follow-up');
   });
 
   it('is given up for the call only when Meta says no to the request', async () => {
@@ -53,6 +61,20 @@ describe('what is kept of a call', () => {
       outcome: 'failed',
     });
   });
+});
+
+it('how a call connects waits two minutes, and a Redis that is down breaks nothing', async () => {
+  redis.set.mockResolvedValue('OK');
+  await holdSdp('wacid.1', 'v=0');
+  expect(redis.set).toHaveBeenCalledWith('calls:sdp:wacid.1', 'v=0', 'EX', 120);
+  redis.getdel.mockResolvedValueOnce('v=0');
+  expect(await takeSdp('wacid.1')).toBe('v=0');
+
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  redis.set.mockRejectedValueOnce(new Error('down'));
+  redis.getdel.mockRejectedValueOnce(new Error('down'));
+  await expect(holdSdp('wacid.1', 'v=0')).resolves.toBeUndefined();
+  expect(await takeSdp('wacid.1')).toBeNull();
 });
 
 it('sends the token only to an address of Meta', () => {

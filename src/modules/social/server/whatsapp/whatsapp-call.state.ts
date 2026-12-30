@@ -33,6 +33,8 @@ export interface NewCall {
   phoneNumberId: string;
   metaCallId: string;
   startedAt: Date;
+  /** Days that its recording and transcript stay. */
+  keepDays: number;
 }
 
 /** A call that a team member starts. Meta's id comes later. */
@@ -111,11 +113,14 @@ export const callState = {
     );
   },
 
-  /** Still theirs, and with the full time again for Meta's part. */
-  keep(id: string, userId: string): Promise<boolean> {
+  /**
+   * Still theirs, and Meta is asked to connect it now. From here on the call only rings again when
+   * Meta clearly says no: somebody may be on the line already.
+   */
+  asking(id: string, userId: string): Promise<boolean> {
     return step(
-      { id, status: 'connecting', answeredById: userId },
-      { status: 'connecting', claimedAt: new Date() }
+      { id, status: 'connecting', answeredById: userId, acceptSentAt: null },
+      { status: 'connecting', acceptSentAt: new Date() }
     );
   },
 
@@ -169,10 +174,11 @@ export const callState = {
   giveUp(
     id: string,
     status: 'declined' | 'missed' | 'failed',
-    error: string | null = null
+    error: string | null = null,
+    onlyIf: Prisma.WhatsAppCallWhereInput = {}
   ): Promise<boolean> {
     return step(
-      { id, status: 'ringing', direction: 'outbound' },
+      { ...onlyIf, id, status: 'ringing', direction: 'outbound' },
       { status, endedAt: new Date(), ...(error ? { error: error.slice(0, 191) } : {}), ...OVER }
     );
   },
@@ -180,15 +186,23 @@ export const callState = {
   /** They could not take it after all, so it rings again. */
   release(id: string, userId: string): Promise<boolean> {
     return step(
-      { id, status: 'connecting', answeredById: userId },
+      { id, status: 'connecting', answeredById: userId, acceptSentAt: null },
       { status: 'ringing', answeredById: null, claimedAt: null }
+    );
+  },
+
+  /** Meta said no to connecting it, so it rings again too. */
+  refused(id: string, userId: string): Promise<boolean> {
+    return step(
+      { id, status: 'connecting', answeredById: userId },
+      { status: 'ringing', answeredById: null, claimedAt: null, acceptSentAt: null }
     );
   },
 
   /** The same for everyone who pressed Answer before `before` and never got further. */
   async releaseStale(before: Date): Promise<number> {
     const { count } = await prisma.whatsAppCall.updateMany({
-      where: { status: 'connecting', claimedAt: { lt: before } },
+      where: { status: 'connecting', claimedAt: { lt: before }, acceptSentAt: null },
       data: { status: 'ringing', answeredById: null, claimedAt: null },
     });
     return count;
@@ -199,18 +213,30 @@ export const callState = {
     return step({ id, status: 'ringing' }, { status: 'declined', endedAt: new Date(), ...OVER });
   },
 
-  /** The browser could not finish and Meta may have connected it, so nobody else can take it. */
+  /** Meta was asked to connect it and may have, but the browser is not there: nobody can take it. */
   fail(id: string, userId: string, error: string): Promise<boolean> {
     return step(
-      { id, status: 'connecting', answeredById: userId },
+      { id, status: 'connecting', answeredById: userId, acceptSentAt: { not: null } },
       { status: 'failed', endedAt: new Date(), error: error.slice(0, 191), ...OVER }
     );
   },
 
-  /** We end it. */
-  hangUp(call: { id: string; answeredAt: Date | null }, at = new Date()): Promise<boolean> {
+  /** The same when nobody is left to say how it went. */
+  failStale(id: string, askedBefore: Date): Promise<boolean> {
     return step(
-      { id: call.id, status: 'answered' },
+      { id, status: 'connecting', acceptSentAt: { lt: askedBefore } },
+      { status: 'failed', endedAt: new Date(), error: 'No clear answer from Meta', ...OVER }
+    );
+  },
+
+  /** We end it. */
+  hangUp(
+    call: { id: string; answeredAt: Date | null },
+    at = new Date(),
+    onlyIf: Prisma.WhatsAppCallWhereInput = {}
+  ): Promise<boolean> {
+    return step(
+      { ...onlyIf, id: call.id, status: 'answered' },
       { status: 'ended', endedAt: at, durationSec: seconds(call.answeredAt, at), ...OVER }
     );
   },

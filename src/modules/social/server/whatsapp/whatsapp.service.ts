@@ -13,6 +13,7 @@ import {
 import { HttpError } from '@/shared/server/http-error';
 import { assertMayGive, isRestrictedAnywhere } from '@/shared/server/own-scope';
 import { isWhatsAppUserId } from '../../config/whatsapp';
+import { isCallPreview } from '../../config/whatsapp-calls';
 import type {
   SendWhatsAppInput,
   SendWhatsAppResult,
@@ -443,6 +444,23 @@ function withinWindow(lastInboundAt: Date | null): boolean {
   return Date.now() - lastInboundAt.getTime() < 24 * 60 * 60 * 1000;
 }
 
+/**
+ * A chat for the client portal, which does not show calls: with its last message on top. Null when it
+ * holds nothing but calls. Only chats that end with a call need a look at their messages.
+ */
+async function withoutCalls<T extends WhatsAppConversation>(row: T): Promise<T | null> {
+  const chat = { ...row, unreadCount: Math.max(0, row.unreadCount - row.unreadCalls) };
+  if (!isCallPreview(row.lastPreview)) return chat;
+  const message = await whatsappChatRepository.lastMessage(row.id);
+  return (
+    message && {
+      ...chat,
+      lastPreview: message.body.slice(0, 500),
+      lastMessageAt: message.timestamp,
+    }
+  );
+}
+
 function toConversationItem(
   row: WhatsAppConversation & {
     assignee?: { name: string } | null;
@@ -662,7 +680,12 @@ export const whatsappService = {
     options?: { ownOnly?: boolean }
   ): Promise<WhatsAppConversationItem[]> {
     const rows = await whatsappChatRepository.listConversations(scope, options);
-    return rows.map(toConversationItem);
+    if (!options?.ownOnly) return rows.map(toConversationItem);
+    const shown = await Promise.all(rows.map(withoutCalls));
+    return shown
+      .filter((row) => row !== null)
+      .sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime())
+      .map(toConversationItem);
   },
 
   async getConversation(
@@ -686,8 +709,12 @@ export const whatsappService = {
     );
     // The client portal does not show calls.
     const calls = options?.ownOnly ? [] : await whatsappChatRepository.listCalls(conversationId);
+    const shown = options?.ownOnly ? await withoutCalls(conversation) : conversation;
     return {
-      conversation: toConversationItem({ ...conversation, unreadCount: 0 }),
+      conversation: toConversationItem({
+        ...(shown ?? { ...conversation, lastPreview: null }),
+        unreadCount: 0,
+      }),
       messages: messages.map(toChatMessage),
       calls: calls.map(toCallItem),
       replyNumber: (await answeringNumber(scope, conversation))?.displayPhone ?? null,

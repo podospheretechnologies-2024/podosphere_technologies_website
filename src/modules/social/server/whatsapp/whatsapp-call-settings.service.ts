@@ -3,7 +3,13 @@ import { prisma } from '@/shared/lib/prisma';
 import { listableClientIds } from '@/shared/server/client-scope';
 import type { AccessContext } from '@/shared/server/access';
 import { HttpError } from '@/shared/server/http-error';
-import { CALL_DAILY_LIMIT, dailyLimitOf, type CallLanguage } from '../../config/whatsapp-calls';
+import {
+  CALL_DAILY_LIMIT,
+  CALL_PURPOSE,
+  callPurpose,
+  dailyLimitOf,
+  type CallLanguage,
+} from '../../config/whatsapp-calls';
 import type { CallCheck, CallCheckLine, CallNumberItem } from '../../types/whatsapp-calls';
 import type { AutoOwner } from '../inbox/inbox-auto-admin.service';
 import {
@@ -158,7 +164,7 @@ export const whatsappCallSettingsService = {
         record: number.callsRecord,
         transcribe: number.callsTranscribe,
         summarize: number.callsSummarize,
-        purpose: number.callsRecordPurpose,
+        purpose: callPurpose(number.callsRecordPurpose, number.callsLanguage),
         language: number.callsLanguage as CallLanguage,
         keepDays: number.callsKeepDays,
       },
@@ -179,11 +185,22 @@ export const whatsappCallSettingsService = {
         callsRecord: change.record,
         callsTranscribe: change.transcribe,
         callsSummarize: change.summarize,
-        callsRecordPurpose: change.purpose,
+        // Our own words are not stored, so that they follow the language.
+        callsRecordPurpose:
+          change.purpose && Object.values(CALL_PURPOSE).includes(change.purpose)
+            ? ''
+            : change.purpose,
         callsLanguage: change.language,
         callsKeepDays: change.keepDays,
       },
     });
+    if (change.keepDays) {
+      // Also for what is kept already, but not for the calls of a client who had the number before.
+      await prisma.whatsAppCall.updateMany({
+        where: { ...owner, phoneNumberId: number.phoneNumberId },
+        data: { keepDays: change.keepDays },
+      });
+    }
   },
 
   /** Asks Meta about the number. Changes nothing. */

@@ -17,6 +17,7 @@ vi.mock('@/shared/lib/prisma', async () => ({
   prisma: (await import('./whatsapp-call.fixture')).prismaFake,
 }));
 vi.mock('./whatsapp-call.presence', () => ({ isHere: async () => true, markHere: vi.fn() }));
+vi.mock('./whatsapp-call.held', async () => (await import('./whatsapp-call.fixture')).heldFake);
 const callMedia = vi.fn();
 vi.mock('./whatsapp-call.graph', async (original) => {
   const fake = await import('./whatsapp-call.fixture');
@@ -69,12 +70,23 @@ import { POST as webhook } from '@/app/api/webhooks/whatsapp/route';
 import { HttpError } from '@/shared/server/http-error';
 import { GraphApiError } from '../integrations/providers/meta/graph-client';
 import { fetchCallFiles } from './whatsapp-call.fetch';
-import { CLIENT, NUMBER, ORG, db, meta, repositoryFake, resetCalls } from './whatsapp-call.fixture';
+import {
+  CLIENT,
+  NUMBER,
+  ORG,
+  db,
+  held,
+  meta,
+  repositoryFake,
+  resetCalls,
+} from './whatsapp-call.fixture';
 import { cleanUpCallFiles, sweepCalls } from './whatsapp-call.jobs';
+import { whatsappCallSettingsService as settings } from './whatsapp-call-settings.service';
 import { whatsappCallService as service } from './whatsapp-call.service';
 
 const PERSON = '10000000001';
 const CHAT = 'chat-a';
+const OWNER = { organizationId: ORG, customerId: CLIENT };
 const HOUR = 60 * 60 * 1000;
 const seconds = (offset = 0) => String(Math.floor(Date.now() / 1000) + offset);
 const later = (ms: number) => new Date(Date.now() + ms);
@@ -121,17 +133,27 @@ const talked = (duration: number) => ({
   status: 'COMPLETED',
 });
 
-/** An event of the call that we started. `ref`: with our own id, as Meta gives it back. */
-const ours = (name: string, extra: Record<string, unknown> = {}, ref = false) =>
+/** An event of the call that we started. */
+const ours = (name: string, extra: Record<string, unknown> = {}) =>
   event(name, {
     id: 'wacid.ours',
     from: undefined,
     direction: 'BUSINESS_INITIATED',
-    ...(ref ? { biz_opaque_callback_data: call().id } : {}),
     ...extra,
   });
-const status = (what: string) =>
-  send({ statuses: [{ id: 'wacid.ours', type: 'call', status: what, timestamp: seconds() }] });
+/** `ref`: with our own id. Meta gives it back here and at the end, but not in `connect`. */
+const status = (what: string, ref = false) =>
+  send({
+    statuses: [
+      {
+        id: 'wacid.ours',
+        type: 'call',
+        status: what,
+        timestamp: seconds(),
+        ...(ref ? { biz_opaque_callback_data: call().id } : {}),
+      },
+    ],
+  });
 const picksUp = { session: { sdp_type: 'answer', sdp: 'v=0 theirs' } };
 
 const call = () => db.calls[0];
@@ -375,18 +397,28 @@ describe('a call from a customer that is kept', () => {
     await soundReady();
     await wordsReady();
     await fetchCallFiles(later(1_000));
-    db.numbers[0].callsKeepDays = 30;
+    await settings.save(OWNER, String(db.numbers[0].id), { keepDays: 30 });
     expect(await cleanUpCallFiles(later(29 * 24 * HOUR))).toEqual({ removed: 0 });
     expect(await cleanUpCallFiles(later(31 * 24 * HOUR))).toEqual({ removed: 1 });
     expect(await cleanUpCallFiles(later(31 * 24 * HOUR))).toEqual({ removed: 0 });
     expect(disk.files.size).toBe(0);
     expect(call()).toMatchObject({ transcript: null, summaryState: 'stored' });
 
-    // Of a number that is not connected any more: 90 days.
+    // The same days when the number is not connected any more.
     Object.assign(call(), { transcriptState: 'stored', transcript: 'x' });
     db.numbers.length = 0;
-    expect(await cleanUpCallFiles(later(89 * 24 * HOUR))).toEqual({ removed: 0 });
-    expect(await cleanUpCallFiles(later(91 * 24 * HOUR))).toEqual({ removed: 1 });
+    expect(await cleanUpCallFiles(later(29 * 24 * HOUR))).toEqual({ removed: 0 });
+    expect(await cleanUpCallFiles(later(31 * 24 * HOUR))).toEqual({ removed: 1 });
+  });
+
+  it('keeps the days of its own client when the number has gone to another one', async () => {
+    db.numbers[0].callsKeepDays = 7;
+    await talk();
+    Object.assign(db.numbers[0], { customerId: 'client-b', callsKeepDays: 90 });
+    await settings.save({ ...OWNER, customerId: 'client-b' }, String(db.numbers[0].id), {
+      keepDays: 365,
+    });
+    expect(call().keepDays).toBe(7);
   });
 });
 
@@ -452,9 +484,17 @@ describe('a call that we make', () => {
   });
 
   it('knows events that are faster than Meta’s answer, by our own id', async () => {
-    meta.answer.mockImplementationOnce(() => ours('connect', picksUp, true));
+    meta.answer.mockImplementationOnce(() => status('RINGING', true));
+    await start();
+    expect(call()).toMatchObject({ metaCallId: 'wacid.ours', status: 'ringing' });
+  });
+
+  it('has sound also when Meta’s answer takes much longer than its events', async () => {
+    // The whole event is over before our call has a name.
+    meta.answer.mockImplementationOnce(() => ours('connect', picksUp));
     await start();
     expect(call()).toMatchObject({ metaCallId: 'wacid.ours', remoteSdp: 'v=0 theirs' });
+    expect(held.size).toBe(0);
   });
 
   it('and events without our id, once Meta’s answer is there', async () => {
@@ -474,12 +514,16 @@ describe('a call that we make', () => {
     expect(meta.asked.at(-1)).toEqual({ action: 'terminate', call_id: 'wacid.ours' });
   });
 
-  it('that Meta never answered for, but did start, is ended by its first event', async () => {
+  it('that Meta never answered for, but did start, is ended by its first event with our id', async () => {
     meta.answer.mockRejectedValueOnce(new Error('timeout'));
     await expect(start()).rejects.toMatchObject({ status: 502 });
     expect(call()).toMatchObject({ status: 'failed', metaCallId: null });
-    await ours('connect', picksUp, true);
+    // Nothing in this one says whose call it is.
+    await ours('connect', picksUp);
+    expect(meta.asked).toHaveLength(1);
+    await status('RINGING', true);
     expect(meta.asked.at(-1)).toEqual({ action: 'terminate', call_id: 'wacid.ours' });
+    expect(call().status).toBe('failed');
   });
 
   it('is not made when it may not be', async () => {

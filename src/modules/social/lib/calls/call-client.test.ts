@@ -222,6 +222,26 @@ describe('calling from the browser', () => {
     expect(api.end).toHaveBeenCalledExactlyOnceWith('call-2');
   });
 
+  it('they took it before Meta said how to reach them', async () => {
+    await dial().done;
+    api.beat.mockResolvedValue({ status: 'answered', answer: null });
+    await second();
+    expect(now().phase).toBe('connecting');
+    // Asked every second still.
+    api.beat.mockResolvedValue({ status: 'answered', answer: 'v=0 theirs' });
+    await second();
+    expect(Peer.last.setRemoteDescription).toHaveBeenCalledExactlyOnceWith({
+      type: 'answer',
+      sdp: 'v=0 theirs',
+    });
+    Peer.last.become('connected');
+    expect(now().phase).toBe('talking');
+    api.beat.mockClear();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.beat).toHaveBeenCalledTimes(2);
+    expect(now().phase).toBe('talking');
+  });
+
   it('they took it, but the sound never came', async () => {
     await dial().done;
     api.beat.mockResolvedValue({ status: 'answered', answer: 'v=0 theirs' });

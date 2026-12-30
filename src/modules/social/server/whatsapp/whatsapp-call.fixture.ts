@@ -130,6 +130,8 @@ export const prismaFake = {
           summary: null,
           nextFetchAt: null,
           fetchTries: 0,
+          acceptSentAt: null,
+          keepDays: 90,
           ...data,
         },
       });
@@ -194,6 +196,17 @@ export const repositoryFake = {
   createMessage: vi.fn(async () => ({ id: 'message-1' })),
 };
 
+/** What waits for its call; see whatsapp-call.held.ts. */
+export const held = new Map<string, string>();
+export const heldFake = {
+  holdSdp: async (id: string, sdp: string) => void held.set(id, sdp),
+  takeSdp: async (id: string) => {
+    const sdp = held.get(id) ?? null;
+    held.delete(id);
+    return sdp;
+  },
+};
+
 /** What Meta was asked. `answer` can throw for one of them. */
 export const meta = {
   asked: [] as { action: string; call_id: string; sdp?: string; keeps?: string[] }[],
@@ -246,6 +259,7 @@ const member = (id: string, name: string, permissions: string[]) => ({
 
 export function resetCalls() {
   for (const rows of Object.values(db)) rows.length = 0;
+  held.clear();
   meta.asked.length = 0;
   meta.answer.mockReset().mockResolvedValue(undefined);
   meta.permission = { canCall: true, canAsk: false };

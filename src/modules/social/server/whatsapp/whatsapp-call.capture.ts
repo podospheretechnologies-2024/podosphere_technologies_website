@@ -1,5 +1,6 @@
 import 'server-only';
 import type { SocialWhatsAppConnection } from '@/generated/prisma/client';
+import { callPurpose } from '../../config/whatsapp-calls';
 import { GraphApiError } from '../integrations/providers/meta/graph-client';
 import type { CallCapture } from './whatsapp-call.graph';
 
@@ -12,7 +13,7 @@ export type CaptureSettings = Pick<
 export function captureFor(number: CaptureSettings): CallCapture {
   const wanted = {
     status: 'ENABLED' as const,
-    purpose: number.callsRecordPurpose,
+    purpose: callPurpose(number.callsRecordPurpose, number.callsLanguage),
     announcement_language: number.callsLanguage,
   };
   return {

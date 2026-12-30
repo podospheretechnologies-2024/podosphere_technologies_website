@@ -5,12 +5,13 @@ ALTER TABLE `social_whatsapp_connections` ADD COLUMN `calls_enabled` BOOLEAN NOT
     ADD COLUMN `calls_language` VARCHAR(5) NOT NULL DEFAULT 'hi',
     ADD COLUMN `calls_outbound` BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN `calls_record` BOOLEAN NOT NULL DEFAULT false,
-    ADD COLUMN `calls_record_purpose` VARCHAR(250) NOT NULL DEFAULT 'quality and follow-up',
+    ADD COLUMN `calls_record_purpose` VARCHAR(250) NOT NULL DEFAULT '',
     ADD COLUMN `calls_summarize` BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN `calls_transcribe` BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN `calls_webhook_at` DATETIME(3) NULL;
 
-ALTER TABLE `whatsapp_conversations` ADD COLUMN `last_call_at` DATETIME(3) NULL;
+ALTER TABLE `whatsapp_conversations` ADD COLUMN `last_call_at` DATETIME(3) NULL,
+    ADD COLUMN `unread_calls` INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE `whatsapp_calls` (
     `id` VARCHAR(191) NOT NULL,
@@ -24,6 +25,7 @@ CREATE TABLE `whatsapp_calls` (
     `remote_sdp` TEXT NULL,
     `started_at` DATETIME(3) NOT NULL,
     `claimed_at` DATETIME(3) NULL,
+    `accept_sent_at` DATETIME(3) NULL,
     `answered_at` DATETIME(3) NULL,
     `ended_at` DATETIME(3) NULL,
     `duration_sec` INTEGER NULL,
@@ -43,6 +45,7 @@ CREATE TABLE `whatsapp_calls` (
     `transcript_lang` VARCHAR(16) NULL,
     `summary_state` VARCHAR(12) NULL,
     `summary` JSON NULL,
+    `keep_days` INTEGER NOT NULL DEFAULT 90,
     `fetch_tries` INTEGER NOT NULL DEFAULT 0,
     `next_fetch_at` DATETIME(3) NULL,
     `error` VARCHAR(191) NULL,

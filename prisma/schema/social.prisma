@@ -1311,6 +1311,8 @@ model WhatsAppConversation {
   lastCallAt     DateTime? @map("last_call_at")
   lastPreview    String?   @db.VarChar(500)
   unreadCount    Int       @default(0)
+  /// How many of the unread are missed calls. The client portal does not show calls.
+  unreadCalls    Int       @default(0) @map("unread_calls")
   /// Set when the contact texts STOP / UNSUBSCRIBE (broadcast opt-out).
   optedOutAt     DateTime?
   /// Click-to-WhatsApp ad that started this chat (from the first message's referral).
@@ -1381,6 +1383,8 @@ model WhatsAppCall {
 
   startedAt    DateTime  @map("started_at")
   claimedAt    DateTime? @map("claimed_at")
+  /// When Meta was asked to connect it. From then on somebody may be on the line already.
+  acceptSentAt DateTime? @map("accept_sent_at")
   answeredAt   DateTime? @map("answered_at")
   endedAt      DateTime? @map("ended_at")
   durationSec  Int?      @map("duration_sec")
@@ -1404,6 +1408,8 @@ model WhatsAppCall {
   summaryState      String? @map("summary_state") @db.VarChar(12)
   summary           Json?
 
+  /// Days that the recording and the transcript stay, also when the number is disconnected.
+  keepDays    Int       @default(90) @map("keep_days")
   fetchTries  Int       @default(0) @map("fetch_tries")
   nextFetchAt DateTime? @map("next_fetch_at")
   error       String?   @db.VarChar(191)
@@ -2533,8 +2539,9 @@ model SocialWhatsAppConnection {
   callsRecord        Boolean   @default(false) @map("calls_record")
   callsTranscribe    Boolean   @default(false) @map("calls_transcribe")
   callsSummarize     Boolean   @default(false) @map("calls_summarize")
-  /// Meta reads it out to both sides before a call is recorded or written down.
-  callsRecordPurpose String    @default("quality and follow-up") @map("calls_record_purpose") @db.VarChar(250)
+  /// Meta reads it out to both sides before a call is recorded or written down. Empty: our own words
+  /// in the language of the announcement.
+  callsRecordPurpose String    @default("") @map("calls_record_purpose") @db.VarChar(250)
   callsLanguage      String    @default("hi") @map("calls_language") @db.VarChar(5)
   callsKeepDays      Int       @default(90) @map("calls_keep_days")
   /// The last call event from Meta. Null: none yet, so the app may not be subscribed to calls.

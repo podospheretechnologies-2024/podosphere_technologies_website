@@ -54,6 +54,7 @@ const UNFILTERED: Record<string, string> = {
   'website-chat/website-public.service.ts': NO_PERSON,
   'whatsapp/agency-whatsapp.service.ts': `chats per ad: ${NUMBERS}`,
   'whatsapp/cod-reply.service.ts': NO_PERSON,
+  'whatsapp/whatsapp-call-settings.service.ts': 'admins only, and only how long files stay',
   'whatsapp/whatsapp-call.fetch.ts': NO_PERSON,
   'whatsapp/whatsapp-call.files.ts':
     'one call that whatsapp-call.service.ts has checked, or the clean-up job',

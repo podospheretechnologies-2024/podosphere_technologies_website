@@ -17,7 +17,7 @@ vi.mock('./whatsapp-call.graph', async (original) => ({
 }));
 
 import type { AccessContext } from '@/shared/server/access';
-import { dailyLimitOf } from '../../config/whatsapp-calls';
+import { CALL_PURPOSE, dailyLimitOf } from '../../config/whatsapp-calls';
 import { GraphApiError } from '../integrations/providers/meta/graph-client';
 import { CLIENT, NUMBER, ORG, db, resetCalls } from './whatsapp-call.fixture';
 import { saveCallSettingsSchema } from './whatsapp-call.schema';
@@ -152,6 +152,19 @@ describe('switching', () => {
         },
       },
     ]);
+  });
+
+  it('why calls are kept follows the language, until an admin writes it', async () => {
+    const purpose = async () => (await settings.list(owner))[0].settings.purpose;
+    db.numbers[0].callsRecordPurpose = '';
+    expect(await purpose()).toBe(CALL_PURPOSE.en);
+    // Saving our own words as they are does not pin them to the language.
+    await settings.save(owner, id(), { purpose: CALL_PURPOSE.en });
+    await settings.save(owner, id(), { language: 'hi' });
+    expect(await purpose()).toBe(CALL_PURPOSE.hi);
+    await settings.save(owner, id(), { purpose: 'to help you' });
+    await settings.save(owner, id(), { language: 'en' });
+    expect(await purpose()).toBe('to help you');
   });
 
   it('takes only what Meta and we can use', () => {

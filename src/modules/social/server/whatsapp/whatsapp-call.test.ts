@@ -16,6 +16,7 @@ vi.mock('./whatsapp-call.presence', () => ({
   isHere: async () => here.isHere,
   markHere: vi.fn(),
 }));
+vi.mock('./whatsapp-call.held', async () => (await import('./whatsapp-call.fixture')).heldFake);
 vi.mock('./whatsapp-call.graph', async (original) => ({
   ...(await original<typeof import('./whatsapp-call.graph')>()),
   callAction: (await import('./whatsapp-call.fixture')).fakeCallAction,
@@ -421,6 +422,14 @@ describe('ending', () => {
     expect(statusOf('wacid.1')).toBe('ringing');
   });
 
+  it('a page that closes while Meta connects ends the call, for it may have connected', async () => {
+    meta.answer.mockImplementationOnce(() => service.end(callId()));
+    await expect(service.answer(callId(), 'v=0')).rejects.toMatchObject({ status: 409 });
+    expect(statusOf('wacid.1')).toBe('failed');
+    expect(meta.asked[1]).toEqual({ action: 'terminate', call_id: 'wacid.1' });
+    expect(await rings()).toEqual([]);
+  });
+
   it('is only for whoever is in the call, also when the chat went to someone else', async () => {
     await service.answer(callId(), 'v=0');
     db.chats[0].assigneeId = 'noah';
@@ -486,6 +495,38 @@ describe('what a closed browser or a lost event leaves', () => {
     expect(statusOf('wacid.1')).toBe('ended');
     expect(meta.asked.at(-1)).toEqual({ action: 'terminate', call_id: 'wacid.1' });
   });
+
+  it('a call whose browser is back while others are ended goes on', async () => {
+    await event('connect', { id: 'wacid.2' });
+    for (const { id } of db.calls) {
+      await service.claim(String(id));
+      await service.answer(String(id), 'v=0');
+    }
+    const at = later(50_000);
+    meta.answer.mockImplementationOnce(async () => {
+      db.calls[1].heartbeatAt = at;
+    });
+    expect(await sweepCalls(at)).toMatchObject({ ended: 1 });
+    expect(db.calls.map(({ status }) => status)).toEqual(['ended', 'answered']);
+  });
+
+  it('a call that we stopped connecting halfway is ended, and does not ring again', async () => {
+    await service.claim(callId());
+    db.calls[0].acceptSentAt = new Date();
+    expect(await sweepCalls(later(20_000))).toEqual({ released: 0, missed: 0, ended: 0 });
+    expect(await sweepCalls(later(40_000))).toEqual({ released: 0, missed: 0, ended: 1 });
+    expect(statusOf('wacid.1')).toBe('failed');
+    expect(meta.asked).toEqual([{ action: 'terminate', call_id: 'wacid.1' }]);
+  });
+});
+
+it('the log never holds Meta’s id of a call, which has the phone number in it', async () => {
+  assignNew.mockRejectedValue(new Error('broken'));
+  await event('connect', { id: 'wacid.secret' });
+  await event('terminate', { id: 'wacid.secret', extra: { direction: 'BUSINESS_INITIATED' } });
+  const lines = [console.error, console.warn].flatMap((log) => vi.mocked(log).mock.calls);
+  expect(lines.length).toBeGreaterThan(1);
+  expect(JSON.stringify(lines)).not.toContain('wacid.secret');
 });
 
 it('a call that is over stays as it is', async () => {
@@ -494,12 +535,13 @@ it('a call that is over stays as it is', async () => {
   const id = callId();
   const before = { ...db.calls[0] };
   expect(await callState.claim(id, 'mia')).toBe(false);
-  expect(await callState.keep(id, 'mia')).toBe(false);
+  expect(await callState.asking(id, 'mia')).toBe(false);
   const asked = { recordingAsked: false, transcriptAsked: false, error: null };
   expect(await callState.answered(id, 'mia', asked)).toBe(false);
   expect(await callState.picked(id, new Date())).toBe(false);
   expect(await callState.giveUp(id, 'missed')).toBe(false);
   expect(await callState.release(id, 'mia')).toBe(false);
+  expect(await callState.refused(id, 'mia')).toBe(false);
   expect(await callState.decline(id)).toBe(false);
   expect(await callState.fail(id, 'mia', 'x')).toBe(false);
   expect(await callState.hangUp({ id, answeredAt: null })).toBe(false);

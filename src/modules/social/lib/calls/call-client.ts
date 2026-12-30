@@ -228,7 +228,9 @@ export class LiveCall {
     try {
       const beat = await callsApi.beat(this.state.id);
       if (this.closed) return;
-      if (this.state.phase === 'ringing') await this.whileRinging(beat);
+      if (!(await this.reach(beat.answer))) return this.hangUp(NO_AUDIO);
+      if (this.closed) return;
+      if (this.state.phase === 'ringing') this.whileRinging(beat);
       else if (beat.status !== 'answered') this.close('The call has ended.');
     } catch {
       // The next one may get through; the sound does not go through our server.
@@ -237,16 +239,22 @@ export class LiveCall {
     }
   }
 
-  private async whileRinging({ status, answer }: CallBeat) {
-    if (answer && this.peer && !this.peer.remoteDescription) {
-      try {
-        await this.peer.setRemoteDescription({ type: 'answer', sdp: answer });
-      } catch {
-        return this.hangUp(NO_AUDIO);
-      }
+  /** How Meta connects a call we make. It can also come after they took it. */
+  private async reach(answer: string | null): Promise<boolean> {
+    if (!answer || !this.peer || this.peer.remoteDescription) return true;
+    try {
+      await this.peer.setRemoteDescription({ type: 'answer', sdp: answer });
+    } catch {
+      return false;
     }
+    if (!this.closed && this.state.phase !== 'ringing') this.beatEvery(CALL_BEAT_MS);
+    return true;
+  }
+
+  private whileRinging({ status }: CallBeat) {
     if (status === 'answered') {
-      this.beatEvery(CALL_BEAT_MS);
+      // Until we know how to reach them, every second counts.
+      if (this.peer?.remoteDescription) this.beatEvery(CALL_BEAT_MS);
       if (this.soundOn) return this.talk();
       this.change({ phase: 'connecting' });
       this.failAfter(CONNECT_MAX_MS);
