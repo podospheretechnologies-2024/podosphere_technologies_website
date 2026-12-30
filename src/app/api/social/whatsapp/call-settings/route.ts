@@ -22,13 +22,13 @@ export async function PUT(request: NextRequest) {
   try {
     await requireRole('ADMIN');
     const owner = await requireAutoOwner(await getClientScope('inbox'));
-    const { numberId, enabled } = saveCallSettingsSchema.parse(await request.json());
-    await whatsappCallSettingsService.setEnabled(owner, numberId, enabled);
+    const { numberId, ...change } = saveCallSettingsSchema.parse(await request.json());
+    await whatsappCallSettingsService.save(owner, numberId, change);
     await logAudit({
       action: 'whatsapp_calls.settings',
       targetType: 'SocialWhatsAppConnection',
       targetId: numberId,
-      metadata: { enabled },
+      metadata: change,
     });
     return Response.json(await whatsappCallSettingsService.list(owner));
   } catch (error) {
