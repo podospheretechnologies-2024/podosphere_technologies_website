@@ -95,6 +95,9 @@ describe('whose leads PodoCRM gets', () => {
     // One that someone sent by hand keeps getting its stage changes.
     const sent = { ...old, crmSyncedAt: CHOSEN };
     expect(await podoCrmLeadSyncService.mayAutoPush('org-a', sent)).toBe(true);
+    // One sent before this pairing may have gone to another company.
+    const sentElsewhere = { ...old, crmSyncedAt: new Date(LINKED.getTime() - 1000) };
+    expect(await podoCrmLeadSyncService.mayAutoPush('org-a', sentElsewhere)).toBe(false);
     await expect(
       podoCrmLeadSyncService.pushLead({ organizationId: 'org-a', lead: lead('c1') })
     ).resolves.toMatchObject({ ok: true });

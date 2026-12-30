@@ -91,11 +91,12 @@ function autoPushSince(link: { leadScopeSetAt: Date; createdAt: Date }): Date {
 
 /**
  * Older leads were never meant to go out by themselves: only "Send to CRM" sends those. A lead
- * PodoCRM already has keeps getting its changes.
+ * this PodoCRM company already has keeps getting its changes; one sent before this pairing may
+ * have gone to another company, so it stays here.
  */
 function goesByItself(link: LeadScopeLink, lead: PushableLead): boolean {
   if (!link.leadScopeSetAt || !scopeTakesLead(link, lead.customerId)) return false;
-  if (lead.crmSyncedAt) return true;
+  if (lead.crmSyncedAt) return lead.crmSyncedAt >= link.createdAt;
   if (lead.catchUpAt) return false;
   return lead.createdAt >= autoPushSince({ ...link, leadScopeSetAt: link.leadScopeSetAt });
 }

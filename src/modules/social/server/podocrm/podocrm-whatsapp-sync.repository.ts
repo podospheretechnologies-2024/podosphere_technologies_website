@@ -14,11 +14,13 @@ export const podoCrmWhatsAppSyncRepository = {
     return prisma.socialPodoCrmWhatsAppSync.findMany({ where: { phoneNumberId } });
   },
 
-  /** Another PodoCRM company must not get the leads meant for the one before. */
-  async clearLeadScopeOfOtherCompany(organizationId: string, podocrmCompanyId: string) {
-    await prisma.socialPodoCrmWhatsAppSync.updateMany({
+  /**
+   * Another PodoCRM company starts from nothing: the choice of whose leads go is made again, and
+   * leads the company before already has don't count as sent (see goesByItself).
+   */
+  async forgetOtherCompany(organizationId: string, podocrmCompanyId: string) {
+    await prisma.socialPodoCrmWhatsAppSync.deleteMany({
       where: { organizationId, podocrmCompanyId: { not: podocrmCompanyId } },
-      data: { leadScope: null, leadScopeSetAt: null },
     });
   },
 
