@@ -3,6 +3,7 @@ import { PerClient } from '@/modules/social/components/shell/per-client';
 import { AdChatsCard } from '@/modules/social/components/whatsapp/ad-chats-card';
 import { AgencyNotifyCard } from '@/modules/social/components/whatsapp/agency-notify-card';
 import { AutoRepliesCard } from '@/modules/social/components/whatsapp/auto-replies-card';
+import { CallsCard } from '@/modules/social/components/whatsapp/calls-card';
 import { LeadFlowCard } from '@/modules/social/components/whatsapp/lead-flow-card';
 import { OrderFlowsDesk } from '@/modules/social/components/whatsapp/order-flows-desk';
 import { WhatsAppGrowthTools } from '@/modules/social/components/whatsapp/whatsapp-growth-tools';
@@ -27,6 +28,7 @@ export default function WhatsAppPage() {
         <AgencyNotifyCard />
         <AdChatsCard />
         <AutoRepliesCard />
+        <CallsCard />
         <WhatsAppPanel />
       </PerClient>
     </div>

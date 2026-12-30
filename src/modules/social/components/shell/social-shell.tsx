@@ -11,6 +11,7 @@ import { usePostRights } from '../../hooks/use-client-rights';
 import type { ClientScopeState } from '../../hooks/use-client-scope';
 import { useChatUnread } from '../../hooks/use-team-chat';
 import { revalidatePosts } from '../../lib/posts.client';
+import { CallCenter } from '../calls/call-provider';
 import { PostComposer } from '../posts/composer/post-composer';
 import { AppSidebar } from './app-sidebar';
 import { ChannelsPanel } from './channels-panel';
@@ -31,9 +32,11 @@ interface SocialShellProps {
   organizationSlug: string;
   workspaceRole: WorkspaceRole;
   initialClientScope?: ClientScopeState | null;
+  /** WhatsApp calls can ring for this person. */
+  takesCalls?: boolean;
 }
 
-function SocialShellBody({ children, userName, organizationName }: SocialShellProps) {
+function SocialShellBody({ children, userName, organizationName, takesCalls }: SocialShellProps) {
   const { canDraft } = usePostRights();
   const pathname = usePathname();
   const navItem = findActiveNavItem(pathname, useSearchParams());
@@ -180,6 +183,7 @@ function SocialShellBody({ children, userName, organizationName }: SocialShellPr
       </div>
 
       {toast && <SuccessToast message={toast} />}
+      {takesCalls && <CallCenter />}
 
       {canDraft ? (
         <PostComposer

@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import { getCurrentUser } from '@/modules/auth/server/session';
 import { SocialShell } from '@/modules/social/components/shell/social-shell';
+import { whatsappCallSettingsService } from '@/modules/social/server/whatsapp/whatsapp-call-settings.service';
 import { prisma } from '@/shared/lib/prisma';
 import { getAccess } from '@/shared/server/access';
 import {
@@ -42,6 +43,7 @@ export default async function SocialLayout({ children }: { children: ReactNode }
       organizationSlug={user.organization.slug}
       workspaceRole={ctx.role}
       initialClientScope={{ selectedClientId, clients }}
+      takesCalls={await whatsappCallSettingsService.ringsFor(ctx)}
     >
       {children}
     </SocialShell>

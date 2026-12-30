@@ -8,6 +8,8 @@ import {
   Clock,
   Lock,
   MessageCircle,
+  Phone,
+  PhoneMissed,
   Search,
   SendHorizontal,
 } from 'lucide-react';
@@ -22,12 +24,14 @@ import { useOwnOnly } from '../../hooks/use-client-rights';
 import { useInboxMembers } from '../../hooks/use-inbox';
 import { WHATSAPP_API_ROUTE } from '../../hooks/use-whatsapp';
 import { assignableMembers } from '../../lib/inbox-access';
+import { callLine, withCalls } from '../../lib/calls/calls.client';
 import { firstChatId, repliesFrom } from '../../lib/whatsapp-chats';
 import {
   assignWhatsAppChat,
   replyThroughCrm,
   sendWhatsAppMessage,
 } from '../../lib/whatsapp.client';
+import type { WhatsAppCallItem } from '../../types/whatsapp-calls';
 import type {
   WhatsAppChatMessage,
   WhatsAppConversationDetail,
@@ -231,6 +235,30 @@ function MessageBubble({
   );
 }
 
+function CallBubble({ call }: { call: WhatsAppCallItem }) {
+  const missed = call.status === 'missed' || call.status === 'failed';
+  const Icon = missed ? PhoneMissed : Phone;
+  return (
+    <div
+      className={cn('mt-2 flex', call.direction === 'outbound' ? 'justify-end' : 'justify-start')}
+    >
+      <div className="bg-wa-bubble-in text-foreground flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm shadow-[0_1px_0.5px_rgb(0_0_0/0.13)]">
+        <Icon
+          className={cn('size-4 shrink-0', missed ? 'text-danger' : 'text-wa-accent')}
+          aria-hidden
+        />
+        <span>
+          <span className="block font-medium">{callLine(call)}</span>
+          <span className="text-muted-foreground block text-[11px] tabular-nums">
+            {formatTime(call.startedAt)}
+            {call.answeredBy && ` · ${call.answeredBy}`}
+          </span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 interface InboxProps {
   number: Pick<WhatsAppNumber, 'displayPhoneNumber' | 'verifiedName'>;
 }
@@ -302,9 +330,10 @@ function ChatDesk({ number, linkedId }: InboxProps & { linkedId: string | null }
     refreshInterval: 8_000,
   });
 
+  const events = useMemo(() => withCalls(detail?.messages ?? [], detail?.calls), [detail]);
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [detail?.messages.length, selectedId]);
+  }, [events.length, selectedId]);
 
   function openChat(id: string) {
     setSelectedId(id);
@@ -650,17 +679,18 @@ function ChatDesk({ number, linkedId }: InboxProps & { linkedId: string | null }
                   <Lock className="size-3 shrink-0" />
                   {repliesFrom(viaCrm, detail.replyNumber)}
                 </p>
-                {detail.messages.length === 0 && (
+                {events.length === 0 && (
                   <p className="text-muted-foreground py-10 text-center text-sm">
                     No messages in this chat.
                   </p>
                 )}
-                {detail.messages.map((message, index) => {
-                  const previous = detail.messages[index - 1];
+                {events.map((message, index) => {
+                  const previous = events[index - 1];
                   const newDay =
                     !previous ||
                     !isSameDay(new Date(previous.timestamp), new Date(message.timestamp));
-                  const startsRun = newDay || previous.direction !== message.direction;
+                  const startsRun =
+                    newDay || Boolean(previous.call) || previous.direction !== message.direction;
                   return (
                     <Fragment key={message.id}>
                       {newDay && (
@@ -670,9 +700,13 @@ function ChatDesk({ number, linkedId }: InboxProps & { linkedId: string | null }
                           </span>
                         </div>
                       )}
-                      <div className={startsRun ? undefined : 'mt-0.5'}>
-                        <MessageBubble message={message} startsRun={startsRun} />
-                      </div>
+                      {message.call ? (
+                        <CallBubble call={message.call} />
+                      ) : (
+                        <div className={startsRun ? undefined : 'mt-0.5'}>
+                          <MessageBubble message={message} startsRun={startsRun} />
+                        </div>
+                      )}
                     </Fragment>
                   );
                 })}
