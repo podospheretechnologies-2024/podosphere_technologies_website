@@ -196,6 +196,8 @@ model SocialCustomer {
   approvalReminders     SocialApprovalReminder[]
   opsClients            OpsClient[]
   inboxAutoSettings     SocialInboxAutoSettings?
+  chatAssignSettings    SocialChatAssignSettings?
+  chatAssignRules       SocialChatAssignRule[]
   inboxAutoRules        SocialInboxAutoRule[]
   websiteChannels       SocialWebsiteChannel[]
 
@@ -638,6 +640,10 @@ model SocialNotification {
   type           String    @default("alert") @db.VarChar(40)
   content        String    @db.Text
   link           String?   @db.VarChar(2048)
+  /// Only this person gets it. Null = everyone who may see the client.
+  recipientUserId String?  @map("recipient_user_id")
+  /// Only owners and admins get it.
+  adminOnly      Boolean   @default(false) @map("admin_only")
   /// Read by the whole workspace, from before reads were kept per person. Not written any more.
   readAt         DateTime?
   createdAt      DateTime  @default(now())
@@ -649,6 +655,7 @@ model SocialNotification {
   @@index([organizationId, readAt])
   @@index([organizationId, createdAt])
   @@index([organizationId, type])
+  @@index([organizationId, recipientUserId])
   @@map("social_notifications")
 }
 
@@ -1290,6 +1297,12 @@ model WhatsAppConversation {
   /// Business number of a chat that PodoCRM brings and answers; empty for every other chat. Part of
   /// the key, so that this chat never mixes with the same person's chat on another client's number.
   crmNumberId    String    @default("") @map("crm_number_id") @db.VarChar(64)
+  /// Always `customerId`, or empty without a client: a key cannot hold null. One person who writes
+  /// to two clients' numbers has a chat with each.
+  clientKey      String    @default("") @map("client_key") @db.VarChar(191)
+  /// The team member who handles this chat.
+  assigneeId     String?   @map("assignee_id")
+  assignedAt     DateTime? @map("assigned_at")
   contactName    String?
   lastMessageAt  DateTime
   lastInboundAt  DateTime?
@@ -1306,9 +1319,11 @@ model WhatsAppConversation {
 
   organization Organization      @relation(fields: [organizationId], references: [id])
   customer     SocialCustomer?   @relation(fields: [customerId], references: [id])
+  assignee     User?             @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
   messages     WhatsAppMessage[]
 
-  @@unique([organizationId, waId, crmNumberId])
+  @@unique([organizationId, waId, crmNumberId, clientKey])
+  @@index([organizationId, assigneeId])
   @@index([organizationId, lastMessageAt])
   @@index([organizationId, customerId])
   @@map("whatsapp_conversations")
@@ -1941,6 +1956,7 @@ model SocialInboxThread {
   lastPreview     String?   @db.VarChar(500)
   lastMessageAt   DateTime
   assigneeId      String?
+  assignedAt      DateTime? @map("assigned_at")
   slaDueAt        DateTime?
   firstResponseAt DateTime?
   // Set by alerts.slaSweep when slaDueAt passed with no first response.
@@ -2074,6 +2090,62 @@ model SocialInboxAutoSettings {
   @@map("social_inbox_auto_settings")
 }
 
+/// Who gets a client's new chats and leads, and who may see them. No row = as without this feature.
+model SocialChatAssignSettings {
+  id                   String    @id @default(uuid())
+  organizationId       String
+  customerId           String    @unique
+  autoAssign           Boolean   @default(false) @map("auto_assign")
+  /// Members see only the chats and leads that are theirs. Owners and admins see all.
+  ownOnly              Boolean   @default(false) @map("own_only")
+  membersSeeUnassigned Boolean   @default(false) @map("members_see_unassigned")
+  /// Also share out the chats that PodoCRM brings; it has its own owner for them.
+  assignCrmChats       Boolean   @default(false) @map("assign_crm_chats")
+  /// string[] user ids that share what no rule takes.
+  fallbackMemberIds    Json      @map("fallback_member_ids")
+  /// Whose turn it is in that list.
+  fallbackCursor       Int       @default(0) @map("fallback_cursor")
+  enabledAt            DateTime? @map("enabled_at")
+  enabledById          String?   @map("enabled_by_id")
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([organizationId])
+  @@map("social_chat_assign_settings")
+}
+
+/// The first active rule that fits, by position, says which team gets a new chat or lead.
+model SocialChatAssignRule {
+  id             String   @id @default(uuid())
+  organizationId String
+  customerId     String
+  position       Int
+  name           String   @db.VarChar(80)
+  active         Boolean  @default(true)
+  /// string[] of whatsapp | instagram | facebook | website | lead_form | whatsapp_ad. Empty = all.
+  channels       Json
+  /// string[] of two-letter country codes. Empty = all.
+  countries      Json
+  /// string[]; one of them in the ad, form or first message is enough. Empty = all.
+  productWords   Json     @map("product_words")
+  /// string[] user ids that take turns.
+  memberIds      Json     @map("member_ids")
+  /// Whose turn it is in that list.
+  cursor         Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer @relation(fields: [customerId], references: [id])
+
+  @@index([organizationId])
+  @@index([customerId, active, position])
+  @@map("social_chat_assign_rules")
+}
+
 model SocialInboxAutoRule {
   id             String    @id @default(uuid())
   organizationId String
@@ -2198,6 +2270,7 @@ model SocialLead {
   crmSyncedAt    DateTime? @map("crm_synced_at")
   crmExternalId  String?   @map("crm_external_id") @db.VarChar(128)
   assigneeId     String?   @map("assignee_id")
+  assignedAt     DateTime? @map("assigned_at")
   // WhatsApp lead flow. waId = phone as WhatsApp wants it (digits with country code).
   waId           String?   @map("wa_id") @db.VarChar(32)
   // Messages of the automatic sequence already sent: 0 none, 1 welcome, 2 first follow-up, 3 second.
