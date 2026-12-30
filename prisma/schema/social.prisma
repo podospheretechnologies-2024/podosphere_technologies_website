@@ -177,6 +177,7 @@ model SocialCustomer {
   whatsappConversations WhatsAppConversation[]
   whatsappBroadcasts    WhatsAppBroadcast[]
   whatsappConnections   SocialWhatsAppConnection[]
+  whatsappCalls         WhatsAppCall[]
   whatsappAutoReplies   SocialWhatsAppAutoReply[]
   whatsappLeadFlows     SocialWhatsAppLeadFlow[]
   whatsappOrderFlows    SocialWhatsAppOrderFlow[]
@@ -1321,6 +1322,7 @@ model WhatsAppConversation {
   customer     SocialCustomer?   @relation(fields: [customerId], references: [id])
   assignee     User?             @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
   messages     WhatsAppMessage[]
+  calls        WhatsAppCall[]
 
   @@unique([organizationId, waId, crmNumberId, clientKey])
   @@index([organizationId, assigneeId])
@@ -1355,6 +1357,84 @@ model WhatsAppMessage {
   @@index([conversationId, phoneNumberId, timestamp])
   @@index([organizationId, timestamp])
   @@map("whatsapp_messages")
+}
+
+/// A WhatsApp call on one of the clients' numbers. Not a message: messages open the 24-hour window.
+/// Every change of `status` is in whatsapp-call.state.ts.
+model WhatsAppCall {
+  id             String  @id @default(cuid())
+  organizationId String
+  customerId     String?
+  conversationId String  @map("conversation_id")
+  phoneNumberId  String  @map("phone_number_id") @db.VarChar(64)
+  /// Meta's id of the call (wacid.…). Null until Meta answered the start of a call we make.
+  metaCallId     String? @unique @map("meta_call_id")
+  /// inbound | outbound
+  direction      String  @db.VarChar(8)
+  /// ringing | connecting | answered | ended | missed | declined | failed
+  status         String  @db.VarChar(12)
+  /// How Meta's side connects: its offer or answer. It holds addresses, so it goes when the call ends.
+  remoteSdp      String? @map("remote_sdp") @db.Text
+
+  startedAt    DateTime  @map("started_at")
+  claimedAt    DateTime? @map("claimed_at")
+  answeredAt   DateTime? @map("answered_at")
+  endedAt      DateTime? @map("ended_at")
+  durationSec  Int?      @map("duration_sec")
+  /// The browser in the call says every few seconds that it is still there.
+  heartbeatAt  DateTime? @map("heartbeat_at")
+  answeredById String?   @map("answered_by_id")
+  startedById  String?   @map("started_by_id")
+
+  recordingAsked    Boolean @default(false) @map("recording_asked")
+  transcriptAsked   Boolean @default(false) @map("transcript_asked")
+  /// pending | stored | failed | deleted; the same for the transcript.
+  recordingState    String? @map("recording_state") @db.VarChar(12)
+  recordingMediaId  String? @map("recording_media_id")
+  recordingKey      String? @map("recording_key")
+  recordingMime     String? @map("recording_mime") @db.VarChar(100)
+  recordingBytes    Int?    @map("recording_bytes")
+  transcriptState   String? @map("transcript_state") @db.VarChar(12)
+  transcriptMediaId String? @map("transcript_media_id")
+  transcript        String? @db.LongText
+  transcriptLang    String? @map("transcript_lang") @db.VarChar(16)
+  summaryState      String? @map("summary_state") @db.VarChar(12)
+  summary           Json?
+
+  fetchTries  Int       @default(0) @map("fetch_tries")
+  nextFetchAt DateTime? @map("next_fetch_at")
+  error       String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  organization Organization         @relation(fields: [organizationId], references: [id])
+  customer     SocialCustomer?      @relation(fields: [customerId], references: [id])
+  conversation WhatsAppConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  answeredBy   User?                @relation("WhatsAppCallAnsweredBy", fields: [answeredById], references: [id], onDelete: SetNull)
+  startedBy    User?                @relation("WhatsAppCallStartedBy", fields: [startedById], references: [id], onDelete: SetNull)
+  rings        WhatsAppCallRing[]
+
+  @@index([conversationId, startedAt])
+  @@index([status, startedAt])
+  @@index([nextFetchAt])
+  @@map("whatsapp_calls")
+}
+
+/// Whose screen a call rings on, and from when.
+model WhatsAppCallRing {
+  id     String   @id @default(cuid())
+  callId String   @map("call_id")
+  userId String   @map("user_id")
+  ringAt DateTime @map("ring_at")
+  /// ringing | declined
+  state  String   @default("ringing") @db.VarChar(12)
+
+  call WhatsAppCall @relation(fields: [callId], references: [id], onDelete: Cascade)
+  user User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([callId, userId])
+  @@index([userId, state])
+  @@map("whatsapp_call_rings")
 }
 
 // Google Sheets plug: one OAuth connection per organization.
@@ -2441,6 +2521,22 @@ model SocialWhatsAppConnection {
   displayPhone   String?
   businessName   String?
   accessToken    String   @db.Text
+
+  /// Calls to this number ring in the inbox. Meta has its own switch for the call button that
+  /// customers see; an admin changes that one with a button.
+  callsEnabled       Boolean   @default(false) @map("calls_enabled")
+  /// The team may call customers, which Meta charges for.
+  callsOutbound      Boolean   @default(false) @map("calls_outbound")
+  callsRecord        Boolean   @default(false) @map("calls_record")
+  callsTranscribe    Boolean   @default(false) @map("calls_transcribe")
+  callsSummarize     Boolean   @default(false) @map("calls_summarize")
+  /// Meta reads it out to both sides before a call is recorded or written down.
+  callsRecordPurpose String    @default("quality and follow-up") @map("calls_record_purpose") @db.VarChar(250)
+  callsLanguage      String    @default("hi") @map("calls_language") @db.VarChar(5)
+  callsKeepDays      Int       @default(90) @map("calls_keep_days")
+  /// The last call event from Meta. Null: none yet, so the app may not be subscribed to calls.
+  callsWebhookAt     DateTime? @map("calls_webhook_at")
+
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 

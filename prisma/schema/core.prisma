@@ -74,6 +74,7 @@ model Organization {
   socialAiActions     SocialAiAction[]
   whatsappConversations WhatsAppConversation[]
   whatsappMessages      WhatsAppMessage[]
+  whatsappCalls         WhatsAppCall[]
   googleSheetsConnection SocialGoogleSheetsConnection?
   googleAdsConnection   SocialGoogleAdsConnection?
   podoCrmWhatsAppSync   SocialPodoCrmWhatsAppSync?
@@ -137,6 +138,9 @@ model User {
   assignedInboxThreads  SocialInboxThread[]
   assignedLeads         SocialLead[]
   assignedWhatsAppChats WhatsAppConversation[]
+  answeredWhatsAppCalls WhatsAppCall[]           @relation("WhatsAppCallAnsweredBy")
+  startedWhatsAppCalls  WhatsAppCall[]           @relation("WhatsAppCallStartedBy")
+  whatsappCallRings     WhatsAppCallRing[]
   aiThreads             SocialAiThread[]
 
   organization Organization @relation(fields: [organizationId], references: [id])
