@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { PostMedia } from '../../../types/post';
+import { AltTextFields } from './alt-text-fields';
 import { MediaStrip } from './media-strip';
 import { videoLength } from './media-thumb';
 import { firstProblem, PublishChecks } from './publish-checks';
@@ -64,5 +65,25 @@ describe('videoLength', () => {
     [900, '15:00'],
   ])('writes %s seconds as %s', (seconds, expected) => {
     expect(videoLength(seconds)).toBe(expected);
+  });
+});
+
+describe('AltTextFields', () => {
+  const html = (media: PostMedia[]) =>
+    renderToStaticMarkup(
+      createElement(AltTextFields, { media, onChange: () => undefined, initiallyOpen: true })
+    );
+
+  it('has a field with a counter for each picture, and none for a video', () => {
+    const out = html([
+      picture('a', { alt: 'A vase' }),
+      picture('b', { type: 'video', mimeType: 'video/mp4' }),
+      picture('c'),
+    ]);
+    expect(out).toContain('Alt text (1 of 2)');
+    expect(out).toContain('6/500');
+    expect(out.match(/<textarea/g)).toHaveLength(2);
+    expect(out).toContain('slide 3');
+    expect(html([picture('b', { type: 'video' })])).toBe('');
   });
 });

@@ -7,7 +7,7 @@ vi.mock('@/shared/lib/prisma', () => {
   return {
     prisma: {
       socialMedia,
-      socialPost: { findMany: vi.fn() },
+      socialPost: { findMany: vi.fn(), findFirst: vi.fn() },
       $transaction: vi.fn(async () => [0, []]),
     },
   };
@@ -15,6 +15,7 @@ vi.mock('@/shared/lib/prisma', () => {
 
 import { prisma } from '@/shared/lib/prisma';
 import type { ClientScope } from '@/shared/server/client-scope';
+import { mediaRepository } from './media.repository';
 import { mediaService } from './media.service';
 
 const db = prisma as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>>;
@@ -77,5 +78,20 @@ describe('deleting a file', () => {
     db.socialPost.findMany.mockResolvedValue([]);
     await mediaService.remove(CLIENT, 'pic');
     expect(db.socialMedia.update).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('files in posts', () => {
+  it('counts posts of every state, also as a video cover, but no deleted ones', async () => {
+    db.socialPost.findFirst.mockResolvedValueOnce({ id: 'post' }).mockResolvedValueOnce(null);
+    expect(await mediaRepository.usedInPosts('org-a', ['pic', 'free'])).toEqual(['pic']);
+    expect(db.socialPost.findFirst.mock.calls[0][0].where).toEqual({
+      organizationId: 'org-a',
+      deletedAt: null,
+      OR: [
+        { media: { array_contains: [{ id: 'pic' }] } },
+        { settings: { path: '$.options.youtube.thumbnailMediaId', equals: 'pic' } },
+      ],
+    });
   });
 });

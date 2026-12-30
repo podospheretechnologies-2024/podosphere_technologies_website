@@ -85,7 +85,7 @@ function generateTrackKey(): string {
   return Array.from({ length: 12 }, () => randomInt(36).toString(36)).join('');
 }
 
-/** Saves a link under a new code; one that belongs to a post also gets its key. */
+/** Saves a link under a new code; one that belongs to a post or a creator also gets its key. */
 export async function insertShortLink(
   organizationId: string,
   customerId: string | null,
@@ -96,7 +96,7 @@ export async function insertShortLink(
       return await shortLinkRepository.create(organizationId, customerId, {
         code: generateCode(),
         ...data,
-        ...(data.postGroup ? { trackKey: generateTrackKey() } : {}),
+        ...(data.postGroup || data.kind === 'creator' ? { trackKey: generateTrackKey() } : {}),
       });
     } catch (error) {
       const isUnique =

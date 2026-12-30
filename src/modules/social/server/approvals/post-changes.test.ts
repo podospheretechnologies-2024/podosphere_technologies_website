@@ -262,6 +262,23 @@ describe('what changed since the client saw it', () => {
     expect(await postChangesService.forTeam(scope('client-a'), 'g1')).toBeNull();
   });
 
+  it('shows an alt text that changed on the same picture, and only that one', async () => {
+    const media = (alt: string | null) => [picture('one'), { ...picture('two'), alt }];
+    store.socialPost = [
+      post('Text', { approvalStep: 'CLIENT', media: media('A lamp'), deletedAt: at('21T10:00') }),
+      post('Text', { approvalStep: 'CLIENT', media: media(null) }),
+    ];
+    expect((await forClient())?.channels).toEqual([
+      {
+        channels: 'Instagram',
+        details: {
+          before: [{ label: 'Alt text of slide 2', value: 'A lamp' }],
+          now: [{ label: 'Alt text of slide 2', value: 'None' }],
+        },
+      },
+    ]);
+  });
+
   it('names one change on two channels once, with comments and a channel that was added', async () => {
     const fb = {
       integrationId: 'fb',

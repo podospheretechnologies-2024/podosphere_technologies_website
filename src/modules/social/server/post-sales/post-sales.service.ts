@@ -19,6 +19,8 @@ import {
   type SaleMatch,
   type SalesSum,
 } from '../../types/post-sales';
+import { matchCreator, type CreatorContext } from '../creators/creator-match';
+import { creatorSalesRepository, NO_CREATOR } from '../creators/creator-sales.repository';
 import { dayToDate, localDay, shiftDay } from '../growth/growth-metrics';
 import { enqueuePostSalesSync } from '../growth/growth.queue';
 import { postTitle } from '../growth/records.service';
@@ -36,6 +38,7 @@ import {
 } from './post-sales.match';
 import {
   fetchOrderPage,
+  ORDER_HISTORY_DAYS,
   toOrder,
   type OrderPage,
   type OrderRange,
@@ -45,8 +48,6 @@ import { postSalesRepository } from './post-sales.repository';
 import type { PostLinkBody } from './post-sales.schema';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** read_orders only returns the last 60 days of orders. */
-const FIRST_READ_DAYS = 60;
 /** Read again every time: Shopify may only know the visit some time after the order. */
 const OVERLAP_DAYS = 2;
 /** The newest orders, read before anything older. More than the overlap and a day in between. */
@@ -151,11 +152,13 @@ function changes(match: MatchResult, firstOrder: boolean | null) {
   };
 }
 
-function saveOrder(store: SocialShopifyStore, node: SaleOrder, context: MatchContext) {
+function saveOrder({ store, context, creators }: Run, node: SaleOrder) {
   const { amount, currencyCode } = node.currentTotalPriceSet.shopMoney;
   const index = node.customerJourneySummary?.customerOrderIndex ?? null;
   const firstOrder = index === null ? null : index === 1;
   const match = matchOrder(toOrder(node), context);
+  // Nothing found is no news either: the order keeps the creator it had until the code goes.
+  const creator = matchCreator(toOrder(node), creators);
   const facts = {
     total: (Number.parseFloat(amount) || 0).toFixed(2),
     currency: currencyCode,
@@ -164,7 +167,7 @@ function saveOrder(store: SocialShopifyStore, node: SaleOrder, context: MatchCon
   const key = { storeId: store.id, orderKey: orderKey(store.id, node.id) };
   return prisma.socialPostSale.upsert({
     where: { storeId_orderKey: key },
-    update: { ...facts, ...changes(match, firstOrder) },
+    update: { ...facts, ...changes(match, firstOrder), ...creator },
     create: {
       ...key,
       organizationId: store.organizationId,
@@ -174,6 +177,7 @@ function saveOrder(store: SocialShopifyStore, node: SaleOrder, context: MatchCon
       ...facts,
       ...match,
       firstOrder,
+      ...(creator ?? NO_CREATOR),
     },
   });
 }
@@ -187,10 +191,13 @@ function rangesOf(store: SocialShopifyStore, now: Date): { recent: Date; older: 
   const known =
     syncedAt && postSalesState !== 'capped'
       ? new Date(syncedAt.getTime() - OVERLAP_DAYS * DAY_MS)
-      : (syncedAt ?? daysBefore(now, FIRST_READ_DAYS));
+      : (syncedAt ?? daysBefore(now, ORDER_HISTORY_DAYS));
   const recent = latest(known, daysBefore(now, RECENT_DAYS));
   const older = earliest(known, postSalesBackfillFrom ?? known);
-  return { recent, older: older < recent ? latest(older, daysBefore(now, FIRST_READ_DAYS)) : null };
+  return {
+    recent,
+    older: older < recent ? latest(older, daysBefore(now, ORDER_HISTORY_DAYS)) : null,
+  };
 }
 
 /** Only on the store that was read: it may have been connected to another shop meanwhile. */
@@ -200,7 +207,7 @@ function sameStore({ id, shopDomain }: SocialShopifyStore) {
 
 /** The first moment a code of these posts can have counted for. */
 async function firstOrderOf(client: Client, groups: string[]): Promise<Date> {
-  const earliestRead = daysBefore(new Date(), FIRST_READ_DAYS);
+  const earliestRead = daysBefore(new Date(), ORDER_HISTORY_DAYS);
   const dates = await publishedAt(client, groups);
   if (groups.some((group) => !dates.has(group))) return earliestRead;
   return latest(earliestRead, [...dates.values()].reduce(earliest));
@@ -212,6 +219,7 @@ interface Run {
   startedAt: Date;
   token: string;
   context: MatchContext;
+  creators: CreatorContext;
   pagesLeft: number;
   waitsLeft: number;
   /** False once Shopify refused to tell where customers came from. */
@@ -261,9 +269,10 @@ async function readRange(
     }
     const real = page.nodes.filter((node) => !node.test);
     if (real.length) {
-      await prisma.$transaction(real.map((node) => saveOrder(store, node, run.context)));
+      await prisma.$transaction(real.map((node) => saveOrder(run, node)));
       const keys = real.map((node) => orderKey(store.id, node.id));
       await postSalesRepository.releaseRemovedCodes(store, keys);
+      await creatorSalesRepository.releaseGone(store, keys, run.creators);
     }
     const last = page.nodes.at(-1);
     if (last) readUpTo = new Date(last.updatedAt);
@@ -285,9 +294,11 @@ async function saveState(store: SocialShopifyStore, data: SyncState): Promise<vo
 }
 
 /** How far the older orders are. Codes that changed during the run did not count for all of them. */
-async function saveOlder({ store, startedAt }: Run, from: Date | null): Promise<void> {
+async function saveOlder({ store, startedAt, creators }: Run, from: Date | null): Promise<void> {
   await saveState(store, { postSalesBackfillFrom: from });
   // Looked up after saving: a code that changes later moves the date back by itself.
+  const ofCreators = await creatorSalesRepository.changedSince(store, startedAt, creators);
+  if (ofCreators) await postSalesRepository.readAgain({ id: store.id }, ofCreators);
   const changed = await prisma.socialSalesCode.findMany({
     where: {
       customerId: store.customerId,
@@ -345,6 +356,7 @@ async function runSync(store: SocialShopifyStore, limits: RunLimits): Promise<Sy
       startedAt,
       token: await resolveStoreToken(store),
       context: await loadContext(store),
+      creators: await creatorSalesRepository.loadContext(store),
       ...limits,
       ...{ journey: true, refused: null, limit: null },
     };

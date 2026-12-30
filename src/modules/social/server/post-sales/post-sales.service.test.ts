@@ -149,7 +149,10 @@ let store: ReturnType<typeof addStore>;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
-  for (const table of ['socialPostSale', 'socialPost', 'socialSalesCode', 'socialShortLink']) {
+  for (const table of [
+    ...['socialPostSale', 'socialPost', 'socialSalesCode', 'socialShortLink'],
+    ...['socialCreatorCode', 'socialCreatorCollab'],
+  ]) {
     db[table] = fakeTable();
   }
   db.socialShopifyStore = fakeTable();
@@ -638,6 +641,7 @@ describe('privacy', () => {
         ...['id', 'createdAt', 'storeId', 'orderKey', 'organizationId', 'customerId'],
         ...['orderedAt', 'day', 'total', 'currency', 'cancelled', 'match', 'postGroup'],
         ...['integrationId', 'shortLinkId', 'salesCodeId', 'channel', 'journeyKnown', 'firstOrder'],
+        ...['creatorCollabId', 'creatorMatch', 'creatorCodeId'],
       ].sort()
     );
   });

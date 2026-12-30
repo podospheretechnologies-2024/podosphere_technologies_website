@@ -35,6 +35,7 @@ vi.mock('@/shared/lib/prisma', () => {
       socialSyncState: deletable(),
       socialLeadForm: deletable(),
       socialMetaEvent: deletable(),
+      socialReviewCard: deletable(),
       socialWebhookIntegration: deletable(),
       $transaction: vi.fn(),
     },
@@ -218,6 +219,11 @@ describe('the deletion job', () => {
       object: 'page',
     });
     expect(db.socialLeadForm.deleteMany).toHaveBeenCalledWith({ where: { integrationId: 'fb-1' } });
+    // And the reviews that were picked from its inbox, with their proof of consent.
+    expect(db.socialReviewCard.deleteMany.mock.calls[0]![0].where).toEqual({
+      organizationId: ORG,
+      inboxMessage: { thread: { channelInternalId: 'page-1' } },
+    });
   });
 
   it('still runs Meta’s own signed request at once', async () => {

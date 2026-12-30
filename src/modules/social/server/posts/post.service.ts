@@ -15,6 +15,7 @@ import {
   channelOptionMediaIds,
   optionsForProvider,
   readChannelOptions,
+  withoutLostTags,
   type ChannelOptions,
 } from '../../config/channel-options';
 import { POST_CONTENT_MAX_LENGTH, POSTS_PAGE_SIZE } from '../../config/posts';
@@ -42,6 +43,7 @@ import {
 } from '../approvals/client-approval';
 import { integrationRegistry } from '../integrations/core/integration.registry';
 import { integrationRepository } from '../integrations/integration.repository';
+import { ownPageId } from '../integrations/providers/meta/instagram-options';
 import { mediaRepository } from '../media/media.repository';
 import { thumbnailProblem } from '../media/thumbnail';
 import { publishQueue } from '../publishing/publish.queue';
@@ -232,13 +234,28 @@ async function buildGroupData(
   const integrationById = new Map(integrations.map((integration) => [integration.id, integration]));
 
   const optionsBefore = new Map(before.map((thread) => [thread.integrationId, thread.options]));
+  const mediaBefore = new Map(
+    before.map((thread) => [
+      thread.integrationId,
+      new Map(thread.values.flatMap(({ media }) => media.map((item) => [item.id, item]))),
+    ])
+  );
   const optionsById = new Map(
-    integrations.flatMap(({ id, providerIdentifier }) => {
-      const sent = body.posts.find((post) => post.integrationId === id)?.options;
+    integrations.flatMap(({ id, name, providerIdentifier, additionalSettings }) => {
+      const post = body.posts.find((entry) => entry.integrationId === id);
+      const sent = post?.options === undefined ? optionsBefore.get(id) : post.options;
       const options = optionsForProvider(
-        sent === undefined ? optionsBefore.get(id) : sent,
+        withoutLostTags(sent, post?.values[0]?.mediaIds ?? []),
         providerIdentifier
       );
+      // Instagram takes any Page here; the only one this channel can speak for is its own.
+      const locationId = options?.instagram?.locationId;
+      if (locationId && locationId !== ownPageId(additionalSettings)) {
+        throw new HttpError(
+          400,
+          `${name}: the location is not the one of the connected Facebook Page. Remove it and tick it again`
+        );
+      }
       return options ? [[id, options] as [string, ChannelOptions]] : [];
     })
   );
@@ -328,7 +345,12 @@ async function buildGroupData(
         media: withPostFormat(
           value.mediaIds.map((id) => {
             const item = mediaById.get(id)!;
-            return { ...item, format: value.mediaFormats?.[id] ?? item.format };
+            const old = mediaBefore.get(integration.id)?.get(id);
+            return {
+              ...item,
+              ...altOf(value.mediaAlts?.[id], old, item),
+              format: value.mediaFormats?.[id] ?? item.format,
+            };
           })
         ),
         delay: index === 0 ? 0 : value.delay,
@@ -387,6 +409,23 @@ async function buildGroupData(
     customerIds: integrations.map((integration) => integration.customerId),
     problem: refused,
   };
+}
+
+/**
+ * The alt text of a file in this post: what was sent, else what the post had, else the library's.
+ * Another post with the same picture keeps its own.
+ */
+function altOf(
+  sent: string | undefined,
+  before: DraftThread['values'][number]['media'][number] | undefined,
+  library: PostMedia
+): Pick<PostMedia, 'alt' | 'ownAlt'> {
+  if (sent !== undefined) return { alt: sent || null, ownAlt: true };
+  // Nobody who saved this looked at the alt text, so an older post keeps being one.
+  if (before?.alt !== undefined) {
+    return { alt: before.alt, ...(before.ownAlt ? { ownAlt: true } : {}) };
+  }
+  return { alt: library.alt, ownAlt: true };
 }
 
 /** Made without a person watching: no error to read, and no alert to the client. */
@@ -556,7 +595,12 @@ export const postService = {
 
   // First posting time of the channels (minutes after midnight UTC) that none
   // of them already uses, so automatic posts do not pile up at the same moment.
-  async nextFreeSlot(organizationId: string, integrationIds: string[]): Promise<Date> {
+  // `alsoTaken`: times that the caller gave away itself, for plain drafts hold no time.
+  async nextFreeSlot(
+    organizationId: string,
+    integrationIds: string[],
+    alsoTaken: readonly Date[] = []
+  ): Promise<Date> {
     const integrations = await integrationRepository.findManyByIds(organizationId, integrationIds);
     const configured = integrations.flatMap((integration) =>
       readPostingTimes(integration.postingTimes)
@@ -568,9 +612,15 @@ export const postService = {
     const now = Date.now();
     const end = new Date(now + FREE_SLOT_SEARCH_DAYS * DAY_MS);
     const taken = new Set(
-      (await postRepository.findTakenDates(organizationId, integrationIds, new Date(now), end)).map(
-        (date) => date.getTime()
-      )
+      [
+        ...(await postRepository.findTakenDates(
+          organizationId,
+          integrationIds,
+          new Date(now),
+          end
+        )),
+        ...alsoTaken,
+      ].map((date) => date.getTime())
     );
 
     const today = new Date(now);

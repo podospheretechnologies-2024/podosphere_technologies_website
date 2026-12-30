@@ -40,6 +40,8 @@ export function groupPublishProblem(
           ...(thumbnailId ? { thumbnail: fileById.get(thumbnailId) } : {}),
           media: withPostFormat(storedMedia(row.media)).map((item) => ({
             ...fileById.get(item.id),
+            id: item.id,
+            alt: item.alt,
             type: item.type,
             format: item.format,
           })),
